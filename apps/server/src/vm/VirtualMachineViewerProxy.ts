@@ -20,6 +20,9 @@ import * as VirtualMachineService from "./VirtualMachineService.ts";
 const allowedPath =
   /^\/(?:viewer\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]*|media|files(?:\/[^?#]*)?|cua\.env\.v1\.(?:System|Stream|Computer|Filesystem|Presence)Service\/[a-zA-Z]+)$/;
 
+// A healthy guest draws its first frame within a second or two of the media session opening.
+const VIEWER_FIRST_FRAME_TIMEOUT_MS = 15_000;
+
 // Cua 0.4 exposes connection state on #app, but has no embedding event API.
 // Status and frame size cross the opaque-origin boundary; the parent validates the source window.
 // The web client draws its own controls, so Cua's toolbar shows only in the native app.
@@ -83,9 +86,45 @@ const reportSize = () => {
   size = canvas.width + "x" + canvas.height;
   post({ type:"t3-vm-viewer-size", width:canvas.width, height:canvas.height });
 };
+// Cua reports streaming when its media session opens, before any video. A guest whose capture
+// has stalled stays there showing black, so streaming waits for a drawn frame. Without one,
+// the server restarts the guest's desktop service and the host reconnects on "failed".
+let drawn = false;
+let stalled = false;
+let stallTimer;
+const draw = window.CanvasRenderingContext2D?.prototype.drawImage;
+if (draw) window.CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+  const result = draw.apply(this, args);
+  if (!drawn && this.canvas?.matches?.(".cua-stage canvas")) {
+    drawn = true;
+    report();
+  }
+  return result;
+};
+// Reporting waits briefly so the host's reconnect reaches the restarted service, but never
+// long enough to outlast the host's own startup deadline.
+const stall = () => {
+  const timer = stallTimer;
+  return Promise.race([
+    fetch("./t3-restart-desktop", { method: "POST" }).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]).then(() => {
+    // A media session that reopened meanwhile gets its own deadline.
+    if (timer !== stallTimer) return;
+    stalled = !drawn;
+    report();
+  });
+};
 const report = () => {
   addRail();
-  const status = app?.dataset.status;
+  const cua = app?.dataset.status;
+  if (cua !== "streaming" || drawn) {
+    clearTimeout(stallTimer);
+    stallTimer = undefined;
+  }
+  if (cua !== "streaming") drawn = stalled = false;
+  else if (!drawn) stallTimer ??= setTimeout(stall, ${VIEWER_FIRST_FRAME_TIMEOUT_MS});
+  const status = cua === "streaming" && !drawn ? (stalled ? "failed" : "connecting") : cua;
   if (!["connecting", "reconnecting", "streaming", "failed"].includes(status) || status === previous) return;
   previous = status;
   post({ type: "t3-vm-viewer-status", status });
@@ -132,6 +171,10 @@ const handler = Effect.gen(function* () {
     return HttpServerResponse.text(viewerStatusScript, {
       headers: { ...cors, "content-type": "text/javascript", "cache-control": "no-store" },
     });
+  if (request.method === "POST" && upstreamPath === "/viewer/t3-restart-desktop") {
+    yield* vms.restartDesktop(leaseId);
+    return HttpServerResponse.empty({ status: 204, headers: cors });
+  }
   const upstreamUrl = new URL(upstreamPath.slice(1) + url.value.search, origin);
   const upgrade = request.headers.upgrade?.toLowerCase() === "websocket";
   if (upgrade) {
