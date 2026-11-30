@@ -1,4 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerObservability,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -143,6 +147,7 @@ vi.mock("./settings-environment-filter", () => ({
 }));
 
 import {
+  SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
@@ -161,6 +166,7 @@ function environment(environmentId: string, label: string) {
       environment: {
         capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
       },
+      observability: {} as Pick<ServerObservability, "telemetryBlockedBy">,
     },
   };
 }
@@ -221,6 +227,23 @@ describe("SettingsServerControlsRouteScreen", () => {
     // Both rewrite the whole project override, so a second write planned now would drop the first.
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
     await act(async () => pending.resolve(AsyncResult.success(undefined)));
+  });
+
+  it("locks usage data sharing off when the server's environment opts out", () => {
+    const shareSwitch = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+        (button) => button.textContent === "Share usage and diagnostics",
+      )!;
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
+    expect(shareSwitch().disabled).toBe(false);
+    expect(shareSwitch().getAttribute("aria-checked")).toBe("true");
+
+    const local = environment("local", "Local");
+    local.serverConfig.observability = { telemetryBlockedBy: "environment" };
+    mocks.targets = [local];
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="blocked" />));
+    expect(shareSwitch().disabled).toBe(true);
+    expect(shareSwitch().getAttribute("aria-checked")).toBe("false");
   });
 
   it("disables auto-settle when a selected environment cannot save settings", () => {

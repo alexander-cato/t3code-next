@@ -86,11 +86,44 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 - From a right-panel tab, choose **Open in main view** to promote it.
 - On mobile, they open in the inspector where available, or full screen otherwise.
 
+### Split view and tabs (web/desktop)
+
+- **Split view**: Right-click a thread in the sidebar and choose **Open in split view**, drag it onto the right edge of the chat, or press `mod+\` to open your next tab or last visited thread beside the current one. Drag the divider (or focus it and use the arrow keys) to resize. Narrow windows show only the panes that fit; the rest come back when the window is wider.
+- **In a pane**: Type and send as usual. Click the pane's title to make it the main thread; its old place goes to the thread you were in. Diffs and terminals open in the main view, so opening one from a pane makes that pane the main thread.
+- **Tabs**: Choose **Open in new tab** from a thread's menu, or drag it onto the top of the chat. Each tab shows the thread's status. Moving to another thread replaces the current tab, as in a browser. Cycle tabs with `mod+alt+]` / `mod+alt+[` (also `Ctrl+Tab` on desktop); middle-click or **×** closes one.
+
+### What needs you
+
+When threads wait on you, the sidebar shows **N threads need you** under the search field. They are ranked approvals first, then questions, guest requests, stuck subagents, ready plans, and failed runs, oldest wait first. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Open the list to pick one, or press `mod+alt+y` to jump to the next. Snoozed threads stay out of the list until they wake.
+
 ## Side chats
 
 Ask a quick side question about a thread without polluting its history. A side chat starts with the parent thread's context, folder, model, and permissions while the parent keeps working.
 
-- **Start** (web/desktop): Send `/side <question>` or `/btw <question>`, or choose **Side chat** from the right panel's **+** menu.
+- **Start** (web/desktop): Send `/side <question>` or `/btw <question>`, choose **Side chat** from the right panel's **+** menu, or select text in a response and click **Side chat** to ask about it.
 - **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
 - **Lifecycle**: Closing an unused side chat deletes it. Deleting or archiving the parent thread deletes or archives its side chats.
+- **Model and expiry**: **Settings → Chat → Side chat model** starts every side chat on one model instead of the parent's. **Archive idle side chats after** archives side chats nobody has used for that long; restore one from **Settings → Archived threads**.
+
+## Selected text
+
+Select text in a response to **Cite** it in the composer, ask about it in a new **Side chat**, or start a **New chat** in the same project that quotes it.
+
+## Notes, pins and links
+
+Each thread has a note and a list of pinned messages, kept on the machine that runs the thread so every device you connect sees them.
+
+- **Open** (web/desktop): Choose **Notes** from the right panel's **+** menu or the command palette. On mobile, choose **Notes** from a thread's menu.
+- **Pin** (web/desktop): Click the pin under a message. Click a pinned message in **Notes** to jump to it.
+- **Link threads**: Type `[[` and pick a thread to link it by title. The linked thread lists this one under **Linked from**. Renaming a thread breaks links to its old title.
+
+## Inbox and daily recaps
+
+**Inbox** (sidebar footer or command palette) lists threads waiting on you, threads still running, and finished work you have not settled, across every connected machine.
+
+Open **Recaps** and click **Save today's recap** to keep a summary of the day's threads on each machine. Saving again the same day updates that day's recap.
+
+## Export a thread
+
+Send `/export` in the composer, or choose **Export thread as ZIP** from the command palette (on mobile, **Export as ZIP** from a thread's menu). The ZIP holds `thread.md` to read and `thread.json` with the full timeline, notes and pins. Very long threads may be too large to export.

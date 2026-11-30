@@ -499,3 +499,18 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
     );
   }),
 );
+
+describe("desktopOidcCallbackUrl", () => {
+  it("accepts only this app's OIDC callback", () => {
+    const { desktopOidcCallbackUrl } = DesktopClerk;
+    const origin = "t3code://app";
+    assert.strictEqual(
+      desktopOidcCallbackUrl("t3code://app/oidc/callback?code=a&state=b#x", origin),
+      "t3code://app/oidc/callback?code=a&state=b",
+    );
+    assert.isUndefined(desktopOidcCallbackUrl("t3code-dev://app/oidc/callback?code=a", origin));
+    assert.isUndefined(desktopOidcCallbackUrl("t3code://other/oidc/callback?code=a", origin));
+    assert.isUndefined(desktopOidcCallbackUrl("t3code://app/settings?code=a", origin));
+    assert.isUndefined(desktopOidcCallbackUrl("https://app/oidc/callback?code=a", origin));
+  });
+});

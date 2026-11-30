@@ -2,7 +2,7 @@ import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ConnectionTraceId } from "./ConnectionTraceId";
-import { useAuth } from "@clerk/expo";
+import { useCloudAuth } from "../cloud/cloudAuth";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   hasSavedBearerRoute,
@@ -15,6 +15,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { Pressable, type TextLayoutEvent, View } from "react-native";
 
@@ -22,6 +23,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
+import { pinnedTlsAvailable } from "../../native/pinnedTls";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
@@ -57,7 +59,7 @@ export function CloudEnvironmentRows(props: CloudEnvironmentRowsProps) {
 }
 
 function SignedInCloudEnvironmentRows(props: CloudEnvironmentRowsProps) {
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn } = useCloudAuth();
   if (!isSignedIn) return <ConnectedOnlyCloudEnvironmentRows {...props} />;
   return <CloudEnvironmentRowsContent {...props} />;
 }
@@ -71,6 +73,7 @@ function CloudEnvironmentRowsContent(
   props: CloudEnvironmentRowsProps & { readonly discoveryAvailable?: boolean },
 ) {
   const gt = useGT();
+  const navigation = useNavigation();
   const controller = useConnectionController();
   const discoveryAvailable = props.discoveryAvailable ?? true;
   const availableCloudEnvironments = discoveryAvailable
@@ -131,6 +134,11 @@ function CloudEnvironmentRowsContent(
               environment={environment}
               showChevron={props.onOpenEnvironment !== undefined}
               onConnect={() => handleConnectCloudEnvironment(environment)}
+              onEnroll={() =>
+                navigation.navigate("PinnedTlsEnrollment", {
+                  environmentId: environment.environment.environmentId,
+                })
+              }
               errorExpanded={expandedErrorId === environment.environment.environmentId}
               onToggleError={() => handleToggleCloudError(environment.environment.environmentId)}
             />
@@ -234,9 +242,42 @@ function CloudEnvironmentRow(props: {
   readonly showChevron: boolean;
   readonly errorExpanded: boolean;
   readonly onConnect: () => void;
+  readonly onEnroll: () => void;
   readonly onToggleError: () => void;
 }) {
+  const gt = useGT();
   const m = useMessages();
+  if (props.environment.environment.transport === "pinned_tls") {
+    // Pinned environments never take a relay route; they enroll with their own trust material.
+    return (
+      <CloudEnvironmentRowShell
+        opensDetails={pinnedTlsAvailable}
+        onOpen={pinnedTlsAvailable ? props.onEnroll : undefined}
+        openLabel={gt("Enroll {environment} on this device", {
+          environment: props.environment.environment.label,
+        })}
+        connectionError={null}
+        connectionErrorTraceId={null}
+        connectionState="available"
+        errorExpanded={false}
+        label={props.environment.environment.label}
+        machine={resolveEnvironmentMachineKind(
+          props.environment.status?.descriptor === undefined
+            ? null
+            : { environment: props.environment.status.descriptor },
+        )}
+        onValueChange={() => {}}
+        onToggleError={props.onToggleError}
+        disabled
+        statusText={
+          pinnedTlsAvailable
+            ? gt("Pinned TLS · Enroll this device to connect")
+            : gt("Pinned TLS · Not supported in this build")
+        }
+        value={false}
+      />
+    );
+  }
   const presentation = availableCloudEnvironmentPresentation(
     {
       isStatusPending: props.environment.availability === "checking",
@@ -277,6 +318,7 @@ function CloudEnvironmentRowShell(props: {
   readonly showChevron?: boolean;
   readonly opensDetails?: boolean;
   readonly onOpen?: (() => void) | undefined;
+  readonly openLabel?: string;
   readonly onRemove?: (() => void) | undefined;
   readonly connectionError: string | null;
   readonly i18nConnectionError?: MarkedText;
@@ -344,7 +386,7 @@ function CloudEnvironmentRowShell(props: {
     );
   };
   const rowActionLabel = props.onOpen
-    ? gt("Manage {environment}", { environment: props.label })
+    ? (props.openLabel ?? gt("Manage {environment}", { environment: props.label }))
     : props.onRemove
       ? gt("Remove {environment} from this device", { environment: props.label })
       : undefined;

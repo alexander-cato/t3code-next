@@ -10,6 +10,13 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
+  it.each(["t3code://oidc/callback?code=a&state=b", "t3code-dev://oidc/callback"])(
+    "leaves the OIDC redirect %s to the sign-in browser",
+    (url) => {
+      expect(shouldHandleAppLink(url, true)).toBe(false);
+    },
+  );
+
   it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(
     "ignores scheme-only URL %s",
     (url) => {

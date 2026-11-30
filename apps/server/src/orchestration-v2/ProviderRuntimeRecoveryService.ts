@@ -12,6 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { isDelegatedWorkerRestart } from "./workerHealth.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -392,10 +393,43 @@ export const make = Effect.gen(function* () {
           cancelledBackgroundNativeIds.add(rosterTask.taskId);
         }
       };
+      const healthRestartAttempts = runs.flatMap((run) =>
+        run.status === "starting" &&
+        run.activeAttemptId !== null &&
+        run.userMessageId != null &&
+        isDelegatedWorkerRestart({ threadId: projection.thread.id, messageId: run.userMessageId })
+          ? [run.activeAttemptId]
+          : [],
+      );
+      // Ended provider turns are absent from the recovery scan. Check the exact attempt
+      // so a crash between a provider result and run settlement cannot resend its prompt.
+      const acceptedHealthAttempts = new Set(
+        healthRestartAttempts.length === 0
+          ? []
+          : (yield* projections
+              .getThreadRecords(projection.thread.id, ["providerTurns"], {
+                providerTurnAttemptIds: healthRestartAttempts,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderRuntimeRecoveryError({
+                      operation: "read-projections",
+                      threadId: projection.thread.id,
+                      cause,
+                    }),
+                ),
+              )).providerTurns.map((turn) => turn.runAttemptId),
+      );
+      const unacceptedHealthAttempts = new Set(
+        healthRestartAttempts.filter((attempt) => !acceptedHealthAttempts.has(attempt)),
+      );
       const unstartedRuns = runs.filter(
         (run) =>
           run.status === "starting" &&
-          neverStarted(run) &&
+          (neverStarted(run) ||
+            (run.activeAttemptId !== null && unacceptedHealthAttempts.has(run.activeAttemptId))) &&
+          !acceptedHealthAttempts.has(run.activeAttemptId) &&
           !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId) &&
           !projection.runtimeRequests.some(
             (request) =>
@@ -452,7 +486,14 @@ export const make = Effect.gen(function* () {
                 !retryableMessageIds.has(message.id) &&
                 message.notification === undefined &&
                 message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+                (message.scheduledTaskId !== undefined ||
+                  message.creationSource === "mcp" ||
+                  (message.createdBy === "agent" &&
+                    message.creationSource === "server" &&
+                    isDelegatedWorkerRestart({
+                      threadId: message.threadId,
+                      messageId: message.id,
+                    }))),
             ),
           )
         : [];

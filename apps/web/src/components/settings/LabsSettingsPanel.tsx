@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { useAuth } from "@clerk/react";
+import { useCloudAuth } from "~/cloud/cloudAuth";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
@@ -44,7 +44,6 @@ export function LabsSettingsPanel() {
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
-        <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -112,7 +111,7 @@ function BoringSidebarMultilineRow() {
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn } = useCloudAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // `isSignedIn` is undefined until Clerk loads.
   if (isSignedIn !== false) return <GuestLinksRow />;
@@ -284,33 +283,6 @@ export function WorkflowSkippedRunsRow() {
             </NumberFieldGroup>
           </NumberField>
         </div>
-      }
-    />
-  );
-}
-
-function PromptSuggestionsRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("prompt-suggestions-beta")}
-      settingKeys={["promptSuggestionsEnabled"]}
-      description={gt(
-        "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
-      )}
-      control={
-        <ScopedSwitch
-          settingKeys={["promptSuggestionsEnabled"]}
-          checked={settings.promptSuggestionsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
-          }
-          aria-label={gt("Suggest next prompt")}
-        />
       }
     />
   );

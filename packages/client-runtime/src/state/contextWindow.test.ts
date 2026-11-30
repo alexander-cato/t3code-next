@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   type ServerProvider,
   type ServerSettings,
@@ -14,7 +15,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, promptCacheReadoutsByRun } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -260,5 +261,59 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("promptCacheReadoutsByRun", () => {
+  const run = (id: string, activeAttemptId: string | null) => ({
+    id: RunId.make(id),
+    activeAttemptId: activeAttemptId === null ? null : RunAttemptId.make(activeAttemptId),
+  });
+  const turn = (runAttemptId: string, turnTokenUsage?: Record<string, unknown>) => ({
+    runAttemptId: RunAttemptId.make(runAttemptId),
+    turnTokenUsage: turnTokenUsage && {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      outputTokens: 10,
+      ...turnTokenUsage,
+    },
+  });
+  const readouts = (
+    runs: ReadonlyArray<ReturnType<typeof run>>,
+    providerTurns: ReadonlyArray<ReturnType<typeof turn>>,
+  ) =>
+    promptCacheReadoutsByRun({ runs, providerTurns } as unknown as Pick<
+      ThreadStructure,
+      "runs" | "providerTurns"
+    >);
+
+  it("sums every turn of the run's active attempt", () => {
+    const result = readouts(
+      [run("goal-run", "attempt-2")],
+      [
+        turn("attempt-1", { inputTokens: 999, cachedInputTokens: 999 }),
+        turn("attempt-2", { inputTokens: 1_000, cachedInputTokens: 900, cacheCreationTokens: 50 }),
+        turn("attempt-2", { inputTokens: 2_000, cachedInputTokens: 1_800 }),
+      ],
+    );
+    expect(result.get(RunId.make("goal-run"))).toEqual({
+      inputTokens: 3_000,
+      cachedInputTokens: 2_700,
+      cacheCreationTokens: 50,
+    });
+  });
+
+  it("leaves out runs without cache counters, input, or an attempt", () => {
+    const result = readouts(
+      [run("no-cache", "a"), run("no-input", "b"), run("local", "c"), run("unstarted", null)],
+      [
+        turn("a", { inputTokens: 500 }),
+        turn("b", { inputTokens: 0, cachedInputTokens: 0 }),
+        turn("c", { inputTokens: 10, cachedInputTokens: 5, localCommand: true }),
+        turn("d"),
+      ],
+    );
+    expect(result.size).toBe(0);
   });
 });

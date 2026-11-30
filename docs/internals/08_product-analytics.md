@@ -28,6 +28,10 @@ count as product use.
 
 ## Collection boundary and delivery
 
+- Fork builds require an explicit usage-event destination and key. Product telemetry switches
+  cannot select a collector. Relay tracing build configuration is filtered before bundling and
+  validated again at runtime. Native mobile diagnostics use a separate build-time receiver from
+  the connectivity relay, since Expo Observe may dispatch before JavaScript runs.
 - Payloads stay strictly to product metadata, closed contract enums, and normalized measurements:
   never attach prompts, file paths, credentials, raw provider payloads, device names, conversation
   IDs, or user-named provider instance IDs. Models in the bundled manifest or a vendor's own
@@ -42,6 +46,13 @@ count as product use.
 - Delivery ([`AnalyticsService.ts`](../../apps/server/src/telemetry/AnalyticsService.ts)) attaches a
   UUID per event, backs off on failure, and drops batches after bounded retries so a stuck batch
   cannot loop forever.
+- The user's opt-out is the server setting `telemetryEnabled`, not client state: the server owns
+  delivery, so one environment's setting covers every client connected to it. It stops analytics
+  and server relay traces, drops queued and retrying batches, and nothing is sent before settings
+  load. Environment and policy opt-outs still win over it. `DO_NOT_TRACK` is saved into the
+  setting, so a later shell without the variable does not opt back in; `T3CODE_TELEMETRY_ENABLED`
+  is not saved, because dev tooling sets it to `false` by default. Agent MCP tools allowlist the
+  settings they read and write, so an agent cannot opt a user back in.
 - Dev-runner servers and servers on CI runners disable telemetry (and relay tracing) by default so
   they do not inflate install counts. CI detection is `isCiEnvironment` in
   [`otelEnvironment.ts`](../../packages/shared/src/otelEnvironment.ts). An explicit

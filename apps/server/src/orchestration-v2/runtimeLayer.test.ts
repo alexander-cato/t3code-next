@@ -412,59 +412,70 @@ const layerScheduledTasksTest = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
-const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
-  nodePath: process.execPath,
-  hub: { origin: "http://device.test" },
-  agentDevice: null,
-  helpers: { serveSimAxSettings: null, serveSimCli: null },
-  run: () => Effect.die("Thread cleanup must not run host commands"),
-  releaseAgentSession: () => Effect.void,
-  devices: {
-    list: Effect.succeed({
-      devices: [
-        {
-          id: "phone",
+const deviceCleanupLifecycles = ["archive", "thread delete", "project delete", "settle"] as const;
+
+const makeSimulatorDevices = Effect.gen(function* () {
+  const deviceIds = deviceCleanupLifecycles.flatMap((lifecycle) =>
+    ["phone", "prebooted", "agent-phone", "shared-phone"].map((id) => `${lifecycle}:${id}`),
+  );
+  const booted = new Set(
+    deviceIds.filter((id) => id.endsWith(":phone") || id.endsWith(":prebooted")),
+  );
+  const ready: DeviceHost.DeviceHostAgentReady = {
+    nodePath: process.execPath,
+    hub: { origin: "http://device.test" },
+    agentDevice: null,
+    helpers: { serveSimAxSettings: null, serveSimCli: null },
+    run: () => Effect.die("Thread cleanup must not run host commands"),
+    releaseAgentSession: () => Effect.void,
+    devices: {
+      list: Effect.sync(() => ({
+        devices: deviceIds.map((id) => ({
+          id,
           name: "iPhone",
-          platform: "ios",
+          platform: "ios" as const,
           version: "26",
-          booted: true,
+          booted: booted.has(id),
           physical: false,
-        },
-      ],
-      detail: undefined,
-    }),
-    boot: () => Effect.die("The simulator is already booted"),
-    attach: () => Effect.void,
-    shutdown: () => Effect.die("Thread cleanup must keep the simulator booted"),
-    screenshot: () => Effect.die("unused screenshot"),
-  },
-};
-const bootedSimulatorHost = DeviceHost.DeviceHost.of({
-  id: "local",
-  label: "Local",
-  summary: Effect.succeed({
+        })),
+        detail: undefined,
+      })),
+      boot: ({ id }) =>
+        Effect.sync(() => {
+          booted.add(id);
+          return id;
+        }),
+      attach: () => Effect.void,
+      shutdown: ({ id }) =>
+        Effect.sync(() => {
+          booted.delete(id);
+        }),
+      screenshot: () => Effect.die("unused screenshot"),
+    },
+  };
+  const host = DeviceHost.DeviceHost.of({
     id: "local",
     label: "Local",
-    kind: "local",
-    hubInstalled: true,
-    agentDeviceInstalled: true,
-    platforms: [{ platform: "ios", available: true }],
-  }),
-  platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
-  ensureReady: () => Effect.succeed(bootedSimulatorReady),
-  ensureAgentReady: () => Effect.succeed(bootedSimulatorReady),
-  current: Effect.succeed(bootedSimulatorReady),
-  stopAgent: Effect.void,
-  stop: Effect.void,
+    summary: Effect.succeed({
+      id: "local",
+      label: "Local",
+      kind: "local",
+      hubInstalled: true,
+      agentDeviceInstalled: true,
+      platforms: [{ platform: "ios", available: true }],
+    }),
+    platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+    ensureReady: () => Effect.succeed(ready),
+    ensureAgentReady: () => Effect.succeed(ready),
+    current: Effect.succeed(ready),
+    stopAgent: Effect.void,
+    stop: Effect.void,
+  });
+  return yield* DeviceService.makeWithHosts(new Map([[host.id, host]]));
 });
 const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   Layer.provideMerge(layerScheduledTasksTest),
-  Layer.provideMerge(
-    Layer.effect(
-      DeviceService.DeviceService,
-      DeviceService.makeWithHosts(new Map([[bootedSimulatorHost.id, bootedSimulatorHost]])),
-    ),
-  ),
+  Layer.provideMerge(Layer.effect(DeviceService.DeviceService, makeSimulatorDevices)),
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(PreviewManager.PreviewManager)({ close: () => Effect.void }),
@@ -642,8 +653,8 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       }),
   );
 
-  it.effect.each(["archive", "thread delete", "project delete"] as const)(
-    "%s releases the thread's devices and keeps them booted",
+  it.effect.each(deviceCleanupLifecycles)(
+    "%s releases device claims and only settlement powers off an exclusive agent boot",
     (lifecycle) =>
       Effect.gen(function* () {
         const projects = yield* ProjectService.ProjectService;
@@ -651,6 +662,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const devices = yield* DeviceService.DeviceService;
         yield* devices.configure({ enabled: true, agentAccessEnabled: true });
+        const deviceId = (name: string) => `${lifecycle}:${name}`;
         const projectId = ProjectId.make(`device-cleanup-project:${lifecycle}`);
         const threadId = ThreadId.make(`device-cleanup-thread:${lifecycle}`);
         const otherThreadId = ThreadId.make(`device-surviving-thread:${lifecycle}`);
@@ -675,8 +687,18 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             branch: null,
             worktreePath: null,
           });
-          yield* devices.open({ threadId: id, deviceId: "phone", platform: "ios" });
+          yield* devices.open({ threadId: id, deviceId: deviceId("phone"), platform: "ios" });
         }
+        for (const name of ["prebooted", "agent-phone", "shared-phone"]) {
+          yield* devices.open(
+            { threadId, deviceId: deviceId(name), platform: "ios" },
+            { agentSession: true },
+          );
+        }
+        yield* devices.open(
+          { threadId: otherThreadId, deviceId: deviceId("shared-phone"), platform: "ios" },
+          { agentSession: true },
+        );
         const otherSessions = yield* devices.sessionsForThread(otherThreadId);
 
         const commandId = CommandId.make(`device-cleanup:${lifecycle}`);
@@ -684,7 +706,12 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           yield* projects.delete({ commandId, projectId, force: true });
         } else {
           yield* orchestrator.dispatch({
-            type: lifecycle === "archive" ? "thread.archive" : "thread.delete",
+            type:
+              lifecycle === "archive"
+                ? "thread.archive"
+                : lifecycle === "settle"
+                  ? "thread.settle"
+                  : "thread.delete",
             commandId,
             threadId,
           });
@@ -693,7 +720,15 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
 
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
-        assert.isTrue((yield* devices.state).devices[0]?.booted);
+        const bootedDevices = (yield* devices.state).devices
+          .filter((device) => device.booted && device.id.startsWith(`${lifecycle}:`))
+          .map((device) => device.id.slice(lifecycle.length + 1));
+        assert.sameMembers(
+          bootedDevices,
+          lifecycle === "settle"
+            ? ["phone", "prebooted", "shared-phone"]
+            : ["phone", "prebooted", "agent-phone", "shared-phone"],
+        );
       }),
   );
 

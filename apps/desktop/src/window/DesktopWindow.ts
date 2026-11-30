@@ -24,12 +24,14 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import { startDesktopConnectTls } from "../connect/DesktopConnectTls.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  GET_CONNECT_TLS_ROUTES_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -45,6 +47,7 @@ import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
+import { applyWindowTranslucency, windowTranslucencyOptions } from "./windowTranslucency.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -409,6 +412,12 @@ export const make = Effect.gen(function* () {
   const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const electronApp = yield* ElectronApp.ElectronApp;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
+  const readWindowTranslucency = clientSettings.get.pipe(
+    Effect.map(
+      Option.match({ onNone: () => false, onSome: (settings) => settings.windowTranslucency }),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
   const backendReadyRef = yield* Ref.make(false);
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
@@ -490,6 +499,7 @@ export const make = Effect.gen(function* () {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
+    const translucent = yield* readWindowTranslucency;
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
@@ -501,6 +511,7 @@ export const make = Effect.gen(function* () {
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+      ...windowTranslucencyOptions(environment.platform, translucent),
       webPreferences: {
         preload: environment.preloadPath,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
@@ -1073,6 +1084,20 @@ export const make = Effect.gen(function* () {
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
+    const connectTls = yield* Effect.promise(() =>
+      startDesktopConnectTls(environment.baseDir).catch(() => null),
+    );
+    if (window.isDestroyed()) {
+      connectTls?.close();
+      yield* electronWindow.clearMain(Option.some(window));
+      return Option.none();
+    }
+    window.webContents.ipc.handle(GET_CONNECT_TLS_ROUTES_CHANNEL, ({ senderFrame }) => {
+      if (senderFrame !== window.webContents.mainFrame || connectTls === null) {
+        throw new Error("Could not load the local T3 Connect TLS enrollment.");
+      }
+      return connectTls.routes;
+    });
     remoteRequestHeaderOwner = window;
     const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
@@ -1084,6 +1109,16 @@ export const make = Effect.gen(function* () {
           Option.map(environment.devServerUrl, (url) => url.origin),
         ),
         isDevelopment: environment.isDevelopment,
+        connectTls: {
+          enrollmentUnavailable: connectTls === null,
+          origins: new Set(connectTls?.gateways.keys()),
+          gateways: new Map(
+            Array.from(connectTls?.gateways.values() ?? [], (gateway) => [
+              gateway.httpOrigin,
+              gateway.proof,
+            ]),
+          ),
+        },
       },
     );
     loadApplication();
@@ -1092,6 +1127,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      connectTls?.close();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1323,6 +1359,11 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
         syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
+      // The sync above paints every window opaque; a translucent main window clears it again.
+      const main = yield* electronWindow.main;
+      if (Option.isSome(main) && (yield* readWindowTranslucency)) {
+        applyWindowTranslucency(main.value, environment.platform, true, shouldUseDarkColors);
+      }
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });
 });

@@ -2,6 +2,7 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { parseForkTelemetryUrl } from "../../packages/shared/src/forkTelemetry.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -11,19 +12,36 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+const usingOidcIdentity = Boolean(
+  repoEnv.T3CODE_OIDC_ISSUER?.trim() || repoEnv.T3CODE_OIDC_MOBILE_CLIENT_ID?.trim(),
+);
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
   (APP_VARIANT === "development" ? "appVersion" : "fingerprint");
 
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
+const signedBundleIdentifier = repoEnv.T3CODE_IOS_BUNDLE_IDENTIFIER?.trim();
+const appleTeamId = repoEnv.T3CODE_IOS_APPLE_TEAM_ID?.trim() || "ARK85ZXQ4Z";
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
+// Native Observe reads this before JS starts. An absent endpoint uses Expo's ingest.
+const configuredObserveUrl = parseForkTelemetryUrl(repoEnv.T3CODE_MOBILE_OBSERVE_URL);
+const observeEndpointUrl =
+  configuredObserveUrl?.protocol === "https:"
+    ? configuredObserveUrl.href
+    : "https://observe.invalid";
+const upstreamEasProjectId = "d763fcb8-d37c-41ea-a773-b54a0ab4a454";
+const disabledEasProjectId = "00000000-0000-0000-0000-000000000000";
+const forkEasOwner = repoEnv.T3CODE_MOBILE_EAS_OWNER?.trim();
+const configuredEasProjectId = repoEnv.T3CODE_MOBILE_EAS_PROJECT_ID?.trim().toLowerCase();
+const forkEasProjectId =
+  configuredEasProjectId &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(configuredEasProjectId) &&
+  configuredEasProjectId !== upstreamEasProjectId &&
+  configuredEasProjectId !== disabledEasProjectId
+    ? configuredEasProjectId
+    : undefined;
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
@@ -36,6 +54,9 @@ if (
   throw new Error(
     "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
   );
+}
+if (signedBundleIdentifier && !IOS_BUNDLE_IDENTIFIER_PATTERN.test(signedBundleIdentifier)) {
+  throw new Error("T3CODE_IOS_BUNDLE_IDENTIFIER must be a reverse-DNS identifier.");
 }
 
 const DEVELOPMENT_ASSETS = {
@@ -118,11 +139,12 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+const clerkRelyingParty = repoEnv.T3CODE_CLERK_IOS_RELYING_PARTY?.trim() || variant.relyingParty;
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
-  : variant.iosBundleIdentifier;
+  : signedBundleIdentifier || variant.iosBundleIdentifier;
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -253,8 +275,8 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    enabled: !!forkEasProjectId && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
+    ...(forkEasProjectId ? { url: `https://u.expo.dev/${forkEasProjectId}` } : {}),
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
@@ -264,14 +286,17 @@ const config: ExpoConfig = {
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
+    appleTeamId,
     associatedDomains: [
-      `applinks:${variant.relyingParty}`,
-      `webcredentials:${variant.relyingParty}`,
+      ...(usingOidcIdentity
+        ? []
+        : [`applinks:${clerkRelyingParty}`, `webcredentials:${clerkRelyingParty}`]),
       `applinks:${HOSTED_APP_HOST}`,
     ],
     entitlements: {
-      "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
+      "keychain-access-groups": [
+        `$(AppIdentifierPrefix)${signedBundleIdentifier && !isIosPersonalTeamBuild ? iosBundleIdentifier : variant.iosBundleIdentifier}`,
+      ],
     },
     infoPlist: {
       UISupportedInterfaceOrientations: [
@@ -392,7 +417,11 @@ const config: ExpoConfig = {
       },
     ],
     // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
-    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
+    ...(!usingOidcIdentity
+      ? ([
+          ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
+        ] satisfies NonNullable<ExpoConfig["plugins"]>)
+      : []),
     "expo-web-browser",
     [
       "expo-quick-actions",
@@ -496,6 +525,10 @@ const config: ExpoConfig = {
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },
+    oidc: {
+      issuer: repoEnv.T3CODE_OIDC_ISSUER ?? null,
+      clientId: repoEnv.T3CODE_OIDC_MOBILE_CLIENT_ID ?? null,
+    },
     clerk: {
       publishableKey: repoEnv.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
       jwtTemplate: repoEnv.EXPO_PUBLIC_CLERK_JWT_TEMPLATE ?? null,
@@ -506,16 +539,17 @@ const config: ExpoConfig = {
     EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID,
     EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: repoEnv.EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME,
     observability: {
-      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL ?? "https://api.axiom.co/v1/traces",
-      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET ?? null,
-      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
+      tracesUrl: repoEnv.EXPO_PUBLIC_OTLP_TRACES_URL || null,
+      tracesDataset: repoEnv.EXPO_PUBLIC_OTLP_TRACES_DATASET || null,
+      tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN || null,
     },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      // Android Observe requires an ID even when dispatching is disabled.
+      projectId: forkEasProjectId ?? disabledEasProjectId,
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  ...(forkEasOwner ? { owner: forkEasOwner } : {}),
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

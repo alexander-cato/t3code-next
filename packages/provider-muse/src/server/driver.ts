@@ -1,3 +1,5 @@
+import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -49,6 +51,7 @@ const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
 
 export type MuseDriverEnv =
+  | SecureRandom.SecureRandom
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost
@@ -225,6 +228,16 @@ export const MuseDriver: ProviderDriver<
       environment: processEnvironment,
       modelCatalog,
     });
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled: enabled && !processEnvironment.META_API_KEY,
+      credentialKey: "muse:native",
+      command: effectiveConfig.binaryPath,
+      cwd: host.paths.cwd,
+      env: processEnvironment,
+      methods: [{ id: "login", name: "Sign in with Muse", args: ["login"] }],
+      refresh: snapshot.refresh,
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -233,6 +246,7 @@ export const MuseDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot: { ...snapshot, resolveMaintenance, refreshUsage: Effect.void },
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

@@ -68,10 +68,12 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
+import { ThreadNotesSheet } from "./features/threads/ThreadNotesSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
+import { ThreadHubSheet } from "./features/threads/ThreadHubSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
   FullscreenThreadRouteScreen,
@@ -80,6 +82,7 @@ import {
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
+import { PinnedTlsEnrollmentRouteScreen } from "./features/connection/PinnedTlsEnrollmentRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
 import { AddProjectLocalRoute } from "./features/projects/AddProjectLocalRoute";
 import { AddProjectNewRoute } from "./features/projects/AddProjectNewRoute";
@@ -827,6 +830,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: `${THREAD_LINKING_PREFIX}/pull-requests`,
       options: sheetRoute({ detent: 0.55 }),
     }),
+    ThreadNotes: createNativeStackScreen({
+      screen: ThreadNotesSheet,
+      linking: `${THREAD_LINKING_PREFIX}/notes`,
+      options: sheetRoute({ detent: 0.8, androidFit: true }),
+    }),
+    ThreadHub: createNativeStackScreen({
+      screen: ThreadHubSheet,
+      linking: `${THREAD_LINKING_PREFIX}/hub`,
+      options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.9 }),
+    }),
     GitCommit: createNativeStackScreen({
       screen: GitCommitSheet,
       linking: `${THREAD_LINKING_PREFIX}/git/commit`,
@@ -866,6 +879,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ConnectionsNewRouteScreen,
       linking: "connections/new",
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
+    }),
+    // No deep link: enrollment starts only from a pinned row this app discovered.
+    PinnedTlsEnrollment: createNativeStackScreen({
+      screen: PinnedTlsEnrollmentRouteScreen,
+      options: sheetRoute({ header: "solid", detent: 0.8, androidMaxDetent: 0.95 }),
     }),
     NotFound: createNativeStackScreen({
       screen: NotFoundScreen,

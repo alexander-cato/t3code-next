@@ -19,6 +19,14 @@ function claimFocusInOpenDialog(input: HTMLInputElement) {
   ) {
     input.focus();
   }
+  // The dialog's focus manager can move focus to the popup itself once the old input is gone,
+  // after this ran; typing there reaches nothing, so take it back once.
+  requestAnimationFrame(() => {
+    const dialog = input.closest('[role="dialog"]');
+    if (input.isConnected && dialog !== null && input.ownerDocument.activeElement === dialog) {
+      input.focus();
+    }
+  });
 }
 
 export interface PendingInputSelection {

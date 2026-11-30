@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type AgentSessionImportResult,
   type AgentSessionProjectCandidate,
   type AuthEnvironmentScope,
   type AuthSessionState,
@@ -357,9 +358,14 @@ function setup() {
   state.createProject
     .mockReset()
     .mockImplementation(async (input: CreateProjectInput) => recordProject(input));
-  state.importThreads
-    .mockReset()
-    .mockResolvedValue(AsyncResult.success({ importedCount: 1, skippedCount: 0 }));
+  state.importThreads.mockReset().mockResolvedValue(
+    AsyncResult.success({
+      importedCount: 1,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    }),
+  );
   state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.completeOnboarding.mockReset().mockResolvedValue(undefined);
@@ -386,6 +392,7 @@ it("reads no agent history until Find my projects is pressed, which can also all
   using _now = setup();
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     settings: { providerInstances: {} },
+    observability: {},
   });
   await using _screen = await mountWelcome({ findProjects: false });
   expect(pageText()).toContain("Bring in your projects");
@@ -405,6 +412,21 @@ it("reads no agent history until Find my projects is pressed, which can also all
     },
   });
   await vi.waitFor(() => button("Import 2 projects and start"));
+});
+
+it("never claims usage data is collected, and says when it is off", async () => {
+  using _now = setup();
+  await using _screen = await mountWelcome();
+  expect(pageText()).toContain("leave this computer only if whoever builds or runs");
+  expect(pageText()).not.toContain("collects");
+
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    settings: { providerInstances: {}, telemetryEnabled: true },
+    observability: { telemetryBlockedBy: "environment" },
+  });
+  await vi.waitFor(() =>
+    expect(pageText()).toContain("Usage data and diagnostics are off on this computer."),
+  );
 });
 
 it("rechecks after project creation and can retry its history without recreating the project", async () => {
@@ -438,7 +460,7 @@ it("rechecks after project creation and can retry its history without recreating
 it("completes accepted imports when permission is revoked after the final server write", async () => {
   using _now = setup();
   appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first")]);
-  const imported = deferred<{ importedCount: number; skippedCount: number }>();
+  const imported = deferred<AgentSessionImportResult>();
   state.importThreads.mockImplementationOnce(async () =>
     AsyncResult.success(await imported.promise),
   );
@@ -446,7 +468,7 @@ it("completes accepted imports when permission is revoked after the final server
   await click("Import 1 project and start");
   await act(async () => {
     setGrant(primaryId, false);
-    imported.resolve({ importedCount: 1, skippedCount: 0 });
+    imported.resolve({ importedCount: 1, skippedCount: 0, remainingCount: 0, truncated: false });
     await imported.promise;
   });
   expect(state.createProject).toHaveBeenCalledOnce();
@@ -599,7 +621,9 @@ it("keeps the project choice across a visit to Settings until setup finishes", a
 it("stays busy while setup saves after an import with nothing to open", async () => {
   using _now = setup();
   appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first")]);
-  state.importThreads.mockResolvedValue(AsyncResult.success({ importedCount: 0, skippedCount: 1 }));
+  state.importThreads.mockResolvedValue(
+    AsyncResult.success({ importedCount: 0, skippedCount: 1, remainingCount: 0, truncated: false }),
+  );
   const saved = deferred<void>();
   state.completeOnboarding.mockImplementationOnce(() => saved.promise);
   await using _screen = await mountWelcome();
@@ -645,7 +669,7 @@ it("leaves projects already in T3 Code out of the default import, unless the box
 
 it("keeps the started projects checked when the page opens again after a quit", async () => {
   using _now = setup();
-  const imported = deferred<{ importedCount: number; skippedCount: number }>();
+  const imported = deferred<AgentSessionImportResult>();
   state.importThreads.mockImplementationOnce(async () =>
     AsyncResult.success(await imported.promise),
   );
@@ -722,6 +746,7 @@ it("checks an agent again once its install command finishes in the setup termina
     environment: { platform: { os: "darwin" } },
     keybindings: [],
     settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    observability: {},
   });
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },

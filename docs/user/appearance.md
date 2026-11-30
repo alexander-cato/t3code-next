@@ -22,6 +22,10 @@ Turn on **Settings → Appearance → Render math** (per device) to render LaTeX
 - Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.
 - Copying a formula or exporting a table preserves the raw TeX. The composer keeps TeX source editable.
 
+## Window translucency
+
+On the desktop app for macOS and Windows 11, turn on **Settings → Appearance → Window translucency** to let the desktop show through the sidebar with the system blur. **Glass opacity** sets how solid it stays.
+
 ## Motion
 
 Sidebars, the right panel, and the terminal drawer open immediately by default. Adjust **Settings → Appearance → Panel animations** (0–400 ms) to enable transitions, unless OS reduced motion is enabled.

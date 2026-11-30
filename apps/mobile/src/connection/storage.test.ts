@@ -11,8 +11,14 @@ vi.mock("expo-secure-store", () => ({
   getItemAsync: vi.fn(),
   setItemAsync: vi.fn(),
 }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "catalog-recovery-id" }));
 
-import { CONNECTION_CATALOG_KEY, LEGACY_CONNECTIONS_KEY, make } from "./catalog-store";
+import {
+  CONNECTION_CATALOG_KEY,
+  CONNECTION_CATALOG_RECOVERY_KEY,
+  LEGACY_CONNECTIONS_KEY,
+  make,
+} from "./catalog-store";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 
 function makeStorage(initial: Readonly<Record<string, string>>) {
@@ -34,6 +40,22 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
 }
 
 describe("mobile connection catalog storage", () => {
+  it.effect("keeps a failed durable catalog read distinguishable from a missing catalog", () =>
+    Effect.gen(function* () {
+      const memory = makeStorage({ [CONNECTION_CATALOG_KEY]: "{not-json" });
+      const catalog = yield* make().pipe(
+        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
+      );
+
+      expect((yield* Effect.flip(catalog.readDurableTargets))._tag).toBe(
+        "ConnectionTransientError",
+      );
+      expect(memory.deleted).toEqual([]);
+      memory.values.delete(CONNECTION_CATALOG_KEY);
+      expect(yield* catalog.readDurableTargets).toEqual({ targets: [], recoveryId: null });
+    }),
+  );
+
   it.effect("recovers from a corrupt current catalog", () =>
     Effect.gen(function* () {
       const memory = makeStorage({
@@ -45,6 +67,11 @@ describe("mobile connection catalog storage", () => {
 
       expect((yield* catalog.read).targets).toEqual([]);
       expect(memory.deleted).toEqual([CONNECTION_CATALOG_KEY]);
+      expect(yield* catalog.readDurableTargets).toEqual({
+        targets: [],
+        recoveryId: memory.values.get(CONNECTION_CATALOG_RECOVERY_KEY),
+      });
+      expect(memory.values.has(CONNECTION_CATALOG_RECOVERY_KEY)).toBe(true);
     }),
   );
 

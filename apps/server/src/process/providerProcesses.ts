@@ -31,6 +31,7 @@ const decodeRecord = Schema.decodeUnknownSync(Schema.fromJsonString(OwnershipRec
 // A concurrent exit can remove the record. Incomplete/unknown records never authorize a signal.
 const readRecord = (recordPath: string) => {
   try {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing crash-recovery journal uses synchronous registration and cleanup.
     return decodeRecord(NodeFS.readFileSync(recordPath, "utf8"));
   } catch {
     return undefined;
@@ -50,6 +51,7 @@ const make = Effect.gen(function* () {
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const directory = NodePath.join(stateDir, "provider-processes");
   const hostname = NodeOS.hostname();
+  // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing crash-recovery journal uses synchronous registration and cleanup.
   const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const controller = AcpSessionRuntime.makePosixProcessTreeController(platform);
   const identity = (pid: number) => {
@@ -67,6 +69,7 @@ const make = Effect.gen(function* () {
   };
   const owner = identity(process.pid);
   if (owner === undefined) return yield* Effect.die(new Error("Cannot identify provider owner"));
+  /* oxlint-disable t3code/no-sync-filesystem -- Existing crash-recovery journal uses synchronous registration and cleanup. */
   NodeFS.mkdirSync(directory, { recursive: true });
 
   const writeRecord = (processes: (typeof OwnershipRecord.Type)["processes"]) => {
@@ -96,6 +99,7 @@ const make = Effect.gen(function* () {
   // Only immutable per-launch records are shared between server instances. A
   // live owner's records belong to that server, even when it uses this home.
   for (const file of NodeFS.readdirSync(directory)) {
+    /* oxlint-enable t3code/no-sync-filesystem */
     if (!file.endsWith(".json")) continue;
     const recordPath = NodePath.join(directory, file);
     const record = readRecord(recordPath);
@@ -123,6 +127,7 @@ const make = Effect.gen(function* () {
       yield* Effect.logWarning("Could not stop a provider left by a previous server", { file });
       continue;
     }
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing crash-recovery journal uses synchronous registration and cleanup.
     NodeFS.rmSync(recordPath, { force: true });
   }
 

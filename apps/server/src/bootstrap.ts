@@ -152,6 +152,7 @@ const isUnavailableBootstrapFdError = Predicate.compose(
 
 const isFdReady = (fd: number) =>
   Effect.try({
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Inspect or duplicate the inherited bootstrap descriptor before startup.
     try: () => NodeFS.fstatSync(fd),
     catch: (error) =>
       new BootstrapFdStatError({
@@ -179,6 +180,7 @@ const makeBootstrapInputStream = Effect.fn("bootstrap.makeBootstrapInputStream")
 
       let streamFd: number | undefined;
       try {
+        /* oxlint-disable t3code/no-sync-filesystem -- Inspect or duplicate the inherited bootstrap descriptor before startup. */
         streamFd = NodeFS.openSync(fdPath, "r");
         return NodeFS.createReadStream("", {
           fd: streamFd,
@@ -189,6 +191,7 @@ const makeBootstrapInputStream = Effect.fn("bootstrap.makeBootstrapInputStream")
         if (isBootstrapFdPathDuplicationError(error)) {
           if (streamFd !== undefined) {
             NodeFS.closeSync(streamFd);
+            /* oxlint-enable t3code/no-sync-filesystem */
           }
           return makeDirectBootstrapStream(fd);
         }

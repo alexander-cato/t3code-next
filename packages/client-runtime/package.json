@@ -127,6 +127,18 @@
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
     },
+    "./thread-export": {
+      "types": "./src/threadExport.ts",
+      "default": "./src/threadExport.ts"
+    },
+    "./wiki-links": {
+      "types": "./src/wikiLinks.ts",
+      "default": "./src/wikiLinks.ts"
+    },
+    "./daily-recap": {
+      "types": "./src/dailyRecap.ts",
+      "default": "./src/dailyRecap.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
@@ -403,6 +415,10 @@
       "types": "./src/state/sourceControl.ts",
       "default": "./src/state/sourceControl.ts"
     },
+    "./state/jsDebugger": {
+      "types": "./src/state/jsDebugger.ts",
+      "default": "./src/state/jsDebugger.ts"
+    },
     "./state/terminal": {
       "types": "./src/state/terminal.ts",
       "default": "./src/state/terminal.ts"
@@ -410,6 +426,14 @@
     "./state/threads": {
       "types": "./src/state/threads.ts",
       "default": "./src/state/threads.ts"
+    },
+    "./state/thread-notes": {
+      "types": "./src/state/threadNotes.ts",
+      "default": "./src/state/threadNotes.ts"
+    },
+    "./state/inbox-buckets": {
+      "types": "./src/state/inboxBuckets.ts",
+      "default": "./src/state/inboxBuckets.ts"
     },
     "./state/thread-activity-announcement": {
       "types": "./src/state/threadActivityAnnouncement.ts",
@@ -430,6 +454,10 @@
     "./state/thread-inbox": {
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
+    },
+    "./state/delegated-worker-attention": {
+      "types": "./src/state/delegatedWorkerAttention.ts",
+      "default": "./src/state/delegatedWorkerAttention.ts"
     },
     "./state/thread-relationships": {
       "types": "./src/state/threadRelationships.ts",
@@ -631,6 +659,14 @@
       "types": "./src/issuePresentation.ts",
       "default": "./src/issuePresentation.ts"
     },
+    "./preview-web-mcp": {
+      "types": "./src/previewWebMcp.ts",
+      "default": "./src/previewWebMcp.ts"
+    },
+    "./hub-presentation": {
+      "types": "./src/hubPresentation.ts",
+      "default": "./src/hubPresentation.ts"
+    },
     "./issue-list": {
       "types": "./src/issueList.ts",
       "default": "./src/issueList.ts"
@@ -674,6 +710,10 @@
     "./state/virtual-machines": {
       "types": "./src/state/virtualMachines.ts",
       "default": "./src/state/virtualMachines.ts"
+    },
+    "./state/hubs": {
+      "types": "./src/state/hubs.ts",
+      "default": "./src/state/hubs.ts"
     }
   },
   "scripts": {

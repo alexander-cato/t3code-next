@@ -129,6 +129,29 @@ describe("ReviewService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("blames only inside the workspace and only in a Git repository", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-workspace-" });
+      const outsideRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-outside-" });
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-base-" });
+      const detectCalls: Array<{ readonly cwd: string }> = [];
+
+      const [outside, unversioned] = yield* Effect.gen(function* () {
+        const review = yield* ReviewService.ReviewService;
+        return yield* Effect.all([
+          review.getBlame({ cwd: outsideRoot, path: "README.md" }).pipe(Effect.flip),
+          review.getBlame({ cwd: workspaceRoot, path: "README.md" }).pipe(Effect.flip),
+        ]);
+      }).pipe(Effect.provide(layer({ workspaceRoot, baseDir, detectCalls })));
+
+      assert.strictEqual(outside._tag, "VcsRepositoryDetectionError");
+      assert.strictEqual(outside.operation, "ReviewService.getBlame");
+      assert.strictEqual(unversioned._tag, "VcsUnsupportedOperationError");
+      assert.deepStrictEqual(detectCalls, [{ cwd: workspaceRoot }]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("allows previous custom worktree locations but never a filesystem root", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

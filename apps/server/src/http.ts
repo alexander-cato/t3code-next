@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  SERVER_HEALTH_PATH,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
 import {
@@ -54,6 +55,7 @@ import {
   validateAttachmentUploadToken,
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -406,6 +408,19 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
         yield* annotateEnvironmentRequest(args.endpoint.name);
         return yield* serverEnvironment.getDescriptor;
       }, traceRelayRequest),
+    );
+  }),
+);
+
+export const layerServerHealthRoute = HttpRouter.add(
+  "GET",
+  SERVER_HEALTH_PATH,
+  Effect.gen(function* () {
+    const monitor = yield* EventLoopMonitor.EventLoopMonitor;
+    const eventLoop = yield* monitor.health;
+    return HttpServerResponse.jsonUnsafe(
+      { status: "ok", eventLoop },
+      { headers: { "cache-control": "no-store" } },
     );
   }),
 );

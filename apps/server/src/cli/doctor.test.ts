@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -14,13 +16,29 @@ import { Command } from "effect/cli";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
+import { vi } from "vite-plus/test";
 
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
-import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
+import * as DatabaseBackup from "../persistence/DatabaseBackup.ts";
+import { DatabaseInUseError, DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
+
+const beforeBackup = vi.hoisted(() => ({
+  write: undefined as ((destination: string) => void) | undefined,
+}));
+
+vi.mock("node:sqlite", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeSqlite>();
+  const backup: typeof actual.backup = (...args) => {
+    const [, destination] = args;
+    if (typeof destination === "string") beforeBackup.write?.(destination);
+    return actual.backup(...args);
+  };
+  return { ...actual, backup };
+});
 
 // An empty home, so no boot service unit installed on this machine is read.
 const layerHost = Layer.mergeAll(
@@ -76,6 +94,67 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
       "statev2.sqlite",
     ]);
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
+);
+
+it.effect("doctor restores a backup only with the server stopped", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped();
+    const stateDir = path.join(baseDir, "userdata");
+    const dbPath = path.join(stateDir, "statev2.sqlite");
+    yield* fs.makeDirectory(stateDir);
+    const raw = NodeSqliteClient.layer({ filename: dbPath });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE fixture (value TEXT)`;
+      yield* sql`INSERT INTO fixture VALUES ('before migration')`;
+    }).pipe(Effect.provide(raw));
+    const archive = yield* DatabaseBackup.prepare(dbPath, "test").pipe(Effect.provide(raw));
+    yield* Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql`UPDATE fixture SET value = 'after migration'`,
+    ).pipe(Effect.provide(raw));
+
+    const doctor = Command.runWith(doctorCommand, { version: "0.0.0" });
+    const args = ["--base-dir", baseDir, "--restore-backup", archive];
+    const read = Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT value FROM fixture`).pipe(
+      Effect.provide(raw),
+    );
+    yield* doctor([...args, "--dry-run"]);
+    assert.deepEqual(yield* read, [{ value: "after migration" }]);
+    const refused = yield* Effect.scoped(
+      acquireServerOwnership(path.join(stateDir, "server-runtime.json")).pipe(
+        Effect.andThen(doctor(args)),
+      ),
+    ).pipe(Effect.flip);
+    assert.instanceOf(refused, DatabaseInUseError);
+    beforeBackup.write = (destination) => {
+      if (destination !== dbPath) return;
+      using writer = new NodeSqlite.DatabaseSync(dbPath);
+      writer.exec("UPDATE fixture SET value = 'committed during restore'");
+    };
+    const concurrent = yield* doctor(args).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          beforeBackup.write = undefined;
+        }),
+      ),
+      Effect.flip,
+    );
+    assert.instanceOf(concurrent, DatabaseBackup.DatabaseRestoreError);
+    assert.deepEqual(yield* read, [{ value: "committed during restore" }]);
+    yield* doctor(args);
+    assert.deepEqual(yield* read, [{ value: "before migration" }]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layerHost,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
 );
 
 it.effect(
@@ -199,10 +278,11 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
   Effect.gen(function* () {
     const output: string[] = [];
     const steps = [
-      ["prune-events", "65 seconds"],
-      ["vacuum", "701 seconds"],
+      ["vacuum", "65 seconds"],
+      ["prune-events", "701 seconds"],
       ["rebuild-search", "1 second"],
-      ["checkpoint", "1 second"],
+      ["verify", "1 second"],
+      ["install", "1 second"],
     ] as const;
     const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const path = yield* Path.Path;
@@ -269,7 +349,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
       .map((line) => /\[(\d+:\d{2})\]/.exec(line)?.[1] ?? `unprefixed: ${line}`);
     assert.deepEqual(
       progress,
-      ["0:00", "1:05", "12:46", "12:47"],
+      ["0:00", "1:05", "12:46", "12:47", "12:48"],
       "each compaction step must print one line with the elapsed time as it starts",
     );
   }).pipe(Effect.provide(layerHost)),

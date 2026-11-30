@@ -682,3 +682,61 @@ describe("GhosttyTerminalCore mouse encoding", () => {
     }
   });
 });
+
+describe("GhosttyTerminalCore screenText", () => {
+  async function withCore(run: (core: GhosttyTerminalCore) => void) {
+    const core = await GhosttyTerminalCore.create(
+      12,
+      3,
+      8,
+      16,
+      {
+        foreground: { r: 255, g: 255, b: 255 },
+        background: { r: 0, g: 0, b: 0 },
+        cursor: { r: 255, g: 255, b: 255 },
+      },
+      () => {},
+    );
+    try {
+      run(core);
+    } finally {
+      core.dispose();
+    }
+  }
+
+  it("reads one line per screen row, scrollback and soft wraps included", async () => {
+    await withCore((core) => {
+      core.write("  first\r\nabcdefghijklmnop\r\n\r\nlast\r\nfiller\r\nend");
+      const screen = core.screenText();
+      expect(screen).not.toBeNull();
+      const rows = screen!.lines.map((line, index) => [screen!.startRow + index, line]);
+      expect(rows).toEqual([
+        [0, "  first"],
+        [1, "abcdefghijkl"],
+        [2, "mnop"],
+        [3, ""],
+        [4, "last"],
+        [5, "filler"],
+        [6, "end"],
+      ]);
+      expect(core.viewportPointToScreen(0, 0)?.y).toBe(4);
+    });
+  });
+
+  it("leaves the user's selection in place", async () => {
+    await withCore((core) => {
+      core.write("hello world");
+      core.setSelection({ x: 6, y: 0 }, { x: 10, y: 0 });
+      core.screenText();
+      expect(core.selectionText()).toBe("world");
+    });
+  });
+
+  it("leaves no selection behind when there was none", async () => {
+    await withCore((core) => {
+      core.write("hello");
+      core.screenText();
+      expect(core.selectionRange()).toBeNull();
+    });
+  });
+});

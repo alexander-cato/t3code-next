@@ -3,6 +3,7 @@ import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-de
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   trimAsciiWhitespace,
+  type EnvironmentId,
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
@@ -39,8 +40,14 @@ const DEFAULT_SELECTION: DiffPanelSelection = { kind: "branch", baseRef: null };
 interface DiffPanelStoreState {
   byThreadKey: Record<string, DiffPanelSelection>;
   branchBaseRefByThreadKey: Record<string, string | null>;
+  /** A compare target picked in any thread applies to every thread of that repository; null is Automatic. */
+  baseRefByRepositoryKey: Record<string, string | null>;
   selectGitScope: (ref: ScopedThreadRef, scope: "branch" | "unstaged") => void;
-  selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
+  selectBranchBaseRef: (
+    ref: ScopedThreadRef,
+    baseRef: string | null,
+    repositoryKey?: string | null,
+  ) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
   selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
   selectTurnRepository: (ref: ScopedThreadRef, turnId: RunId, repository: string | null) => void;
@@ -69,6 +76,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
     (set) => ({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
+      baseRefByRepositoryKey: {},
       selectGitScope: (ref, scope) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
@@ -88,11 +96,19 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
                 : state.branchBaseRefByThreadKey,
           };
         }),
-      selectBranchBaseRef: (ref, baseRef) =>
+      selectBranchBaseRef: (ref, baseRef, repositoryKey) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const normalizedBaseRef = normalizeBaseRef(baseRef);
           return {
+            ...(repositoryKey
+              ? {
+                  baseRefByRepositoryKey: {
+                    ...state.baseRefByRepositoryKey,
+                    [repositoryKey]: normalizedBaseRef,
+                  },
+                }
+              : {}),
             byThreadKey: {
               ...state.byThreadKey,
               [threadKey]: { kind: "branch", baseRef: normalizedBaseRef },
@@ -203,6 +219,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
       partialize: (state) => ({
         byThreadKey: state.byThreadKey,
         branchBaseRefByThreadKey: state.branchBaseRefByThreadKey,
+        baseRefByRepositoryKey: state.baseRefByRepositoryKey,
       }),
     },
   ),
@@ -246,10 +263,41 @@ export function selectThreadDiffPanelSelection(
 }
 
 export function selectThreadBranchBaseRef(
-  state: Pick<DiffPanelStoreState, "byThreadKey" | "branchBaseRefByThreadKey">,
+  state: Pick<
+    DiffPanelStoreState,
+    "byThreadKey" | "branchBaseRefByThreadKey" | "baseRefByRepositoryKey"
+  >,
   ref: ScopedThreadRef | null | undefined,
+  repositoryKey?: string | null,
 ): string | null {
+  const repositoryBaseRef = selectRepositoryBaseRef(state, repositoryKey);
+  if (repositoryBaseRef !== undefined) return repositoryBaseRef;
   return ref ? branchBaseRef(state, scopedThreadKey(ref)) : null;
+}
+
+/** Undefined until a compare target was picked for the repository. */
+export function selectRepositoryBaseRef(
+  state: Pick<DiffPanelStoreState, "baseRefByRepositoryKey">,
+  repositoryKey: string | null | undefined,
+): string | null | undefined {
+  if (!repositoryKey || !Object.hasOwn(state.baseRefByRepositoryKey, repositoryKey)) {
+    return undefined;
+  }
+  return state.baseRefByRepositoryKey[repositoryKey] ?? null;
+}
+
+/**
+ * Names a repository across its worktrees by its remote identity, or by its root folder when it
+ * has none. Scoped to the environment, whose clone holds the refs a target names.
+ */
+export function diffBaseRefRepositoryKey(
+  environmentId: EnvironmentId | null | undefined,
+  repository: { readonly identityKey?: string | null; readonly rootPath?: string | null },
+): string | null {
+  if (!environmentId) return null;
+  if (repository.identityKey) return JSON.stringify([environmentId, "id", repository.identityKey]);
+  if (repository.rootPath) return JSON.stringify([environmentId, "path", repository.rootPath]);
+  return null;
 }
 
 export function resolveToolCallDiffTarget(

@@ -3,6 +3,7 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -33,11 +34,19 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.skillsPreviewSource]: AuthProvidersManageScope,
   [WS_METHODS.skillsMutate]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
+  [WS_METHODS.mcpConnectorsSave]: AuthProvidersManageScope,
+  [WS_METHODS.mcpConnectorsRemove]: AuthProvidersManageScope,
+  [WS_METHODS.mcpConnectorsSignInStart]: AuthProvidersManageScope,
+  [WS_METHODS.mcpConnectorsSignInComplete]: AuthProvidersManageScope,
+  [WS_METHODS.mcpConnectorsRevoke]: AuthProvidersManageScope,
+  [WS_METHODS.previewWebMcpAccess]: AuthPreviewOperateScope,
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+  // Debugging runs workspace code, as a terminal does.
+  [WS_METHODS.jsDebuggerControl]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
@@ -92,6 +101,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 
   // Starts an agent session on this environment that can read its logs and database.
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
+  [WS_METHODS.hubsConfigure]: AuthOrchestrationOperateScope,
+  [WS_METHODS.hubsTask]: AuthOrchestrationOperateScope,
+  [WS_METHODS.hubsWriteDocument]: AuthFilesystemWriteScope,
+  [WS_METHODS.threadNotesSetBody]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadNotesPin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.threadNotesUnpin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dailyRecapsSave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.dailyRecapsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,

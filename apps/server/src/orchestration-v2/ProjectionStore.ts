@@ -73,6 +73,8 @@ import {
   OrchestrationV2RunAttemptJson as OrchestrationV2RunAttemptJsonSchema,
   OrchestrationV2RunJson as OrchestrationV2RunJsonSchema,
   OrchestrationV2RuntimeRequestJson as OrchestrationV2RuntimeRequestJsonSchema,
+  OrchestrationV2NativeSubagentMessageJson,
+  isProviderNativeSubagentThread,
   OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   orchestrationV2RunWorkStartedAt,
@@ -193,6 +195,7 @@ export type ProjectionRecoveryKind =
   | "runtime"
   | "restart-continuations"
   | "subagent-results"
+  | "delegated-workers"
   | "delegated-completions"
   | "unread-steers";
 
@@ -575,7 +578,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
-  readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getMessageCount: (
+    threadId: ThreadId,
+    options?: { readonly runlessOnly?: boolean },
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -1063,6 +1069,11 @@ export function applyToProjection(
   };
 
   switch (event.type) {
+    case "native-subagent-message.updated":
+      return {
+        ...base,
+        nativeSubagentMessages: upsertById(projection.nativeSubagentMessages ?? [], event.payload),
+      };
     case "thread.pull-request-link-updated":
       return {
         ...projection,
@@ -1274,6 +1285,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   >;
 
 type ShellThreadRow = {
+  readonly accepts_native_subagent_messages: number;
   readonly fork_run_ids_json: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
@@ -1370,6 +1382,12 @@ const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
   filters.some((values) => values?.length === 0);
+
+const NativeSubagentMessagePayload = Schema.fromJsonString(
+  OrchestrationV2NativeSubagentMessageJson,
+);
+const encodeNativeSubagentMessage = Schema.encodeEffect(NativeSubagentMessagePayload);
+const decodeNativeSubagentMessage = Schema.decodeUnknownEffect(NativeSubagentMessagePayload);
 
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
@@ -2030,6 +2048,16 @@ export function threadShellFromProjection(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
     ),
+    ...(projection.thread.delegatedWorkerAttention != null &&
+    projection.thread.delegatedWorkerAttention.runId === latestRun?.id &&
+    projection.thread.delegatedWorkerAttention.runId === activityRun?.id &&
+    latestUserAuthoredMessageAt == null &&
+    pendingRuntimeRequest === null &&
+    !projection.turnItems.some(
+      (item) => item.runId === latestRun?.id && item.type === "run_interrupt_request",
+    )
+      ? { delegatedWorkerAttention: projection.thread.delegatedWorkerAttention }
+      : {}),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
@@ -2153,6 +2181,7 @@ function isActivityRunForShell(
 }
 
 type ShellThreadState = {
+  readonly acceptsNativeSubagentMessages?: true;
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
@@ -2318,6 +2347,9 @@ function shellFromState(input: {
     ...(input.state.thread.activeOrderKey === undefined
       ? {}
       : { activeOrderKey: input.state.thread.activeOrderKey }),
+    ...(input.state.acceptsNativeSubagentMessages === true
+      ? { acceptsNativeSubagentMessages: true as const }
+      : {}),
     lineage: input.state.thread.lineage,
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
@@ -2348,6 +2380,16 @@ function shellFromState(input: {
     lastErrorClass: input.state.lastErrorClass,
     lastErrorCode: input.state.lastErrorCode,
     usageLimitResetAt: input.state.usageLimitResetAt,
+    ...(input.state.thread.delegatedWorkerAttention != null &&
+    input.state.thread.delegatedWorkerAttention.runId === input.state.latestRunId &&
+    (input.state.latestRunStatus === "preparing" ||
+      input.state.latestRunStatus === "starting" ||
+      input.state.latestRunStatus === "running") &&
+    input.state.latestUserAuthoredMessageAt == null &&
+    input.state.pendingRuntimeRequest === null &&
+    !input.state.latestRunStopRequested
+      ? { delegatedWorkerAttention: input.state.thread.delegatedWorkerAttention }
+      : {}),
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
@@ -2551,6 +2593,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             yield* writeThreadTouches(sql, new Map([[rewrittenThreadId, deferredUpdatedAt]]));
           }
           switch (event.type) {
+            case "native-subagent-message.updated": {
+              const payload = yield* encodeNativeSubagentMessage(event.payload);
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_native_subagent_messages (thread_id, message_id, payload_json)
+                VALUES (${event.threadId}, ${event.payload.id}, ${payload})
+                ON CONFLICT(thread_id, message_id) DO UPDATE SET payload_json = excluded.payload_json
+                WHERE json_extract(payload_json, '$.status') = 'pending'
+              `;
+              break;
+            }
             case "thread.pull-request-link-updated": {
               const thread = yield* getThread(event.threadId);
               yield* apply({
@@ -4842,6 +4894,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           for (const row of rows) messageOrdinals.set(row.message_id, row.ordinal);
         }
         const orderedMessages = sortMessagesByTurnItemOrder(messages, turnItems, messageOrdinals);
+        const nativeSubagentMessages =
+          (fields === undefined || fields.includes("nativeSubagentMessages")) &&
+          isProviderNativeSubagentThread(thread)
+            ? yield* sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_native_subagent_messages
+                WHERE thread_id = ${threadId} ORDER BY rowid
+              `.pipe(Effect.flatMap(decodeRows(decodeNativeSubagentMessage, threadId)))
+            : [];
         const projection = {
           thread,
           runs,
@@ -4858,6 +4918,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           checkpointScopes,
           checkpoints,
           contextHandoffs,
+          ...(nativeSubagentMessages.length === 0 ? {} : { nativeSubagentMessages }),
           contextTransfers,
           visibleTurnItems: [],
           updatedAt: thread.updatedAt,
@@ -5258,6 +5319,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND CASE WHEN json_valid(item.payload_json)
                     THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
                     ELSE 0 END
+              `;
+            case "delegated-workers":
+              return sql`
+                SELECT task.child_thread_id AS thread_id
+                FROM orchestration_v2_projection_subagents task
+                JOIN orchestration_v2_projection_runs run ON run.thread_id = task.child_thread_id
+                WHERE task.origin = 'app_owned' AND task.status IN ('idle', 'pending', 'running', 'waiting')
+                  AND run.status IN ('preparing', 'starting', 'running')
               `;
             case "delegated-completions":
               return sql`
@@ -6843,10 +6912,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
-    const getMessageCount: ProjectionStoreV2Shape["getMessageCount"] = (threadId) =>
-      sql<{
-        count: number;
-      }>`SELECT COUNT(*) AS count FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId}`.pipe(
+    const getMessageCount: ProjectionStoreV2Shape["getMessageCount"] = (threadId, options) =>
+      sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${threadId}
+          ${options?.runlessOnly ? sql`AND run_id IS NULL` : sql``}
+      `.pipe(
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
@@ -8563,6 +8634,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT
               t.thread_id,
               t.payload_json,
+              CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND t.archived_at IS NULL AND t.deleted_at IS NULL THEN EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents relay_task
+                  JOIN orchestration_v2_projection_nodes relay_node ON relay_node.node_id = relay_task.subagent_id
+                    AND relay_node.thread_id = relay_task.thread_id
+                  JOIN orchestration_v2_projection_threads relay_parent ON relay_parent.thread_id = relay_task.thread_id
+                  JOIN orchestration_v2_projection_provider_threads relay_owner
+                    ON relay_owner.provider_thread_id = relay_node.provider_thread_id AND relay_owner.thread_id = relay_task.thread_id
+                  JOIN orchestration_v2_projection_provider_sessions relay_session
+                    ON relay_session.provider_session_id = relay_owner.provider_session_id
+                  WHERE relay_task.child_thread_id = t.thread_id
+                    AND relay_task.status = 'running'
+                    AND relay_task.origin = 'provider_native'
+                    AND relay_parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                    AND relay_parent.archived_at IS NULL AND relay_parent.deleted_at IS NULL
+                    AND json_extract(relay_task.payload_json, '$.nativeTaskRef.strength') = 'strong'
+                    AND relay_owner.status IN ('active', 'idle')
+                    AND relay_parent.active_provider_thread_id = relay_owner.provider_thread_id
+                    AND relay_owner.provider_instance_id = relay_session.provider_instance_id
+                    AND relay_owner.driver = relay_session.driver
+                    AND json_extract(relay_task.payload_json, '$.nativeSubagentMessageSessionId') = relay_session.provider_session_id
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_subagents relay_sibling
+                      WHERE relay_sibling.child_thread_id = t.thread_id AND relay_sibling.status = 'running'
+                        AND relay_sibling.origin = 'provider_native' AND relay_sibling.subagent_id <> relay_task.subagent_id
+                    )
+                    AND relay_session.status IN ('ready', 'running', 'waiting')
+                ) ELSE 0 END AS accepts_native_subagent_messages,
               t.fork_run_ids_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
@@ -9463,6 +9562,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
         ];
         return {
+          ...(row.accepts_native_subagent_messages === 1
+            ? { acceptsNativeSubagentMessages: true as const }
+            : {}),
           thread,
           latestRunId,
           latestRunStatus,

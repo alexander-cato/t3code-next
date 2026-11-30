@@ -1,0 +1,99 @@
+diff --git a/android/src/main/java/expo/modules/observe/EventDispatcher.kt b/android/src/main/java/expo/modules/observe/EventDispatcher.kt
+--- a/android/src/main/java/expo/modules/observe/EventDispatcher.kt
++++ b/android/src/main/java/expo/modules/observe/EventDispatcher.kt
+@@ -5,6 +5,7 @@
+ import expo.modules.easclient.EASClientID
+ import kotlinx.coroutines.suspendCancellableCoroutine
+ import okhttp3.MediaType.Companion.toMediaType
++import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+ import okhttp3.RequestBody.Companion.toRequestBody
+@@ -15,8 +16,13 @@
+   val context: Context,
+   val projectId: String,
+   val baseUrl: String,
+-  private val httpClient: OkHttpClient = OkHttpClient()
++  httpClient: OkHttpClient = OkHttpClient()
+ ) {
++  private val httpClient = httpClient.newBuilder()
++    .followRedirects(false)
++    .followSslRedirects(false)
++    .build()
++
+   private val baseProjectUrl: String
+     get() = when (baseUrl.endsWith("/")) {
+       true -> "${baseUrl}$projectId"
+@@ -107,4 +113,14 @@
+     endpointUrl: String,
+     body: String
+   ) {
++    // WorkManager can restore the base URL saved by a previous app version.
++    val endpoint = endpointUrl.toHttpUrlOrNull()
++    val host = endpoint?.host?.trimEnd('.')
++    val blockedDomains = listOf("t3.codes", "pinglabs.workers.dev", "o.expo.dev", "invalid")
++    if (endpoint == null || !endpoint.isHttps || host == null ||
++      blockedDomains.any { host == it || host.endsWith(".$it") }
++    ) {
++      continuation.resume(DispatchResult.NonRetryableFailure("disabled telemetry endpoint"))
++      return
++    }
+     Log.d(OBSERVE_TAG, "Sending events to $endpointUrl")
+@@ -112,6 +128,6 @@
+     val request = Request
+       .Builder()
+-      .url(endpointUrl)
++      .url(endpoint)
+       // Tells the expo-app-metrics network observer to skip this request so our own telemetry
+       // uploads don't get logged back into the network-request stream. The interceptor strips
+       // the header before forwarding so the server never sees it. The name is duplicated here
+diff --git a/ios/DispatchUtils.swift b/ios/DispatchUtils.swift
+--- a/ios/DispatchUtils.swift
++++ b/ios/DispatchUtils.swift
+@@ -41,8 +41,22 @@
++private final class TelemetryRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
++  func urlSession(
++    _ session: URLSession,
++    task: URLSessionTask,
++    willPerformHTTPRedirection response: HTTPURLResponse,
++    newRequest request: URLRequest,
++    completionHandler: @escaping @Sendable (URLRequest?) -> Void
++  ) {
++    completionHandler(nil)
++  }
++}
++
+ /// HTTP transport + response classification for `ObservabilityManager`. Lives in its own file
+ /// to keep `Observability.swift` focused on the dispatch lifecycle (cursors, batching, decide
+ /// whether to dispatch at all). All functions are pure / `nonisolated` so they can be
+ /// unit-tested without instantiating the manager or hitting the network.
+ internal enum DispatchUtils {
++  private static let redirectDelegate = TelemetryRedirectDelegate()
++
+   /// POSTs the encoded `body` to `endpointUrl` and classifies the response. Catches both local
+   /// encoding errors (non-retryable — same bytes will fail again) and transport errors (DNS,
+   /// TLS, timeout, connection reset — retryable per OTLP).
+@@ -50,6 +64,14 @@
+     to endpointUrl: URL,
+     body: any Encodable
+   ) async -> DispatchResult {
++    let blockedDomains = ["t3.codes", "pinglabs.workers.dev", "o.expo.dev", "invalid"]
++    guard endpointUrl.scheme == "https",
++      let host = endpointUrl.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")),
++      !blockedDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) })
++    else {
++      return .nonRetryableFailure(reason: "disabled telemetry endpoint")
++    }
++
+     var request = URLRequest(url: endpointUrl)
+     request.httpMethod = "POST"
+     request.allHTTPHeaderFields = [
+@@ -79,7 +101,7 @@
+     let responseData: Data
+     let urlResponse: URLResponse
+     do {
+-      (responseData, urlResponse) = try await URLSession.shared.data(for: request)
++      (responseData, urlResponse) = try await URLSession.shared.data(for: request, delegate: redirectDelegate)
+     } catch {
+       observeLogger.warn(
+         "[EAS Observe] Transport error talking to \(endpointUrl): \(error.localizedDescription)"

@@ -7,8 +7,10 @@ machine that runs the T3 Code server.
 
 1. Install the Devin CLI on that machine. Its [guide](https://docs.devin.ai/cli) lists the
    installers.
-2. Run `devin auth login` once in a terminal on that machine.
-3. Open **Settings → Providers**, enable Devin, and refresh it.
+2. Open **Settings → Providers**, enable Devin, and refresh it.
+3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. T3 Code runs `devin auth login` on the server and shows its terminal in the app. You can also run that command on the machine yourself.
+
+Every Devin instance on a machine uses the same Devin login, so signing in on one signs in all. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
 
 If `devin` is not on the server's `PATH`, set its **Binary path**.
 

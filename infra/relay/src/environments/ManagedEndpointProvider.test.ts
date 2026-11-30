@@ -1217,6 +1217,44 @@ describe("ManagedEndpointProvider", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("replaces broad ingress with a carrier-only route for pinned TLS", () => {
+    const configuration: { current: TunnelConfiguration | null } = { current: null };
+    const layer = layerProvider(makePersistentTunnelClient([], configuration));
+    return Effect.gen(function* () {
+      const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+      const key = { userId: "user_ABC", environmentId: "env_ABC" };
+      const origin = { localHttpHost: "127.0.0.1", localHttpPort: 8773 };
+      const previous = yield* provider.provision({ ...key, origin });
+      const pinnedOrigin = { ...origin, transport: "pinned_tls" as const };
+      const upgraded = yield* provider.provision({ ...key, origin: pinnedOrigin });
+      const expected = {
+        ingress: [
+          {
+            hostname: expectedManagedHostname("env_ABC"),
+            path: "^/api/t3-connect/tls$",
+            service: "http://127.0.0.1:8773",
+          },
+          { service: "http_status:404" },
+        ],
+      };
+      expect(upgraded.endpoint).toEqual(previous.endpoint);
+      expect(upgraded.runtime.transport).toBe("pinned_tls");
+      expect(configuration.current).toEqual(expected);
+      configuration.current = {
+        ingress: [...expected.ingress.slice(0, 1), { service: "http://127.0.0.1:3773" }],
+      };
+      expect(
+        yield* provider.reconcileOrigin({
+          ...key,
+          tunnelId: upgraded.runtime.tunnelId!,
+          endpoint: upgraded.endpoint,
+          origin: pinnedOrigin,
+        }),
+      ).toBe("ready");
+      expect(configuration.current).toEqual(expected);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("restores Cloudflare ingress that drifted from the recorded origin", () => {
     const tunnelCalls: TunnelCall[] = [];
     const configuration: { current: TunnelConfiguration | null } = { current: null };

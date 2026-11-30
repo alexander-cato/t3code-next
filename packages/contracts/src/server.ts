@@ -416,6 +416,8 @@ export const ServerObservability = Schema.Struct({
   otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+  /** What keeps usage data and diagnostics off whatever the `telemetryEnabled` setting says. */
+  telemetryBlockedBy: Schema.optionalKey(Schema.Literals(["policy", "environment"])),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
@@ -732,6 +734,23 @@ export const ServerEventLoopStall = Schema.Struct({
   cpuCount: PositiveInt,
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
+
+export const SERVER_HEALTH_PATH = "/health";
+
+export const ServerEventLoopHealth = Schema.Struct({
+  /** Observed event-loop delay above the sampler's timer resolution, in milliseconds. */
+  delayP99Ms: Schema.NullOr(NonNegativeInt),
+  /** Fraction of the last sample window the event loop spent active. */
+  utilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  /** Process-lifetime count of sample windows with a detected stall. */
+  stallsTotal: NonNegativeInt,
+});
+export type ServerEventLoopHealth = typeof ServerEventLoopHealth.Type;
+
+export const ServerHealth = Schema.Struct({
+  status: Schema.Literal("ok"),
+  eventLoop: ServerEventLoopHealth,
+});
 
 /** The boolean `T3CODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
 export const ServerFeatureFlags = Schema.Struct({

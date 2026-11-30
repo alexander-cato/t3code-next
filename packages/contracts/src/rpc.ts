@@ -6,6 +6,17 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
+import {
+  McpConnectorConfig,
+  McpConnectorError,
+  McpConnectorKey,
+  McpConnectorRevokeResult,
+  McpConnectorSignInComplete,
+  McpConnectorSignInStart,
+  McpConnectorStatus,
+  PreviewWebMcpAccess,
+  PreviewWebMcpAccessInput,
+} from "./mcpConnectors.ts";
 import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
@@ -185,6 +196,8 @@ import {
   VcsStatusStreamEvent,
 } from "./git.ts";
 import {
+  ReviewBlameInput,
+  ReviewBlameResult,
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
   ReviewDiffFileContentsInput,
@@ -463,6 +476,17 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
+  HubAddress,
+  HubConfigureInput,
+  HubDocumentInput,
+  HubDocumentResult,
+  HubError,
+  HubSnapshot,
+  HubTaskInput,
+  HubTasksPage,
+  HubTasksPageInput,
+} from "./hub.ts";
+import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
   ScheduledTaskError,
@@ -479,6 +503,20 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  DailyRecap,
+  DailyRecapDeleteInput,
+  DailyRecapDeleteResult,
+  DailyRecapList,
+  DailyRecapSaveInput,
+  DailyRecapsSubscribeInput,
+  ThreadNotesError,
+  ThreadNotesPinInput,
+  ThreadNotesSetBodyInput,
+  ThreadNotesSnapshot,
+  ThreadNotesSubscribeInput,
+  ThreadNotesUnpinInput,
+} from "./threadNotes.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -507,6 +545,13 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
+import {
+  JsDebuggerControlInput,
+  JsDebuggerControlResult,
+  JsDebuggerError,
+  JsDebuggerEvent,
+  JsDebuggerStartInput,
+} from "./jsDebugger.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
@@ -541,6 +586,13 @@ export const WS_METHODS = {
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
   attachmentsDelete: "attachments.delete",
 
+  mcpConnectorsList: "mcpConnectors.list",
+  mcpConnectorsSave: "mcpConnectors.save",
+  mcpConnectorsRemove: "mcpConnectors.remove",
+  mcpConnectorsSignInStart: "mcpConnectors.signInStart",
+  mcpConnectorsSignInComplete: "mcpConnectors.signInComplete",
+  mcpConnectorsRevoke: "mcpConnectors.revoke",
+  previewWebMcpAccess: "preview.webMcpAccess",
   mcpAppsCallTool: "mcpApps.callTool",
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
@@ -581,6 +633,7 @@ export const WS_METHODS = {
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
   reviewGetDiffFileContents: "review.getDiffFileContents",
+  reviewGetBlame: "review.getBlame",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -589,6 +642,9 @@ export const WS_METHODS = {
   terminalResize: "terminal.resize",
   terminalClear: "terminal.clear",
   terminalClose: "terminal.close",
+
+  jsDebuggerStart: "jsDebugger.start",
+  jsDebuggerControl: "jsDebugger.control",
 
   previewOpen: "preview.open",
   previewResize: "preview.resize",
@@ -688,6 +744,19 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  hubsSubscribe: "hubs.subscribe",
+  hubsConfigure: "hubs.configure",
+  hubsTask: "hubs.task",
+  hubsTasksPage: "hubs.tasksPage",
+  hubsReadDocuments: "hubs.readDocuments",
+  hubsWriteDocument: "hubs.writeDocument",
+  threadNotesSubscribe: "threadNotes.subscribe",
+  threadNotesSetBody: "threadNotes.setBody",
+  threadNotesPin: "threadNotes.pin",
+  threadNotesUnpin: "threadNotes.unpin",
+  dailyRecapsSubscribe: "dailyRecaps.subscribe",
+  dailyRecapsSave: "dailyRecaps.save",
+  dailyRecapsDelete: "dailyRecaps.delete",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -1865,6 +1934,50 @@ const WsAttachmentsDeleteRpc = Rpc.make(WS_METHODS.attachmentsDelete, {
   error: EnvironmentAuthorizationError,
 });
 
+const connectorRpcError = Schema.Union([McpConnectorError, EnvironmentAuthorizationError]);
+
+const WsMcpConnectorsListRpc = Rpc.make(WS_METHODS.mcpConnectorsList, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(McpConnectorStatus),
+  error: connectorRpcError,
+});
+
+const WsMcpConnectorsSaveRpc = Rpc.make(WS_METHODS.mcpConnectorsSave, {
+  payload: McpConnectorConfig,
+  success: McpConnectorStatus,
+  error: connectorRpcError,
+});
+
+const WsMcpConnectorsRemoveRpc = Rpc.make(WS_METHODS.mcpConnectorsRemove, {
+  payload: McpConnectorKey,
+  success: McpConnectorRevokeResult,
+  error: connectorRpcError,
+});
+
+const WsMcpConnectorsSignInStartRpc = Rpc.make(WS_METHODS.mcpConnectorsSignInStart, {
+  payload: McpConnectorKey,
+  success: McpConnectorSignInStart,
+  error: connectorRpcError,
+});
+
+const WsMcpConnectorsSignInCompleteRpc = Rpc.make(WS_METHODS.mcpConnectorsSignInComplete, {
+  payload: McpConnectorSignInComplete,
+  success: McpConnectorStatus,
+  error: connectorRpcError,
+});
+
+const WsMcpConnectorsRevokeRpc = Rpc.make(WS_METHODS.mcpConnectorsRevoke, {
+  payload: McpConnectorKey,
+  success: McpConnectorRevokeResult,
+  error: connectorRpcError,
+});
+
+const WsPreviewWebMcpAccessRpc = Rpc.make(WS_METHODS.previewWebMcpAccess, {
+  payload: PreviewWebMcpAccessInput,
+  success: PreviewWebMcpAccess,
+  error: connectorRpcError,
+});
+
 const WsMcpAppsCallToolRpc = Rpc.make(WS_METHODS.mcpAppsCallTool, {
   payload: McpAppCallToolInput,
   success: McpAppCallToolResult,
@@ -2026,6 +2139,12 @@ const WsReviewGetDiffFileContentsRpc = Rpc.make(WS_METHODS.reviewGetDiffFileCont
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsReviewGetBlameRpc = Rpc.make(WS_METHODS.reviewGetBlame, {
+  payload: ReviewBlameInput,
+  success: ReviewBlameResult,
+  error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -2064,6 +2183,19 @@ const WsTerminalClearRpc = Rpc.make(WS_METHODS.terminalClear, {
 const WsTerminalCloseRpc = Rpc.make(WS_METHODS.terminalClose, {
   payload: TerminalCloseInput,
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
+});
+
+const WsJsDebuggerStartRpc = Rpc.make(WS_METHODS.jsDebuggerStart, {
+  payload: JsDebuggerStartInput,
+  success: JsDebuggerEvent,
+  error: Schema.Union([JsDebuggerError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsJsDebuggerControlRpc = Rpc.make(WS_METHODS.jsDebuggerControl, {
+  payload: JsDebuggerControlInput,
+  success: JsDebuggerControlResult,
+  error: Schema.Union([JsDebuggerError, EnvironmentAuthorizationError]),
 });
 
 const WsPreviewOpenRpc = Rpc.make(WS_METHODS.previewOpen, {
@@ -2523,6 +2655,80 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const HubRpcError = Schema.Union([HubError, EnvironmentAuthorizationError]);
+
+const WsHubsSubscribeRpc = Rpc.make(WS_METHODS.hubsSubscribe, {
+  payload: HubAddress,
+  success: HubSnapshot,
+  error: HubRpcError,
+  stream: true,
+});
+const WsHubsConfigureRpc = Rpc.make(WS_METHODS.hubsConfigure, {
+  payload: HubConfigureInput,
+  success: HubSnapshot,
+  error: HubRpcError,
+});
+const WsHubsTaskRpc = Rpc.make(WS_METHODS.hubsTask, {
+  payload: HubTaskInput,
+  success: HubSnapshot,
+  error: HubRpcError,
+});
+const WsHubsTasksPageRpc = Rpc.make(WS_METHODS.hubsTasksPage, {
+  payload: HubTasksPageInput,
+  success: HubTasksPage,
+  error: HubRpcError,
+});
+const WsHubsReadDocumentsRpc = Rpc.make(WS_METHODS.hubsReadDocuments, {
+  payload: HubDocumentInput,
+  success: HubDocumentResult,
+  error: HubRpcError,
+});
+const WsHubsWriteDocumentRpc = Rpc.make(WS_METHODS.hubsWriteDocument, {
+  payload: HubDocumentInput,
+  success: HubDocumentResult,
+  error: HubRpcError,
+});
+
+const ThreadNotesRpcError = Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]);
+
+const WsThreadNotesSubscribeRpc = Rpc.make(WS_METHODS.threadNotesSubscribe, {
+  payload: ThreadNotesSubscribeInput,
+  success: ThreadNotesSnapshot,
+  error: ThreadNotesRpcError,
+  stream: true,
+});
+const WsThreadNotesSetBodyRpc = Rpc.make(WS_METHODS.threadNotesSetBody, {
+  payload: ThreadNotesSetBodyInput,
+  success: ThreadNotesSnapshot,
+  error: ThreadNotesRpcError,
+});
+const WsThreadNotesPinRpc = Rpc.make(WS_METHODS.threadNotesPin, {
+  payload: ThreadNotesPinInput,
+  success: ThreadNotesSnapshot,
+  error: ThreadNotesRpcError,
+});
+const WsThreadNotesUnpinRpc = Rpc.make(WS_METHODS.threadNotesUnpin, {
+  payload: ThreadNotesUnpinInput,
+  success: ThreadNotesSnapshot,
+  error: ThreadNotesRpcError,
+});
+const WsDailyRecapsSubscribeRpc = Rpc.make(WS_METHODS.dailyRecapsSubscribe, {
+  payload: DailyRecapsSubscribeInput,
+  success: DailyRecapList,
+  error: ThreadNotesRpcError,
+  stream: true,
+});
+const WsDailyRecapsSaveRpc = Rpc.make(WS_METHODS.dailyRecapsSave, {
+  payload: DailyRecapSaveInput,
+  success: DailyRecap,
+  error: ThreadNotesRpcError,
+});
+const WsDailyRecapsDeleteRpc = Rpc.make(WS_METHODS.dailyRecapsDelete, {
+  payload: DailyRecapDeleteInput,
+  success: DailyRecapDeleteResult,
+  error: ThreadNotesRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2710,6 +2916,19 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsHubsSubscribeRpc,
+  WsHubsConfigureRpc,
+  WsHubsTaskRpc,
+  WsHubsTasksPageRpc,
+  WsHubsReadDocumentsRpc,
+  WsHubsWriteDocumentRpc,
+  WsThreadNotesSubscribeRpc,
+  WsThreadNotesSetBodyRpc,
+  WsThreadNotesPinRpc,
+  WsThreadNotesUnpinRpc,
+  WsDailyRecapsSubscribeRpc,
+  WsDailyRecapsSaveRpc,
+  WsDailyRecapsDeleteRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
@@ -2799,6 +3018,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
   WsAttachmentsDeleteRpc,
+  WsMcpConnectorsListRpc,
+  WsMcpConnectorsSaveRpc,
+  WsMcpConnectorsRemoveRpc,
+  WsMcpConnectorsSignInStartRpc,
+  WsMcpConnectorsSignInCompleteRpc,
+  WsMcpConnectorsRevokeRpc,
+  WsPreviewWebMcpAccessRpc,
   WsMcpAppsCallToolRpc,
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
@@ -2825,6 +3051,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,
+  WsReviewGetBlameRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,
@@ -2832,6 +3059,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTerminalResizeRpc,
   WsTerminalClearRpc,
   WsTerminalCloseRpc,
+  WsJsDebuggerStartRpc,
+  WsJsDebuggerControlRpc,
   WsSubscribeTerminalMetadataRpc,
   WsPreviewOpenRpc,
   WsPreviewResizeRpc,

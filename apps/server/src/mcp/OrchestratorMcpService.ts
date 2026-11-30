@@ -157,6 +157,7 @@ const TASK_WAKE_EVENTS = [
   { thread: "child", eventType: "subagent.updated" },
   { thread: "child", eventType: "provider-thread.updated" },
   { thread: "child", eventType: "runtime-request.updated" },
+  { thread: "child", eventType: "thread.metadata-updated" },
 ] as const;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
 const MAX_LISTED_TASKS = 10;
@@ -621,6 +622,7 @@ function isTerminalTaskStatus(
 
 function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
   return (
+    result.workerAttention !== undefined ||
     result.hasPendingQuestion ||
     result.pendingApproval !== null ||
     isTerminalTaskStatus(result.status)
@@ -2063,6 +2065,12 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const workerAttention =
+      task.result === null && childControls.thread.delegatedWorkerAttention != null
+        ? (yield* threadManagement
+            .getThreadShell(task.childThreadId)
+            .pipe(Effect.mapError(threadManagementFailure)))?.delegatedWorkerAttention
+        : undefined;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2101,6 +2109,7 @@ const make = Effect.gen(function* () {
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
+      ...(workerAttention === undefined ? {} : { workerAttention }),
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
@@ -2326,11 +2335,12 @@ const make = Effect.gen(function* () {
               eventType,
             })
             .pipe(
-              Stream.filter(
-                ({ event }) =>
-                  thread === "child" ||
-                  event.type !== "subagent.updated" ||
-                  event.payload.id === taskId,
+              Stream.filter(({ event }) =>
+                event.type === "thread.metadata-updated"
+                  ? event.payload.delegatedWorkerAttention != null
+                  : thread === "child" ||
+                    event.type !== "subagent.updated" ||
+                    event.payload.id === taskId,
               ),
             ),
         ),

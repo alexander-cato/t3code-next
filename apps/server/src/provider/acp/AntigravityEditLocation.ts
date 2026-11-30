@@ -64,10 +64,12 @@ const pascalKeys = (value: unknown): unknown => {
 /** Reads a small file for snippet matching; edits to large or unreadable files stay unlocated. */
 export function readAntigravityPreEditFile(path: string): string | undefined {
   try {
+    /* oxlint-disable t3code/no-sync-filesystem -- Existing synchronous ACP normalization reads a bounded pre-edit snapshot. */
     const stat = NodeFS.statSync(path);
     return stat.isFile() && stat.size <= PRE_EDIT_FILE_LIMIT
       ? NodeFS.readFileSync(path, "utf8")
-      : undefined;
+      : /* oxlint-enable t3code/no-sync-filesystem */
+        undefined;
   } catch {
     return undefined;
   }

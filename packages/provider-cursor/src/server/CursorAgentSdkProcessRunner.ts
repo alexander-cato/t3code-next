@@ -1155,6 +1155,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               model: input.model,
               cwd: input.cwd,
               stateRoot: input.stateRoot,
+              ...(input.enableAgentRetries === undefined
+                ? {}
+                : { enableAgentRetries: input.enableAgentRetries }),
             },
             "textGenerate",
           )

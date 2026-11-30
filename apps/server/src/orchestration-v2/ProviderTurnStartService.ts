@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isDeliveredProviderTurn,
+  parseDebugCommand,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -53,6 +54,8 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import { isHubWorkerWork, legacyHubWorkerModeCeiling } from "./workerHealth.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -350,6 +353,21 @@ export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<Pr
 export const isProviderTurnStartRunStateMissingError = Schema.is(
   ProviderTurnStartRunStateMissingError,
 );
+
+function portableGoalPrompt(goal: NonNullable<ReturnType<typeof parseGoalCommand>>): string {
+  switch (goal.type) {
+    case "set":
+      return `Work toward this objective in the current thread. Keep working while there are actionable steps and verify the outcome before reporting completion. If blocked, report the specific blocker and what remains.\n\nObjective: ${goal.objective}`;
+    case "show":
+      return "Report the goal most recently set in this conversation and the work that remains. If no goal was set, say so.";
+    case "clear":
+      return "Clear the previous goal in this conversation. Stop work on it and acknowledge the change.";
+    case "pause":
+      return "Pause the goal in this conversation and report where work stopped.";
+    case "resume":
+      return "Resume the most recent paused goal in this conversation. If there is no paused goal, say so.";
+  }
+}
 
 const RESUME_PROMPT = "Continue where you left off.";
 
@@ -833,6 +851,30 @@ export const layer: Layer.Layer<
           });
         },
       );
+
+      if (
+        message.createdBy === "agent" &&
+        message.creationSource === "server" &&
+        isHubWorkerWork({ threadId, messageId: message.id }) &&
+        exceededDispatchModeLimit(
+          run.hubWorkerModeCeiling ?? legacyHubWorkerModeCeiling,
+          projection.thread,
+        )
+      ) {
+        const detail =
+          "The worker's modes changed before its Hub task could start. Lower its modes before starting new work.";
+        yield* settleStartFailure({
+          signal: "hub-worker-mode-above-ceiling",
+          title: "Worker mode is above the Hub task limit",
+          error: new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: providerThread.driver,
+            detail,
+          }),
+          message: detail,
+        });
+        return;
+      }
+
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1321,19 +1363,32 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
-      );
-      const slashCommand = isSlashCommandMessage(providerMessage);
-      const goalDriver =
+      const nativeGoals =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
-      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const goal = parseGoalCommand(providerMessage);
+      const goalCommand = nativeGoals && goal !== null;
+      const debug = parseDebugCommand(providerMessage.text);
+      const portablePrompt =
+        debug !== null
+          ? [
+              "Investigate the reported problem. Reproduce it or find concrete evidence, narrow down the cause, then make and verify a focused fix when the request calls for one. State what you reproduced and what remains uncertain.",
+              debug,
+            ]
+              .filter(Boolean)
+              .join("\n\n")
+          : goal !== null && !nativeGoals
+            ? portableGoalPrompt(goal)
+            : undefined;
+      const messageText = withMessageSenderNote(
+        providerMessage,
+        projectComposerContextForProvider({
+          text: portablePrompt ?? providerMessage.text,
+          records: providerMessage.context?.records ?? [],
+        }),
+      );
+      const slashCommand = portablePrompt === undefined && isSlashCommandMessage(providerMessage);
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)

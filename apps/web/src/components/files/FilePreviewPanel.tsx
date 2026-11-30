@@ -15,7 +15,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthTerminalOperateScope } from "@t3tools/contracts";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -69,7 +69,7 @@ import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
-import { useClientSettings } from "~/hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
@@ -118,6 +118,7 @@ import {
   promptFileCommentEntries,
 } from "./fileCommentAnnotations";
 import { installFileEditorDismissal } from "./fileEditorDismissal";
+import { JsDebuggerPanel } from "./monaco/JsDebuggerPanel";
 import {
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_LINK_REVEAL_UNSAFE_CSS,
@@ -140,7 +141,12 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFileSaveSession,
+  flushFileSaveSession,
+  useFileSaveSession,
+} from "./fileSaveSessions";
+import { isSaveShortcut } from "./fileEditorShortcuts";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -174,6 +180,8 @@ interface FilePreviewPanelProps {
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
 }
+
+const MonacoFileEditor = lazy(() => import("./monaco/MonacoFileEditor"));
 
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
@@ -1122,7 +1130,16 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+      <div
+        ref={surfaceRef}
+        className="flex min-h-0 flex-1"
+        data-file-editor
+        onKeyDownCapture={(event) => {
+          if (!isSaveShortcut(event)) return;
+          event.preventDefault();
+          flushFileSaveSession(saveTarget);
+        }}
+      >
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1307,6 +1324,7 @@ function FilePreviewPanelContent({
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const ideEditor = useClientSettings((settings) => settings.ideEditor);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
@@ -1337,6 +1355,7 @@ function FilePreviewPanelContent({
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canRunCode = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1444,6 +1463,10 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
+  // Monaco also opens read-only files, so navigation and problems work without write access.
+  const usesEditableText =
+    showsRawText && attachment === undefined && !isHostFile && file.data?.truncated === false;
+  const opensMonaco = ideEditor && usesEditableText;
   const copyableContents =
     previewPath !== null &&
     !isMedia &&
@@ -1474,9 +1497,15 @@ function FilePreviewPanelContent({
   });
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  const monacoFocusRef = useRef<(() => void) | null>(null);
   const focusEditorFromContent = () => {
+    if (document.activeElement !== contentFocusRef.current) return;
+    if (monacoFocusRef.current) {
+      monacoFocusRef.current();
+      return;
+    }
     const editor = fileEditorRef.current;
-    if (!editor || document.activeElement !== contentFocusRef.current) return;
+    if (!editor) return;
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
@@ -1491,6 +1520,10 @@ function FilePreviewPanelContent({
     focusEditorFromContent();
   };
   const handleEditorChangeStable = useStableCallback(handleEditorChange);
+  const handleMonacoFocusChange = useStableCallback((focus: (() => void) | null) => {
+    monacoFocusRef.current = focus;
+    focusEditorFromContent();
+  });
   const focusEditorOnTreeRowClickOrEnter = (event: {
     nativeEvent: Event;
     altKey: boolean;
@@ -1705,6 +1738,15 @@ function FilePreviewPanelContent({
               onPress={() => setWordWrapOverride(!wordWrap)}
             >
               <WrapTextIcon className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {usesEditableText ? (
+            <FileSurfaceAction
+              label={ideEditor ? gt("Use the standard editor") : gt("Use the IDE editor")}
+              pressed={ideEditor}
+              onPress={() => void updateClientSettings({ ideEditor: !ideEditor })}
+            >
+              <Code2Icon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {copyableContents !== null ? (
@@ -1939,6 +1981,25 @@ function FilePreviewPanelContent({
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
               />
+            ) : opensMonaco ? (
+              <Suspense fallback={<FileSurfaceLoading />}>
+                <MonacoFileEditor
+                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
+                  environmentId={environmentId}
+                  cwd={cwd}
+                  relativePath={relativePath}
+                  threadRef={threadRef}
+                  contents={file.data.contents}
+                  readOnly={file.data.readOnly === true || !canWriteFiles}
+                  canDebug={canRunCode}
+                  resolvedTheme={resolvedTheme}
+                  wordWrap={wordWrap}
+                  revealLine={revealLine}
+                  revealRequestId={revealRequestId}
+                  onPendingChange={onPendingChange}
+                  onFocusChange={handleMonacoFocusChange}
+                />
+              </Suspense>
             ) : file.data.truncated ||
               file.data.readOnly === true ||
               isHostFile ||
@@ -1970,6 +2031,9 @@ function FilePreviewPanelContent({
                 />
               </DiffWorkerPoolProvider>
             )
+          ) : null}
+          {attachment === undefined ? (
+            <JsDebuggerPanel workspace={{ environmentId, cwd }} threadRef={threadRef} />
           ) : null}
         </div>
         {showExplorer ? (

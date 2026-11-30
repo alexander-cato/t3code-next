@@ -1,0 +1,213 @@
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { nextNeedsYou, rankNeedsYou } from "./needsYou";
+
+const environmentId = EnvironmentId.make("env");
+const NOW = "2026-11-29T12:00:00.000Z";
+
+type Shell = Parameters<typeof rankNeedsYou>[0][number];
+
+function thread(id: string, overrides: Partial<Shell> = {}): Shell {
+  return {
+    environmentId,
+    id: ThreadId.make(id),
+    title: id,
+    archivedAt: null,
+    deletedAt: null,
+    lineage: {
+      rootThreadId: ThreadId.make(id),
+      parentThreadId: null,
+      relationshipToParent: null,
+    } as Shell["lineage"],
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingUserInputAt: null,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    hasActionableProposedPlan: false,
+    interactionMode: "default",
+    latestRun: null,
+    runtime: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    lastVisitedAt: NOW,
+    updatedAt: "2026-11-29T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const rank = (threads: Shell[]) =>
+  rankNeedsYou(threads, { now: NOW, delegatedUnderParent: new Set() }).map(
+    (entry) => `${entry.title}:${entry.reason}`,
+  );
+
+describe("rankNeedsYou", () => {
+  it("ranks approvals, then questions, guests, ready plans and failures", () => {
+    expect(
+      rank([
+        thread("failed", {
+          latestRun: {
+            runId: "run" as never,
+            status: "failed",
+            assistantMessageId: null,
+            requestedAt: "2026-11-29T11:00:00.000Z",
+            startedAt: "2026-11-29T11:00:00.000Z",
+            completedAt: "2026-11-29T11:30:00.000Z",
+          },
+          lastVisitedAt: "2026-11-29T11:00:00.000Z",
+        }),
+        thread("plan", {
+          interactionMode: "plan",
+          hasActionableProposedPlan: true,
+          latestRun: {
+            runId: "run" as never,
+            status: "completed",
+            assistantMessageId: null,
+            requestedAt: "2026-11-29T11:00:00.000Z",
+            startedAt: "2026-11-29T11:00:00.000Z",
+            completedAt: "2026-11-29T11:30:00.000Z",
+          },
+        }),
+        thread("guest", { pendingGuestMessageCount: 2 }),
+        thread("question", { hasPendingUserInput: true }),
+        thread("subagent-approval", { pendingSubagentRequest: "approval" }),
+        thread("idle"),
+      ]),
+    ).toEqual([
+      "subagent-approval:approval",
+      "question:input",
+      "guest:request",
+      "plan:plan",
+      "failed:failed",
+    ]);
+  });
+
+  it("puts the longest wait first within a reason", () => {
+    expect(
+      rank([
+        thread("newer", { hasPendingApprovals: true, updatedAt: "2026-11-29T11:00:00.000Z" }),
+        thread("older", { hasPendingApprovals: true, updatedAt: "2026-11-29T09:00:00.000Z" }),
+        thread("asked-late", {
+          hasPendingUserInput: true,
+          pendingUserInputAt: "2026-11-29T11:50:00.000Z",
+          updatedAt: "2026-11-29T08:00:00.000Z",
+        }),
+        thread("asked-early", {
+          hasPendingUserInput: true,
+          pendingUserInputAt: "2026-11-29T11:10:00.000Z",
+        }),
+      ]),
+    ).toEqual(["older:approval", "newer:approval", "asked-early:input", "asked-late:input"]);
+  });
+
+  it("leaves out archived and snoozed threads, and children their parent already shows", () => {
+    expect(
+      rank([
+        thread("archived", { hasPendingApprovals: true, archivedAt: NOW }),
+        thread("snoozed-after-asking", {
+          hasPendingUserInput: true,
+          pendingUserInputAt: "2026-11-29T10:00:00.000Z",
+          snoozedAt: "2026-11-29T11:00:00.000Z",
+          snoozedUntil: "2026-11-30T12:00:00.000Z",
+        }),
+        thread("subagent", {
+          hasPendingApprovals: true,
+          lineage: {
+            rootThreadId: ThreadId.make("parent"),
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent",
+          } as Shell["lineage"],
+        }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("lists a snoozed thread again once it raises its hand", () => {
+    expect(
+      rank([
+        thread("snoozed", {
+          hasPendingApprovals: true,
+          snoozedAt: "2026-11-29T11:00:00.000Z",
+          snoozedUntil: "2026-11-30T12:00:00.000Z",
+        }),
+      ]),
+    ).toEqual(["snoozed:approval"]);
+  });
+});
+
+describe("stuck delegated workers", () => {
+  const worker = {
+    worker: { environmentId, threadId: ThreadId.make("worker") },
+    workerTitle: "worker",
+    parent: { environmentId, threadId: ThreadId.make("parent") },
+    runId: RunId.make("run-1"),
+    since: "2026-11-29T08:00:00.000Z",
+    reason: "stalled" as const,
+  };
+  const rankWith = (threads: Shell[]) =>
+    rankNeedsYou(threads, {
+      now: NOW,
+      delegatedUnderParent: new Set(),
+      workerAttention: new Map([["env:parent", [worker]]]),
+    });
+
+  it("lists the parent, after its own questions but before its ready plan", () => {
+    const [entry] = rankWith([thread("parent")]);
+    expect(entry).toMatchObject({ key: "env:parent", reason: "worker", worker });
+    expect(entry?.since).toBe(worker.since);
+    expect(rankWith([thread("parent", { hasPendingUserInput: true })])[0]?.reason).toBe("input");
+    expect(
+      rankWith([
+        thread("parent", {
+          interactionMode: "plan",
+          hasActionableProposedPlan: true,
+          latestRun: {
+            runId: "run" as never,
+            status: "completed",
+            assistantMessageId: null,
+            requestedAt: "2026-11-29T11:00:00.000Z",
+            startedAt: "2026-11-29T11:00:00.000Z",
+            completedAt: "2026-11-29T11:30:00.000Z",
+          },
+        }),
+      ])[0]?.reason,
+    ).toBe("worker");
+  });
+
+  it("never lists the worker itself, which its parent shows", () => {
+    expect(
+      rankWith([
+        thread("worker", {
+          lineage: {
+            rootThreadId: ThreadId.make("parent"),
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent",
+          } as Shell["lineage"],
+        }),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("nextNeedsYou", () => {
+  const queue = rankNeedsYou(
+    [
+      thread("a", { hasPendingApprovals: true, updatedAt: "2026-11-29T09:00:00.000Z" }),
+      thread("b", { hasPendingApprovals: true, updatedAt: "2026-11-29T10:00:00.000Z" }),
+    ],
+    { now: NOW, delegatedUnderParent: new Set() },
+  );
+
+  it("starts at the top, steps past the current thread, and wraps", () => {
+    expect(nextNeedsYou(queue, null)?.title).toBe("a");
+    expect(nextNeedsYou(queue, "env:other")?.title).toBe("a");
+    expect(nextNeedsYou(queue, "env:a")?.title).toBe("b");
+    expect(nextNeedsYou(queue, "env:b")?.title).toBe("a");
+  });
+
+  it("has nowhere to go when only the current thread waits", () => {
+    expect(nextNeedsYou(queue.slice(0, 1), "env:a")).toBeNull();
+    expect(nextNeedsYou([], null)).toBeNull();
+  });
+});

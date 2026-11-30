@@ -48,6 +48,7 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
+import { claudeArtifactCommandName, withClaudeArtifactCommands } from "./claudeArtifactCommands.ts";
 import {
   claudeSignedOutMessage,
   hasClaudeManagedMcpConfig,
@@ -396,7 +397,7 @@ function parseClaudeInitializationCommands(
   return dedupeSlashCommands(
     (commands ?? []).flatMap((command) => {
       const name = nonEmptyProbeString(command.name);
-      if (!name) {
+      if (!name || (claudeArtifactCommandName(name) !== undefined && command.builtin !== true)) {
         return [];
       }
 
@@ -655,13 +656,13 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
     : undefined;
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
+  const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
   return {
     ...machineSnapshot,
     skills,
-    slashCommands: dedupeSlashCommands([
-      COMPACT_SLASH_COMMAND,
-      ...(capabilities?.slashCommands ?? []),
-    ]),
+    slashCommands: dedupeSlashCommands(
+      capabilities === undefined ? slashCommands : withClaudeArtifactCommands(slashCommands),
+    ),
     slashCommandsPending: cwdExists && !capabilities,
   };
 });
@@ -805,7 +806,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   // Skills are scanned per project when a composer asks (probeClaudeWorkspaceSnapshot), not at startup.
   const skills: ServerProvider["skills"] = [];
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];
-  const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
+  const dedupedSlashCommands = dedupeSlashCommands(
+    capabilities === undefined ? slashCommands : withClaudeArtifactCommands(slashCommands),
+  );
 
   if (!capabilities) {
     return buildServerProvider({

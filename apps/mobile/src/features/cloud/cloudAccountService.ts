@@ -1,5 +1,6 @@
 import type { getClerkInstance } from "@clerk/expo";
 import {
+  type CloudAccountSource,
   createCloudAccountService,
   ManagedRelay,
   setManagedRelaySession,
@@ -29,6 +30,11 @@ import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
+/** An account provider (Clerk or OIDC) and the relay bearer token it issues. */
+export interface CloudRelayAccountSource extends CloudAccountSource {
+  readonly readRelayToken: () => Promise<string | null>;
+}
+
 export function deactivateCloudRelayAccount(): void {
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
@@ -45,13 +51,16 @@ export function activateCloudRelayAccount(
   });
 }
 
-function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
-  return async () =>
-    clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
+export function clerkAccountSource(clerk: ClerkInstance): CloudRelayAccountSource {
+  return {
+    addListener: (listener) => clerk.addListener(listener),
+    readRelayToken: async () =>
+      clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null,
+  };
 }
 
 const cleanUpCloudAccount = async (
-  clerk: ClerkInstance,
+  source: CloudRelayAccountSource,
   accountId: string | null,
   wasActive: boolean,
 ) => {
@@ -70,7 +79,7 @@ const cleanUpCloudAccount = async (
       ? [
           settleAsyncResult(() =>
             runtime.runPromiseExit(
-              unregisterAgentAwarenessDeviceForCurrentUser(clerkTokenReader(clerk)),
+              unregisterAgentAwarenessDeviceForCurrentUser(source.readRelayToken),
             ),
           ),
         ]
@@ -81,7 +90,7 @@ const cleanUpCloudAccount = async (
   }
 };
 
-export const cloudAccountService = createCloudAccountService<ClerkInstance>({
+export const cloudAccountService = createCloudAccountService<CloudRelayAccountSource>({
   deactivate: deactivateCloudRelayAccount,
   // Detaching is not a sign-out: the user is usually still signed in, so keep
   // lock-screen activities and the persisted registration for the next attach.
@@ -101,7 +110,7 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
-    activateCloudRelayAccount(accountId, clerkTokenReader(source));
+    activateCloudRelayAccount(accountId, source.readRelayToken);
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },

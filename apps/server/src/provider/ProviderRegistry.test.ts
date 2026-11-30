@@ -4800,6 +4800,35 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect(
+      "adds a workspace slide command while preserving an advertised native design command",
+      () =>
+        Effect.gen(function* () {
+          const nativeDesign = { name: "design", description: "Create a native design" };
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({ slashCommands: [nativeDesign] }),
+          );
+          assert.deepStrictEqual(status.slashCommands, [
+            COMPACT_SLASH_COMMAND,
+            nativeDesign,
+            {
+              name: "slides",
+              description: "Make a self-contained HTML slide deck in the workspace",
+              input: { hint: "topic or outline" },
+            },
+          ]);
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              if (args.join(" ") === "--version")
+                return { stdout: "2.1.332\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${args.join(" ")}`);
+            }),
+          ),
+        ),
+    );
+
     it.effect("drops a retired gateway model when the surviving model is configured manually", () =>
       Effect.gen(function* () {
         const surviving = { value: "gateway/current", displayName: "Current", description: "" };

@@ -16,9 +16,11 @@ export function enableCliCompileCache(): void {
     const directory = NodePath.join(cacheRoot, "t3code", "compile-cache");
     if (process.env.APPIMAGE) {
       // AppImage paths change each launch. Older shims cached anyway, filling Node's engine folders.
+      /* oxlint-disable t3code/no-sync-filesystem -- Prune Node compile caches in the CLI bootstrap before starting the server. */
       for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
         if (entry.isDirectory() && /^v\d/.test(entry.name)) {
           NodeFS.rmSync(NodePath.join(directory, entry.name), { recursive: true, force: true });
+          /* oxlint-enable t3code/no-sync-filesystem */
         }
       }
       return;

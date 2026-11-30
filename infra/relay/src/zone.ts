@@ -10,6 +10,7 @@ import {
   relayOwnsManagedEndpointZone,
   relayPublicDomainForStage,
 } from "./deploymentConfig.ts";
+import { externalHyperdriveIdConfig } from "./dbConfig.ts";
 
 function withLogicalId<Resource extends object>(resource: Resource, logicalId: string): Resource {
   return new Proxy(resource, {
@@ -21,6 +22,7 @@ function withLogicalId<Resource extends object>(resource: Resource, logicalId: s
 
 export const RelayDeploymentConfig = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
+  const externalDatabase = Option.isSome(yield* externalHyperdriveIdConfig);
   const relayApiZoneName = yield* Config.NonEmptyString("RELAY_API_ZONE_NAME");
   const managedEndpointZoneName = yield* Config.NonEmptyString("RELAY_TUNNEL_ZONE_NAME");
   const relayPublicDomainOverride = yield* Config.String("RELAY_DOMAIN").pipe(
@@ -42,12 +44,14 @@ export const RelayDeploymentConfig = Effect.gen(function* () {
     relayPublicOrigin: `https://${relayPublicDomain}`,
     relayApiZoneName,
     managedEndpointZoneName,
+    externalDatabase,
+    ownsZones: externalDatabase || relayOwnsManagedEndpointZone(stage),
   };
 });
 
 export const ManagedEndpointZone = RelayDeploymentConfig.pipe(
-  Effect.flatMap(({ stage, managedEndpointZoneName }) =>
-    relayOwnsManagedEndpointZone(stage)
+  Effect.flatMap(({ ownsZones, managedEndpointZoneName }) =>
+    ownsZones
       ? Cloudflare.Zone.Zone("ManagedEndpointZone", { name: managedEndpointZoneName }).pipe(
           adopt(true),
         )
@@ -61,10 +65,10 @@ export const ManagedEndpointZone = RelayDeploymentConfig.pipe(
 );
 
 export const RelayApiZone = RelayDeploymentConfig.pipe(
-  Effect.flatMap(({ stage, relayApiZoneName, managedEndpointZoneName }) =>
+  Effect.flatMap(({ ownsZones, relayApiZoneName, managedEndpointZoneName }) =>
     relayApiZoneName === managedEndpointZoneName
       ? ManagedEndpointZone
-      : relayOwnsManagedEndpointZone(stage)
+      : ownsZones
         ? Cloudflare.Zone.Zone("RelayApiZone", { name: relayApiZoneName }).pipe(adopt(true))
         : Cloudflare.Zone.Zone.ref("RelayApiZone", {
             stage: MANAGED_ENDPOINT_ZONE_OWNER_STAGE,

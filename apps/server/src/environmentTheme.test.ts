@@ -435,8 +435,11 @@ describe("environment theme", () => {
     () =>
       Effect.gen(function* () {
         const resumeProbes = yield* Deferred.make<void>();
+        const linkWatchReady = yield* Deferred.make<void>();
+        const watchTrigger = "watch-trigger";
         let linkedEntry: string | undefined;
         let holdProbes = false;
+        let moveOnWatchEvent: Effect.Effect<void> | undefined;
         yield* withEnvironmentThemes(
           { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
           Effect.gen(function* () {
@@ -470,13 +473,17 @@ describe("environment theme", () => {
               ["Shared Light"],
             );
 
+            yield* Deferred.await(linkWatchReady);
+            // Ancestor renames need not notify descendant watches. Deliver a native file event
+            // while the target exists, then move the tree before the watcher refreshes it.
             holdProbes = true;
-            yield* fs.rename(active, previous);
+            moveOnWatchEvent = fs.rename(active, previous).pipe(Effect.orDie);
+            yield* fs.writeFileString(path.join(target, watchTrigger), "");
+            assert.deepEqual(yield* Queue.take(snapshots), []);
             yield* fs.writeFileString(
               path.join(previous, "shared", "themes", "nightfall.json"),
               encodeThemeFile(NIGHTFALL_THEME),
             );
-            assert.deepEqual(yield* Queue.take(snapshots), []);
             yield* fs.rename(previous, active);
             yield* Deferred.succeed(resumeProbes, undefined);
             assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
@@ -485,6 +492,32 @@ describe("environment theme", () => {
             wrapFileSystem: (fs) =>
               FileSystem.FileSystem.of({
                 ...fs,
+                watch: (directory, options) => {
+                  if (directory !== linkedEntry) return fs.watch(directory, options);
+                  return Stream.unwrap(
+                    Effect.gen(function* () {
+                      if (!(yield* Effect.isSuccess(fs.readLink(directory)))) {
+                        return fs.watch(directory, options);
+                      }
+                      return fs
+                        .watch(directory, {
+                          ...options,
+                          onReady: () => {
+                            options?.onReady?.();
+                            Deferred.doneUnsafe(linkWatchReady, Effect.void);
+                          },
+                        })
+                        .pipe(
+                          Stream.tap((event) => {
+                            if (event.path !== watchTrigger) return Effect.void;
+                            const move = moveOnWatchEvent;
+                            moveOnWatchEvent = undefined;
+                            return move ?? Effect.void;
+                          }),
+                        );
+                    }),
+                  );
+                },
                 stat: (entry) =>
                   Effect.suspend(() =>
                     entry === linkedEntry && holdProbes

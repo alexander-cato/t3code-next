@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   trimAsciiWhitespace,
+  type AgentSessionImportHistory,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
@@ -22,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type { PlatformError } from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -39,6 +41,7 @@ import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { MAX_RUNLESS_ITEM_ORDINAL } from "../orchestration-v2/TurnItemPositionStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -186,7 +189,7 @@ const decodeCodexTurnMetadata = Schema.decodeUnknownOption(CodexTurnMetadata);
 export const decodeImportedTranscriptPayload = Schema.decodeUnknownOption(
   Schema.Struct({
     cwd: Schema.optional(Schema.String),
-    importedTranscripts: Schema.optional(Schema.Array(AgentSessionImportSource)),
+    importedTranscripts: Schema.optional(Schema.Array(ProviderSessionRuntime.ImportedTranscript)),
   }),
 );
 const decodeCodexHistoryBase = Schema.decodeUnknownOption(
@@ -232,17 +235,26 @@ export interface AgentSessionThread {
   readonly omittedMessageCount: number;
 }
 
+export type AgentSessionFullHistory = Stream.Stream<AgentSessionThreadMessage, PlatformError>;
+
 export type AgentSessionRecentThread =
   | {
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
+      readonly fullMessages?: AgentSessionFullHistory;
+      /** A session that cannot be persisted should leave its page slot available for the next one. */
+      readonly releaseFullHistorySlot?: () => void;
       readonly source: AgentSessionImportSource;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
     }
-  | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
+  | { readonly _tag: "AlreadyImported"; readonly source: ProviderSessionRuntime.ImportedTranscript }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
-  | { readonly _tag: "Skipped" };
+  | { readonly _tag: "Skipped" }
+  /** Importable later: this call's batch limits ran out first. */
+  | { readonly _tag: "Deferred" }
+  /** Emitted first when discovery stopped at its file limits and may have missed sessions. */
+  | { readonly _tag: "DiscoveryTruncated" };
 
 export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
@@ -250,7 +262,8 @@ export class AgentSessionScanner extends Context.Service<
     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly recentThreads: (
       workspaceRoot: string,
-      completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      completedSources?: ReadonlyArray<ProviderSessionRuntime.ImportedTranscript>,
+      history?: AgentSessionImportHistory,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -571,21 +584,19 @@ function parseAgentSessionRecords(
   claudeFields: ClaudeFields,
   droppedMessageCount: number,
 ): AgentSessionThread | "empty" | null {
+  const parser = createConversationParser(input);
+  parser.consume(records);
+  return parser.finish(claudeFields, droppedMessageCount);
+}
+
+function createConversationParser(input: AgentSessionTranscriptMetadata, full = false) {
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
-  let providerSessionId =
-    input.source === "codex"
-      ? ""
-      : input.source === "pi"
-        ? records.find((record) => record.type === "session")?.id?.trim() || input.fallbackSessionId
-        : (claudeFields.sessionId ?? input.fallbackSessionId);
-  // Pi titles a session by its latest session_info on any branch; an empty name clears it.
-  const title =
-    input.source === "pi"
-      ? records.findLast((record) => record.type === "session_info")?.name?.trim() || null
-      : (claudeFields.title ?? null);
-  let model = claudeFields.model ?? null;
+  let providerSessionId = input.source === "codex" ? "" : input.fallbackSessionId;
+  let title: string | null = null;
+  let model: string | null = null;
+  let firstEmittedAt: string | undefined;
   let derivedTitle: string | undefined;
   // Names a session whose only request was a bare command, such as `/review`.
   let bareCommandTitle: string | undefined;
@@ -597,58 +608,6 @@ function parseAgentSessionRecords(
   let firstUserMessage:
     | (AgentSessionThreadMessage & { readonly codexResponseUser: boolean })
     | undefined;
-  const canonicalCodexResponseUserIndices = new Set<number>();
-  let canonicalUserTextsInTurn = new Set<string>();
-  let responseUsersInTurn: Array<{
-    readonly index: number;
-    readonly turnId: string;
-    readonly text: string;
-  }> = [];
-  const finishCodexTurn = () => {
-    const canonicalTurnIds = new Set(
-      responseUsersInTurn.flatMap((responseUser) =>
-        canonicalUserTextsInTurn.has(responseUser.text) ? [responseUser.turnId] : [],
-      ),
-    );
-    for (const responseUser of responseUsersInTurn) {
-      if (canonicalTurnIds.has(responseUser.turnId)) {
-        canonicalCodexResponseUserIndices.add(responseUser.index);
-      }
-    }
-    canonicalUserTextsInTurn = new Set();
-    responseUsersInTurn = [];
-  };
-  if (input.source === "codex") {
-    let recordIndex = -1;
-    for (const record of records) {
-      recordIndex += 1;
-      if (
-        record.type === "response_item" &&
-        record.payload?.type === "message" &&
-        record.payload.role === "assistant"
-      ) {
-        finishCodexTurn();
-        continue;
-      }
-      if (record.type === "event_msg" && record.payload?.type === "user_message") {
-        const text = record.payload.message?.trim() ?? "";
-        if (text.length > 0) canonicalUserTextsInTurn.add(text);
-        continue;
-      }
-      if (
-        record.type === "response_item" &&
-        record.payload?.type === "message" &&
-        record.payload.role === "user"
-      ) {
-        const turnId = codexTurnId(record.payload.internal_chat_message_metadata_passthrough);
-        const text = extractText(record.payload.content);
-        if (turnId !== null && text.length > 0) {
-          responseUsersInTurn.push({ index: recordIndex, turnId, text: text.trim() });
-        }
-      }
-    }
-    finishCodexTurn();
-  }
 
   let conversationMessageCount = 0;
   const retainMessage = (
@@ -665,7 +624,7 @@ function parseAgentSessionRecords(
     hasAssistantMessage ||= message.role === "assistant";
     conversationMessageCount += 1;
     messages.push(message);
-    if (messages.length > MAX_IMPORTED_MESSAGES) messages.shift();
+    if (!full && messages.length > MAX_IMPORTED_MESSAGES) messages.shift();
   };
 
   const hasMatchingCodexEventInTurn = (text: string) => {
@@ -684,136 +643,218 @@ function parseAgentSessionRecords(
     return false;
   };
 
-  let recordIndex = -1;
-  for (const record of input.source === "pi" ? activePiBranch(records) : records) {
-    recordIndex += 1;
+  const consume = (records: ReadonlyArray<DecodedTranscriptRecord>) => {
     if (input.source === "pi") {
-      if (!isPiConversationRecord(record)) continue;
-      const text = extractText(record.message.content);
-      if (text.length === 0) continue;
-      retainMessage({
-        role: record.message.role,
-        text,
-        createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
-        codexResponseUser: false,
-      });
-      continue;
+      providerSessionId =
+        records.find((record) => record.type === "session")?.id?.trim() || input.fallbackSessionId;
+      // An empty latest Pi session_info clears the title.
+      title = records.findLast((record) => record.type === "session_info")?.name?.trim() || null;
     }
-    if (input.source === "claudeAgent") {
-      if (isHiddenClaudeRecord(record)) continue;
-      if (record.type !== "user" && record.type !== "assistant") continue;
-      const { text, titleText } = claudeVisibleText(record);
-      if (text.length === 0) continue;
-      if (record.type === "assistant") {
-        if (record.message?.model?.trim() === CLAUDE_SYNTHETIC_MODEL)
-          hasClaudeSyntheticReply = true;
-        else hasClaudeModelReply = true;
+    const canonicalCodexResponseUserIndices = new Set<number>();
+    let canonicalUserTextsInTurn = new Set<string>();
+    let responseUsersInTurn: Array<{
+      readonly index: number;
+      readonly turnId: string;
+      readonly text: string;
+    }> = [];
+    const finishCodexTurn = () => {
+      const canonicalTurnIds = new Set(
+        responseUsersInTurn.flatMap((responseUser) =>
+          canonicalUserTextsInTurn.has(responseUser.text) ? [responseUser.turnId] : [],
+        ),
+      );
+      for (const responseUser of responseUsersInTurn) {
+        if (canonicalTurnIds.has(responseUser.turnId)) {
+          canonicalCodexResponseUserIndices.add(responseUser.index);
+        }
       }
-      retainMessage(
-        {
-          role: record.type,
+      canonicalUserTextsInTurn = new Set();
+      responseUsersInTurn = [];
+    };
+    if (input.source === "codex") {
+      let recordIndex = -1;
+      for (const record of records) {
+        recordIndex += 1;
+        if (
+          record.type === "response_item" &&
+          record.payload?.type === "message" &&
+          record.payload.role === "assistant"
+        ) {
+          finishCodexTurn();
+          continue;
+        }
+        if (record.type === "event_msg" && record.payload?.type === "user_message") {
+          const text = record.payload.message?.trim() ?? "";
+          if (text.length > 0) canonicalUserTextsInTurn.add(text);
+          continue;
+        }
+        if (
+          record.type === "response_item" &&
+          record.payload?.type === "message" &&
+          record.payload.role === "user"
+        ) {
+          const turnId = codexTurnId(record.payload.internal_chat_message_metadata_passthrough);
+          const text = extractText(record.payload.content);
+          if (turnId !== null && text.length > 0) {
+            responseUsersInTurn.push({ index: recordIndex, turnId, text: text.trim() });
+          }
+        }
+      }
+      finishCodexTurn();
+    }
+    let recordIndex = -1;
+    for (const record of input.source === "pi" ? activePiBranch(records) : records) {
+      recordIndex += 1;
+      if (input.source === "pi") {
+        if (!isPiConversationRecord(record)) continue;
+        const text = extractText(record.message.content);
+        if (text.length === 0) continue;
+        retainMessage({
+          role: record.message.role,
           text,
           createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
           codexResponseUser: false,
-        },
-        titleText,
-      );
-      continue;
-    }
-
-    if (record.type === "session_meta") {
-      const sessionId = record.payload?.id?.trim() || record.payload?.session_id?.trim();
-      if (!hasCodexSessionId && sessionId) {
-        providerSessionId = sessionId;
-        hasCodexSessionId = true;
+        });
+        continue;
       }
-      continue;
-    }
-    if (record.type === "turn_context" && record.payload?.model?.trim()) {
-      model = record.payload.model.trim();
-      continue;
-    }
-    if (record.type === "event_msg" && record.payload?.type === "user_message") {
-      const text = record.payload.message ?? "";
-      if (text.trim().length === 0) continue;
-      // Codex can duplicate prompts across formats; remove only matching response copies.
-      for (let index = messages.length - 1; index >= 0; index--) {
-        const message = messages[index];
-        if (message?.role === "assistant") break;
-        if (message?.codexResponseUser === true && message.text.trim() === text.trim()) {
-          if (firstUserMessage === message) firstUserMessage = undefined;
-          messages.splice(index, 1);
-          conversationMessageCount -= 1;
-          break;
+      if (input.source === "claudeAgent") {
+        if (isHiddenClaudeRecord(record)) continue;
+        if (record.type !== "user" && record.type !== "assistant") continue;
+        const { text, titleText } = claudeVisibleText(record);
+        if (text.length === 0) continue;
+        if (record.type === "assistant") {
+          if (record.message?.model?.trim() === CLAUDE_SYNTHETIC_MODEL)
+            hasClaudeSyntheticReply = true;
+          else hasClaudeModelReply = true;
         }
+        retainMessage(
+          {
+            role: record.type,
+            text,
+            createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
+            codexResponseUser: false,
+          },
+          titleText,
+        );
+        continue;
+      }
+
+      if (record.type === "session_meta") {
+        const sessionId = record.payload?.id?.trim() || record.payload?.session_id?.trim();
+        if (!hasCodexSessionId && sessionId) {
+          providerSessionId = sessionId;
+          hasCodexSessionId = true;
+        }
+        continue;
+      }
+      if (record.type === "turn_context" && record.payload?.model?.trim()) {
+        model = record.payload.model.trim();
+        continue;
+      }
+      if (record.type === "event_msg" && record.payload?.type === "user_message") {
+        const text = record.payload.message ?? "";
+        if (text.trim().length === 0) continue;
+        // Codex can duplicate prompts across formats; remove only matching response copies.
+        for (let index = messages.length - 1; index >= 0; index--) {
+          const message = messages[index];
+          if (message?.role === "assistant") break;
+          if (message?.codexResponseUser === true && message.text.trim() === text.trim()) {
+            if (firstUserMessage === message) firstUserMessage = undefined;
+            messages.splice(index, 1);
+            conversationMessageCount -= 1;
+            break;
+          }
+        }
+        retainMessage({
+          role: "user",
+          text,
+          createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
+          codexResponseUser: false,
+        });
+        continue;
+      }
+      if (
+        record.type !== "response_item" ||
+        record.payload?.type !== "message" ||
+        (record.payload.role !== "user" && record.payload.role !== "assistant")
+      ) {
+        continue;
+      }
+
+      const extractedText = extractText(record.payload.content);
+      if (extractedText.length === 0) continue;
+      if (record.payload.role === "user" && canonicalCodexResponseUserIndices.has(recordIndex)) {
+        continue;
+      }
+      if (record.payload.role === "user" && hasMatchingCodexEventInTurn(extractedText)) {
+        continue;
       }
       retainMessage({
-        role: "user",
-        text,
+        role: record.payload.role,
+        text: extractedText,
         createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
-        codexResponseUser: false,
+        codexResponseUser: record.payload.role === "user",
       });
-      continue;
     }
-    if (
-      record.type !== "response_item" ||
-      record.payload?.type !== "message" ||
-      (record.payload.role !== "user" && record.payload.role !== "assistant")
-    ) {
-      continue;
-    }
-
-    const extractedText = extractText(record.payload.content);
-    if (extractedText.length === 0) continue;
-    if (record.payload.role === "user" && canonicalCodexResponseUserIndices.has(recordIndex)) {
-      continue;
-    }
-    if (record.payload.role === "user" && hasMatchingCodexEventInTurn(extractedText)) {
-      continue;
-    }
-    retainMessage({
-      role: record.payload.role,
-      text: extractedText,
-      createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
-      codexResponseUser: record.payload.role === "user",
-    });
-  }
-
-  if (messages.length === 0 && droppedMessageCount === 0) return "empty";
-  const visibleMessages = messages.map(
-    ({ codexResponseUser: _codexResponseUser, ...message }) => message,
-  );
-  if (
-    providerSessionId.trim().length === 0 ||
-    firstUserMessage === undefined ||
-    // A Claude session of bare commands such as `/clear` that no reply followed did nothing.
-    (input.source === "claudeAgent" && derivedTitle === undefined && !hasAssistantMessage) ||
-    // Nor did one whose only replies are Claude Code's own errors.
-    (input.source === "claudeAgent" &&
-      droppedMessageCount === 0 &&
-      hasClaudeSyntheticReply &&
-      !hasClaudeModelReply)
-  ) {
-    return null;
-  }
-  const firstUserMessageRetained = messages.includes(firstUserMessage);
-  const { codexResponseUser: _codexResponseUser, ...visibleFirstUserMessage } = firstUserMessage;
-  const retainedMessages = firstUserMessageRetained
-    ? visibleMessages
-    : [visibleFirstUserMessage, ...visibleMessages.slice(-(MAX_IMPORTED_MESSAGES - 1))];
-
-  return {
-    source: input.source,
-    providerInstanceId: input.providerInstanceId,
-    providerSessionId,
-    title:
-      claudeFields.customTitle ?? title ?? derivedTitle ?? bareCommandTitle ?? "Imported thread",
-    model,
-    createdAt: retainedMessages[0]?.createdAt ?? fallbackTimestamp,
-    updatedAt: fallbackTimestamp,
-    messages: retainedMessages,
-    omittedMessageCount: conversationMessageCount + droppedMessageCount - retainedMessages.length,
   };
+
+  const flush = () => {
+    const visible = messages
+      .splice(0)
+      .map(({ codexResponseUser: _codexResponseUser, ...message }) => message);
+    firstEmittedAt ??= visible[0]?.createdAt;
+    return visible;
+  };
+
+  const finish = (
+    claudeFields: ClaudeFields,
+    droppedMessageCount: number,
+  ): AgentSessionThread | "empty" | null => {
+    if (input.source === "claudeAgent") {
+      providerSessionId = claudeFields.sessionId ?? input.fallbackSessionId;
+      title = claudeFields.title ?? null;
+      model = claudeFields.model ?? null;
+    }
+    if (conversationMessageCount === 0 && droppedMessageCount === 0) return "empty";
+    const visibleMessages = messages.map(
+      ({ codexResponseUser: _codexResponseUser, ...message }) => message,
+    );
+    if (
+      providerSessionId.trim().length === 0 ||
+      firstUserMessage === undefined ||
+      // A Claude session of bare commands such as `/clear` that no reply followed did nothing.
+      (input.source === "claudeAgent" && derivedTitle === undefined && !hasAssistantMessage) ||
+      // Nor did one whose only replies are Claude Code's own errors.
+      (input.source === "claudeAgent" &&
+        droppedMessageCount === 0 &&
+        hasClaudeSyntheticReply &&
+        !hasClaudeModelReply)
+    ) {
+      return null;
+    }
+    const firstUserMessageRetained = messages.includes(firstUserMessage);
+    const { codexResponseUser: _codexResponseUser, ...visibleFirstUserMessage } = firstUserMessage;
+    const retainedMessages =
+      full || firstUserMessageRetained
+        ? visibleMessages
+        : [visibleFirstUserMessage, ...visibleMessages.slice(-(MAX_IMPORTED_MESSAGES - 1))];
+
+    return {
+      source: input.source,
+      providerInstanceId: input.providerInstanceId,
+      providerSessionId,
+      title:
+        claudeFields.customTitle ?? title ?? derivedTitle ?? bareCommandTitle ?? "Imported thread",
+      model,
+      createdAt: firstEmittedAt ?? retainedMessages[0]?.createdAt ?? fallbackTimestamp,
+      updatedAt: fallbackTimestamp,
+      messages: retainedMessages,
+      omittedMessageCount: full
+        ? 0
+        : conversationMessageCount + droppedMessageCount - retainedMessages.length,
+    };
+  };
+  return { consume, finish, flush };
 }
 
 function extractDecodedCwd(record: DecodedTranscriptRecord): string | null {
@@ -1399,6 +1440,16 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     decompressionBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
+    full?:
+      | "header"
+      | {
+          readonly consume: (
+            records: ReadonlyArray<{
+              readonly record: DecodedTranscriptRecord;
+              readonly bytes: number;
+            }>,
+          ) => Effect.Effect<void, PlatformError | TranscriptJsonLimitError>;
+        },
   ) {
     const compressed = isCompressedTranscript(filePath);
     const readToEnd = compressed && prefix === undefined;
@@ -1407,6 +1458,7 @@ export const make = Effect.gen(function* () {
       (compressed
         ? Math.min(MAX_IMPORTED_TRANSCRIPT_BYTES, decompressionBudget.bytesRemaining)
         : expected.size);
+    const limit = full === "header" ? Math.min(readBytes, MAX_TRANSCRIPT_SCAN_BYTES) : readBytes;
     if ((!compressed && readBytes > expected.size) || readBytes > MAX_IMPORTED_TRANSCRIPT_BYTES) {
       return null;
     }
@@ -1421,6 +1473,11 @@ export const make = Effect.gen(function* () {
             const readChunk = yield* transcriptChunkReader(file, filePath);
             const records: Array<DecodedTranscriptRecord> = [];
             const claudeHistory = createClaudeHistoryWindow();
+            const selected: Array<{
+              readonly record: DecodedTranscriptRecord;
+              readonly bytes: number;
+            }> = [];
+            let headerFound = false;
             let cwd = Option.none<string>();
             let claudeFields = emptyClaudeFields;
             let historyBytes = prefix?.historyBytes ?? 0;
@@ -1455,8 +1512,16 @@ export const make = Effect.gen(function* () {
                 if (source === "claudeAgent") {
                   claudeFields = foldClaudeFields(claudeFields, decoded.value);
                 }
-                if (shouldRetainDecodedRecord(source, decoded.value)) {
-                  if (source === "claudeAgent") {
+                if (full === "header") {
+                  if (decoded.value.type === "session_meta") {
+                    records.push(decoded.value);
+                    headerFound = true;
+                  }
+                } else if (shouldRetainDecodedRecord(source, decoded.value)) {
+                  if (full !== undefined) {
+                    selected.push({ record: decoded.value, bytes: recordBytes });
+                    historyBytes += recordBytes;
+                  } else if (source === "claudeAgent") {
                     historyBytes += recordBytes - claudeHistory.push(decoded.value, recordBytes);
                   } else if (
                     source === "pi" &&
@@ -1479,10 +1544,16 @@ export const make = Effect.gen(function* () {
               return records.length <= MAX_IMPORT_RECORDS;
             };
 
-            while (bytesRead < readBytes) {
-              const next = yield* readChunk(
-                Math.min(TRANSCRIPT_PREFIX_BYTES, readBytes - bytesRead),
-              );
+            const flush = Effect.suspend(() => {
+              if (selected.length === 0 || full === undefined || full === "header") {
+                return Effect.void;
+              }
+              historyBytes = 0;
+              return full.consume(selected.splice(0));
+            });
+
+            while (bytesRead < limit) {
+              const next = yield* readChunk(Math.min(TRANSCRIPT_PREFIX_BYTES, limit - bytesRead));
               if (Option.isNone(next)) {
                 // A compressed rollout's decompressed length is only known at its end.
                 if (readToEnd) break;
@@ -1490,7 +1561,8 @@ export const make = Effect.gen(function* () {
               }
 
               bytesRead += next.value.byteLength;
-              if (compressed) decompressionBudget.bytesRemaining -= next.value.byteLength;
+              if (compressed && full !== "header")
+                decompressionBudget.bytesRemaining -= next.value.byteLength;
               const withinBudget = yield* Effect.try({
                 try: () => {
                   let start = 0;
@@ -1501,6 +1573,7 @@ export const make = Effect.gen(function* () {
                     reader.write(decoder.decode(next.value.subarray(start, end), { stream: true }));
                     if (newline === -1) break;
                     if (!finishRecord()) return false;
+                    if (headerFound) break;
                     start = newline + 1;
                   }
                   return true;
@@ -1508,6 +1581,8 @@ export const make = Effect.gen(function* () {
                 catch: (cause) => new TranscriptParseError({ filePath, cause }),
               });
               if (!withinBudget) return null;
+              if (headerFound) break;
+              yield* flush;
             }
 
             // A full rollout that fills the budget is only usable if it ends here.
@@ -1523,6 +1598,7 @@ export const make = Effect.gen(function* () {
               }))
             )
               return null;
+            yield* flush;
             return sameTranscriptIdentity(expected, transcriptIdentity(filePath, yield* file.stat))
               ? {
                   records: source === "claudeAgent" ? claudeHistory.records() : records,
@@ -1770,6 +1846,36 @@ export const make = Effect.gen(function* () {
               }
             }
           }
+        }
+      }
+      // Archived chats move to one flat folder; they are part of the history too.
+      const archivedDir = path.join(homePath, "archived_sessions");
+      for (const entry of (yield* readDirectory(archivedDir)).toSorted().toReversed()) {
+        if (
+          !entry.startsWith("rollout-") ||
+          !(entry.endsWith(".jsonl") || isCompressedTranscript(entry))
+        ) {
+          continue;
+        }
+        if (operationsRemaining <= 0) {
+          truncated = true;
+          break;
+        }
+        const filePath = path.join(archivedDir, entry);
+        operationsRemaining -= 1;
+        const stats = yield* statOption(filePath);
+        if (
+          Option.isSome(stats) &&
+          stats.value.type === "File" &&
+          Option.isSome(stats.value.mtime)
+        ) {
+          transcripts.push({
+            filePath,
+            mtimeMs: stats.value.mtime.value.getTime(),
+            providerInstanceId,
+            homePath,
+            identity: transcriptIdentity(filePath, stats.value),
+          });
         }
       }
       const projectRoots = yield* readCodexProjectRoots(homePath);
@@ -2178,7 +2284,8 @@ export const make = Effect.gen(function* () {
 
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
-    completedSources: ReadonlyArray<AgentSessionImportSource>,
+    completedSources: ReadonlyArray<ProviderSessionRuntime.ImportedTranscript>,
+    history: AgentSessionImportHistory,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2190,10 +2297,10 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+    if (history === "all" || cachedCandidates === null || cachedCandidates.metadataTruncated) {
       cachedCandidates = yield* collectCandidates();
     }
-    const { candidates } = cachedCandidates;
+    const { candidates, truncated: discoveryTruncated } = cachedCandidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2260,6 +2367,13 @@ export const make = Effect.gen(function* () {
       if (!(yield* belongsToRoot(resolved))) continue;
 
       for (const transcript of candidate.transcripts) {
+        if (history === "all") {
+          eligibleTranscripts.push({
+            candidate,
+            transcript: { ...transcript, mtimeMs: transcript.mtimeMs ?? 0 },
+          });
+          continue;
+        }
         if (
           transcript.mtimeMs === null ||
           transcript.mtimeMs < cutoffMs ||
@@ -2282,7 +2396,11 @@ export const make = Effect.gen(function* () {
     });
 
     const completedByFile = Map.groupBy(
-      completedSources,
+      completedSources.filter(
+        (source) =>
+          source.history !== "pending" &&
+          (history === "recent" || source.provider === "pi" || source.history !== undefined),
+      ),
       (source) => `${source.providerInstanceId}\0${source.filePath}`,
     );
     const importedSessions = new Set<string>();
@@ -2348,75 +2466,177 @@ export const make = Effect.gen(function* () {
       }
       return prefixes.flat();
     });
-    return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
-      Stream.mapEffect(({ candidate, transcript }) =>
-        Effect.gen(function* () {
-          const completed = completedByFile.get(
-            `${candidate.providerInstanceId}\0${transcript.filePath}`,
+    const stageFullHistory = Effect.fn("AgentSessionScanner.stageFullHistory")(function* (
+      metadata: AgentSessionTranscriptMetadata,
+      identity: ReturnType<typeof transcriptIdentity>,
+    ) {
+      const staging = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-agent-history-" });
+      const storage = path.join(staging, "messages.jsonl");
+      const file = yield* fileSystem.open(storage, { flag: "w" });
+      const encoder = new TextEncoder();
+      const parser = createConversationParser(metadata, true);
+      const turn: Array<DecodedTranscriptRecord> = [];
+      let turnBytes = 0;
+      const flushTurn = () => {
+        parser.consume(turn);
+        turn.length = 0;
+        turnBytes = 0;
+        return parser.flush();
+      };
+      let stagedCount = 0;
+      // The stage span covers these per-chunk writes.
+      const writeMessages = Effect.fnUntraced(function* (
+        messages: ReadonlyArray<AgentSessionThreadMessage>,
+      ) {
+        stagedCount += messages.length;
+        // The truncation notice occupies one run-less slot on upgraded threads.
+        if (stagedCount >= MAX_RUNLESS_ITEM_ORDINAL) {
+          return yield* new TranscriptJsonLimitError({
+            message: "Transcript exceeds the number of available run-less item positions",
+          });
+        }
+        if (messages.length > 0) {
+          yield* file.writeAll(
+            encoder.encode(messages.map((message) => JSON.stringify(message) + "\n").join("")),
           );
-          if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
-          const stats = yield* statOption(transcript.filePath);
-          if (Option.isNone(stats) || stats.value.type !== "File") {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
-          const identity = transcriptIdentity(transcript.filePath, stats.value);
-          const completedSource = completed?.find(
-            (source) =>
-              source.provider === candidate.source && sameTranscriptIdentity(source, identity),
-          );
-          if (completedSource !== undefined) {
-            const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
-            if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
-            importedSessions.add(sessionKey);
-            return Option.some<AgentSessionRecentThread>({
-              _tag: "AlreadyImported",
-              source: completedSource,
-            });
-          }
-          if (
-            transcriptsRemaining === 0 ||
-            identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES ||
-            identity.size > bytesRemaining ||
-            (isCompressedTranscript(transcript.filePath) &&
-              decompressionBudget.bytesRemaining === 0)
-          ) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
-          bytesRemaining -= identity.size;
-          const snapshot = yield* readTranscript(
-            transcript.filePath,
-            identity,
-            candidate.source,
+        }
+      });
+      const read = (
+        sourceIdentity: ReturnType<typeof transcriptIdentity>,
+        endByteOffset?: number,
+      ) =>
+        readTranscript(
+          sourceIdentity.filePath,
+          sourceIdentity,
+          metadata.source,
+          decompressionBudget,
+          endByteOffset === undefined ? undefined : { endByteOffset, historyBytes: 0 },
+          {
+            consume: Effect.fnUntraced(function* (selected) {
+              if (metadata.source === "claudeAgent") {
+                parser.consume(selected.map(({ record }) => record));
+                yield* writeMessages(parser.flush());
+                return;
+              }
+              const messages: Array<AgentSessionThreadMessage> = [];
+              for (const { record, bytes } of selected) {
+                if (endByteOffset !== undefined && record.type === "session_meta") continue;
+                turn.push(record);
+                turnBytes += bytes;
+                if (turnBytes > MAX_IMPORT_HISTORY_BYTES) {
+                  return yield* new TranscriptJsonLimitError({
+                    message: "Codex turn exceeds the 32 MiB memory budget",
+                  });
+                }
+                if (
+                  record.type === "response_item" &&
+                  record.payload?.type === "message" &&
+                  record.payload.role === "assistant" &&
+                  extractText(record.payload.content).length > 0
+                ) {
+                  for (const message of flushTurn()) messages.push(message);
+                }
+              }
+              yield* writeMessages(messages);
+            }),
+          },
+        );
+
+      if (metadata.source === "codex") {
+        const ancestry: Array<{
+          readonly identity: ReturnType<typeof transcriptIdentity>;
+          readonly endByteOffset: number;
+        }> = [];
+        const visited = new Set([identity.filePath]);
+        let current = identity;
+        let prefix: { endByteOffset: number; historyBytes: number } | undefined;
+        while (true) {
+          const header = yield* readTranscript(
+            current.filePath,
+            current,
+            "codex",
             decompressionBudget,
+            prefix,
+            "header",
           );
-          if (snapshot === null) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
+          if (header === null || header.records.length === 0) return null;
+          const base = codexHistoryBase(header.records);
+          if (base === undefined) break;
+          const parentPath = codexRolloutPath(metadata.providerInstanceId, base.thread_id);
+          if (parentPath === undefined || visited.has(parentPath)) return null;
+          const stats = yield* statOption(parentPath);
+          if (Option.isNone(stats) || stats.value.type !== "File") return null;
+          visited.add(parentPath);
+          current = transcriptIdentity(parentPath, stats.value);
+          prefix = { endByteOffset: base.end_byte_offset, historyBytes: 0 };
+          ancestry.push({ identity: current, endByteOffset: base.end_byte_offset });
+        }
+        for (const parent of ancestry.reverse()) {
+          const budget = isCompressedTranscript(parent.identity.filePath)
+            ? decompressionBudget.bytesRemaining
+            : bytesRemaining;
+          if (parent.endByteOffset > budget) return null;
+          if (!isCompressedTranscript(parent.identity.filePath))
+            bytesRemaining -= parent.endByteOffset;
+          if ((yield* read(parent.identity, parent.endByteOffset)) === null) return null;
+        }
+      }
 
-          if (Option.isNone(snapshot.cwd)) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
-          const expandedCwd = expandHomePath(
-            (yield* projectCwd(snapshot.cwd.value, transcript.projectRoots)).trim(),
-            homeDir,
-          );
-          if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+      const snapshot = yield* read(identity);
+      if (snapshot === null) return null;
+      yield* writeMessages(flushTurn());
+      return {
+        cwd: snapshot.cwd,
+        thread: parser.finish(snapshot.claudeFields, 0),
+        messages: fileSystem.stream(storage, { chunkSize: TRANSCRIPT_PREFIX_BYTES }).pipe(
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.map((line) => JSON.parse(line) as AgentSessionThreadMessage),
+        ),
+      };
+    });
 
-          const inheritedRecords =
-            candidate.source === "codex"
-              ? yield* readCodexHistoryBase(
-                  candidate.providerInstanceId,
-                  snapshot.records,
-                  snapshot.historyBytes,
-                )
-              : null;
-          const parsedThread = parseAgentSessionRecords(
-            {
+    const outcomes = Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
+      Stream.flatMap(({ candidate, transcript }) =>
+        Stream.fromEffect(
+          Effect.gen(function* () {
+            const completed = completedByFile.get(
+              `${candidate.providerInstanceId}\0${transcript.filePath}`,
+            );
+            if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Deferred" });
+            }
+            const stats = yield* statOption(transcript.filePath);
+            if (Option.isNone(stats) || stats.value.type !== "File") {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            const identity = transcriptIdentity(transcript.filePath, stats.value);
+            const completedSource = completed?.find(
+              (source) =>
+                source.provider === candidate.source && sameTranscriptIdentity(source, identity),
+            );
+            if (completedSource !== undefined) {
+              const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
+              if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
+              importedSessions.add(sessionKey);
+              return Option.some<AgentSessionRecentThread>({
+                _tag: "AlreadyImported",
+                source: completedSource,
+              });
+            }
+            if (identity.size > MAX_IMPORTED_TRANSCRIPT_BYTES) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            if (
+              transcriptsRemaining === 0 ||
+              identity.size > bytesRemaining ||
+              (isCompressedTranscript(transcript.filePath) &&
+                decompressionBudget.bytesRemaining === 0)
+            ) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Deferred" });
+            }
+            bytesRemaining -= identity.size;
+            const metadata = {
               source: candidate.source,
               providerInstanceId: candidate.providerInstanceId,
               fallbackSessionId: path.basename(
@@ -2426,64 +2646,120 @@ export const make = Effect.gen(function* () {
                   : ".jsonl",
               ),
               lastActiveAtMs: transcript.mtimeMs,
-            },
-            inheritedRecords === null
-              ? snapshot.records
-              : [...inheritedRecords, ...snapshot.records],
-            snapshot.claudeFields,
-            snapshot.droppedMessageCount,
-          );
-          if (parsedThread === "empty") {
-            // null means an unreadable history base, which may hold the conversation.
-            if (candidate.source === "codex" && inheritedRecords === null) {
+            };
+            const full = history === "all" && candidate.source !== "pi";
+            const staged = full
+              ? yield* stageFullHistory(metadata, identity).pipe(Effect.orElseSucceed(() => null))
+              : null;
+            const snapshot = full
+              ? null
+              : yield* readTranscript(
+                  transcript.filePath,
+                  identity,
+                  candidate.source,
+                  decompressionBudget,
+                );
+            const cwd = staged?.cwd ?? snapshot?.cwd;
+            if (cwd === undefined || Option.isNone(cwd)) {
               return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
             }
-            return Option.none<AgentSessionRecentThread>();
-          }
-          if (parsedThread === null) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
-          }
-          // Unusable transcripts still cost bytes, but charging a slot would block older
-          // sessions on every retry because those files are never recorded as imported.
-          transcriptsRemaining -= 1;
-          let savedTitle: string | undefined;
-          if (candidate.source === "codex") {
-            const names =
-              codexThreadNamesByHome.get(candidate.homePath) ??
-              (yield* readCodexThreadNames(candidate.homePath));
-            codexThreadNamesByHome.set(candidate.homePath, names);
-            savedTitle = names.get(parsedThread.providerSessionId);
-          }
+            const expandedCwd = expandHomePath(
+              (yield* projectCwd(cwd.value, transcript.projectRoots)).trim(),
+              homeDir,
+            );
+            if (
+              !path.isAbsolute(expandedCwd) ||
+              !(yield* belongsToRoot(path.resolve(expandedCwd)))
+            ) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            const worktree = yield* rootWorktree(path.resolve(expandedCwd));
 
-          const source: AgentSessionImportSource = {
-            ...identity,
-            provider: parsedThread.source,
-            providerInstanceId: parsedThread.providerInstanceId,
-            providerSessionId: parsedThread.providerSessionId,
-          };
-          const sessionKey = `${parsedThread.providerInstanceId}\0${parsedThread.providerSessionId}`;
-          if (importedSessions.has(sessionKey)) {
-            return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
-          }
-          importedSessions.add(sessionKey);
-          return Option.some<AgentSessionRecentThread>({
-            _tag: "Importable",
-            thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
-            source,
-            worktree,
-          });
-        }).pipe(importReadLock.withPermits(1)),
+            const inheritedRecords =
+              snapshot !== null && candidate.source === "codex"
+                ? yield* readCodexHistoryBase(
+                    candidate.providerInstanceId,
+                    snapshot.records,
+                    snapshot.historyBytes,
+                  )
+                : null;
+            const parsedThread =
+              snapshot === null
+                ? (staged?.thread ?? null)
+                : parseAgentSessionRecords(
+                    metadata,
+                    inheritedRecords === null
+                      ? snapshot.records
+                      : [...inheritedRecords, ...snapshot.records],
+                    snapshot.claudeFields,
+                    snapshot.droppedMessageCount,
+                  );
+            if (parsedThread === "empty") {
+              // null means an unreadable history base, which may hold the conversation.
+              if (!full && candidate.source === "codex" && inheritedRecords === null) {
+                return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+              }
+              return Option.none<AgentSessionRecentThread>();
+            }
+            if (parsedThread === null) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            }
+            let savedTitle: string | undefined;
+            if (candidate.source === "codex") {
+              const names =
+                codexThreadNamesByHome.get(candidate.homePath) ??
+                (yield* readCodexThreadNames(candidate.homePath));
+              codexThreadNamesByHome.set(candidate.homePath, names);
+              savedTitle = names.get(parsedThread.providerSessionId);
+            }
+
+            const source: AgentSessionImportSource = {
+              ...identity,
+              provider: parsedThread.source,
+              providerInstanceId: parsedThread.providerInstanceId,
+              providerSessionId: parsedThread.providerSessionId,
+            };
+            const sessionKey = `${parsedThread.providerInstanceId}\0${parsedThread.providerSessionId}`;
+            if (importedSessions.has(sessionKey)) {
+              return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
+            }
+            importedSessions.add(sessionKey);
+            // Every source costs bytes, but only unique candidates consume conversation slots.
+            transcriptsRemaining -= 1;
+            return Option.some<AgentSessionRecentThread>({
+              _tag: "Importable",
+              thread:
+                savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+              source,
+              worktree,
+              ...(staged === null
+                ? {}
+                : {
+                    fullMessages: staged.messages,
+                    releaseFullHistorySlot: () => {
+                      transcriptsRemaining += 1;
+                    },
+                  }),
+            });
+          }).pipe(importReadLock.withPermits(1)),
+        ).pipe(Stream.scoped),
       ),
       Stream.map(Option.toArray),
       Stream.flattenIterable,
     );
+    return discoveryTruncated
+      ? Stream.concat(
+          Stream.succeed<AgentSessionRecentThread>({ _tag: "DiscoveryTruncated" }),
+          outcomes,
+        )
+      : outcomes;
   });
 
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    history = "recent",
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, history));
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });

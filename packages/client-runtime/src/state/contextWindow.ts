@@ -364,3 +364,47 @@ export function compactBeforeSendTokens(input: {
     ? contextWindow.usedTokens
     : null;
 }
+
+export interface PromptCacheReadout {
+  /** Input tokens across the run's turns, cache reads and writes included. */
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly cacheCreationTokens: number;
+}
+
+/**
+ * Prompt-cache use for each run's active attempt, summed over its provider turns, since a Codex
+ * goal spans several. Runs whose provider reported no cache counters are left out.
+ */
+export function promptCacheReadoutsByRun(
+  projection: Pick<ThreadStructure, "runs" | "providerTurns">,
+): ReadonlyMap<ThreadStructure["runs"][number]["id"], PromptCacheReadout> {
+  const totalsByAttempt = new Map<string, PromptCacheReadout & { readonly reported: boolean }>();
+  for (const turn of projection.providerTurns) {
+    const usage = turn.turnTokenUsage;
+    if (turn.runAttemptId === null || usage?.inputTokens === undefined) continue;
+    if (usage.localCommand === true) continue;
+    const previous = totalsByAttempt.get(turn.runAttemptId);
+    totalsByAttempt.set(turn.runAttemptId, {
+      inputTokens: (previous?.inputTokens ?? 0) + usage.inputTokens,
+      cachedInputTokens: (previous?.cachedInputTokens ?? 0) + (usage.cachedInputTokens ?? 0),
+      cacheCreationTokens: (previous?.cacheCreationTokens ?? 0) + (usage.cacheCreationTokens ?? 0),
+      reported:
+        previous?.reported === true ||
+        usage.cachedInputTokens !== undefined ||
+        usage.cacheCreationTokens !== undefined,
+    });
+  }
+  const readouts = new Map<ThreadStructure["runs"][number]["id"], PromptCacheReadout>();
+  for (const run of projection.runs) {
+    const totals =
+      run.activeAttemptId === null ? undefined : totalsByAttempt.get(run.activeAttemptId);
+    if (totals === undefined || !totals.reported || totals.inputTokens === 0) continue;
+    readouts.set(run.id, {
+      inputTokens: totals.inputTokens,
+      cachedInputTokens: totals.cachedInputTokens,
+      cacheCreationTokens: totals.cacheCreationTokens,
+    });
+  }
+  return readouts;
+}

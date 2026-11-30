@@ -15,6 +15,7 @@ export function recordedMigrations(
   try {
     db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   } catch {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing read-only SQLite preflight resolves a missing database synchronously.
     return NodeFS.existsSync(databasePath) ? null : [];
   }
   try {

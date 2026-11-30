@@ -41,11 +41,13 @@ import {
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver } from "./CodexDriver.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
+import * as ProviderInstanceRegistry from "../ProviderInstanceRegistry.ts";
 
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-codex-driver-maintenance-",
@@ -161,7 +163,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
         };
         const installation = yield* CodexInstallation.CodexInstallation;
         const serverConfig = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
+        const predictionCommands: Array<ChildProcess.StandardCommand> = [];
         const launches: Array<
           Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
         > = [];
@@ -213,8 +217,35 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
           Effect.provideService(
             ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make(() =>
+            ChildProcessSpawner.make((command) =>
               Effect.gen(function* () {
+                if (ChildProcess.isStandardCommand(command)) {
+                  const isMcpList = command.args.includes("mcp") && command.args.includes("list");
+                  if (isMcpList || command.args.includes("exec")) {
+                    if (!isMcpList) {
+                      predictionCommands.push(command);
+                      const outputIndex = command.args.indexOf("--output-last-message");
+                      const outputFile = command.args[outputIndex + 1];
+                      if (outputIndex === -1 || typeof outputFile !== "string") {
+                        return yield* Effect.die("Prediction must supply an output path");
+                      }
+                      yield* fs.writeFileString(outputFile, '{"suggestion":"Run the tests."}');
+                    }
+                    return ChildProcessSpawner.makeHandle({
+                      pid: ChildProcessSpawner.ProcessId(1),
+                      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                      isRunning: Effect.succeed(false),
+                      kill: () => Effect.void,
+                      unref: Effect.succeed(Effect.void),
+                      stdin: Sink.drain,
+                      stdout: isMcpList ? Stream.encodeText(Stream.make("[]")) : Stream.empty,
+                      stderr: Stream.empty,
+                      all: Stream.empty,
+                      getInputFd: () => Sink.drain,
+                      getOutputFd: () => Stream.empty,
+                    });
+                  }
+                }
                 if (replacementTiming === "during-probe") {
                   yield* Deferred.succeed(probeEntered, undefined);
                   yield* Deferred.await(resumeProbe);
@@ -292,6 +323,36 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(launch.settings.launchArgs).not.toContain("dummy-owned-access");
         expect(launch.environment.OPENAI_API_KEY).toBeUndefined();
         expect(launch.environment.CODEX_HOME).toBe(launch.settings.homePath);
+        const prediction = yield* Effect.gen(function* () {
+          const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+          return yield* registry.predictNextPrompt!({
+            modelSelection: { instanceId, model: "work-large" },
+            cwd: serverConfig.stateDir,
+            userText: "Implement the change.",
+            assistantText: "Implemented it.",
+          });
+        }).pipe(
+          Effect.provide(
+            ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(
+              Layer.provide(
+                Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                  getInstance: (id) => Effect.succeed(id === instanceId ? instance : undefined),
+                }),
+              ),
+            ),
+          ),
+        );
+        expect(prediction).toBe("Run the tests.");
+        expect(predictionCommands).toHaveLength(1);
+        const command = predictionCommands[0]!;
+        expect(command.command).toBe(executable.executablePath);
+        expect(command.args[command.args.indexOf("--model") + 1]).toBe("work-mini");
+        expect(command.options.env?.CODEX_HOME).toBe(launch.settings.homePath);
+        expect(command.options.env?.OPENAI_API_KEY).toBeUndefined();
+        const profileBinding = codexAppServerArgs(launch.settings.launchArgs).find((arg) =>
+          arg.startsWith("model_providers.openai_token_sharing="),
+        );
+        expect(command.args).toContain(profileBinding);
         const before = yield* instance.auth!.subscribe("test-owner").pipe(Stream.runHead);
         expect(Option.getOrThrow(before).phase).toBe("idle");
         yield* instance.auth!.logout(Effect.void);
@@ -316,7 +377,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ]).toContain(request.url);
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
-                return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    models: ["work-large", "work-mini"].map((slug) => ({
+                      slug,
+                      display_name: slug,
+                      visibility: "list",
+                    })),
+                  }),
+                );
               }
               return HttpClientResponse.fromWeb(
                 request,

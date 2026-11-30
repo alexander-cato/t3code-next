@@ -2733,3 +2733,18 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Desktop draws the system blur behind the window (vibrancy, acrylic). The app chrome and
+   sidebar let it through by the glass opacity; content panes keep their own opaque surfaces. */
+html[data-window-translucency="true"],
+html[data-window-translucency="true"] body {
+  background-color: color-mix(
+    in srgb,
+    var(--app-chrome-background) var(--glass-opacity),
+    transparent
+  );
+}
+
+html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
+  background-color: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
+}

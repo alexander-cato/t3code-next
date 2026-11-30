@@ -21,7 +21,7 @@ import {
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { relayManagedEnvironmentIds } from "./environmentSections";
+import { isAvailableRelayEnvironment } from "./environmentSections";
 
 export interface RelayEnvironmentView {
   readonly environment: RelayClientEnvironmentRecord;
@@ -50,10 +50,6 @@ export function useConnectionController() {
     "relay environment refresh",
   );
 
-  const registeredIds = useMemo(
-    () => relayManagedEnvironmentIds(connectedEnvironments),
-    [connectedEnvironments],
-  );
   const relayEnvironments = useMemo<ReadonlyArray<RelayEnvironmentView>>(
     () =>
       [...discovery.environments.values()].map((entry) => ({
@@ -66,8 +62,11 @@ export function useConnectionController() {
     [discovery.environments, messages],
   );
   const availableRelayEnvironments = useMemo(
-    () => relayEnvironments.filter((entry) => !registeredIds.has(entry.environment.environmentId)),
-    [registeredIds, relayEnvironments],
+    () =>
+      relayEnvironments.filter((entry) =>
+        isAvailableRelayEnvironment(entry.environment, connectedEnvironments),
+      ),
+    [connectedEnvironments, relayEnvironments],
   );
 
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
@@ -76,14 +75,16 @@ export function useConnectionController() {
       ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
     });
   const connectRelayEnvironment = (environment: RelayClientEnvironmentRecord) =>
-    registerEnvironment(
-      new RelayConnectionRegistration({
-        target: new RelayConnectionTarget({
-          environmentId: environment.environmentId,
-          label: environment.label,
-        }),
-      }),
-    );
+    environment.transport === "pinned_tls"
+      ? undefined
+      : registerEnvironment(
+          new RelayConnectionRegistration({
+            target: new RelayConnectionTarget({
+              environmentId: environment.environmentId,
+              label: environment.label,
+            }),
+          }),
+        );
   const removeEnvironment = (environmentId: EnvironmentId) =>
     removeEnvironmentMutation(environmentId);
   const setEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>

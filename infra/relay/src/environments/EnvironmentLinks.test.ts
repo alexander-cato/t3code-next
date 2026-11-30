@@ -1,14 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
+import { migrate } from "drizzle-orm/pglite/migrator";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
+import { relayMigrationConfig } from "../../scripts/migrate-postgres.ts";
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentLinks } from "../persistence/schema.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
@@ -76,17 +76,10 @@ describe("EnvironmentLinks", () => {
         Effect.promise(() => PGlite.create()),
         (client) => Effect.promise(() => client.close()),
       );
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const migrationsDir = yield* path.fromFileUrl(
-        new URL("../../migrations/postgres/", import.meta.url),
-      );
-      for (const name of (yield* fs.readDirectory(migrationsDir)).toSorted()) {
-        const migration = yield* fs.readFileString(`${migrationsDir}${name}/migration.sql`);
-        yield* Effect.promise(() => pg.exec(migration));
-      }
-
       const db = drizzle({ client: pg });
+      const migrations = yield* relayMigrationConfig;
+      yield* Effect.promise(() => migrate(db, migrations));
+      yield* Effect.promise(() => migrate(db, migrations));
       const matching = { userId: "user-1", environmentId: "env-1", environmentPublicKey: "key-1" };
       const revoked = { ...matching, environmentId: "revoked-env" };
       const timestamp = "2026-01-01T00:00:00.000Z";

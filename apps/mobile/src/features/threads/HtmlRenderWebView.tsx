@@ -1,3 +1,5 @@
+import { ProtectedDocumentPreview } from "../files/ProtectedDocumentPreview";
+import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -94,12 +96,28 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
-export function HtmlRenderWebView(props: {
+type HtmlRenderWebViewProps = {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
   readonly onLoadError?: () => void;
-}) {
+};
+
+export function HtmlRenderWebView(props: HtmlRenderWebViewProps) {
+  return isPinnedTlsAddress(props.uri) ? (
+    <ProtectedDocumentPreview
+      key={props.uri}
+      uri={props.uri}
+      kind="html"
+      title={props.title}
+      onLoadError={props.onLoadError}
+    />
+  ) : (
+    <InteractiveHtmlRenderWebView {...props} />
+  );
+}
+
+function InteractiveHtmlRenderWebView(props: HtmlRenderWebViewProps) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const [initialTheme] = useState(theme);

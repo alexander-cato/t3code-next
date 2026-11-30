@@ -206,6 +206,7 @@ export function normalizeClaudeTurnTokenUsage(
     ...observedFields,
     ...(otherUsage === undefined ? {} : { otherUsage }),
     usageScope: "main_agent",
+    ...(uncachedInputTokens !== undefined ? { uncachedInputTokens } : {}),
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
     ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),
     ...(thinkingTokens !== undefined && rawOutputTokens !== undefined

@@ -1,3 +1,4 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { GrokSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -312,6 +313,16 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
             ),
           ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })));
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled: enabled && !processEnv.XAI_API_KEY?.trim(),
+      credentialKey: `grok:${processEnv.GROK_HOME?.trim() || path.join(processEnv.HOME || processEnv.USERPROFILE || "", ".grok")}`,
+      command: effectiveConfig.binaryPath,
+      cwd: cwd,
+      env: processEnv,
+      methods: [{ id: "device", name: "Sign in with Grok", args: ["login", "--device-auth"] }],
+      refresh: snapshot.refresh,
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -321,6 +332,7 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
       enabled,
       snapshot,
       snapshotForCwd,
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

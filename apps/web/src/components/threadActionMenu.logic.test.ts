@@ -66,6 +66,30 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("offers a new tab and a split pane only where the menu names another thread", () => {
+    const ids = (state: ThreadActionMenuState) =>
+      buildThreadActionMenuItems(state).map((item) => item.id);
+    expect(ids(baseState)).not.toContain("open-in-new-tab");
+    expect(
+      ids({ ...baseState, workspace: { canOpenInNewTab: true, canOpenInSplit: true } }).slice(0, 2),
+    ).toEqual(["open-in-new-tab", "open-in-split"]);
+    // A read-only connection can still arrange its own screen.
+    expect(
+      ids({
+        ...baseState,
+        canOperate: false,
+        workspace: { canOpenInNewTab: true, canOpenInSplit: false },
+      }),
+    ).toContain("open-in-new-tab");
+    expect(
+      buildThreadActionMenuItems({
+        ...baseState,
+        canOperate: false,
+        workspace: { canOpenInNewTab: true, canOpenInSplit: true },
+      }).find((item) => item.id === "open-in-split")?.disabled,
+    ).toBeUndefined();
+  });
+
   it("disables archive and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,

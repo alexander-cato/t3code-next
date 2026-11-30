@@ -1,0 +1,147 @@
+import { expect, it } from "@effect/vitest";
+import { MessageId, THREAD_PINS_MAX, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ThreadNotes from "./ThreadNotes.ts";
+
+const alpha = ThreadId.make("thread:alpha");
+const beta = ThreadId.make("thread:beta");
+const gone = ThreadId.make("thread:gone");
+const titles: Record<string, string> = { [alpha]: "Release plan", [beta]: "Retro notes" };
+
+const layer = ThreadNotes.layer.pipe(
+  Layer.provide(
+    Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      findThread: (threadId) =>
+        Effect.succeed(
+          threadId in titles
+            ? ({ id: threadId, title: titles[threadId], deletedAt: null } as never)
+            : threadId === gone
+              ? ({ id: threadId, title: "Gone", deletedAt: "2026-11-29T00:00:00.000Z" } as never)
+              : null,
+        ),
+      getThreadTitles: (threadIds) =>
+        Effect.succeed(
+          Object.fromEntries(
+            threadIds.flatMap((id) => {
+              const title = titles[id];
+              return title === undefined ? [] : [[id, title]];
+            }),
+          ),
+        ),
+    }),
+  ),
+  Layer.provideMerge(Sqlite.layerMemory),
+);
+
+const latest = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const notes = yield* ThreadNotes.ThreadNotes;
+    const [snapshot] = yield* Stream.runCollect(notes.subscribe(threadId).pipe(Stream.take(1)));
+    return snapshot!;
+  });
+
+it.effect("saves a note, lists backlinks from other notes, and clears an empty note", () =>
+  Effect.gen(function* () {
+    const notes = yield* ThreadNotes.ThreadNotes;
+    const saved = yield* notes.setBody({ threadId: alpha, body: "Ship Friday." });
+    expect(saved.body).toBe("Ship Friday.");
+    expect(saved.updatedAt).not.toBeNull();
+
+    yield* notes.setBody({ threadId: beta, body: "Follow up on [[release PLAN]] tomorrow." });
+    expect((yield* latest(alpha)).backlinks).toEqual([{ threadId: beta, title: "Retro notes" }]);
+    expect((yield* latest(beta)).backlinks).toEqual([]);
+    // Clients drop brackets a link cannot hold, so the server looks for the same text.
+    expect(ThreadNotes.wikiLinkTarget(" Fix [auth]  flow ")).toBe("[[fix auth flow]]");
+
+    const cleared = yield* notes.setBody({ threadId: alpha, body: "  " });
+    expect(cleared).toMatchObject({ body: "", updatedAt: null });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("pins messages once each, keeps the oldest first, and caps the list", () =>
+  Effect.gen(function* () {
+    const notes = yield* ThreadNotes.ThreadNotes;
+    yield* notes.pin({
+      threadId: alpha,
+      messageId: MessageId.make("message:1"),
+      role: "assistant",
+      excerpt: `Line one\n\nline two ${"x".repeat(400)}`,
+    });
+    const repinned = yield* notes.pin({
+      threadId: alpha,
+      messageId: MessageId.make("message:1"),
+      role: "assistant",
+      excerpt: "Edited",
+    });
+    expect(repinned.pins).toHaveLength(1);
+    expect(repinned.pins[0]!.excerpt).toBe("Edited");
+    expect(ThreadNotes.pinExcerpt(`Line one\n\nline two ${"x".repeat(400)}`)).toMatch(
+      /^Line one line two x+…$/,
+    );
+
+    for (let index = 2; index <= THREAD_PINS_MAX; index++) {
+      yield* notes.pin({
+        threadId: alpha,
+        messageId: MessageId.make(`message:${index}`),
+        role: "user",
+        excerpt: `Message ${index}`,
+      });
+    }
+    const overLimit = yield* notes
+      .pin({
+        threadId: alpha,
+        messageId: MessageId.make("message:extra"),
+        role: "user",
+        excerpt: "",
+      })
+      .pipe(Effect.flip);
+    expect(overLimit.message).toContain(`${THREAD_PINS_MAX}`);
+
+    const unpinned = yield* notes.unpin({
+      threadId: alpha,
+      messageId: MessageId.make("message:1"),
+    });
+    expect(unpinned.pins).toHaveLength(THREAD_PINS_MAX - 1);
+    expect(unpinned.pins[0]!.messageId).toBe("message:2");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses deleted threads and forgets a thread's note and pins", () =>
+  Effect.gen(function* () {
+    const notes = yield* ThreadNotes.ThreadNotes;
+    const refused = yield* notes.setBody({ threadId: gone, body: "Hello" }).pipe(Effect.flip);
+    expect(refused.message).toBe("Thread not found.");
+
+    yield* notes.setBody({ threadId: alpha, body: "Keep" });
+    yield* notes.pin({
+      threadId: alpha,
+      messageId: MessageId.make("message:1"),
+      role: "user",
+      excerpt: "Hi",
+    });
+    yield* notes.forgetThread(alpha);
+    expect(yield* latest(alpha)).toMatchObject({ body: "", pins: [] });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps one recap per day, newest day first, and deletes by day", () =>
+  Effect.gen(function* () {
+    const notes = yield* ThreadNotes.ThreadNotes;
+    const recap = { title: "Recap", markdown: "# Recap", threadCount: 2 };
+    yield* notes.saveRecap({ ...recap, day: "2026-11-27" });
+    yield* notes.saveRecap({ ...recap, day: "2026-11-28" });
+    yield* notes.saveRecap({ ...recap, day: "2026-11-27", markdown: "# Replaced" });
+    const [list] = yield* Stream.runCollect(notes.subscribeRecaps().pipe(Stream.take(1)));
+    expect(list!.recaps.map((entry) => [entry.day, entry.markdown])).toEqual([
+      ["2026-11-28", "# Recap"],
+      ["2026-11-27", "# Replaced"],
+    ]);
+    expect(yield* notes.deleteRecap({ day: "2026-11-28" })).toEqual({ deleted: true });
+    expect(yield* notes.deleteRecap({ day: "2026-11-28" })).toEqual({ deleted: false });
+  }).pipe(Effect.provide(layer)),
+);

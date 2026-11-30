@@ -58,6 +58,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -1631,6 +1632,13 @@ it.effect("ingests new member threads of an owned child after the root turn term
     const childNodeId = NodeId.make("node:run-execution-late-child:child");
     const subagentNodeId = NodeId.make("node:run-execution-late-child:subagent");
     const childMessageIngested = yield* Deferred.make<void>();
+    const now = yield* DateTime.now;
+    const prediction =
+      yield* Deferred.make<
+        Parameters<
+          NonNullable<ProviderSessionManager.ProviderSessionManagerV2Shape["predictNextPrompt"]>
+        >[0]
+      >();
     const order = yield* Ref.make<ReadonlyArray<string>>([]);
     const origins = yield* Ref.make<ReadonlyArray<readonly [string, unknown, unknown]>>([]);
     const requests = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -1650,6 +1658,9 @@ it.effect("ingests new member threads of an owned child after the root turn term
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            predictNextPrompt: (input) => Deferred.succeed(prediction, input).pipe(Effect.asVoid),
+          }),
           layerTurnItemPositionsTest,
           mockEventSink({
             write: () => Effect.succeed([]),
@@ -1701,6 +1712,30 @@ it.effect("ingests new member threads of an owned child after the root turn term
       ),
     );
     const events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> = [
+      {
+        type: "turn_item.updated",
+        driver,
+        turnItem: {
+          type: "assistant_message",
+          id: TurnItemId.make("turn-item:run-execution-late-child:assistant"),
+          messageId: MessageId.make("message:run-execution-late-child:assistant"),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId,
+          providerTurnId: rootProviderTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          text: "I started the worker.",
+          streaming: false,
+        },
+      },
       {
         type: "app_thread.created",
         driver,
@@ -1818,6 +1853,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
         appThread: rootAppThread(threadId),
         providerSessionId,
         session: {
+          driver,
           events: Stream.fromIterable(events),
           startTurn: () => Effect.void,
         } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
@@ -1862,6 +1898,17 @@ it.effect("ingests new member threads of an owned child after the root turn term
           },
         },
       });
+      assert.deepEqual(
+        yield* Deferred.await(prediction).pipe(Effect.timeoutOption("2 seconds")),
+        Option.some({
+          threadId,
+          runId,
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+          cwd: process.cwd(),
+          userText: "Spawn a child and finish.",
+          assistantText: "I started the worker.",
+        }),
+      );
     }).pipe(Effect.provide(layerTest));
 
     const observed = yield* Deferred.await(childMessageIngested).pipe(
@@ -1872,7 +1919,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
     // The run's message started the root; the parent agent started the child's turn.
     const recorded = yield* Ref.get(origins);
     assert.deepEqual(recorded[0]?.slice(0, 2), [
-      "app_thread.created",
+      "turn_item.updated",
       { createdBy: "user", creationSource: "web", scheduled: false, subagent: false },
     ]);
     assert.deepEqual(

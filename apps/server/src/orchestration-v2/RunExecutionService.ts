@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -43,6 +44,8 @@ import * as Stream from "effect/Stream";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import { supportsPromptPrediction } from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -733,6 +736,9 @@ export const layer: Layer.Layer<
     const eventSink = yield* EventSink.EventSinkV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const sessionManager = yield* Effect.serviceOption(
+      ProviderSessionManager.ProviderSessionManagerV2,
+    );
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
@@ -1926,6 +1932,14 @@ export const layer: Layer.Layer<
           }
           yield* scheduleIdleFlush;
         });
+        const useAuxiliaryPrediction =
+          Option.isSome(sessionManager) &&
+          supportsPromptPrediction(input.session.driver) &&
+          input.message.createdBy === "user" &&
+          !isDelegatedAppThread(input.appThread) &&
+          input.message.text.trim() !== "" &&
+          !input.message.text.trimStart().startsWith("/");
+        let latestAssistantText = "";
         const ingestEvent = Effect.fnUntraced(function* ({
           event,
           accepted,
@@ -2023,10 +2037,38 @@ export const layer: Layer.Layer<
               Math.max(current, event.turnItem.ordinal),
             );
           }
+          if (
+            useAuxiliaryPrediction &&
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.threadId === input.run.threadId &&
+            event.turnItem.providerThreadId === input.providerThread.id &&
+            !event.turnItem.streaming &&
+            event.turnItem.delivery !== "async"
+          ) {
+            latestAssistantText = event.turnItem.text;
+          }
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
             yield* Ref.set(rootTerminalSeen, true);
             yield* finalizeRootRun(event);
+            if (
+              useAuxiliaryPrediction &&
+              Option.isSome(sessionManager) &&
+              event.status === "completed" &&
+              latestAssistantText.trim() !== "" &&
+              input.runtimePolicy.cwd !== null
+            ) {
+              const predict = sessionManager.value.predictNextPrompt?.({
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                modelSelection: input.modelSelection,
+                cwd: input.runtimePolicy.cwd,
+                userText: input.message.text,
+                assistantText: latestAssistantText,
+              });
+              if (predict) yield* predict.pipe(Effect.forkIn(scope));
+            }
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {

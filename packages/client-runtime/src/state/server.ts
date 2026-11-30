@@ -1546,6 +1546,33 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    mcpConnectors: {
+      // A read: the server enforces providers:manage, and the page asks only when it may.
+      list: createEnvironmentRpcQueryAtomFamily(runtime, {
+        label: "environment-data:mcp-connectors:list",
+        tag: WS_METHODS.mcpConnectorsList,
+      }),
+      save: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:mcp-connectors:save",
+        tag: WS_METHODS.mcpConnectorsSave,
+      }),
+      remove: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:mcp-connectors:remove",
+        tag: WS_METHODS.mcpConnectorsRemove,
+      }),
+      signInStart: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:mcp-connectors:sign-in-start",
+        tag: WS_METHODS.mcpConnectorsSignInStart,
+      }),
+      signInComplete: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:mcp-connectors:sign-in-complete",
+        tag: WS_METHODS.mcpConnectorsSignInComplete,
+      }),
+      revoke: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:mcp-connectors:revoke",
+        tag: WS_METHODS.mcpConnectorsRevoke,
+      }),
+    },
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

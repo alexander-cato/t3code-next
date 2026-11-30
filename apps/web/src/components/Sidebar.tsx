@@ -262,6 +262,8 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarNeedsYou } from "./sidebar/SidebarNeedsYou";
+import { openThreadInNewTab, openThreadInSplit } from "../workspaceActions";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -2785,6 +2787,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              workspace: {
+                canOpenInNewTab: routeThreadKey !== threadKey,
+                canOpenInSplit: routeThreadKey !== null && routeThreadKey !== threadKey,
+              },
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2818,6 +2824,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "open-in-new-tab":
+            if (isMobile) setOpenMobile(false);
+            openThreadInNewTab(router, threadRef);
+            return;
+          case "open-in-split":
+            openThreadInSplit(router, threadRef);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(
@@ -3396,6 +3409,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {isSearchingThreads ? null : <SidebarNeedsYou routeThreadKey={routeThreadKey} />}
           </SidebarGroup>
         }
       >

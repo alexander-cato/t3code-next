@@ -30,6 +30,7 @@ const runtimeMock = {
     promptParts: [] as ReadonlyArray<unknown>[],
     promptInputs: [] as Array<Parameters<OpencodeClient["session"]["prompt"]>[0]>,
     authHeaders: [] as Array<string | null>,
+    sessionCreateInputs: [] as Array<unknown>,
     closeCalls: [] as string[],
     sessionCreateCalls: 0,
     sessionCalls: [] as string[],
@@ -54,6 +55,7 @@ const runtimeMock = {
     this.state.authHeaders.length = 0;
     this.state.closeCalls.length = 0;
     this.state.sessionCreateCalls = 0;
+    this.state.sessionCreateInputs.length = 0;
     this.state.sessionCalls.length = 0;
     this.state.onSessionCreate = undefined;
     this.state.onPrompt = undefined;
@@ -119,8 +121,9 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
         }),
       },
       session: {
-        create: async (_input: unknown, options?: { readonly signal?: AbortSignal }) => {
+        create: async (input: unknown, options?: { readonly signal?: AbortSignal }) => {
           runtimeMock.state.sessionCreateCalls += 1;
+          runtimeMock.state.sessionCreateInputs.push(input);
           if (runtimeMock.state.onSessionCreate) {
             return runtimeMock.state.onSessionCreate(options?.signal);
           }
@@ -263,6 +266,49 @@ const advanceIdleClock = Effect.gen(function* () {
 });
 
 it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
+  it.effect(
+    "predicts through the same OpenCode server and upstream model account with tools denied",
+    () =>
+      withOpenCodeTextGeneration(EXISTING_SERVER_OPENCODE_SETTINGS, (textGeneration) =>
+        Effect.gen(function* () {
+          runtimeMock.state.promptResult = {
+            data: { parts: [{ type: "text", text: '{"suggestion":"Run the tests."}' }] },
+          };
+          const result = yield* textGeneration.predictNextPrompt!({
+            cwd: process.cwd(),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("opencode-work"),
+              model: "openai/gpt-5-mini",
+            },
+            userText: "Fix the login flow.",
+            assistantText: "Fixed the callback.",
+          });
+          expect(result).toBe("Run the tests.");
+          expect(runtimeMock.state.promptUrls).toEqual([
+            EXISTING_SERVER_OPENCODE_SETTINGS.serverUrl,
+          ]);
+          expect(runtimeMock.state.authHeaders).toEqual([
+            `Basic ${btoa("opencode:secret-password")}`,
+          ]);
+          expect(runtimeMock.state.sessionCreateInputs).toEqual([
+            {
+              title: "T3 Code predictNextPrompt",
+              permission: [{ permission: "*", pattern: "*", action: "deny" }],
+            },
+          ]);
+          expect(runtimeMock.state.promptInputs[0]).toMatchObject({
+            model: { providerID: "openai", modelID: "gpt-5-mini" },
+            parts: [
+              {
+                type: "text",
+                text: expect.stringContaining('JSON object with one string key, "suggestion"'),
+              },
+            ],
+          });
+        }),
+      ),
+  );
+
   it.effect("omits stale reasoning variants when generating commit messages", () =>
     withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
       Effect.gen(function* () {

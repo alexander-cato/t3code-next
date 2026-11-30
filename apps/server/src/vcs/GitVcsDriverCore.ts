@@ -29,6 +29,7 @@ import {
   GitCommandError,
   type GitCommandFailureReason,
   T3_PROJECT_FILE_NAME,
+  type ReviewBlameInput,
   type ReviewBranchCommitsInput,
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
@@ -48,6 +49,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import { parseGitBlamePorcelain } from "./gitBlame.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
@@ -113,6 +115,8 @@ const truncateReviewSubject = (subject: string) =>
       : REVIEW_BRANCH_SUBJECT_LIMIT,
   );
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
+// Porcelain repeats each line's content, so this keeps roughly a 2 MB file's worth of blame.
+const REVIEW_BLAME_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
@@ -5954,6 +5958,71 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { oldContents, newContents };
   });
 
+  const reviewBlameError = (cwd: string, detail: string) =>
+    new GitCommandError({
+      operation: "GitVcsDriver.getReviewBlame",
+      command: "git blame",
+      cwd,
+      detail,
+    });
+
+  const getReviewBlame = Effect.fn("getReviewBlame")(function* (input: ReviewBlameInput) {
+    const repository = yield* resolveReviewRepository(input.cwd, false);
+    if (!repository?.worktreeRoot) {
+      return yield* reviewBlameError(input.cwd, "Could not resolve the Git repository root.");
+    }
+    // Paths are repository-relative, and blame reads its path relative to the cwd.
+    const cwd = repository.worktreeRoot;
+    // Blame has no --end-of-options, so the revision reaches it only as a resolved object id.
+    let revision: string | null = null;
+    if (input.rev !== undefined) {
+      const resolved = yield* executeGit(
+        "GitVcsDriver.getReviewBlame.revision",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", `${input.rev}^{commit}`],
+        { allowNonZeroExit: true, env: { GIT_NO_LAZY_FETCH: "1" } },
+      );
+      const sha = resolved.stdout.trim();
+      if (resolved.exitCode !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
+        return yield* reviewBlameError(cwd, `Revision '${input.rev}' is not available.`);
+      }
+      revision = sha;
+    }
+    const result = yield* executeGit(
+      "GitVcsDriver.getReviewBlame",
+      cwd,
+      ["blame", "--porcelain", ...(revision === null ? [] : [revision]), "--", input.path],
+      {
+        allowNonZeroExit: true,
+        maxOutputBytes: REVIEW_BLAME_MAX_OUTPUT_BYTES,
+        appendTruncationMarker: true,
+        env: { GIT_NO_LAZY_FETCH: "1" },
+      },
+    );
+    if (result.exitCode === 0) {
+      return parseGitBlamePorcelain(result.stdout, result.stdoutTruncated);
+    }
+    if (revision === null) {
+      // Git refuses to blame an untracked file, which simply has no commits yet.
+      const untracked = yield* executeGit(
+        "GitVcsDriver.getReviewBlame.untracked",
+        cwd,
+        ["ls-files", "-z", "--others", "--", input.path],
+        {
+          allowNonZeroExit: true,
+          maxOutputBytes: 64 * 1024,
+          appendTruncationMarker: true,
+          env: { GIT_LITERAL_PATHSPECS: "1" },
+        },
+      );
+      const listed = input.path.replace(/^(?:\.\/)+/, "");
+      if (untracked.exitCode === 0 && untracked.stdout.split("\0").includes(listed)) {
+        return { commits: [], ranges: [], truncated: false };
+      }
+    }
+    return yield* reviewBlameError(cwd, `Could not blame '${input.path}'.`);
+  });
+
   const readConfigValue: GitVcsDriver.GitVcsDriver["Service"]["readConfigValue"] = (cwd, key) =>
     runGitStdout("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], true).pipe(
       Effect.map(trimAsciiWhitespace),
@@ -7866,6 +7935,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,
+    getReviewBlame,
     readConfigValue,
     readBranchBase,
     resolveBranchName,

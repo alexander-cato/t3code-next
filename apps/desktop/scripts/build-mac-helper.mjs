@@ -10,23 +10,32 @@ const hostArch = process.arch;
 const hostPlatform = process.platform;
 
 const { values } = NodeUtil.parseArgs({
-  options: { output: { type: "string" }, arch: { type: "string", default: hostArch } },
+  options: {
+    output: { type: "string" },
+    arch: { type: "string", default: hostArch },
+    "host-computer-use": { type: "boolean" },
+  },
 });
+const computerUse = values["host-computer-use"] === true;
+const name = computerUse ? "host-computer-use" : "apple-speech";
+const description = computerUse ? "Host Computer Use" : "Apple Speech";
+const deploymentVersion = computerUse ? "14.2" : "26.0";
+const swiftVersion = computerUse ? "6" : "5";
 // Packaging passes --output and must not ship without the helper; dev builds only lose the option.
 const required = values.output !== undefined;
 
 if (hostPlatform !== "darwin") {
-  if (required) throw new Error("The Apple Speech helper can only be built on macOS.");
+  if (required) throw new Error(`The ${description} helper can only be built on macOS.`);
 } else {
   const targets = { arm64: ["arm64"], x64: ["x86_64"], universal: ["arm64", "x86_64"] }[
     values.arch
   ];
   if (targets === undefined) throw new Error(`Unsupported macOS architecture: ${values.arch}`);
-  const root = NodeURL.fileURLToPath(new URL("../../../native/apple-speech/", import.meta.url));
-  const sources = ["AppleSpeech.swift", "AppleSpeechEngine.swift"].map((file) =>
-    NodePath.resolve(root, file),
-  );
-  const output = values.output ?? NodePath.resolve(root, "build", values.arch, "t3-apple-speech");
+  const root = NodeURL.fileURLToPath(new URL(`../../../native/${name}/`, import.meta.url));
+  const sources = (
+    computerUse ? ["HostComputerUse.swift"] : ["AppleSpeech.swift", "AppleSpeechEngine.swift"]
+  ).map((file) => NodePath.resolve(root, file));
+  const output = values.output ?? NodePath.resolve(root, "build", values.arch, `t3-${name}`);
   let current = false;
   try {
     current =
@@ -48,10 +57,10 @@ if (hostPlatform !== "darwin") {
             "swiftc",
             "-O",
             "-swift-version",
-            "5",
+            swiftVersion,
             "-parse-as-library",
             "-target",
-            `${target}-apple-macos26.0`,
+            `${target}-apple-macos${deploymentVersion}`,
             ...sources,
             "-o",
             slices[index],
@@ -65,10 +74,10 @@ if (hostPlatform !== "darwin") {
       NodeFS.renameSync(temporary, output);
     } catch (cause) {
       if (required)
-        throw new Error("Building the Apple Speech helper requires Xcode 26 or later.", { cause });
-      console.warn(
-        "Skipping the Apple Speech helper (needs Xcode 26 or later); on-device Mac dictation is unavailable in this build.",
-      );
+        throw new Error(`Building the ${description} helper requires Xcode 26 or later.`, {
+          cause,
+        });
+      console.warn(`Skipping the ${description} helper (needs Xcode 26 or later).`);
     } finally {
       for (const file of [temporary, ...slices]) NodeFS.rmSync(file, { force: true });
     }

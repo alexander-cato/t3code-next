@@ -71,6 +71,15 @@ const check = (input: Parameters<OtlpEndpointCheck.OtlpEndpointCheck["Service"][
   });
 
 describe("OtlpEndpointCheck", () => {
+  it.effect("does not send a probe to an upstream collector", () => {
+    const { requests, layer } = checkWith(200);
+    return Effect.gen(function* () {
+      const result = yield* check({ signal: "traces", url: "https://relay.t3.codes/v1/traces" });
+      assert.deepEqual(result, { _tag: "Unreachable", timedOut: false });
+      assert.lengthOf(requests, 0);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("keeps T3 credentials paired with each running signal endpoint", () => {
     const signalExport = { ...DEFAULT_SIGNAL_EXPORT, headers: { "x-api-key": "secret" } };
     const { requests, layer } = checkWith(200, {

@@ -26,6 +26,7 @@ import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { supportsWindowTranslucency } from "../../windowTranslucency";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -268,6 +269,36 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+
+        {supportsWindowTranslucency() ? (
+          <SettingsRow
+            {...searchableSetting("window-translucency")}
+            description={gt(
+              "Let the desktop show through the sidebar with the system blur. Glass opacity sets how much.",
+            )}
+            resetAction={
+              settings.windowTranslucency !== DEFAULT_UNIFIED_SETTINGS.windowTranslucency ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset window translucency to default")}
+                  onClick={() =>
+                    updateSettings({
+                      windowTranslucency: DEFAULT_UNIFIED_SETTINGS.windowTranslucency,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.windowTranslucency}
+                onCheckedChange={(checked) =>
+                  updateSettings({ windowTranslucency: Boolean(checked) })
+                }
+                aria-label={gt("Window translucency")}
+              />
+            }
+          />
+        ) : null}
 
         <SettingsRow
           {...searchableSetting("chat-width")}

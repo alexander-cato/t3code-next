@@ -105,6 +105,28 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+
+  it("offers /goal and /debug everywhere and Claude's /design only when Claude reports it", () => {
+    const build = (slashCommands: ReadonlyArray<string>, atMessageStart = true) =>
+      buildComposerSlashCommandItems({
+        query: "",
+        atMessageStart,
+        hasThread: true,
+        selectedProviderStatus: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          slashCommands: slashCommands.map((name) => ({ name, description: `Native ${name}` })),
+        },
+      }).map((item) => item.id);
+    expect(build(["goal"])).toEqual(["cmd:model", "cmd:goal", "cmd:debug"]);
+    expect(build(["design", "slides"])).toEqual([
+      "cmd:model",
+      "cmd:goal",
+      "cmd:debug",
+      "pcmd:design",
+      "pcmd:slides",
+    ]);
+    expect(build(["design"], false)).toEqual(["cmd:model"]);
+  });
 });
 
 describe("mobile model mentions", () => {

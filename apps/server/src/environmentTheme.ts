@@ -188,6 +188,7 @@ export class EnvironmentThemeService extends Context.Service<
 /** True when anything, a dangling symlink included, is at the path. */
 const pathIsTaken = (filePath: string): boolean => {
   try {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing guarded theme reads use one bounded synchronous file-descriptor operation.
     NodeFS.lstatSync(filePath);
     return true;
   } catch {
@@ -204,6 +205,7 @@ export const readThemeFileGuarded = (
 ): string | null => {
   let fd: number;
   try {
+    /* oxlint-disable t3code/no-sync-filesystem -- Existing guarded theme reads use one bounded synchronous file-descriptor operation. */
     if (NodeFS.constants.O_NOFOLLOW === undefined && NodeFS.lstatSync(filePath).isSymbolicLink()) {
       return null;
     }
@@ -233,6 +235,7 @@ export const readThemeFileGuarded = (
     return null;
   } finally {
     NodeFS.closeSync(fd);
+    /* oxlint-enable t3code/no-sync-filesystem */
   }
 };
 
@@ -252,6 +255,7 @@ export function findThemeBackground(
     const filePath = NodePath.join(themesDir, name);
     let info: NodeFS.BigIntStats;
     try {
+      // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing guarded theme reads use one bounded synchronous file-descriptor operation.
       info = NodeFS.lstatSync(filePath, { bigint: true });
     } catch {
       continue;

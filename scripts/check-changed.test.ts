@@ -49,6 +49,21 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
   });
 
+  it("gates the web Replay scenario on its app and harness inputs", () => {
+    const packages = readWorkspace();
+    const runsWebScenarios = (file: string) =>
+      decide([file], packages, false).outputs.test_web_scenarios;
+    assert.isTrue(runsWebScenarios("apps/web/src/router.tsx"));
+    assert.isTrue(runsWebScenarios("apps/server/src/server.ts"));
+    assert.isTrue(runsWebScenarios("packages/contracts/src/server.ts"));
+    assert.isTrue(runsWebScenarios("scripts/scenarios/thread-opens-by-link.e2e.ts"));
+    assert.isTrue(runsWebScenarios("scripts/e2e.config.ts"));
+    assert.isFalse(runsWebScenarios("apps/mobile/src/App.tsx"));
+    assert.isFalse(runsWebScenarios("scripts/scenarios/mobile-opens-a-seeded-thread.e2e.ts"));
+    assert.isFalse(runsWebScenarios("docs/user/install.md"));
+    assert.isTrue(decide([], packages, true).outputs.test_web_scenarios);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>

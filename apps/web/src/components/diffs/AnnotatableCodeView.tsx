@@ -36,6 +36,7 @@ interface DiffCommentAnnotationGroup {
 }
 
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
+export type AnnotatableCodeViewAnnotation = DiffCommentAnnotationGroup;
 export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGroup, undefined>;
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
@@ -72,7 +73,7 @@ function appendAnnotationEntry(
   );
 }
 
-interface AnnotatableCodeViewProps {
+export interface AnnotatableCodeViewProps {
   environmentId?: EnvironmentId | undefined;
   projectId?: ProjectId | null | undefined;
   codeViewKey: string;
@@ -82,6 +83,8 @@ interface AnnotatableCodeViewProps {
     fileKey: string;
     fileVersion: number;
     collapsed: boolean;
+    /** Edits the working-tree side; needs the file's full contents, as a loader provides. */
+    edit?: boolean;
   }>;
   pendingFiles: ReadonlyArray<FileDiffMetadata>;
   sectionId: string;
@@ -94,7 +97,7 @@ interface AnnotatableCodeViewProps {
   renderCodeViewFooter?: () => ReactNode;
   unsafeCSSExtra?: string;
   renderHeaderMetadata?: (fileDiff: FileDiffMetadata) => ReactNode;
-  renderHeaderFilenameSuffix: (fileDiff: FileDiffMetadata) => ReactNode;
+  renderHeaderFilenameSuffix: (fileDiff: FileDiffMetadata, fileKey: string) => ReactNode;
   renderHeaderPrefix: (
     fileDiff: FileDiffMetadata,
     fileKey: string,
@@ -104,6 +107,8 @@ interface AnnotatableCodeViewProps {
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
   renderImagePreview?: (path: string) => ReactNode;
+  onItemEditChange?: CodeViewProps<DiffCommentAnnotationGroup, undefined>["onItemEditChange"];
+  onItemEditComplete?: CodeViewProps<DiffCommentAnnotationGroup, undefined>["onItemEditComplete"];
 }
 
 interface DiffSelectionContext {
@@ -131,6 +136,8 @@ export function AnnotatableCodeView({
   onFileCollapsedChange,
   imagePreviewPath,
   renderImagePreview,
+  onItemEditChange,
+  onItemEditComplete,
 }: AnnotatableCodeViewProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -165,7 +172,7 @@ export function AnnotatableCodeView({
     setSelectedLines(null);
   }
   const items: CodeViewDiffItem<DiffCommentAnnotationGroup>[] = files.map(
-    ({ fileDiff, filePath, fileKey, fileVersion, collapsed }) => {
+    ({ fileDiff, filePath, fileKey, fileVersion, collapsed, edit = false }) => {
       const persisted = reviewComments
         .filter(
           (comment) =>
@@ -198,8 +205,9 @@ export function AnnotatableCodeView({
         fileDiff,
         annotations,
         collapsed,
+        ...(edit ? { edit } : {}),
         version: fnv1a32(
-          `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:${annotations
+          `${fileVersion}:${collapsed ? "1" : "0"}:${edit ? "1" : "0"}:${imagePath ?? ""}:${annotations
             .flatMap((annotation) =>
               annotation.metadata.entries.map(
                 (entry) => `${entry.id}:${entry.rangeLabel}:${entry.text}`,
@@ -285,6 +293,8 @@ export function AnnotatableCodeView({
           }
         : {})}
       {...(renderCodeViewFooter ? { renderCodeViewFooter } : {})}
+      {...(onItemEditChange ? { onItemEditChange } : {})}
+      {...(onItemEditComplete ? { onItemEditComplete } : {})}
       items={items}
       selectedLines={selectedLines}
       onSelectedLinesChange={setSelectedLines}
@@ -297,7 +307,7 @@ export function AnnotatableCodeView({
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
       }}
       renderHeaderFilenameSuffix={(item) =>
-        item.type === "diff" ? renderHeaderFilenameSuffix(item.fileDiff) : null
+        item.type === "diff" ? renderHeaderFilenameSuffix(item.fileDiff, item.id) : null
       }
       renderHeaderPrefix={(item) =>
         item.type === "diff"

@@ -14,6 +14,9 @@ export class TurnItemPositionStoreError extends Schema.TaggedError<TurnItemPosit
   },
 ) {}
 
+const RUN_ORDINAL_STRIDE = 1_000_000;
+export const MAX_RUNLESS_ITEM_ORDINAL = RUN_ORDINAL_STRIDE - 1;
+
 const isTurnItemPositionStoreError = Schema.is(TurnItemPositionStoreError);
 
 export interface TurnItemPositionStoreV2Shape {
@@ -30,6 +33,7 @@ export interface TurnItemPositionStoreV2Shape {
   readonly normalize: (
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
+    preservePosition?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -70,8 +74,8 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
                 LIMIT 1
               `;
           const runOrdinal = suppliedRunOrdinal ?? runRows[0]?.ordinal ?? null;
-          const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
-          const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
+          const lowerBound = runOrdinal === null ? 0 : runOrdinal * RUN_ORDINAL_STRIDE;
+          const upperBound = lowerBound + MAX_RUNLESS_ITEM_ORDINAL;
           const current = existing[0]?.ordinal;
           if (current !== undefined) {
             // A steer that missed its turn starts the next run; it moves into that run's range.
@@ -140,7 +144,24 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     return TurnItemPositionStoreV2.of({
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
-      normalize: Effect.fnUntraced(function* (item, runOrdinal) {
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, preservePosition) {
+        if (preservePosition) {
+          yield* sql`
+            INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, ordinal)
+            VALUES (${item.threadId}, ${item.id}, ${item.ordinal})
+            ON CONFLICT(thread_id, turn_item_id) DO UPDATE SET ordinal = excluded.ordinal
+          `.pipe(
+            Effect.mapError(
+              (cause) =>
+                new TurnItemPositionStoreError({
+                  threadId: item.threadId,
+                  turnItemId: item.id,
+                  cause,
+                }),
+            ),
+          );
+          return item;
+        }
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,

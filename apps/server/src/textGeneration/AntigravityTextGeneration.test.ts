@@ -63,6 +63,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly sessionId?: string;
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
+    readonly availableModels?: ReadonlyArray<string>;
     readonly rejectThinkingUpdate?: boolean;
   } = {},
 ) {
@@ -178,10 +179,9 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               category: "model",
               type: "select",
               currentValue: currentModel,
-              options: [
-                { value: modelSelection.model, name: "Gemini test" },
-                { value: "gemini-native-default", name: "Gemini native default" },
-              ],
+              options: (
+                options.availableModels ?? [modelSelection.model, "gemini-native-default"]
+              ).map((value) => ({ value, name: value })),
             },
           ];
           if (currentModel === modelSelection.model) {
@@ -327,6 +327,33 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 });
 
 it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
+  it.effect("predicts on a small model in the existing authenticated profile", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({
+        initialModel: "gemini-4-carbon",
+        availableModels: ["gemini-4-carbon", "gemini-3.8-flash"],
+        outputs: ['{"suggestion":"Check the callback with a test."}'],
+      });
+      const text = yield* fixture.textGeneration.predictNextPrompt!({
+        cwd: fixture.projectDirectory,
+        modelSelection: { ...modelSelection, model: "gemini-3.8-flash" },
+        userText: "Fix the login flow.",
+        assistantText: "Fixed the callback.",
+      });
+      expect(text).toBe("Check the callback with a test.");
+      expect(fixture.state.selectedModels).toEqual(["gemini-3.8-flash"]);
+      expect(fixture.state.workspaces).toHaveLength(1);
+      expect(fixture.state.workspaces[0]).not.toBe(fixture.projectDirectory);
+      expect(fixture.state.prompts[0]?.prompt).toMatchObject([
+        {
+          type: "text",
+          text: expect.stringContaining('JSON object with one string key, "suggestion"'),
+        },
+      ]);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
   it.effect.each([false, true])(
     "generates all helper types and cleans up with startupSkills=%s",
     (startupSkills) =>

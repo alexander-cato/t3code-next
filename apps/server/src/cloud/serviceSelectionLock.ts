@@ -17,6 +17,7 @@ export async function acquireServiceSelectionLock(
   const waitForRetry =
     options?.waitForRetry ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
   const directory = NodePath.dirname(selectionPath);
+  /* oxlint-disable t3code/no-sync-filesystem -- Existing service-selection lock uses atomic synchronous ownership operations. */
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = selectionPath + ".selection-lock";
   const owner = `${process.pid}.${bootEpochSeconds()}.${NodeCrypto.randomUUID()}`;
@@ -45,6 +46,7 @@ export async function acquireServiceSelectionLock(
         NodeFS.renameSync(candidate, lock);
         return () => {
           NodeFS.unlinkSync(NodePath.join(lock, owner));
+          /* oxlint-enable t3code/no-sync-filesystem */
           removeEmptyLock();
         };
       } catch (error) {
@@ -58,6 +60,7 @@ export async function acquireServiceSelectionLock(
       }
       let owners: string[] = [];
       try {
+        // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing service-selection lock uses atomic synchronous ownership operations.
         owners = NodeFS.readdirSync(lock);
       } catch (error) {
         // A Windows rename can fail with EPERM while no lock exists; keep the deadline and delay.
@@ -85,6 +88,7 @@ export async function acquireServiceSelectionLock(
         if (dead) {
           // Remove only this dead owner's unique file, never a replacement owner's.
           try {
+            // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing service-selection lock uses atomic synchronous ownership operations.
             NodeFS.unlinkSync(NodePath.join(lock, previous));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -99,6 +103,7 @@ export async function acquireServiceSelectionLock(
       await waitForRetry();
     }
   } finally {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing service-selection lock uses atomic synchronous ownership operations.
     NodeFS.rmSync(candidate, { recursive: true, force: true });
   }
 }

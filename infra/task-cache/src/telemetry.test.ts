@@ -88,7 +88,7 @@ it("deduplicates shared summaries and retries delivery without credentials in qu
   }
 });
 
-it("skips unauthenticated endpoints without consuming the delivery budget", async () => {
+it("skips unauthenticated and upstream endpoints without consuming the delivery budget", async () => {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cache-queue-"));
   const endpoint = "https://cache.example/projects/t3code";
   try {
@@ -100,6 +100,12 @@ it("skips unauthenticated endpoints without consuming the delivery budget", asyn
         NodePath.join(queue, file),
         JSON.stringify({ endpoint: "https://old.example/projects/t3code", event: { id: file } }),
       );
+    const upstream = "https://t3-task-cache.pinglabs.workers.dev/projects/t3code";
+    skipped.push("a-upstream.json");
+    NodeFS.writeFileSync(
+      NodePath.join(queue, "a-upstream.json"),
+      JSON.stringify({ endpoint: upstream, event: { id: "upstream" } }),
+    );
     NodeFS.writeFileSync(
       NodePath.join(queue, "b.json"),
       JSON.stringify({ endpoint, event: { id: "current" } }),
@@ -107,7 +113,10 @@ it("skips unauthenticated endpoints without consuming the delivery budget", asyn
     NodeFS.mkdirSync(NodePath.join(home, ".config/t3-task-cache"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(home, ".config/t3-task-cache/credentials.json"),
-      JSON.stringify({ [endpoint]: { name: "alice", token: "secret-token" } }),
+      JSON.stringify({
+        [endpoint]: { name: "alice", token: "secret-token" },
+        [upstream]: { name: "alice", token: "legacy-token" },
+      }),
     );
     using request = vi
       .spyOn(globalThis, "fetch")

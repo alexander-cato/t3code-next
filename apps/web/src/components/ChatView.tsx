@@ -107,6 +107,7 @@ import {
   limitRecoveryOwnsSnooze,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  nativeSubagentReply,
   resolveWorkflowOpening,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -148,6 +149,8 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { ThreadTabStrip } from "./workspace/ThreadTabStrip";
+import { useSideChatToggleShortcut } from "./workspace/useSideChatToggleShortcut";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -167,7 +170,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
-import { composerRequiresModifier } from "../composer-logic";
+import { composerRequiresModifier, formatAssistantCitationForComposer } from "../composer-logic";
 import {
   derivePhase,
   deriveActiveWorkStartedAt,
@@ -226,6 +229,7 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
+import { requestThreadCommitPush } from "./gitActionBus";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -323,10 +327,12 @@ import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
+import { NativeSubagentReplyForm } from "./chat/NativeSubagentReplyForm";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
+import { useThreadExport } from "../hooks/useThreadExport";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRemoteOpenState } from "~/remoteOpen";
@@ -373,6 +379,7 @@ import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
   latestProviderTurnTokenUsage,
+  promptCacheReadoutsByRun,
   shouldOfferResumeCompaction,
 } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -1910,8 +1917,13 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo ||
     (activeProject?.trackedFolders?.length ?? 0) > 0 ||
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
-  // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
+  // Provider-native subagents get no full composer; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
+  // The server sets the capability only while it can route a message to this exact running child.
+  const nativeReply = nativeSubagentReply({
+    thread: serverThread?.source,
+    messages: serverProjection?.nativeSubagentMessages,
+  });
   const composerMounted = !showProviderSubagentBar;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
@@ -2985,6 +2997,23 @@ export default function ChatView(props: ChatViewProps) {
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
       },
+      "git.commitPush": ({ event }) => {
+        if (activeThreadRef === null) return false;
+        if (event.repeat) return;
+        if (gitCwd === null || activeProjectIsScratch || !isGitRepo) {
+          toastManager.add({
+            type: "info",
+            title: gt("Commit & push"),
+            description: gt("Not a Git repository"),
+          });
+          return;
+        }
+        if (requestThreadCommitPush(scopedThreadKey(activeThreadRef))) return;
+        // The git controls mount with the details card and take the waiting request there.
+        useRightPanelStore
+          .getState()
+          .setThreadPanelOpen(activeThreadRef, threadPanelPresentation, true);
+      },
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
@@ -3051,7 +3080,9 @@ export default function ChatView(props: ChatViewProps) {
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
     readSettings: () => ({
       runtimeMode,
-      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
+      modelSelection:
+        serverConfig?.settings.sideChatModelSelection ??
+        composerRef.current?.getSendContext().selectedModelSelection,
     }),
     onError: (message) => {
       if (activeThread) setThreadError(activeThread.id, message);
@@ -3085,6 +3116,48 @@ export default function ChatView(props: ChatViewProps) {
                 ? gt("Available once the thread's worktree is set up.")
                 : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
+  useSideChatToggleShortcut({
+    enabled: !embedded && !backgroundThread && isServerThread,
+    threadRef: activeThreadRef,
+    available: sideChat.available && sideChatDisabledReason === null,
+    disabledReason: sideChatDisabledReason,
+    start: openSideChatStable,
+  });
+  // A Hub coordinates from a top-level chat; workers and side chats do not run their own.
+  const hubsOffered =
+    !embedded &&
+    isServerThread &&
+    canOperateThread &&
+    activeThread?.lineage.sideChat !== true &&
+    !isSubagentThread &&
+    serverConfig?.environment.capabilities.hubs === true;
+  const openHubStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
+  });
+  // A selection can open a side chat of this thread or a new chat in its project, quoting it there.
+  const sideChatSelectionStable = useStableCallback((citation: AssistantCitation) => {
+    void sideChat.open(undefined, { prompt: formatAssistantCitationForComposer(citation) });
+  });
+  const newChatSelectionStable = useStableCallback((citation: AssistantCitation) => {
+    if (activeProjectRef === null) return;
+    void handleNewThread(activeProjectRef, {
+      prompt: formatAssistantCitationForComposer(citation),
+    });
+  });
+  const selectionDestinations = {
+    onSideChat:
+      sideChat.available && sideChatDisabledReason === null ? sideChatSelectionStable : undefined,
+    onNewChat: activeProjectRef !== null ? newChatSelectionStable : undefined,
+  };
+  const exportThread = useThreadExport();
+  const exportThreadStable = useStableCallback(() => {
+    if (activeThreadRef) void exportThread(activeThreadRef);
+  });
+  const notesOffered =
+    !embedded && isServerThread && serverConfig?.environment.capabilities.threadNotes === true;
+  const openNotesStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "notes");
+  });
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -3643,6 +3716,9 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
+        {embedded ? null : (
+          <ThreadTabStrip activeThreadKey={isServerThread ? activeThreadKey : null} />
+        )}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -3703,6 +3779,7 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  selectionDestinations={selectionDestinations}
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
@@ -3745,6 +3822,11 @@ export default function ChatView(props: ChatViewProps) {
                   footer={timelineFooter}
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
+                  promptCacheByRunId={
+                    serverProjection === null
+                      ? undefined
+                      : promptCacheReadoutsByRun(serverProjection)
+                  }
                   latestRun={activeActivityRun}
                   usageLimitRunId={usageLimitRunId}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
@@ -3889,6 +3971,16 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {showProviderSubagentBar &&
+                            (nativeReply.canSend || nativeReply.latest !== null) ? (
+                              <NativeSubagentReplyForm
+                                key={threadId}
+                                environmentId={environmentId}
+                                threadId={threadId}
+                                reply={nativeReply}
+                                canOperate={canOperateThread}
+                              />
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
@@ -3959,6 +4051,11 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                }
+                                onExportThread={
+                                  isServerThread && activeThreadRef !== null
+                                    ? exportThreadStable
+                                    : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered &&
@@ -4326,6 +4423,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddHub={hubsOffered ? openHubStable : undefined}
+          onAddNotes={notesOffered ? openNotesStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}

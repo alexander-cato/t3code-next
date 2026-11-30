@@ -31,6 +31,7 @@ import {
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { findPinnedTlsEnrollment } from "./pinnedTls.ts";
 
 export type ConnectionDriverProgress =
   | {
@@ -223,7 +224,21 @@ export const make = Effect.gen(function* () {
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    const profile = Option.getOrUndefined(route.profile);
+    const safeProbe =
+      profile?._tag === "BearerConnectionProfile"
+        ? findPinnedTlsEnrollment({
+            environmentId: profile.environmentId,
+            httpBaseUrl: profile.httpBaseUrl,
+            wsBaseUrl: profile.wsBaseUrl,
+            required: profile.transport === "pinned_tls",
+          }).pipe(Effect.asVoid)
+        : Effect.void;
+    return safeProbe.pipe(
+      Effect.flatMap(() =>
+        checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)),
+      ),
+      Effect.orElseSucceed((): RouteCheck => "unchecked"),
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),

@@ -7,6 +7,7 @@ import {
   ProviderSessionId,
   ThreadId,
   ProviderSetupError,
+  TextGenerationError,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import type { ProviderAuthController } from "../provider/ProviderAuthService.ts";
@@ -87,6 +89,74 @@ it.effect("routes two configured instances of the same driver independently", ()
     assert.strictEqual((yield* registry.get(workId)).instanceId, workId);
     assert.deepEqual(yield* registry.list(), [personalId, workId]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("retries a prediction using a small model on the selected account", () =>
+  Effect.gen(function* () {
+    const firstAttempt = yield* Deferred.make<void>();
+    const selected: Array<{ readonly instanceId: ProviderInstanceId; readonly model: string }> = [];
+    const instance: ProviderInstance = {
+      ...instances[1],
+      driverKind: ProviderDriverKind.make("opencode"),
+      snapshot: {
+        ...instances[1].snapshot,
+        getSnapshot: Effect.map(instances[1].snapshot.getSnapshot, (snapshot) => ({
+          ...snapshot,
+          models: ["other/flash", "chosen/large", "chosen/mini"].map((slug) => ({
+            slug,
+            name: slug,
+            capabilities: null,
+            isCustom: false,
+          })),
+        })),
+      },
+      textGeneration: {
+        ...instances[1].textGeneration,
+        predictNextPrompt: ({ modelSelection }) =>
+          Effect.gen(function* () {
+            selected.push(modelSelection);
+            if (selected.length === 1) {
+              yield* Deferred.succeed(firstAttempt, undefined);
+              return yield* new TextGenerationError({
+                operation: "predictNextPrompt",
+                detail: "Temporary generation failure.",
+              });
+            }
+            return "Run the tests.";
+          }),
+      },
+    };
+    const registry = yield* Effect.service(ProviderAdapterRegistry.ProviderAdapterRegistryV2).pipe(
+      Effect.provide(
+        layerRegistry.pipe(
+          Layer.provide(
+            Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+              getInstance: (id) => Effect.succeed(id === workId ? instance : instances[0]),
+            }),
+          ),
+        ),
+      ),
+    );
+    const predict = registry.predictNextPrompt!;
+    const input = {
+      cwd: "/workspace",
+      userText: "Implement the change",
+      assistantText: "Implemented it.",
+      modelSelection: { instanceId: workId, model: "chosen/large" },
+    };
+    const prediction = yield* predict(input).pipe(Effect.forkChild);
+    yield* Deferred.await(firstAttempt);
+    yield* TestClock.adjust("500 millis");
+    assert.equal(yield* Fiber.join(prediction), "Run the tests.");
+    assert.deepEqual(selected, [
+      { instanceId: workId, model: "chosen/mini" },
+      { instanceId: workId, model: "chosen/mini" },
+    ]);
+    assert.equal(
+      yield* predict({ ...input, modelSelection: { instanceId: workId, model: "unknown/large" } }),
+      "",
+    );
+  }),
 );
 
 const openOn = Effect.fn("openOn")(function* (instance: ProviderInstance) {

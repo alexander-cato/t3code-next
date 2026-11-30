@@ -35,6 +35,15 @@ import { forkParked } from "../serverActivation.ts";
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
+    type: Schema.Literal("native-subagent-message.send"),
+    messageId: MessageId,
+    parentThreadId: ThreadId,
+    providerSessionId: ProviderSessionId,
+    providerThreadId: ProviderThreadId,
+    nativeTaskId: Schema.String,
+    startedAt: Schema.String,
+  }),
+  Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
     processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -123,6 +132,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("terminal.cleanup"),
   }),
   Schema.Struct({
+    type: Schema.Literal("device.cleanup"),
+    settledAt: Schema.String,
+  }),
+  Schema.Struct({
     type: Schema.Literal("preview.cleanup"),
   }),
   Schema.Struct({
@@ -148,6 +161,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
+  "native-subagent-message.send",
   "provider-runtime.continue",
   "provider-session.detach",
   "provider-thread.rollback",

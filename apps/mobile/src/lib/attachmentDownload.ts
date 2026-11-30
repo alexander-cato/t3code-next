@@ -1,9 +1,10 @@
 import type { ChatFileAttachment } from "@t3tools/contracts";
-import type { Directory } from "expo-file-system";
+import type { Directory, File } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { msg } from "gt-react-native";
 
 import { m } from "../i18n/messages";
+import { isPinnedTlsAddress } from "../native/pinnedTlsAddress";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -169,6 +170,29 @@ export function nativeViewerErrorMessage(cause: unknown): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
+async function downloadAttachment(
+  url: string,
+  file: File,
+  signal: AbortSignal,
+  headers?: Record<string, string>,
+  maxDownloadBytes?: number,
+) {
+  if (isPinnedTlsAddress(url)) {
+    const { transferPinnedTlsFile } = await import("../native/pinnedTls");
+    const status = await transferPinnedTlsFile({
+      url,
+      uri: file.uri,
+      signal,
+      ...(headers ? { downloadHeaders: headers } : {}),
+      ...(maxDownloadBytes === undefined ? {} : { maxDownloadBytes }),
+    });
+    if (status < 200 || status >= 300) throw new Error("Pinned TLS download failed.");
+    return;
+  }
+  const { File } = await import("expo-file-system");
+  await File.downloadFileAsync(url, file, { signal, ...(headers ? { headers } : {}) });
+}
+
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
@@ -182,7 +206,7 @@ export async function openAttachmentInViewer(input: {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
     } else {
-      await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
+      await downloadAttachment(input.uri, cached.file, input.signal);
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
@@ -207,16 +231,23 @@ export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly headers?: Record<string, string>;
+  readonly maxDownloadBytes?: number;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
-  const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (input.signal.aborted) {
       cached.preview.dispose();
       return null;
     }
-    await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+    await downloadAttachment(
+      input.url,
+      cached.file,
+      input.signal,
+      input.headers,
+      input.maxDownloadBytes,
+    );
     if (input.signal.aborted) {
       cached.preview.dispose();
       return null;
@@ -226,6 +257,10 @@ export async function downloadAttachmentForPreview(input: {
     // Android may leave a partial file after a failed or interrupted request.
     cached.preview.dispose();
     if (input.signal.aborted) return null;
+    if (input.maxDownloadBytes !== undefined && isPinnedTlsAddress(input.url)) {
+      const { isPinnedTlsPreviewUnavailable } = await import("../native/pinnedTls");
+      if (isPinnedTlsPreviewUnavailable(cause)) throw cause;
+    }
     throw new Error(
       m(msg("Could not download the attachment. Check the connection and try again.")),
       {
@@ -300,7 +335,8 @@ export async function shareGeneratedAttachment(input: {
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (input.signal.aborted) return false;
-    cached.file.write(input.bytes);
+    await cached.file.write(input.bytes);
+    if (input.signal.aborted) return false;
     await cached.preview.share(input.signal);
     return true;
   } finally {

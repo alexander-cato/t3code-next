@@ -1613,10 +1613,13 @@ export function presentThreadShellFromProjection(
   const runtime = deriveThreadRuntime({ ...projection, updatedAt });
   const pendingRuntimeRequest =
     projection.runtimeRequests.findLast((request) => request.status === "pending") ?? null;
+  // The shell carries a worker's attention only after the server checked it against the run,
+  // so detail's unchecked copy stays out; the shell index brings the checked one.
+  const { delegatedWorkerAttention: _uncheckedAttention, ...appThread } = projection.thread;
   // Direct links can hydrate detail before the thread enters the shell index.
   return {
     ...presentThreadShell(environmentId, {
-      ...projection.thread,
+      ...appThread,
       lastVisitedAt,
       latestRunId: latestRun?.runId ?? null,
       activeRunId: runtime?.activeRunId ?? null,

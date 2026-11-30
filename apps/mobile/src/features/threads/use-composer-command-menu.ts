@@ -46,6 +46,8 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  PORTABLE_SLASH_COMMANDS,
+  type PortableSlashCommand,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -159,8 +161,24 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
+  const portableCommands = PORTABLE_SLASH_COMMANDS;
+  const portableDescriptions = {
+    goal: resolve(msg("Set an objective the agent keeps working toward")),
+    debug: resolve(msg("Reproduce a problem, find its cause, and verify a fix")),
+  } satisfies Record<PortableSlashCommand, string>;
+  for (const command of portableCommands) {
+    if (!command.includes(query)) continue;
+    items.push({
+      id: `cmd:${command}`,
+      type: "slash-command",
+      command,
+      label: `/${command}`,
+      description: portableDescriptions[command],
+    });
+  }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
+    if (portableCommands.some((portable) => portable === command.name)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {

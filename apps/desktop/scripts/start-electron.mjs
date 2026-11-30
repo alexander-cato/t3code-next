@@ -10,7 +10,12 @@ NodeChildProcess.execFileSync(
 );
 NodeChildProcess.execFileSync(
   process.execPath,
-  [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
+  [NodePath.join(desktopDir, "scripts/build-mac-helper.mjs")],
+  { stdio: "inherit" },
+);
+NodeChildProcess.execFileSync(
+  process.execPath,
+  [NodePath.join(desktopDir, "scripts/build-mac-helper.mjs"), "--host-computer-use"],
   { stdio: "inherit" },
 );
 

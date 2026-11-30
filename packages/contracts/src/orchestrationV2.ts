@@ -499,6 +499,12 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+export const DelegatedWorkerAttention = Schema.Struct({
+  runId: RunId,
+  since: IsoDateTime,
+  reason: Schema.Literals(["starting", "stalled", "restart_unavailable"]),
+});
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -519,6 +525,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  delegatedWorkerAttention: Schema.optional(Schema.NullOr(DelegatedWorkerAttention)),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
@@ -617,7 +624,7 @@ export const isDelegatedAppThread = (
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
 
-/** Provider-native children cannot receive messages; T3 delegate_task children can. */
+/** Identifies a child conversation owned by the provider. */
 export function isProviderNativeSubagentThread(
   thread: Pick<OrchestrationV2AppThread, "lineage" | "creationSource">,
 ): boolean {
@@ -712,6 +719,12 @@ export function parseGoalCommand(message: {
     default:
       return { type: "set", objective: argument };
   }
+}
+
+/** Reads the portable Debug command. An empty argument uses the thread context. */
+export function parseDebugCommand(text: string): string | null {
+  const match = /^\/debug(?:\s+([\s\S]*))?$/iu.exec(text.trim());
+  return match === null ? null : (match[1] ?? "").trim();
 }
 
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
@@ -836,6 +849,13 @@ export const OrchestrationV2Run = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   providerThreadId: Schema.NullOr(ProviderThreadId),
+  /** Hub launch authorization carried across the provider effect and server restarts. */
+  hubWorkerModeCeiling: Schema.optional(
+    Schema.Struct({
+      runtimeMode: RuntimeMode,
+      interactionMode: ProviderInteractionMode,
+    }),
+  ),
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),
@@ -1057,6 +1077,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+  nativeSubagentMessageSessionId: Schema.optional(ProviderSessionId),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -2204,7 +2225,30 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
+export const NATIVE_SUBAGENT_MESSAGE_MAX_LENGTH = 16_000;
+
+/**
+ * A message the user sent to a running provider-native subagent through its parent session.
+ * `pending`: waiting for the provider's answer. `queued`: the provider accepted it for that
+ * exact worker and may resume it if it finishes first. `received`: the worker's stream confirms receipt.
+ */
+export const OrchestrationV2NativeSubagentMessage = Schema.Struct({
+  id: MessageId,
+  text: Schema.String,
+  status: Schema.Literals(["pending", "queued", "received", "failed"]),
+  /** Why delivery failed, written by the server. */
+  error: Schema.NullOr(Schema.String),
+  createdAt: Schema.DateTimeUtc,
+  updatedAt: Schema.DateTimeUtc,
+});
+export type OrchestrationV2NativeSubagentMessage = typeof OrchestrationV2NativeSubagentMessage.Type;
+
 export const OrchestrationV2DomainEvent = Schema.Union([
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("native-subagent-message.updated"),
+    payload: OrchestrationV2NativeSubagentMessage,
+  }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.created"),
@@ -2376,6 +2420,8 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   messages: Schema.Array(OrchestrationV2ConversationMessage),
   plans: Schema.Array(OrchestrationV2PlanArtifact),
   turnItems: turnItemArray(OrchestrationV2TurnItem),
+  /** Messages sent to this provider-native subagent. Absent from older servers. */
+  nativeSubagentMessages: Schema.optional(Schema.Array(OrchestrationV2NativeSubagentMessage)),
   checkpointScopes: Schema.Array(OrchestrationV2CheckpointScope),
   checkpoints: Schema.Array(OrchestrationV2Checkpoint),
   contextHandoffs: Schema.Array(OrchestrationV2ContextHandoff),
@@ -2467,6 +2513,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
   lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  delegatedWorkerAttention: Schema.optional(DelegatedWorkerAttention),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
@@ -2482,6 +2529,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
+  /** Set while this provider-native subagent is its parent session's running, addressable child. */
+  acceptsNativeSubagentMessages: Schema.optional(Schema.Literal(true)),
   itemCount: NonNegativeInt,
   visibleItemCount: NonNegativeInt,
   createdAt: Schema.DateTimeUtc,
@@ -3072,6 +3121,13 @@ export const OrchestrationV2ProjectedTurnItemJson = OrchestrationV2ProjectedTurn
 );
 export type OrchestrationV2ProjectedTurnItemJson = typeof OrchestrationV2ProjectedTurnItemJson.Type;
 
+export const OrchestrationV2NativeSubagentMessageJson =
+  OrchestrationV2NativeSubagentMessage.mapFields((fields) => ({
+    ...fields,
+    createdAt: Schema.DateTimeUtcFromString,
+    updatedAt: Schema.DateTimeUtcFromString,
+  }));
+
 export const OrchestrationV2ThreadProjectionJson = OrchestrationV2ThreadProjection.mapFields(
   (fields) => ({
     ...fields,
@@ -3087,6 +3143,7 @@ export const OrchestrationV2ThreadProjectionJson = OrchestrationV2ThreadProjecti
     messages: Schema.Array(OrchestrationV2ConversationMessageJson),
     plans: Schema.Array(OrchestrationV2PlanArtifact),
     turnItems: turnItemArray(OrchestrationV2TurnItemJson),
+    nativeSubagentMessages: Schema.optional(Schema.Array(OrchestrationV2NativeSubagentMessageJson)),
     checkpointScopes: Schema.Array(OrchestrationV2CheckpointScopeJson),
     checkpoints: Schema.Array(OrchestrationV2CheckpointJson),
     contextHandoffs: Schema.Array(OrchestrationV2ContextHandoffJson),
@@ -3174,6 +3231,11 @@ const OrchestrationV2JsonEventBaseFields = {
 } as const;
 
 export const OrchestrationV2DomainEventJson = Schema.Union([
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("native-subagent-message.updated"),
+    payload: OrchestrationV2NativeSubagentMessageJson,
+  }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("thread.created"),
@@ -3401,6 +3463,15 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.guest-share.close"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.native-subagent-message.send"),
+    commandId: CommandId,
+    /** The provider-native child thread. */
+    threadId: ThreadId,
+    messageId: MessageId,
+    text: TrimmedNonEmptyString.check(Schema.isMaxLength(NATIVE_SUBAGENT_MESSAGE_MAX_LENGTH)),
+    createdAt: IsoDateTime,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-message.dismiss"),
@@ -3878,6 +3949,12 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("delegated-worker.attention"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    attention: Schema.NullOr(DelegatedWorkerAttention),
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

@@ -93,11 +93,14 @@ Press `ArrowUp` in an empty composer to cycle backward through earlier prompts i
 
 ## Suggested next prompt
 
-Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
+After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, a predicted next message appears in the empty composer. It's on by default; turn it off in **Settings → Chat → Suggest next prompt** (a per-environment setting that applies right away).
 
-- Press `Tab` to accept or `Escape` to dismiss.
-- Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
-- Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
+- Press `Tab` to accept or `Escape` to dismiss. Typing replaces it.
+- T3 Code asks a small model from the same provider account for the prediction, such as a Haiku, Mini, or Flash model. Each one is a short extra request on that account, and it sends only an excerpt of your last message and the reply. A provider with no small model, or for OpenCode none from the same provider as the thread's model, shows no suggestion.
+- It follows a message you typed, not a `/` command, and needs the thread to have a workspace. Threads run by another agent (such as delegated subagents) get none.
+- A suggestion that takes longer than about 12 seconds is dropped, and sending again cancels it.
+- Some setups show no suggestion even with a small model: Antigravity with global hooks or MCP servers, and Cursor with a custom sandbox configuration.
+- It appears on web and desktop with a mouse or trackpad, not on the mobile app or touch-only devices.
 
 ## Edit an earlier prompt
 
@@ -134,9 +137,11 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 Type `/` for commands or `$` for skills from the selected environment and provider.
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
-- Provider commands must start the message; T3 Code commands (like `/model`) and `$` skills work on any line.
+- Commands must start the message, except `/model` and `$` skills, which work on any line.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
+- `/debug <problem>` asks the agent to reproduce the problem, find its cause, and verify a fix. It works with every provider.
+- On Claude, `/design <brief>` makes an HTML design preview and `/slides <brief>` an HTML slide deck. If your Claude Code version has its own `/design` or `/slides`, that runs. Otherwise T3 Code asks Claude to save one standalone HTML file (inline styles, no scripts) in the thread's workspace, using the thread's usual file permissions. When the turn saves an HTML, SVG, PDF, or PPTX file in the workspace, an **Open design preview** or **Open slide deck** link follows the reply and opens it in the preview panel (web and desktop) or the file viewer (mobile). T3 Code's version needs a workspace, and its reply says so when Claude saved no file.
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
@@ -170,7 +175,7 @@ such as `.claude/skills`, are not managed here.
 
 ## Goals
 
-With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.
+Send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working toward it. Codex, Claude, and OpenCode 2.2.5+ keep a native goal across turns; other providers get the objective as an instruction in the current turn.
 
 - `/goal` shows the current goal; `/goal clear` removes it.
 - Codex and OpenCode support `/goal pause` and `/goal resume` (stopping pauses the goal).

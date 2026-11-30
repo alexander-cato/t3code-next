@@ -10,8 +10,26 @@ import {
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
+import type { RunId } from "@t3tools/contracts";
+import type { PromptCacheReadout } from "@t3tools/client-runtime/state/context-window";
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
+export const NO_PROMPT_CACHE_READOUTS: ReadonlyMap<RunId, PromptCacheReadout> = new Map();
+
+/** Keeps the readouts' identity while their counts are unchanged, so streaming leaves rows alone. */
+export function useStablePromptCacheReadouts(
+  readouts: ReadonlyMap<RunId, PromptCacheReadout>,
+): ReadonlyMap<RunId, PromptCacheReadout> {
+  const [state, setState] = useState({ signature: "", value: NO_PROMPT_CACHE_READOUTS });
+  const signature = Array.from(
+    readouts,
+    ([runId, readout]) =>
+      `${runId}:${readout.inputTokens}:${readout.cachedInputTokens}:${readout.cacheCreationTokens}`,
+  ).join("|");
+  if (signature === state.signature) return state.value;
+  setState({ signature, value: readouts });
+  return readouts;
+}
 
 export function useStableHandoffRuns(
   runs: ReadonlyArray<HandoffTimelineRun>,

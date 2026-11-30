@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
@@ -20,6 +19,7 @@ import type * as AcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -207,75 +207,22 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         "start",
         "Interactive provider login is unavailable on this environment.",
       );
-    const exited = yield* Deferred.make<number>();
-    const output = yield* Queue.sliding<string>(64);
-    const process = yield* pty.value
-      .spawn({
-        shell: resolved.spawn.command,
-        args: [...resolved.spawn.args, ...(method.args ?? [])],
-        cwd: options.cwd,
-        cols: 80,
-        rows: 24,
-        env: { ...options.environment, ...resolved.spawn.env, ...method.env },
-      })
-      .pipe(
-        Effect.mapError((cause) =>
-          failure("start", "Could not open the provider sign-in terminal.", cause),
-        ),
-      );
-    // Kept in the callback so output that arrives just before exit is not lost to the reader.
-    let printed = "";
-    const detachData = process.onData((data) => {
-      printed = (printed + data).slice(-4_096);
-      Queue.offerUnsafe(output, data.slice(-16_384));
+    const { exitCode, tail } = yield* NativeTerminalAuth.run({
+      adapter: pty.value,
+      instanceId: options.instanceId,
+      context,
+      command: resolved.spawn.command,
+      args: [...resolved.spawn.args, ...(method.args ?? [])],
+      cwd: options.cwd,
+      env: { ...options.environment, ...resolved.spawn.env, ...method.env },
     });
-    const detachExit = process.onExit(({ exitCode }) => {
-      Deferred.doneUnsafe(exited, Effect.succeed(exitCode));
-    });
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        detachData();
-        detachExit();
-        try {
-          process.kill();
-        } catch {}
-      }),
-    );
-    let transcript = "";
-    let outputOffset = 0;
-    const update = () =>
-      context.setInteraction(
-        { type: "terminal", id: "terminal", output: transcript, outputOffset },
-        (response) =>
-          response.type === "terminal"
-            ? Effect.try({
-                try: () => {
-                  if (response.size) process.resize(response.size.cols, response.size.rows);
-                  if (response.data)
-                    process.write(PtyAdapter.ptyInput(response.data, response.binary));
-                },
-                catch: () =>
-                  failure("respond", "The provider sign-in terminal is no longer available."),
-              })
-            : Effect.void,
-      );
-    yield* update();
-    yield* Queue.take(output).pipe(
-      Effect.flatMap((data) => {
-        outputOffset += data.length;
-        transcript = (transcript + data).slice(-16_384);
-        return update();
-      }),
-      Effect.forever,
-      Effect.forkScoped,
-    );
-    if ((yield* Deferred.await(exited)) !== 0)
+    if (exitCode !== 0)
       return yield* new ProviderSetupError({
         instanceId: options.instanceId,
         operation: "start",
         detail: appendDetail(
           "The provider login command did not finish successfully.",
-          lastPrintedLines(printed),
+          lastPrintedLines(tail),
         ),
       });
   });

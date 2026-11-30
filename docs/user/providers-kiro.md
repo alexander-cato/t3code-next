@@ -7,8 +7,10 @@ Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your 
 1. Install the Kiro CLI on the server machine:
    - macOS / Linux: `curl -fsSL https://cli.kiro.dev/install | bash`
    - Windows 11 (PowerShell): `irm 'https://cli.kiro.dev/install.ps1' | iex`
-2. Run `kiro-cli login` (or set `KIRO_API_KEY` in the instance's environment variables on Kiro Pro+).
-3. Open **Settings → Providers**, enable **Kiro**, and refresh. Set **Binary path** if `kiro-cli` (typically `~/.local/bin`) isn't on `PATH`.
+2. Open **Settings → Providers**, enable **Kiro**, and refresh. Set **Binary path** if `kiro-cli` (typically `~/.local/bin`) isn't on `PATH`.
+3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. T3 Code runs `kiro-cli login --use-device-flow` on the server and shows the code and link in the app. On Kiro Pro+, you can set `KIRO_API_KEY` in the instance's environment variables instead, which hides **Sign in**.
+
+Every Kiro instance on a machine without its own `KIRO_API_KEY` shares the same Kiro login. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
 
 ## Models and custom agents
 

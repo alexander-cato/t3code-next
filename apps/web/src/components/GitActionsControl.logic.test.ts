@@ -12,6 +12,7 @@ import {
   resolveFeatureBranchUnavailableReason,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
+  getCommitPushDisabledReason,
   getMenuActionDisabledReason,
 } from "./GitActionsControl.logic";
 
@@ -415,6 +416,37 @@ describe("resolveChangesTotals", () => {
         }),
       ),
       { insertions: 2, deletions: 0 },
+    );
+  });
+});
+
+describe("getCommitPushDisabledReason", () => {
+  const reason = (gitStatus: VcsStatusResult | null, isBusy = false, hasPrimaryRemote = true) =>
+    getCommitPushDisabledReason({ gitStatus, isBusy, hasPrimaryRemote });
+  const changed = { hasWorkingTreeChanges: true };
+
+  it("allows a changed ref that can push", () => {
+    assert.isNull(reason(status(changed)));
+    assert.isNull(reason(status({ ...changed, isDefaultRef: true, refName: "main" })));
+    assert.isNull(reason(status({ ...changed, hasUpstream: false })));
+  });
+
+  it("explains, in the menu's words, why it cannot run", () => {
+    assert.equal(reason(status(changed), true), "Git action in progress.");
+    assert.equal(reason(null), "Git status is unavailable.");
+    assert.equal(reason(status({ ...changed, isRepo: false })), "Not a Git repository");
+    assert.equal(
+      reason(status({ ...changed, refName: null })),
+      "Detached HEAD: check out a branch before pushing.",
+    );
+    assert.equal(reason(status()), "Worktree is clean. Make changes before committing.");
+    assert.equal(
+      reason(status({ ...changed, behindCount: 2 })),
+      "Branch is behind upstream. Pull/rebase before pushing.",
+    );
+    assert.equal(
+      reason(status({ ...changed, hasUpstream: false }), false, false),
+      'Add an "origin" remote before pushing.',
     );
   });
 });

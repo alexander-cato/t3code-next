@@ -9,7 +9,7 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/del
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { fetch } from "expo/fetch";
+import { withAssetBody } from "./assetBody";
 import { File } from "expo-file-system";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -51,14 +51,19 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
     if (!refreshed) throw new Error(m(msg("Reconnect to this environment and try again.")));
     target = refreshed;
   }
-  const response = await fetch(target, {
-    signal,
-    headers: {
-      ...(key.sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
-      ...(key.revision > 0 ? { "Cache-Control": "no-cache" } : {}),
+  return withAssetBody(
+    target,
+    {
+      signal,
+      pinnedPrefixBytes: FILE_TEXT_PREVIEW_MAX_BYTES + 1,
+      ...(key.sizeBytes > 0 ? {} : { pinnedRange: false }),
+      headers: {
+        ...(key.sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
+        ...(key.revision > 0 ? { "Cache-Control": "no-cache" } : {}),
+      },
     },
-  });
-  return readFilePreviewResponse(response, signal);
+    (response) => readFilePreviewResponse(response, signal),
+  );
 }
 
 class AttachmentTextReadError extends Schema.TaggedError<AttachmentTextReadError>()(

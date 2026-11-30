@@ -14,6 +14,7 @@ import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
+import type { HostComputerUseBridge } from "./hostComputerUse.ts";
 import type { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
@@ -1123,7 +1124,23 @@ export const DesktopInstallationDataStateSchema = Schema.Struct({
 });
 export type DesktopInstallationDataState = typeof DesktopInstallationDataStateSchema.Type;
 
+export interface DesktopConnectTlsRoute {
+  readonly environmentId: string;
+  readonly origin: string;
+  readonly httpOrigin: string;
+}
+
 export interface DesktopBridge {
+  getConnectTlsRoutes?: () => Promise<readonly DesktopConnectTlsRoute[]>;
+  /** The OIDC account session, encrypted at rest with the OS keychain. */
+  getOidcSession?: () => Promise<string | null>;
+  setOidcSession?: (value: string | null) => Promise<void>;
+  /** Form-encoded POST to an OIDC token endpoint, sent from the main process. */
+  requestOidcToken?: (
+    endpoint: string,
+    form: Readonly<Record<string, string>>,
+  ) => Promise<{ readonly status: number; readonly body: unknown }>;
+  hostComputerUse?: HostComputerUseBridge;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */

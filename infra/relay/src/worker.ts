@@ -165,15 +165,15 @@ export const layer = Api.make(
     const apnsDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(apnsDeliveryQueue);
     const fcmDeliveryQueueSender = yield* Cloudflare.Queues.WriteQueue(fcmDeliveryQueue);
 
-    const clerkSecretKey = yield* Config.Redacted("CLERK_SECRET_KEY");
-    const clerkPublishableKey = yield* Config.String("CLERK_PUBLISHABLE_KEY");
-    const clerkJwtAudience = yield* Config.String("CLERK_JWT_AUDIENCE");
-    const clerkWebhookSigningSecret = Option.getOrUndefined(
-      Option.filter(
-        yield* Config.option(Config.Redacted("CLERK_WEBHOOK_SIGNING_SECRET")),
-        (value) => Redacted.value(value).trim().length > 0,
-      ),
-    );
+    const identity = yield* RelayConfiguration.relayIdentitySettingsConfig;
+    const clerkWebhookSigningSecret = identity.oidc
+      ? undefined
+      : Option.getOrUndefined(
+          Option.filter(
+            yield* Config.option(Config.Redacted("CLERK_WEBHOOK_SIGNING_SECRET")),
+            (value) => Redacted.value(value).trim().length > 0,
+          ),
+        );
     const t3ChatLinkSecret = Option.getOrUndefined(
       Option.filter(
         yield* Config.option(Config.Redacted("T3CHAT_LINK_SECRET")),
@@ -186,7 +186,8 @@ export const layer = Api.make(
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
-    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(yield* RelayDb.RelayHyperdrive);
+    const { hyperdrive: relayHyperdrive } = yield* RelayDb.RelayDatabase;
+    const hyperdrive = yield* Cloudflare.Hyperdrive.Connect(relayHyperdrive);
     // Named statements collide behind Hyperdrive transaction pooling (Effect-TS/effect#8320); use unnamed statements.
     const db = yield* Drizzle.Postgres(hyperdrive.connectionString, {
       client: { prepare: false },
@@ -219,21 +220,6 @@ export const layer = Api.make(
       },
     });
     const hookInboxes = yield* HookInboxObject.HookInboxObject;
-    const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit("MOBILE_TELEMETRY_RATE_LIMIT", {
-      namespaceId: 1003,
-      simple: {
-        limit: MobileTelemetry.MOBILE_TELEMETRY_RATE_LIMIT.limit,
-        period: MobileTelemetry.MOBILE_TELEMETRY_RATE_LIMIT.periodSeconds,
-      },
-    });
-    const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
-    const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
-    const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
-    const mobileTracesDataset = yield* observability.traces.name;
-    const mobileLogsUrl = yield* observability.mobileLogs.otelLogsEndpoint;
-    const mobileLogsDataset = yield* observability.mobileLogs.name;
-    const mobileMetricsUrl = yield* observability.mobileMetrics.otelMetricsEndpoint;
-    const mobileMetricsDataset = yield* observability.mobileMetrics.name;
 
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
 
@@ -243,9 +229,7 @@ export const layer = Api.make(
         ...(fcmServiceAccount ? { fcmServiceAccount } : {}),
         apns: apnsCredentials,
         apnsDeliveryJobSigningSecret: yield* apnsDeliveryJobSigningSecret,
-        clerkSecretKey,
-        clerkPublishableKey,
-        clerkJwtAudience,
+        ...identity,
         ...(clerkWebhookSigningSecret ? { clerkWebhookSigningSecret } : {}),
         cloudMintPrivateKey: yield* cloudMintPrivateKey,
         cloudMintPublicKey: yield* cloudMintPublicKey,
@@ -385,56 +369,91 @@ export const layer = Api.make(
       allowEndpoint: allowWith(hookEndpointRateLimit),
     });
 
-    // `fetch` rebuilds its layers per request; the source map cache must outlive one.
-    const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
-      Effect.provide(MobileTelemetry.layerSourceMaps),
-      Effect.provideService(MobileTelemetry.SourceMapObjects, {
-        get: (key) =>
-          mobileSourceMaps.get(key).pipe(
-            Effect.map((object) =>
-              object === null
-                ? undefined
-                : {
-                    size: object.size,
-                    text: object.text().pipe(
-                      Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-                      Effect.mapError(
-                        (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
-                      ),
-                    ),
-                  },
-            ),
-            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
-            Effect.mapError((cause) => new MobileTelemetry.SourceMapObjectError({ key, cause })),
-          ),
-      }),
-    );
-    const layerMobileTelemetry = MobileTelemetry.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.effect(
-            MobileTelemetry.MobileTelemetrySettings,
-            Effect.gen(function* () {
-              return MobileTelemetry.MobileTelemetrySettings.of({
-                axiomToken: yield* mobileTelemetryToken,
-                destinations: {
-                  traces: { url: yield* mobileTracesUrl, dataset: yield* mobileTracesDataset },
-                  logs: { url: yield* mobileLogsUrl, dataset: yield* mobileLogsDataset },
-                  metrics: { url: yield* mobileMetricsUrl, dataset: yield* mobileMetricsDataset },
-                },
-              });
+    const layerMobileObserveApi = observability
+      ? yield* Effect.gen(function* () {
+          const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit(
+            "MOBILE_TELEMETRY_RATE_LIMIT",
+            {
+              namespaceId: 1003,
+              simple: {
+                limit: MobileTelemetry.MOBILE_TELEMETRY_RATE_LIMIT.limit,
+                period: MobileTelemetry.MOBILE_TELEMETRY_RATE_LIMIT.periodSeconds,
+              },
+            },
+          );
+          const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
+          const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
+          const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
+          const mobileTracesDataset = yield* observability.traces.name;
+          const mobileLogsUrl = yield* observability.mobileLogs.otelLogsEndpoint;
+          const mobileLogsDataset = yield* observability.mobileLogs.name;
+          const mobileMetricsUrl = yield* observability.mobileMetrics.otelMetricsEndpoint;
+          const mobileMetricsDataset = yield* observability.mobileMetrics.name;
+
+          // `fetch` rebuilds its layers per request; the source map cache must outlive one.
+          const mobileSourceMapLookups = yield* MobileTelemetry.SourceMaps.pipe(
+            Effect.provide(MobileTelemetry.layerSourceMaps),
+            Effect.provideService(MobileTelemetry.SourceMapObjects, {
+              get: (key) =>
+                mobileSourceMaps.get(key).pipe(
+                  Effect.map((object) =>
+                    object === null
+                      ? undefined
+                      : {
+                          size: object.size,
+                          text: object.text().pipe(
+                            Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+                            Effect.mapError(
+                              (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
+                            ),
+                          ),
+                        },
+                  ),
+                  Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+                  Effect.mapError(
+                    (cause) => new MobileTelemetry.SourceMapObjectError({ key, cause }),
+                  ),
+                ),
             }),
-          ),
-          Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-            allow: allowWith(
-              mobileTelemetryRateLimit,
-              "relay.mobile_telemetry.rate_limiter_failed_open",
+          );
+          return MobileTelemetry.layerApi.pipe(
+            Layer.provide(
+              MobileTelemetry.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.effect(
+                      MobileTelemetry.MobileTelemetrySettings,
+                      Effect.gen(function* () {
+                        return MobileTelemetry.MobileTelemetrySettings.of({
+                          axiomToken: yield* mobileTelemetryToken,
+                          destinations: {
+                            traces: {
+                              url: yield* mobileTracesUrl,
+                              dataset: yield* mobileTracesDataset,
+                            },
+                            logs: { url: yield* mobileLogsUrl, dataset: yield* mobileLogsDataset },
+                            metrics: {
+                              url: yield* mobileMetricsUrl,
+                              dataset: yield* mobileMetricsDataset,
+                            },
+                          },
+                        });
+                      }),
+                    ),
+                    Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
+                      allow: allowWith(
+                        mobileTelemetryRateLimit,
+                        "relay.mobile_telemetry.rate_limiter_failed_open",
+                      ),
+                    }),
+                    Layer.succeed(MobileTelemetry.SourceMaps, mobileSourceMapLookups),
+                  ),
+                ),
+              ),
             ),
-          }),
-          Layer.succeed(MobileTelemetry.SourceMaps, mobileSourceMapLookups),
-        ),
-      ),
-    );
+          );
+        })
+      : Layer.empty;
 
     const layerApp = Layer.mergeAll(
       layerRelayApi,
@@ -442,7 +461,7 @@ export const layer = Api.make(
         Layer.provide(HookForwarder.layer),
         Layer.provide(layerHookRateLimiter),
       ),
-      MobileTelemetry.layerApi.pipe(Layer.provide(layerMobileTelemetry)),
+      layerMobileObserveApi,
       AccountDeletion.layerApi,
     ).pipe(
       Layer.provideMerge(RelayHttpApi.layerClientAuth),
@@ -593,11 +612,13 @@ export const layer = Api.make(
         Layer.provideMerge(
           Layer.unwrap(
             Effect.map(RelayObservability, (observability) =>
-              Axiom.Telemetry({
-                serviceName: "t3code-relay",
-                token: observability.workerIngestToken,
-                traces: observability.traces,
-              }),
+              observability
+                ? Axiom.Telemetry({
+                    serviceName: "t3code-relay",
+                    token: observability.workerIngestToken,
+                    traces: observability.traces,
+                  })
+                : Layer.empty,
             ),
           ),
         ),

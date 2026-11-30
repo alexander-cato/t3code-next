@@ -7,6 +7,7 @@ import type { ServerConfig } from "@t3tools/contracts";
 import type { ZipTreeRow } from "./zipTree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
+const pinnedDownload = vi.hoisted(() => vi.fn());
 const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
 const server = vi.hoisted(() => ({
   capabilities: { repositoryIdentity: false } as ServerConfig["environment"]["capabilities"],
@@ -92,9 +93,18 @@ vi.mock("expo-file-system", () => ({
       if (!bytes) throw new Error(`Missing ZIP fixture: ${this.uri}`);
       return Uint8Array.from(bytes).buffer;
     }
+    readableStream() {
+      const bytes = files.get(this.uri);
+      if (!bytes) throw new Error(`Missing ZIP fixture: ${this.uri}`);
+      return new Response(Uint8Array.from(bytes)).body;
+    }
   },
 }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("../../lib/pinnedAssetFile", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/pinnedAssetFile")>()),
+  downloadPinnedAssetFile: pinnedDownload,
+}));
 vi.mock("expo-crypto", () => ({ randomUUID: vi.fn() }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ canGoBack: () => false }),
@@ -251,6 +261,29 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
     (button) => button.textContent === "Add to chat",
   );
   expect(add?.disabled).toBe(false);
+});
+
+it("opens a pinned ZIP from the refreshed signed file and releases its copy", async () => {
+  const screen = setup();
+  const { fetch } = await import("expo/fetch");
+  const base = `https://${"a".repeat(48)}.t3-connect.invalid/api/assets/`;
+  const stale = base + "old/archive.zip";
+  const fresh = base + "renewed/archive.zip";
+  const dispose = vi.fn();
+  vi.mocked(fetch).mockClear();
+  pinnedDownload.mockResolvedValueOnce({ uri: "file:///first.zip", dispose });
+  await screen.render({ ...screen.props, uri: stale, isLocal: false, refresh: async () => fresh });
+  await screen.settle(() =>
+    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
+  );
+  expect(pinnedDownload).toHaveBeenCalledWith(
+    new URL(fresh),
+    expect.any(AbortSignal),
+    { Range: `bytes=0-${50 * 1024 * 1024}` },
+    50 * 1024 * 1024 + 1,
+  );
+  expect(fetch).not.toHaveBeenCalled();
+  expect(dispose).toHaveBeenCalledOnce();
 });
 
 it("keeps the ZIP filter and archive open when native Back closes a selected entry", async () => {

@@ -4,15 +4,22 @@ import {
   DEFAULT_HOSTED_APP_URL,
 } from "@t3tools/shared/connectAuth";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
+import { resolveForkTracingConfig } from "@t3tools/shared/forkTelemetry";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { normalizeOidcIssuer, oidcDiscoveryUrl, readOidcDiscovery } from "@t3tools/shared/oidc";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
+declare const __T3CODE_BUILD_OIDC_ISSUER__: string | undefined;
+declare const __T3CODE_BUILD_OIDC_CLI_CLIENT_ID__: string | undefined;
+declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
@@ -42,15 +49,6 @@ function readBuildTimeValue(value: string | undefined): string {
   return typeof value === "undefined" ? "" : value.trim();
 }
 
-function normalizeSecureUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
 const buildTimeRelayUrl =
   typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
     ? ""
@@ -65,6 +63,12 @@ const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
     ? undefined
     : __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
 );
+const buildTimeOidcIssuer =
+  typeof __T3CODE_BUILD_OIDC_ISSUER__ === "undefined" ? "" : __T3CODE_BUILD_OIDC_ISSUER__;
+const buildTimeOidcCliClientId =
+  typeof __T3CODE_BUILD_OIDC_CLI_CLIENT_ID__ === "undefined"
+    ? ""
+    : __T3CODE_BUILD_OIDC_CLI_CLIENT_ID__;
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
@@ -91,14 +95,12 @@ export function resolveRelayClientTracingConfig(
     return null;
   }
 
-  const tracesUrl = env.T3CODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim() || fallback.tracesUrl;
-  const tracesDataset =
-    env.T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() || fallback.tracesDataset;
-  const tracesToken = env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() || fallback.tracesToken;
-  const normalizedTracesUrl = normalizeSecureUrl(tracesUrl);
-  return normalizedTracesUrl && tracesDataset && tracesToken
-    ? { tracesUrl: normalizedTracesUrl, tracesDataset, tracesToken }
-    : null;
+  const runtime = {
+    tracesUrl: env.T3CODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim(),
+    tracesDataset: env.T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim(),
+    tracesToken: env.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim(),
+  };
+  return resolveForkTracingConfig(Object.values(runtime).some(Boolean) ? runtime : fallback);
 }
 
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
@@ -110,10 +112,21 @@ export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 
 export const relayUrlConfig = makeRelayUrlConfig();
 
-export const hostedAppUrlConfig = makePublicValueConfig(
-  "T3CODE_HOSTED_APP_URL",
-  DEFAULT_HOSTED_APP_URL,
-).pipe(Config.mapEffect(validateHostedAppUrl));
+const buildTimeHostedAppUrl = readBuildTimeValue(
+  typeof __T3CODE_BUILD_HOSTED_APP_URL__ === "undefined"
+    ? undefined
+    : __T3CODE_BUILD_HOSTED_APP_URL__,
+);
+
+export function makeHostedAppUrlConfig(fallback: string) {
+  return makePublicValueConfig("T3CODE_HOSTED_APP_URL", fallback).pipe(
+    Config.mapEffect(validateHostedAppUrl),
+  );
+}
+
+export const hostedAppUrlConfig = makeHostedAppUrlConfig(
+  buildTimeHostedAppUrl || DEFAULT_HOSTED_APP_URL,
+);
 
 const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
 
@@ -121,12 +134,12 @@ const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
  * Where agent sign-ins on the T3 Connect address are approved. A nightly build defaults to the
  * nightly hosted app, which ships the same approval page; app.t3.codes serves stable.
  */
-export const agentApprovalAppUrlConfig = makePublicValueConfig(
-  "T3CODE_HOSTED_APP_URL",
-  typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
-    ? NIGHTLY_HOSTED_APP_URL
-    : DEFAULT_HOSTED_APP_URL,
-).pipe(Config.mapEffect(validateHostedAppUrl));
+export const agentApprovalAppUrlConfig = makeHostedAppUrlConfig(
+  buildTimeHostedAppUrl ||
+    (typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
+      ? NIGHTLY_HOSTED_APP_URL
+      : DEFAULT_HOSTED_APP_URL),
+);
 
 function validateHostedAppUrl(value: string) {
   try {
@@ -136,6 +149,8 @@ function validateHostedAppUrl(value: string) {
       (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
     if (
       (url.protocol !== "https:" && !isLoopbackHttp) ||
+      url.username !== "" ||
+      url.password !== "" ||
       url.pathname !== "/" ||
       url.search !== "" ||
       url.hash !== ""
@@ -165,7 +180,8 @@ function makePublicValueConfig(name: string, fallback: string) {
 
 export interface CloudCliOAuthConfig {
   readonly tokenEndpoint: string;
-  readonly deviceAuthorizationEndpoint: string;
+  readonly authorizationEndpoint?: string;
+  readonly deviceAuthorizationEndpoint: string | undefined;
   readonly clientId: string;
   readonly loopbackPort: number;
   readonly redirectUri: string;
@@ -200,26 +216,77 @@ export function makeCloudCliOAuthConfig({
             }),
           ),
       }).pipe(
-        Effect.map(
-          (clerkFrontendApiUrl) =>
-            ({
-              tokenEndpoint: `${clerkFrontendApiUrl}/oauth/token`,
-              deviceAuthorizationEndpoint: `${clerkFrontendApiUrl}/oauth/device_authorization`,
-              clientId,
-              loopbackPort: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
-              redirectUri: connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT),
-              scopes: CLOUD_CLI_OAUTH_SCOPES,
-            }) satisfies CloudCliOAuthConfig,
-        ),
+        Effect.map((clerkFrontendApiUrl): CloudCliOAuthConfig => ({
+          tokenEndpoint: `${clerkFrontendApiUrl}/oauth/token`,
+          deviceAuthorizationEndpoint: `${clerkFrontendApiUrl}/oauth/device_authorization`,
+          clientId,
+          loopbackPort: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
+          redirectUri: connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT),
+          scopes: CLOUD_CLI_OAUTH_SCOPES,
+        })),
       ),
     ),
   );
 }
 
-export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
+export const cloudCliOidcProfile = Config.all({
+  issuer: Config.String("T3CODE_OIDC_ISSUER").pipe(Config.withDefault(buildTimeOidcIssuer)),
+  clientId: Config.String("T3CODE_OIDC_CLI_CLIENT_ID").pipe(
+    Config.withDefault(buildTimeOidcCliClientId),
+  ),
+}).pipe(
+  Config.mapEffect(({ issuer, clientId }) => {
+    if (!issuer.trim() && !clientId.trim()) return Effect.succeed(null);
+    const normalizedIssuer = normalizeOidcIssuer(issuer);
+    return normalizedIssuer && clientId.trim()
+      ? Effect.succeed({ issuer: normalizedIssuer, clientId: clientId.trim() })
+      : Effect.fail(
+          new Config.ConfigError(
+            new Schema.SchemaError(
+              new SchemaIssue.InvalidValue({
+                message: "Set a valid T3CODE_OIDC_ISSUER and T3CODE_OIDC_CLI_CLIENT_ID together.",
+              }),
+            ),
+          ),
+        );
+  }),
+);
+
+export const cloudCliOAuthConfig = Effect.gen(function* () {
+  const oidc = yield* cloudCliOidcProfile;
+  if (!oidc) return yield* makeCloudCliOAuthConfig();
+  const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const document: unknown = yield* httpClient.get(oidcDiscoveryUrl(oidc.issuer)).pipe(
+    Effect.flatMap((response) => response.json),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeout("10 seconds"),
+  );
+  const metadata = yield* Effect.try({
+    try: () => readOidcDiscovery(oidc.issuer, document),
+    catch: (cause) =>
+      new Config.ConfigError(
+        new ConfigProvider.SourceError({
+          message: "Could not read OIDC provider discovery metadata.",
+          cause,
+        }),
+      ),
+  });
+  return {
+    ...metadata,
+    clientId: oidc.clientId,
+    loopbackPort: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
+    redirectUri: connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT),
+    scopes: CLOUD_CLI_OAUTH_SCOPES,
+  } satisfies CloudCliOAuthConfig;
+});
+
+const oidcIssuer = (process.env.T3CODE_OIDC_ISSUER ?? buildTimeOidcIssuer).trim();
+const oidcCliClientId = (process.env.T3CODE_OIDC_CLI_CLIENT_ID ?? buildTimeOidcCliClientId).trim();
 
 export const hasCloudPublicConfig = Boolean(
   (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
+  (oidcIssuer || oidcCliClientId
+    ? normalizeOidcIssuer(oidcIssuer) && oidcCliClientId
+    : (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
+      (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId)),
 );

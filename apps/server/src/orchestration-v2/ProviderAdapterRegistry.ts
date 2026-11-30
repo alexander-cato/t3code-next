@@ -1,5 +1,7 @@
 import {
   ProviderInstanceId,
+  type ModelSelection,
+  type ProviderDriverKind,
   ProviderSetupError,
   type OrchestrationV2ProviderCapabilities,
   type ServerProvider,
@@ -7,6 +9,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -41,11 +44,27 @@ export const ProviderAdapterRegistryV2Error = Schema.Union([
 ]);
 export type ProviderAdapterRegistryV2Error = typeof ProviderAdapterRegistryV2Error.Type;
 
+export function supportsPromptPrediction(driver: ProviderDriverKind): boolean {
+  return (
+    driver === "codex" ||
+    driver === "claudeAgent" ||
+    driver === "cursor" ||
+    driver === "opencode" ||
+    driver === "antigravity"
+  );
+}
+
 export interface ProviderAdapterRegistryV2Shape {
   readonly get: (
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapterRegistryV2Error>;
   readonly list: () => Effect.Effect<ReadonlyArray<ProviderInstanceId>>;
+  readonly predictNextPrompt?: (input: {
+    readonly modelSelection: ModelSelection;
+    readonly cwd: string;
+    readonly userText: string;
+    readonly assistantText: string;
+  }) => Effect.Effect<string>;
   readonly getMetadata?: (instanceId: ProviderInstanceId) => Effect.Effect<
     {
       readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
@@ -150,6 +169,43 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
           }),
         );
       }),
+      predictNextPrompt: Effect.fn("ProviderAdapterRegistryV2.predictNextPrompt")(
+        function* (input) {
+          const instance = yield* instances.getInstance(input.modelSelection.instanceId);
+          const predict = instance?.textGeneration.predictNextPrompt;
+          if (!instance?.enabled || !predict) return "";
+          const driver = instance.driverKind;
+          if (!supportsPromptPrediction(driver)) return "";
+          const { models } = yield* instance.snapshot.getSnapshot;
+          const slashIndex = input.modelSelection.model.indexOf("/");
+          if (driver === "opencode" && slashIndex <= 0) return "";
+          const openCodeAccount =
+            driver === "opencode" ? input.modelSelection.model.slice(0, slashIndex + 1) : undefined;
+          const smallModel = models.find(
+            (model) =>
+              model.supportsTextGeneration !== false &&
+              model.isLegacy !== true &&
+              (openCodeAccount === undefined || model.slug.startsWith(openCodeAccount)) &&
+              /(?:^|[/_.-])(?:flash|haiku|mini|nano|luna|lite|small)(?:$|[/_.-])/i.test(model.slug),
+          );
+          if (!smallModel) return "";
+          const prediction = predict({
+            ...input,
+            modelSelection: {
+              instanceId: instance.instanceId,
+              model: smallModel.slug,
+            },
+          });
+          const auth = instance.auth;
+          return yield* Effect.scoped(
+            auth?.withAccess ? auth.withAccess(prediction) : prediction,
+          ).pipe(
+            Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 1 }),
+            Effect.timeout("12 seconds"),
+            Effect.orElseSucceed(() => ""),
+          );
+        },
+      ),
       list: Effect.fn("ProviderAdapterRegistryV2.list")(function () {
         return instances.listInstances.pipe(
           Effect.map((available) => available.map((instance) => instance.instanceId)),

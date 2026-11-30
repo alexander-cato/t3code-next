@@ -285,6 +285,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  const telemetryBlockedBy = targets
+    .map((target) => target.environment.serverConfig.observability.telemetryBlockedBy)
+    .find((reason) => reason !== undefined);
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -595,6 +598,30 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
                     />
                   </View>
+                </SettingsSection>
+                <SettingsSection title={gt("Privacy")}>
+                  <SettingsSwitchRow
+                    icon="eye.slash"
+                    label={gt("Share usage and diagnostics")}
+                    subtitle={
+                      telemetryBlockedBy === "policy"
+                        ? gt(
+                            "Off. Your organization's policy turned off usage data and diagnostics.",
+                          )
+                        : telemetryBlockedBy === "environment"
+                          ? gt(
+                              "Off. The server was started with DO_NOT_TRACK or T3CODE_TELEMETRY_ENABLED=false, or on a CI runner.",
+                            )
+                          : projectSelected
+                            ? gt("Environment-wide setting. Select All projects to change it.")
+                            : gt(
+                                "Send pseudonymous usage data and connection diagnostics to the receivers this server is set up with. A server without its own receiver sends nothing. Prompts, code, file paths, and credentials are never included.",
+                              )
+                    }
+                    value={telemetryBlockedBy === undefined ? uniform("telemetryEnabled") : false}
+                    disabled={telemetryBlockedBy !== undefined || disabledFor("telemetryEnabled")}
+                    onValueChange={(value) => write({ telemetryEnabled: value })}
+                  />
                 </SettingsSection>
               </>
             ) : null}

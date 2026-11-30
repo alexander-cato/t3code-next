@@ -55,6 +55,7 @@ const provideTestEnv = Effect.provide(
 );
 
 interface DeviceFlowServer {
+  readonly oidcIssuer?: string;
   readonly requests: Array<RecordedTokenRequest>;
   readonly tokenReplies: Array<{ readonly status: number; readonly body: string } | "stall">;
 }
@@ -88,6 +89,24 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
         const body =
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         server.requests.push({ url: request.url, params: new URLSearchParams(body) });
+        if (
+          server.oidcIssuer &&
+          request.url === `${server.oidcIssuer}/.well-known/openid-configuration`
+        ) {
+          const issuer = server.oidcIssuer;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                issuer,
+                authorization_endpoint: `${issuer}/authorize`,
+                token_endpoint: `${issuer}/oauth/token`,
+                device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
+                jwks_uri: `${issuer}/keys`,
+              }),
+            ),
+          );
+        }
         const reply = request.url.endsWith("/oauth/device_authorization")
           ? { status: 200, body: DEVICE_AUTHORIZATION_BODY }
           : ((server.tokenReplies.length > 1
@@ -119,6 +138,7 @@ const provideRefreshManager = (
   secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
     get: () => Effect.succeedSome(expiredStoredToken),
   }),
+  env: Readonly<Record<string, string>> = TEST_ENV,
 ) =>
   Effect.provide(
     CliTokenManager.layer.pipe(
@@ -131,9 +151,47 @@ const provideRefreshManager = (
           NodeCrypto.layer,
         ),
       ),
-      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
+      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
     ),
   );
+
+it.effect("keeps CLI credentials separate when switching identity profiles", () =>
+  Effect.gen(function* () {
+    const values = new Map<string, Uint8Array>();
+    const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+      get: (key) => Effect.sync(() => Option.fromUndefinedOr(values.get(key))),
+      set: (key, value) => Effect.sync(() => void values.set(key, value)),
+      remove: (key) => Effect.sync(() => void values.delete(key)),
+    });
+    const offline = HttpClient.make(() => Effect.die("Credential isolation requires no network"));
+    const withOidc = provideRefreshManager(offline, secrets, {
+      T3CODE_OIDC_ISSUER: "https://oidc.example.test/realms/fork",
+      T3CODE_OIDC_CLI_CLIENT_ID: "fork-cli",
+    });
+    const withClerk = provideRefreshManager(offline, secrets, TEST_ENV);
+    const store = (accessToken: string) =>
+      Effect.flatMap(CliTokenManager.CloudCliTokenManager, (manager) =>
+        manager.store({
+          accessToken,
+          refreshToken: "",
+          expiresAtEpochMs: 900_000,
+        }),
+      );
+    const credential = Effect.flatMap(
+      CliTokenManager.CloudCliTokenManager,
+      (manager) => manager.getExisting,
+    );
+
+    yield* store("legacy").pipe(withClerk);
+    assert.isTrue(Option.isNone(yield* credential.pipe(withOidc)));
+    yield* store("oidc").pipe(withOidc);
+    assert.equal(Option.getOrThrow(yield* credential.pipe(withOidc)).accessToken, "oidc");
+    yield* Effect.flatMap(CliTokenManager.CloudCliTokenManager, (manager) => manager.clear).pipe(
+      withOidc,
+    );
+    assert.equal(Option.getOrThrow(yield* credential.pipe(withClerk)).accessToken, "legacy");
+  }),
+);
 
 it.effect(
   "persists rotated credentials under the lock despite shutdown, while queued callers can cancel",
@@ -256,6 +314,45 @@ it.effect.each([
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "CliTokenManager.deviceAuthorizationLogin",
   (it) => {
+    it.effect("uses the OIDC issuer's discovered device grant and token endpoint", () =>
+      Effect.gen(function* () {
+        const issuer = "https://accounts.fork.example.test/realms/t3";
+        const server: DeviceFlowServer = {
+          oidcIssuer: issuer,
+          requests: [],
+          tokenReplies: [tokenGranted],
+        };
+        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerDeviceFlow(server),
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: {
+                    ...TEST_ENV,
+                    T3CODE_OIDC_ISSUER: issuer,
+                    T3CODE_OIDC_CLI_CLIENT_ID: "fork-cli",
+                  },
+                }),
+              ),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.equal((yield* Fiber.join(fiber)).token.accessToken, "access-token-1");
+        assert.deepEqual(
+          server.requests.map(({ url }) => url),
+          [
+            `${issuer}/.well-known/openid-configuration`,
+            `${issuer}/oauth/device_authorization`,
+            `${issuer}/oauth/token`,
+          ],
+        );
+        assert.equal(server.requests[1]?.params.get("client_id"), "fork-cli");
+        assert.equal(server.requests[2]?.params.get("client_id"), "fork-cli");
+      }),
+    );
     it.effect("requests a device code, shows it, and polls until Clerk grants the token", () =>
       Effect.gen(function* () {
         const server: DeviceFlowServer = {

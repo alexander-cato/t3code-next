@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -6,11 +9,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
-import { FilePreviewLoading } from "./FilePreviewFeedback";
+import { ProtectedDocumentPreview } from "./ProtectedDocumentPreview";
+import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { PdfPreview } from "../../components/PdfPreview";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
+import { readPinnedSvgImageDocument } from "../../lib/pinnedSvgAsset";
+import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -21,6 +27,40 @@ export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) 
     return <FilePreviewLoading message={gt("Preparing preview...")} background="card" />;
   }
   return <DocumentWebPreview key={props.uri} uri={props.uri} />;
+}
+
+const pinnedSvgDocumentAtom = Atom.family((uri: string) =>
+  Atom.make(Effect.promise((signal) => readPinnedSvgImageDocument(uri, signal).catch(() => null))),
+);
+
+function PinnedSvgPreview({ uri }: { readonly uri: string }) {
+  const gt = useGT();
+  const headerInset = useContentTopInset();
+  const document = useAtomValue(pinnedSvgDocumentAtom(uri));
+  if (document._tag !== "Success") {
+    return <FilePreviewLoading message={gt("Preparing preview...")} background="card" />;
+  }
+  if (document.value === null) {
+    return (
+      <FilePreviewNotice title={gt("Preview failed")}>
+        {gt("The file could not be rendered.")}
+      </FilePreviewNotice>
+    );
+  }
+  return (
+    <View className="flex-1 bg-card" style={{ paddingTop: headerInset }}>
+      <WebView
+        source={{ html: document.value }}
+        originWhitelist={["*"]}
+        javaScriptEnabled={false}
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
+        onShouldStartLoadWithRequest={({ url }) => url === "about:blank"}
+        style={{ flex: 1, backgroundColor: "transparent" }}
+      />
+    </View>
+  );
 }
 
 function DocumentWebPreview(props: { readonly uri: string }) {
@@ -39,6 +79,15 @@ function DocumentWebPreview(props: { readonly uri: string }) {
     return (
       <View className="flex-1" style={{ paddingTop: headerInset }}>
         <PdfPreview uri={props.uri} />
+      </View>
+    );
+  }
+
+  if (isPinnedTlsAddress(props.uri)) {
+    if (/\.svg(?:[?#]|$)/i.test(props.uri)) return <PinnedSvgPreview uri={props.uri} />;
+    return (
+      <View className="flex-1 bg-card" style={{ paddingTop: headerInset }}>
+        <ProtectedDocumentPreview uri={props.uri} kind="html" title={gt("Document preview")} />
       </View>
     );
   }

@@ -8,7 +8,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
+import * as DatabaseBackup from "./DatabaseBackup.ts";
+import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -51,7 +52,9 @@ const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
   });
 
 // CLI commands open the server's database from another process; migrating behind its owner changes the schema it runs on.
-const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")(function* () {
+const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")(function* <E, R>(
+  migrate: Effect.Effect<unknown, E, R>,
+) {
   // With nothing pending, runMigrations only validates the recorded history and writes nothing.
   if (!(yield* hasPendingMigrations())) return yield* runMigrations();
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
@@ -61,8 +64,34 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
         Effect.fail(new ServerOwnsDatabaseError({ stateDir })),
     }),
   );
-  yield* runMigrations();
+  yield* migrate;
 }, Effect.scoped);
+
+const migrateFile = Effect.fn("SqlitePersistence.migrateFile")(function* (dbPath: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' LIMIT 1`;
+  const target = migrationManifest.at(-1)?.join("_") ?? "";
+  let archive: string | undefined;
+  yield* runMigrations(
+    {},
+    tables.length === 0
+      ? undefined
+      : Effect.gen(function* () {
+          archive = yield* DatabaseBackup.prepare(dbPath, target);
+          yield* Effect.logInfo("Pre-migration database backup is ready", { archive });
+        }),
+  ).pipe(
+    Effect.tapError(() =>
+      archive === undefined
+        ? Effect.void
+        : Effect.logError(
+            "Database migration failed. At the next startup, T3 Code will restore the backup before retrying.",
+            { archive },
+          ),
+    ),
+  );
+  yield* DatabaseBackup.finish(sql);
+});
 
 const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
   Layer.effectDiscard(
@@ -132,7 +161,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     );
   }, Layer.unwrap);
 
-export const layerFromPath = makeLayerFromPath(() => layerSetup);
+export const layerFromPath = makeLayerFromPath((dbPath) => makeLayerSetup(migrateFile(dbPath)));
 
 export const layerMemory = Layer.provideMerge(
   layerSetup,
@@ -154,5 +183,5 @@ export const layerConfig = makeLayerConfig(layerFromPath);
 
 /** For CLI commands: pending migrations run only while no server owns the T3 home. */
 export const layerCliConfig = makeLayerConfig(
-  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
+  makeLayerFromPath((dbPath) => makeLayerSetup(runMigrationsAsOwner(migrateFile(dbPath)))),
 );

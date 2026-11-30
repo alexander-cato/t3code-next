@@ -65,6 +65,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { SideChatSettingsRows } from "./SideChatSettingsRows";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { scopedIdleCompaction } from "./scopedSettings";
@@ -73,6 +74,7 @@ import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettin
 import { SnoozePresetsRow } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { useServerConfigs } from "../../state/entities";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
@@ -508,6 +510,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity
       ? [gt("Glass opacity")]
       : []),
+    ...(settings.windowTranslucency !== DEFAULT_UNIFIED_SETTINGS.windowTranslucency
+      ? [gt("Window translucency")]
+      : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? [gt("Diff colors")]
       : []),
@@ -567,6 +572,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt("Snooze options")]
       : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt("Word wrap")] : []),
+    ...(settings.ideEditor !== DEFAULT_UNIFIED_SETTINGS.ideEditor ? [gt("IDE editor")] : []),
     ...(settings.persistComposerContextStrip !==
     DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip
       ? [gt("Composer context")]
@@ -720,6 +726,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
+      ideEditor: DEFAULT_UNIFIED_SETTINGS.ideEditor,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
@@ -735,6 +742,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
+      windowTranslucency: DEFAULT_UNIFIED_SETTINGS.windowTranslucency,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
@@ -1320,6 +1328,24 @@ export function ChatSettingsPanel() {
             </Select>
           }
         />
+        <SettingsRow
+          serverScoped
+          {...setting("prompt-suggestions")}
+          settingKeys={["promptSuggestionsEnabled"]}
+          description={gt(
+            "Show a predicted next message in the empty composer after a turn. Tab uses it. Each prediction is a small extra request on the thread's provider account.",
+          )}
+          control={
+            <ScopedSwitch
+              settingKeys={["promptSuggestionsEnabled"]}
+              checked={settings.promptSuggestionsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+              }
+              aria-label={gt("Suggest next prompt")}
+            />
+          }
+        />
         <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>
           <SettingsRow
             {...setting("skills-in-slash-menu")}
@@ -1468,6 +1494,7 @@ export function ChatSettingsPanel() {
             </Select>
           }
         />
+        <SideChatSettingsRows />
       </SettingsSection>
 
       <SettingsSection id="activity" title={gt("Activity")}>
@@ -2498,6 +2525,8 @@ export function MaintenanceSettingsPanel() {
 
       <StorageCleanupSections />
 
+      <UsageDataSection />
+
       <SettingsSection id="diagnostics-section" title={gt("Diagnostics")}>
         <SettingsRow
           {...setting("diagnostics")}
@@ -2520,6 +2549,48 @@ export function MaintenanceSettingsPanel() {
         />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+/** Deliberately left out of "restore defaults": restoring must never turn sharing back on. */
+function UsageDataSection() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const { scope } = useSettingsScope();
+  const serverConfigs = useServerConfigs();
+  const blockedBy = scope.environmentIds
+    .map((environmentId) => serverConfigs.get(environmentId)?.observability.telemetryBlockedBy)
+    .find((reason) => reason !== undefined);
+  const description =
+    blockedBy === "policy"
+      ? gt("Off. Your organization's policy turned off usage data and diagnostics.")
+      : blockedBy === "environment"
+        ? gt(
+            "Off. The server was started with DO_NOT_TRACK or T3CODE_TELEMETRY_ENABLED=false, or on a CI runner.",
+          )
+        : gt(
+            "Send pseudonymous usage data and connection diagnostics to the receivers this server is set up with. A server without its own receiver sends nothing. Prompts, code, file paths, and credentials are never included. Turning this off also discards data not yet sent.",
+          );
+  return (
+    <SettingsSection id="privacy" title={gt("Privacy")}>
+      <SettingsRow
+        serverScoped
+        settingKeys={["telemetryEnabled"]}
+        {...setting("usage-and-diagnostics")}
+        description={description}
+        control={
+          <ScopedSwitch
+            settingKeys={["telemetryEnabled"]}
+            checked={settings.telemetryEnabled && blockedBy === undefined}
+            disabled={blockedBy !== undefined}
+            onCheckedChange={(checked) => updateSettings({ telemetryEnabled: Boolean(checked) })}
+            aria-label={gt("Share usage and diagnostics")}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -2587,9 +2658,9 @@ export function AboutSettingsPanel() {
           description={
             telemetryOff === undefined
               ? gt(
-                  "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
+                  "The upstream T3 Code privacy policy. This build sends usage data only to receivers its maintainer set up, if any.",
                 )
-              : gt("How we handle your data. {telemetryOff}", { telemetryOff })
+              : gt("The upstream T3 Code privacy policy. {telemetryOff}", { telemetryOff })
           }
           control={
             <Button

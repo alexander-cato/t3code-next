@@ -65,6 +65,7 @@ import {
   resolveGitActionProgressPresentation,
   resolveGitActionResultToastTiming,
   resolveLiveThreadBranchUpdate,
+  getCommitPushDisabledReason,
   getMenuActionDisabledReason,
   resolveThreadBranchMetadataPatch,
   resolveQuickAction,
@@ -99,7 +100,7 @@ import {
   useVcsInitAction,
   useVcsPullAction,
 } from "../state/sourceControlActions";
-import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
+import { useProject, useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
 import { useProjectClone } from "~/state/projectClones";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
@@ -107,6 +108,7 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { reviewEnvironment } from "~/state/review";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import {
+  diffBaseRefRepositoryKey,
   selectThreadBranchBaseRef,
   useDiffPanelSessionStore,
   useDiffPanelStore,
@@ -133,7 +135,8 @@ import {
   type OfferedSourceControlProviders,
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { registerThreadCommitPushHandler } from "./gitActionBus";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -171,6 +174,8 @@ interface GitActionsControlProps extends GitActionsViewProps {
   branchFollower?: GitActionsBranchFollower;
   /** Hides the action and changes rows until there is something to commit, push, or review. */
   quietUntilWork?: boolean;
+  /** Takes the Commit & push shortcut for `threadRef`; set by the thread's own folder controls. */
+  handlesCommitPushShortcut?: boolean;
   /** The ref the Changes row compares against, when the viewer picked one. */
   changesBaseRef?: string | null;
 }
@@ -1001,6 +1006,7 @@ function CheckoutGitActionsControl({
   branchFollower,
   quietUntilWork = false,
   changesBaseRef = null,
+  handlesCommitPushShortcut = false,
   compact = false,
   showActions = true,
   showChanges = true,
@@ -1413,6 +1419,34 @@ function CheckoutGitActionsControl({
       void runGitActionWithToast({ action: quickAction.action });
     }
   };
+
+  const runCommitPushShortcut = useEffectEvent(() => {
+    const disabledReason = !canWriteSourceControl
+      ? gt("This connection cannot change source control.")
+      : getCommitPushDisabledReason(
+          { gitStatus: gitStatusForActions, isBusy: isGitActionRunning, hasPrimaryRemote },
+          messages,
+        );
+    if (disabledReason !== null) {
+      toastManager.add({
+        type: "info",
+        title: gt("Commit & push"),
+        description: disabledReason,
+        data: threadToastData,
+      });
+      return;
+    }
+    void runGitActionWithToast({ action: "commit_push" });
+  });
+  const commitPushShortcutThreadKey =
+    handlesCommitPushShortcut && activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers with the module-level bus the Commit & push keybinding dispatches through
+  useEffect(() => {
+    if (commitPushShortcutThreadKey === null) return;
+    return registerThreadCommitPushHandler(commitPushShortcutThreadKey, () =>
+      runCommitPushShortcut(),
+    );
+  }, [commitPushShortcutThreadKey]);
 
   const openDialogForMenuItem = (item: GitActionMenuItem) => {
     if (item.disabled) return;
@@ -2082,15 +2116,26 @@ export default function ThreadGitActionsControl({
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
-  const changesBaseRef = useDiffPanelStore((state) =>
-    selectThreadBranchBaseRef(state, activeThreadRef),
-  );
   const sourceControlScope = { environmentId: activeEnvironmentId, cwd: gitCwd };
   // The same subscription the control below holds, so this adds no read of its own.
   const { data: gitStatus } = useEnvironmentQuery(
     activeEnvironmentId !== null && gitCwd !== null
       ? vcsEnvironment.status({ environmentId: activeEnvironmentId, input: { cwd: gitCwd } })
       : null,
+  );
+  const activeProjectId = activeServerThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const activeProject = useProject(
+    activeEnvironmentId !== null && activeProjectId !== null
+      ? { environmentId: activeEnvironmentId, projectId: activeProjectId }
+      : null,
+  );
+  // The Diff panel's compare target for this repository, so both count the same changes.
+  const changesBaseRefRepositoryKey = diffBaseRefRepositoryKey(activeEnvironmentId, {
+    identityKey: activeProject?.repositoryIdentity?.canonicalKey ?? null,
+    rootPath: gitStatus?.workingTree.rootPath ?? null,
+  });
+  const changesBaseRef = useDiffPanelStore((state) =>
+    selectThreadBranchBaseRef(state, activeThreadRef, changesBaseRefRepositoryKey),
   );
   const isGitActionRunning = useSourceControlActionRunning(
     sourceControlScope,
@@ -2192,6 +2237,7 @@ export default function ThreadGitActionsControl({
         follow: (branch) => persistThreadBranchSync(branch, true),
       }}
       quietUntilWork={draftId !== undefined || activeServerThreadShell?.latestRun === null}
+      handlesCommitPushShortcut
       changesBaseRef={changesBaseRef}
     />
   );
