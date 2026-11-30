@@ -92,7 +92,7 @@ export type DesktopUpdateStatus =
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
 export type DesktopUpdateChannel = "latest" | "nightly";
-export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly";
+export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly" | "v2";
 
 export const DesktopUpdateStatusSchema = Schema.Literals([
   "disabled",
@@ -107,7 +107,13 @@ export const DesktopUpdateStatusSchema = Schema.Literals([
 export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"]);
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
 export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
-export const DesktopAppStageLabelSchema = Schema.Literals(["Alpha", "Beta", "Dev", "Nightly"]);
+export const DesktopAppStageLabelSchema = Schema.Literals([
+  "Alpha",
+  "Beta",
+  "Dev",
+  "Nightly",
+  "v2",
+]);
 
 export interface DesktopAppBranding {
   baseName: string;
@@ -1142,6 +1148,10 @@ export interface DesktopBridge {
   ) => Promise<{ readonly status: number; readonly body: unknown }>;
   hostComputerUse?: HostComputerUseBridge;
   getAppBranding: () => DesktopAppBranding | null;
+  /** macOS fork builds: the other fork build installed beside this one (its stage label), if any. */
+  getForkBuildSwitchTarget?: () => Promise<DesktopAppStageLabel | null>;
+  /** Opens that build, then quits this one. */
+  switchForkBuild?: () => Promise<void>;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;

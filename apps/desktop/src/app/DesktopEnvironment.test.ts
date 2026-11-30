@@ -85,4 +85,14 @@ describe("DesktopEnvironment", () => {
       assert.notEqual(fork.appUserModelId, upstream.appUserModelId);
     }),
   );
+
+  it("labels the local v2 fork build v2 even on a nightly version", () => {
+    const branding = DesktopEnvironment.resolveDesktopAppBranding({
+      fork: true,
+      variant: true,
+      isDevelopment: false,
+      appVersion: "0.1.7-nightly.20261104.1",
+    });
+    assert.equal(branding.displayName, "T3 Code Fork (v2)");
+  });
 });
