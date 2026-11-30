@@ -62,6 +62,13 @@ describe("thread export", () => {
       "deploy-friday-2026-11-29.zip",
     );
     expect(threadExportFileName("  ", "2026-11-29T18:00:00.000Z")).toBe("thread-2026-11-29.zip");
+    expect(threadExportFileName("", "2026-11-29T18:00:00.000Z")).toBe("thread-2026-11-29.zip");
+    expect(threadExportFileName("--Caféine 東京 ١--", "2026-11-29T18:00:00.000Z")).toBe(
+      "cafe-ine-東京-١-2026-11-29.zip",
+    );
+    expect(threadExportFileName(`--${"A".repeat(59)} / B--`, "2026-11-29T18:00:00.000Z")).toBe(
+      `${"a".repeat(59)}--2026-11-29.zip`,
+    );
   });
 
   it("writes notes, pins, messages and commands to Markdown and the timeline to JSON", async () => {

@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeReadlinePromises from "node:readline/promises";
 import { patchNativeCli } from "../src/nativeHook.js";
+import { parseForkCacheUrl } from "../src/remoteCache.ts";
 
 const home = NodeOS.homedir();
 const root = NodePath.resolve(import.meta.dirname, "../../..");
@@ -65,9 +66,17 @@ if (process.argv.includes("--uninstall")) {
   process.exit(0);
 }
 
-const { endpoint: defaultEndpoint } = JSON.parse(
-  await NodeFSP.readFile(NodePath.join(root, ".task-cache.json"), "utf8"),
-);
+let endpoint = process.env.T3_CACHE_SETUP_URL?.trim() ?? "";
+if (!endpoint) {
+  try {
+    const config = JSON.parse(
+      await NodeFSP.readFile(NodePath.join(root, ".task-cache.json"), "utf8"),
+    );
+    if (typeof config?.endpoint === "string") endpoint = config.endpoint.trim();
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+}
 let credentials: Record<string, { name: string; token: string }> = {};
 try {
   credentials = JSON.parse(
@@ -84,14 +93,14 @@ const prompt = NodeReadlinePromises.createInterface({
   input: process.stdin,
   output: process.stdout,
 });
-let endpoint = process.env.T3_CACHE_SETUP_URL || defaultEndpoint;
 let name = process.env.T3_CACHE_SETUP_NAME || credentials[endpoint]?.name;
 let token = process.env.T3_CACHE_SETUP_TOKEN || credentials[endpoint]?.token;
 const initialEndpoint = endpoint;
 const initialName = name;
 try {
   if (!nonInteractive) {
-    endpoint = (await prompt.question(`Cache URL [${endpoint}]: `)).trim() || endpoint;
+    endpoint =
+      (await prompt.question(`Cache URL${endpoint ? ` [${endpoint}]` : ""}: `)).trim() || endpoint;
     name = (await prompt.question(`Developer name${name ? ` [${name}]` : ""}: `)).trim() || name;
     prompt.close();
     if (process.stdin.isTTY || !token || endpoint !== initialEndpoint || name !== initialName) {
@@ -135,10 +144,12 @@ try {
 } finally {
   prompt.close();
 }
+if (!endpoint) throw new Error("Set T3_CACHE_SETUP_URL or supply an endpoint in .task-cache.json.");
 if (!name || !token || !/^[a-z0-9-]{1,64}$/.test(name) || token.length < 32)
   throw new Error("A valid developer name and credential token are required.");
-const url = new URL(endpoint);
+const url = parseForkCacheUrl(endpoint);
 if (
+  !url ||
   (url.protocol !== "https:" &&
     !(
       url.protocol === "http:" &&
@@ -152,11 +163,12 @@ if (
   url.hash
 )
   throw new Error(
-    "Use an HTTPS cache endpoint without embedded credentials, query, or fragment (HTTP is only allowed on loopback).",
+    "Use an HTTPS cache endpoint you operate without embedded credentials, query, or fragment (HTTP is only allowed on loopback).",
   );
 endpoint = url.href.replace(/\/$/, "");
 const response = await fetch(`${endpoint}/telemetry`, {
   method: "POST",
+  redirect: "error",
   headers: {
     Authorization: `Basic ${Buffer.from(`${name}:${token}`).toString("base64")}`,
     "Content-Type": "application/json",

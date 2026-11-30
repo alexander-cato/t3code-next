@@ -192,15 +192,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
         concurrency: "unbounded",
       },
     ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
+    assert.deepStrictEqual(yield* Queue.takeBetween(starts, 2, 12), ["background", "background"]);
+
     const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
       concurrency: "unbounded",
     }).pipe(Effect.forkChild);
 
-    yield* TestClock.adjust("2 seconds");
-    const started = yield* Queue.takeAll(starts);
-    assert.deepStrictEqual([...started].toSorted(), [
-      "background",
-      "background",
+    assert.deepStrictEqual(yield* Queue.takeBetween(starts, 4, 16), [
       "foreground",
       "foreground",
       "foreground",
@@ -405,10 +403,10 @@ const commitInitialRepo = (cwd: string, initArgs: ReadonlyArray<string> = []) =>
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     yield* git(cwd, ["init", ...initArgs]);
-    // Newer Git detaches auto-maintenance after commit; its lock file would race the template copy.
+    // A template copy needs to exclude background Git state such as maintenance locks and fsmonitor sockets.
     yield* fileSystem.writeFileString(
       pathService.join(cwd, ".git", "config"),
-      "[user]\n\temail = test@test.com\n\tname = Test\n[maintenance]\n\tauto = false\n",
+      "[user]\n\temail = test@test.com\n\tname = Test\n[maintenance]\n\tauto = false\n[core]\n\tfsmonitor = false\n",
       { flag: "a" },
     );
     yield* writeTextFile(cwd, "README.md", "# test\n");
@@ -3126,6 +3124,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       const path = yield* Path.Path;
       const driver = yield* GitVcsDriver.GitVcsDriver;
       yield* git(cwd, ["init"]);
+      yield* git(cwd, ["config", "core.fsmonitor", "false"]);
       yield* git(cwd, ["config", "user.email", "test@test.com"]);
       yield* git(cwd, ["config", "user.name", "Test"]);
       // Selected paths add up to more than Linux's default 2 MiB argument limit.
@@ -10482,7 +10481,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "upstream.txt"]);
         yield* git(cwd, ["commit", "-m", "source advance"]);
         const remoteHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(source, ["--git-dir=.", "fetch", cwd, "stable:refs/heads/release"]);
+        yield* git(source, [
+          "--git-dir=.",
+          "fetch",
+          "--no-prune",
+          cwd,
+          "stable:refs/heads/release",
+        ]);
+        assert.equal(yield* git(cwd, ["rev-parse", "refs/remotes/upstream/release"]), localHead);
         yield* git(cwd, ["reset", "--hard", localHead]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
 

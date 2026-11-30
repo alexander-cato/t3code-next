@@ -20,7 +20,9 @@ export function normalizeOidcIssuer(value: string | null | undefined): string | 
 
 export function oidcDiscoveryUrl(issuer: string): string {
   if (!normalizeOidcIssuer(issuer)) throw new Error("Invalid OIDC issuer URL.");
-  return `${issuer.replace(/\/+$/u, "")}/.well-known/openid-configuration`;
+  let end = issuer.length;
+  while (end > 0 && issuer[end - 1] === "/") end -= 1;
+  return `${issuer.slice(0, end)}/.well-known/openid-configuration`;
 }
 
 export function readOidcDiscovery(issuer: string, value: unknown) {

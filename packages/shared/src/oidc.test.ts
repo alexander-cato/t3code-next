@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { discoverOidc } from "./oidc.ts";
+import { discoverOidc, oidcDiscoveryUrl } from "./oidc.ts";
 
 const issuer = "https://accounts.example.test/realms/connect";
 const metadata = {
@@ -9,6 +9,19 @@ const metadata = {
   token_endpoint: `${issuer}/token`,
   jwks_uri: `${issuer}/keys`,
 };
+
+it.each([
+  ["https://accounts.example.test", "https://accounts.example.test"],
+  ["https://accounts.example.test/", "https://accounts.example.test"],
+  [`${issuer}//`, issuer],
+  [
+    "https://accounts.example.test/東京//connect%2F/",
+    "https://accounts.example.test/東京//connect%2F",
+  ],
+  ["http://[::1]:34338/issuer///", "http://[::1]:34338/issuer"],
+])("builds the discovery URL for %s", (input, base) => {
+  expect(oidcDiscoveryUrl(input)).toBe(`${base}/.well-known/openid-configuration`);
+});
 
 it("aborts the response body at the discovery deadline measured from the start of the request", async () => {
   vi.useFakeTimers();

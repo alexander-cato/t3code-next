@@ -22,6 +22,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CdpConnection, openCdpConnection } from "./cdpConnection.ts";
 import {
@@ -91,6 +93,9 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+  // The debug console shows plain text, so a host's FORCE_COLOR must not color script output.
+  const { FORCE_COLOR: _forceColor, ...hostEnvironment } = yield* HostProcess.Environment;
+  const scriptEnvironment = { ...hostEnvironment, NO_COLOR: "1", NODE_DISABLE_COLORS: "1" };
   const sessions = new Map<string, DebugSession>();
   // A resubscribe after a dropped connection must not run the script a second time.
   const usedRunIds = new Set<string>();
@@ -194,6 +199,7 @@ const make = Effect.gen(function* () {
           .spawn(
             ChildProcess.make("node", ["--inspect-brk=127.0.0.1:0", script.absolutePath], {
               cwd: workspaceRoot,
+              env: scriptEnvironment,
               detached: false,
               shell: false,
               stdin: "ignore",

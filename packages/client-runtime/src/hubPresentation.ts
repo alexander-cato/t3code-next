@@ -176,13 +176,13 @@ export function isHubFileName(name: string): boolean {
 
 /** A file name the Hub accepts, from a title such as the coordinator chat's. */
 export function hubFileNameFrom(title: string, fallback = "hub"): string {
-  const slug = title
+  const normalized = title
     .normalize("NFKD")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64)
-    .replace(/-+$/, "");
+    .replace(/[^a-z0-9]+/g, "-");
+  const start = normalized.startsWith("-") ? 1 : 0;
+  const truncated = normalized.slice(start, start + 64);
+  const slug = truncated.endsWith("-") ? truncated.slice(0, -1) : truncated;
   return isHubFileName(slug) ? slug : fallback;
 }
 

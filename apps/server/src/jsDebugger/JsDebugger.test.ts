@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import type { JsDebuggerEvent } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -54,6 +55,14 @@ const collect = Effect.fn("collect")(function* (stream: Stream.Stream<JsDebugger
 });
 
 describe("JsDebugger", () => {
+  // CI runners set FORCE_COLOR, which colors Node's console output; the debug console must stay plain.
+  beforeEach(() => {
+    vi.stubEnv("FORCE_COLOR", "3");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   describe("start", () => {
     it.live("pauses at a breakpoint, inspects and evaluates, then runs to the end", () =>
       Effect.gen(function* () {

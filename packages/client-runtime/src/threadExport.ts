@@ -24,12 +24,10 @@ const encodeTranscript = Schema.encodeSync(OrchestrationV2ThreadTranscript);
 
 /** A filesystem-safe name from the thread title, never empty. */
 export function threadExportFileName(title: string, exportedAt: string): string {
-  const slug = title
-    .normalize("NFKD")
-    .replace(/[^\p{L}\p{N}]+/gu, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60)
-    .toLowerCase();
+  const normalized = title.normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "-");
+  const start = normalized.startsWith("-") ? 1 : 0;
+  const end = normalized.endsWith("-") ? normalized.length - 1 : normalized.length;
+  const slug = normalized.slice(start, Math.min(end, start + 60)).toLowerCase();
   return `${slug.length === 0 ? "thread" : slug}-${exportedAt.slice(0, 10)}.zip`;
 }
 

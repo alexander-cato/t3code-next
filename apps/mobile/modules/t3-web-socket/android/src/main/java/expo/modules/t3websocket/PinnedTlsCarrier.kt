@@ -47,7 +47,9 @@ internal class PinnedTlsCarrier(origin: HttpUrl) : Closeable {
       val socket = runCatching { server.accept() }.getOrNull() ?: break
       val closed = CountDownLatch(1)
       val accepted = synchronized(sockets) {
-        if (server.isClosed || sockets.size >= 24) false else {
+        if (server.isClosed || sockets.size >= 24) {
+          false
+        } else {
           sockets[socket] = closed
           true
         }
@@ -65,7 +67,7 @@ internal class PinnedTlsCarrier(origin: HttpUrl) : Closeable {
     var tail = 0
     while (bytes.size() < 8192) {
       val byte = input.read()
-      if (byte == -1) return false
+      if (byte == -1) break
       bytes.write(byte)
       tail = (tail shl 8) or byte
       if (tail == 0x0d0a0d0a) {
@@ -89,39 +91,47 @@ internal class PinnedTlsCarrier(origin: HttpUrl) : Closeable {
       local.soTimeout = 0
       val output = local.getOutputStream()
       val ready = CountDownLatch(1)
-      val request = Request.Builder().url(carrier).header("Sec-WebSocket-Protocol", PROTOCOL).build()
-      val tunnel = client.newWebSocket(request, object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
-          if (response.header("Sec-WebSocket-Protocol") != PROTOCOL) {
-            closeLocal()
-          } else {
-            runCatching { output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray()) }
-              .onFailure { closeLocal() }
+      val request = Request.Builder()
+        .url(carrier)
+        .header("Sec-WebSocket-Protocol", PROTOCOL)
+        .build()
+      val tunnel = client.newWebSocket(
+        request,
+        object : WebSocketListener() {
+          override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (response.header("Sec-WebSocket-Protocol") != PROTOCOL) {
+              closeLocal()
+            } else {
+              runCatching {
+                output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+              }
+                .onFailure { closeLocal() }
+            }
+            ready.countDown()
           }
-          ready.countDown()
-        }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-          if (bytes.size > 1024 * 1024) {
+          override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (bytes.size > 1024 * 1024) {
+              closeLocal()
+            } else {
+              runCatching { output.write(bytes.toByteArray()) }.onFailure { closeLocal() }
+            }
+          }
+
+          override fun onMessage(webSocket: WebSocket, text: String) {
             closeLocal()
-          } else {
-            runCatching { output.write(bytes.toByteArray()) }.onFailure { closeLocal() }
+          }
+
+          override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            closeLocal()
+          }
+
+          override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            closeLocal()
+            ready.countDown()
           }
         }
-
-        override fun onMessage(webSocket: WebSocket, text: String) {
-          closeLocal()
-        }
-
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-          closeLocal()
-        }
-
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-          closeLocal()
-          ready.countDown()
-        }
-      })
+      )
       webSocket = tunnel
       if (!ready.await(HANDSHAKE_MS, TimeUnit.MILLISECONDS) || local.isClosed) return
       PinnedTlsOutbound.pump(input, tunnel::queueSize, { bytes, count ->

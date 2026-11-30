@@ -1,0 +1,6 @@
+# Reviewed gitleaks false positives, one fingerprint per finding (commit:file:rule:line).
+# Never add a whole file, path, or rule here; a new finding needs its own review.
+
+# generic-api-key: "api" inside the French word "récapitulatif", then the next line's
+# 16-hex catalog key (a hash of the English source text), not a credential.
+c819ddbea6b3547bbdee90e8bb1aa78e0c577d27:apps/web/src/i18n/translations/fr.json:generic-api-key:6273

@@ -103,11 +103,14 @@ describe("hubFileNameFrom", () => {
     expect(hubFileNameFrom("Release Prep: v2!")).toBe("release-prep-v2");
     expect(hubFileNameFrom("Café notes")).toBe("cafe-notes");
     expect(isHubFileName(hubFileNameFrom("x".repeat(200)))).toBe(true);
+    expect(hubFileNameFrom(`--${"A".repeat(63)} / B--`)).toBe("a".repeat(63));
+    expect(hubFileNameFrom(`--${"A".repeat(64)} / B--`)).toBe("a".repeat(64));
   });
 
   it("falls back when nothing usable is left", () => {
     expect(hubFileNameFrom("🚀🚀")).toBe("hub");
     expect(hubFileNameFrom("")).toBe("hub");
+    expect(hubFileNameFrom("--東京--", "project_notes")).toBe("project_notes");
   });
 });
 
