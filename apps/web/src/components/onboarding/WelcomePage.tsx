@@ -40,7 +40,14 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
@@ -98,6 +105,8 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
+import type { SettingsRow } from "../settings/settingsLayout";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -678,14 +687,54 @@ function AgentsSection({
 
   return (
     <WelcomeSection title={gt("Agents")}>
-      {found.map((provider) => (
-        <AgentRow
-          key={provider.instanceId}
-          provider={provider}
-          state={stateOf(provider)}
-          action={actionFor(provider)}
-        />
-      ))}
+      {found.map((provider) => {
+        const state = stateOf(provider);
+        if (
+          state === "signIn" &&
+          !isInstallableDriver(provider.driver) &&
+          !isBrokenVersion(provider) &&
+          provider.setup?.canAuthenticate !== false
+        ) {
+          const name = agentName(provider);
+          return (
+            <div
+              key={provider.instanceId}
+              role="group"
+              aria-label={name}
+              className="flex gap-3 py-1"
+            >
+              <div className="pt-1">
+                <RowIcon>
+                  <ProviderInstanceIcon
+                    driverKind={provider.driver}
+                    displayName={name}
+                    iconClassName="size-[18px]"
+                  />
+                </RowIcon>
+              </div>
+              <div className="min-w-0 flex-1">
+                <ProviderAuthenticationSection
+                  environmentId={environmentId}
+                  environmentLabel={label}
+                  instanceId={provider.instanceId}
+                  provider={provider}
+                  readOnly={!canManageProviders}
+                  title={name}
+                  Row={WelcomeAuthRow}
+                />
+              </div>
+            </div>
+          );
+        }
+        return (
+          <AgentRow
+            key={provider.instanceId}
+            provider={provider}
+            state={state}
+            action={actionFor(provider)}
+          />
+        );
+      })}
       {checking && found.length === 0 ? (
         <p className="text-sm leading-10 text-muted-foreground">
           <T>
@@ -1320,6 +1369,31 @@ function TerminalAction({
       <TerminalIcon className="size-3.5" />
       {label}
     </Button>
+  );
+}
+
+function WelcomeAuthRow({
+  title,
+  description,
+  control,
+  status,
+  children,
+}: Pick<
+  ComponentProps<typeof SettingsRow>,
+  "title" | "description" | "control" | "status" | "children"
+>) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-sm font-medium">{title}</span>
+          <div className="text-xs text-muted-foreground">{description}</div>
+        </div>
+        {control}
+      </div>
+      {status}
+      {children}
+    </>
   );
 }
 

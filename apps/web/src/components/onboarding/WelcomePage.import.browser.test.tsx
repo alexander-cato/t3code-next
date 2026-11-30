@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthTerminalOperateScope,
@@ -32,6 +33,8 @@ const state = vi.hoisted(() => ({
   sessions: new Map<string, unknown>(),
   projects: null as unknown,
   providers: null as unknown,
+  providerAuth: null as unknown,
+  startProviderAuth: vi.fn(),
   config: null as unknown,
   candidates: null as unknown,
   createProject: vi.fn(),
@@ -111,6 +114,8 @@ vi.mock(import("../../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      providerAuthState: (() => state.providerAuth) as never,
+      startProviderAuth: "startProviderAuth" as never,
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
@@ -184,6 +189,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((
     command:
+      | "startProviderAuth"
       | "createProject"
       | "importThreads"
       | "refreshProviders"
@@ -711,6 +717,48 @@ it("keeps saved picks when Start comes before the project list loads", async () 
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   // An import a quit cut short is still checked on the next visit.
   expect(localStorage.getItem(welcomeImportSelectionKey(primaryId))).toBe(saved);
+});
+
+it("starts Cursor sign-in inside Welcome and preserves the project selection", async () => {
+  using _now = setup();
+  const instanceId = ProviderInstanceId.make("cursor");
+  const providers = state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>;
+  const cursor: ServerProvider = {
+    ...readyClaude,
+    instanceId,
+    driver: ProviderDriverKind.make("cursor"),
+    displayName: "Cursor",
+    auth: { status: "unauthenticated" },
+    setup: { canAuthenticate: true, canInstall: false },
+  };
+  const auth = Atom.make(AsyncResult.success({ phase: "idle", flowId: "" })).pipe(Atom.keepAlive);
+  state.providerAuth = auth;
+  state.startProviderAuth.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  appAtomRegistry.set(providers, [readyClaude, cursor]);
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
+  );
+  await using screen = await mountWelcome();
+  const start = screen.getByRole("button", { name: "Import 2 projects and start" });
+  await expect.element(start).toBeEnabled();
+  await screen.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(state.startProviderAuth).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: { instanceId },
+  });
+  await act(async () =>
+    appAtomRegistry.set(auth, AsyncResult.success({ phase: "waiting", flowId: "cursor-flow" })),
+  );
+  await expect.element(screen.getByRole("button", { name: "Cancel sign-in" })).toBeVisible();
+  await act(async () =>
+    appAtomRegistry.set(providers, [readyClaude, { ...cursor, auth: { status: "authenticated" } }]),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Cancel sign-in" }))
+    .not.toBeInTheDocument();
+  await expect.element(start).toBeEnabled();
+  expect(state.onDone).not.toHaveBeenCalled();
 });
 
 it("offers Update for a signed-in agent whose version is broken, and keeps Start off", async () => {
