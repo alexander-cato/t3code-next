@@ -20,11 +20,11 @@ import {
 } from "lucide-react";
 import { T, useGT, useMessages, msg } from "gt-react";
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import {
   Menu,
   MenuItem,
   MenuPopup,
-  MenuSeparator,
   MenuTrigger,
   MenuRadioGroup,
   MenuRadioItem,
@@ -89,18 +89,24 @@ export function DeviceControlsRail(props: {
           </RailButton>
           {runsHostCommands ? (
             <Menu>
-              <MenuTrigger
+              <SharedTooltipTrigger
+                side={popupSide}
+                label={gt("Rotate device")}
                 render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={gt("Rotate device")}
-                    disabled={controls.disabled}
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={gt("Rotate device")}
+                        disabled={controls.disabled}
+                      />
+                    }
                   />
                 }
               >
                 <RotateCcw />
-              </MenuTrigger>
+              </SharedTooltipTrigger>
               <MenuPopup side={popupSide}>
                 <MenuItem
                   onClick={() => void controls.act({ type: "setOrientation", value: "portrait" })}
@@ -144,19 +150,24 @@ export function DeviceControlsRail(props: {
             {settings?.appearance === "dark" ? <SunIcon /> : <MoonIcon />}
           </RailButton>
           <Menu>
-            <MenuTrigger
+            <SharedTooltipTrigger
+              side={popupSide}
+              label={gt("Device text size")}
               render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt("Device text size")}
-                  title={gt("Device text size")}
-                  disabled={controls.disabled || !settings?.textSize}
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={gt("Device text size")}
+                      disabled={controls.disabled || !settings?.textSize}
+                    />
+                  }
                 />
               }
             >
               <Type />
-            </MenuTrigger>
+            </SharedTooltipTrigger>
             <MenuPopup side={popupSide} className="min-w-40">
               <MenuRadioGroup
                 value={settings?.textSize ?? ""}
@@ -208,19 +219,29 @@ export function DeviceControlsRail(props: {
           <Camera />
         </RailButton>
       )}
+      <RailButton
+        tooltipSide={popupSide}
+        label={
+          props.hostKind === "simlock" ? gt("Return device to the pool") : gt("Power off device")
+        }
+        onClick={props.onPowerOff}
+      >
+        <Power />
+      </RailButton>
       <Menu>
-        <MenuTrigger
+        <SharedTooltipTrigger
+          side={popupSide}
+          label={gt("More device actions")}
           render={
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt("More device actions")}
-              title={gt("More device actions")}
+            <MenuTrigger
+              render={
+                <Button size="icon-sm" variant="ghost" aria-label={gt("More device actions")} />
+              }
             />
           }
         >
           <MoreHorizontal />
-        </MenuTrigger>
+        </SharedTooltipTrigger>
         <MenuPopup side={popupSide} align="end">
           <MenuItem onClick={props.onFloat}>
             <PictureInPicture2 />
@@ -229,13 +250,6 @@ export function DeviceControlsRail(props: {
           <MenuItem onClick={props.onClose}>
             <X />
             <T>Close device panel</T>
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={props.onPowerOff}>
-            <Power />
-            {props.hostKind === "simlock"
-              ? gt("Return device to the pool")
-              : gt("Power off device")}
           </MenuItem>
         </MenuPopup>
       </Menu>
