@@ -88,3 +88,10 @@ device stream takes a frame. Moving an iframe in the DOM also reloads it, so the
 tabs render in id order, not tab order. On web, T3 draws the VM's controls rail
 and the bridge hides Cua's toolbar; fullscreen and file pickers inside the frame
 need the frame's own user activation, so they cannot move to the rail.
+
+Cua's viewer reports `streaming` as soon as its media session opens, before any
+video. A long-running guest service can reach a state where sessions open but its
+screen capture delivers no frames, and only restarting the service recovers it.
+So the bridge reports `streaming` only after a frame is drawn. With no frame, it
+asks the server to restart the guest service for its lease and reports `failed`,
+and the client reconnects.
