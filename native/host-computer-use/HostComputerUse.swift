@@ -110,32 +110,42 @@ private struct HostComputerUse {
 
     private static func desktopParent() throws -> pid_t {
         let pid = getppid()
-        guard let parent = NSRunningApplication(processIdentifier: pid),
-            let bundle = parent.bundleURL.flatMap(Bundle.init(url:)),
-            let resources = bundle.resourceURL
-        else { throw Failure("Host computer use must be opened from the Desktop app.") }
-
         let executable = Bundle.main.executableURL
             ?? URL(fileURLWithPath: CommandLine.arguments[0])
-        let helper = executable.resolvingSymlinksInPath().path
+        guard let parent = NSRunningApplication(processIdentifier: pid)?.bundleURL,
+            let resources = Bundle(url: parent)?.resourceURL,
+            isDesktopParent(executable: executable, parent: parent, resources: resources)
+        else { throw Failure("Host computer use must be opened from the Desktop app.") }
+        return pid
+    }
+
+    private static func isDesktopParent(executable: URL, parent: URL, resources: URL) -> Bool {
         let packaged = resources.appendingPathComponent("host-computer-use/t3-host-computer-use")
             .resolvingSymlinksInPath().path
-        if helper == packaged { return pid }
+        if executable.resolvingSymlinksInPath().path == packaged { return true }
 
         let root = executable.deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        // Use one POSIX spelling for development paths under aliases such as /tmp and /private/tmp.
+        guard let rootPath = canonicalPath(root),
+            let helperPath = canonicalPath(executable),
+            helperPath.hasPrefix(rootPath + "/native/host-computer-use/build/"),
+            let parentPath = canonicalPath(parent)
+        else { return false }
         let devApps = [
             "apps/desktop/.electron-runtime/T3 Code (Dev).app",
             "apps/desktop/.electron-runtime/T3 Code (Beta).app",
             "apps/desktop/node_modules/electron/dist/Electron.app",
-        ].map { root.appendingPathComponent($0).resolvingSymlinksInPath().path }
-        if helper.hasPrefix(root.path + "/native/host-computer-use/build/"),
-            let parentPath = parent.bundleURL?.resolvingSymlinksInPath().path,
-            devApps.contains(parentPath)
-        {
-            return pid
+        ]
+        return devApps.contains { canonicalPath(root.appendingPathComponent($0)) == parentPath }
+    }
+
+    private static func canonicalPath(_ url: URL) -> String? {
+        url.withUnsafeFileSystemRepresentation { path in
+            guard let path, let resolved = realpath(path, nil) else { return nil }
+            defer { free(resolved) }
+            return String(validatingCString: resolved)
         }
-        throw Failure("Host computer use must be opened from the Desktop app.")
     }
 
     private static func write(_ value: some Encodable) throws {
@@ -172,6 +182,11 @@ private struct HostComputerUse {
     }
 
     private static func preview(_ window: SCWindow) async throws -> Preview {
+        // The standalone helper needs an AppKit WindowServer connection before creating a filter.
+        let application = NSApplication.shared
+        guard application.activationPolicy() == .prohibited || application.setActivationPolicy(.prohibited)
+        else { throw Failure("Could not initialize window capture as a background process.") }
+
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let configuration = SCStreamConfiguration()
         let scale = min(1, 1280 / max(window.frame.width, window.frame.height))
