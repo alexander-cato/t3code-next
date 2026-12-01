@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
   configure: vi.fn(),
+  stop: vi.fn(),
   canConfigure: true,
   state: undefined as VirtualMachineState | undefined,
 }));
@@ -54,6 +55,7 @@ vi.mock("~/state/use-atom-command", () => ({
     if (command.label === "list") return mocks.list(input);
     if (command.label === "create") return mocks.create(input);
     if (command.label === "configure") return mocks.configure(input);
+    if (command.label === "stop") return mocks.stop(input);
     return Promise.resolve({ _tag: "Success", value: {} });
   },
 }));
@@ -70,6 +72,7 @@ function setup(next: Partial<VirtualMachineState> = {}) {
   mocks.list.mockReset().mockResolvedValue({ _tag: "Success", value: state });
   mocks.create.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
   mocks.configure.mockReset().mockResolvedValue({ _tag: "Success", value: state });
+  mocks.stop.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
 }
 
 it("blocks an existing VM name before creation even when the form is submitted directly", async () => {
@@ -121,6 +124,24 @@ it("opens a VM from the list in its own device tab and asks that tab to start it
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toEqual({ id: "device:@vm:stopped-mac", kind: "device", virtualMachine: "stopped-mac" });
   expect(takeVirtualMachineOpen(threadRef, "stopped-mac")).toBe(true);
+});
+
+it("suspends a running VM from its row, like stopping a simulator", async () => {
+  setup({
+    machines: [
+      { name: "running-mac", status: "running" },
+      { name: "stopped-mac", status: "stopped" },
+    ],
+  });
+  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await expect
+    .element(screen.getByRole("button", { name: "Suspend stopped-mac", exact: true }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Suspend running-mac", exact: true }).click();
+  expect(mocks.stop).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { name: "running-mac" },
+  });
 });
 
 it("turns VM support on from the device list", async () => {

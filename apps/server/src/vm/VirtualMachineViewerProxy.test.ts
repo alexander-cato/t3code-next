@@ -111,6 +111,71 @@ it("answers opaque-origin preflights without forwarding them to the guest", asyn
   expect(server.requests).toEqual([]);
 });
 
+const runBridge = (source: string) => {
+  const postMessage = vi.fn();
+  const setProperty = vi.fn();
+  const fetch = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+  const timers: Array<() => unknown> = [];
+  const listeners = new Map<string, (event: unknown) => void>();
+  const observers: Array<() => void> = [];
+  class CanvasRenderingContext2D {
+    readonly canvas: { matches: (selector: string) => boolean };
+    constructor(canvas: { matches: (selector: string) => boolean }) {
+      this.canvas = canvas;
+    }
+    drawImage() {}
+  }
+  const nativeWindow: Record<string, unknown> = {
+    ReactNativeWebView: { postMessage },
+    CanvasRenderingContext2D,
+    addEventListener: (type: string, listener: (event: unknown) => void) =>
+      listeners.set(type, listener),
+  };
+  nativeWindow.parent = nativeWindow;
+  const app = {
+    dataset: { status: "connecting" },
+    querySelector: (selector: string) =>
+      selector === ".cua-stage canvas" ? { width: 1024, height: 768 } : null,
+  };
+  NodeVM.runInNewContext(source, {
+    window: nativeWindow,
+    document: {
+      getElementById: () => app,
+      createElement: () => ({}),
+      head: { append: () => {} },
+      documentElement: { style: { setProperty }, toggleAttribute: () => {} },
+    },
+    MutationObserver: class {
+      constructor(callback: () => void) {
+        observers.push(callback);
+      }
+      observe() {}
+    },
+    setTimeout: (callback: () => unknown) => timers.push(callback),
+    clearTimeout: () => {},
+    fetch,
+  });
+  return {
+    postMessage,
+    setProperty,
+    fetch,
+    timers,
+    listeners,
+    nativeWindow,
+    statuses: () =>
+      postMessage.mock.calls
+        .map(([data]) => JSON.parse(data))
+        .filter((message) => message.type === "t3-vm-viewer-status")
+        .map((message) => message.status),
+    setStatus: (status: string) => {
+      app.dataset.status = status;
+      for (const observer of observers) observer();
+    },
+    drawFrame: (selector = ".cua-stage canvas") =>
+      new CanvasRenderingContext2D({ matches: (candidate) => candidate === selector }).drawImage(),
+  };
+};
+
 it("adds an isolated connection-status bridge to the guest viewer", async () => {
   await using server = fixture();
   const script = await server.handler(
@@ -119,47 +184,107 @@ it("adds an isolated connection-status bridge to the guest viewer", async () => 
   expect(script.headers.get("content-type")).toContain("javascript");
   const source = await script.text();
   expect(source).toContain("t3-vm-viewer-status");
-  const postMessage = vi.fn();
-  const setProperty = vi.fn();
-  const listeners = new Map<string, (event: unknown) => void>();
-  const nativeWindow: Record<string, unknown> = {
-    ReactNativeWebView: { postMessage },
-    addEventListener: (type: string, listener: (event: unknown) => void) =>
-      listeners.set(type, listener),
-  };
-  nativeWindow.parent = nativeWindow;
-  NodeVM.runInNewContext(source, {
-    window: nativeWindow,
-    document: {
-      getElementById: () => ({
-        dataset: { status: "streaming" },
-        querySelector: (selector: string) =>
-          selector === ".cua-stage canvas" ? { width: 1024, height: 768 } : null,
-      }),
-      createElement: () => ({}),
-      head: { append: () => {} },
-      documentElement: { style: { setProperty }, toggleAttribute: () => {} },
-    },
-    MutationObserver: class {
-      observe() {}
-    },
-  });
-  expect(postMessage.mock.calls.map(([data]) => JSON.parse(data))).toEqual([
+  const bridge = runBridge(source);
+  bridge.setStatus("streaming");
+  bridge.drawFrame();
+  expect(bridge.postMessage.mock.calls.map(([data]) => JSON.parse(data))).toEqual([
     { type: "t3-vm-viewer-theme-request" },
-    { type: "t3-vm-viewer-status", status: "streaming" },
+    { type: "t3-vm-viewer-status", status: "connecting" },
     { type: "t3-vm-viewer-size", width: 1024, height: 768 },
+    { type: "t3-vm-viewer-status", status: "streaming" },
   ]);
-  listeners.get("message")?.({
-    source: nativeWindow,
+  bridge.listeners.get("message")?.({
+    source: bridge.nativeWindow,
     data: { type: "t3-vm-viewer-theme", tokens: { background: "#123456" } },
   });
-  expect(setProperty).toHaveBeenCalledWith("--t3-background", "#123456");
+  expect(bridge.setProperty).toHaveBeenCalledWith("--t3-background", "#123456");
   expect(server.requests).toEqual([]);
   const viewer = await server.handler(
     new Request("http://t3.test/api/vm-viewer/issued-lease/viewer/"),
   );
   expect(await viewer.text()).toContain('src="./t3-status.js"');
   expect(viewer.headers.get("content-security-policy")).not.toContain("allow-same-origin");
+});
+
+it("reports streaming only after video and restarts a guest that sends none", async () => {
+  await using server = fixture();
+  const source = await (
+    await server.handler(
+      new Request("http://t3.test/api/vm-viewer/issued-lease/viewer/t3-status.js"),
+    )
+  ).text();
+  const bridge = runBridge(source);
+  bridge.setStatus("streaming");
+  bridge.drawFrame(".cua-toolbar canvas");
+  expect(bridge.statuses()).toEqual(["connecting"]);
+  expect(bridge.timers).toHaveLength(1);
+  bridge.timers[0]?.();
+  await vi.waitFor(() => expect(bridge.statuses()).toEqual(["connecting", "failed"]));
+  expect(bridge.fetch).toHaveBeenCalledWith("./t3-restart-desktop", { method: "POST" });
+
+  bridge.setStatus("reconnecting");
+  bridge.setStatus("streaming");
+  bridge.drawFrame();
+  expect(bridge.statuses()).toEqual([
+    "connecting",
+    "failed",
+    "reconnecting",
+    "connecting",
+    "streaming",
+  ]);
+  expect(bridge.fetch).toHaveBeenCalledTimes(1);
+});
+
+it("gives a media session that reopens during a restart its own deadline", async () => {
+  await using server = fixture();
+  const source = await (
+    await server.handler(
+      new Request("http://t3.test/api/vm-viewer/issued-lease/viewer/t3-status.js"),
+    )
+  ).text();
+  const bridge = runBridge(source);
+  const restart = Promise.withResolvers<Response>();
+  bridge.fetch.mockImplementationOnce(() => restart.promise);
+  bridge.setStatus("streaming");
+  const stalled = bridge.timers[0]?.();
+  bridge.setStatus("reconnecting");
+  bridge.setStatus("streaming");
+  restart.resolve(new Response(null, { status: 204 }));
+  await stalled;
+  expect(bridge.statuses()).toEqual(["connecting", "reconnecting", "connecting"]);
+});
+
+it("restarts the desktop only for an issued viewer lease", async () => {
+  const restarts: Array<string> = [];
+  const http = HttpClient.make(() => Effect.die("Unexpected HTTP request"));
+  await using server = (() => {
+    const handler = HttpRouter.toWebHandler(
+      VirtualMachineViewerProxy.layer.pipe(
+        Layer.provideMerge(
+          Layer.mock(VirtualMachineService.VirtualMachineService)({
+            viewerLifetime: () => Effect.never,
+            viewerUpstream: (id) =>
+              Effect.succeed(id === "issued-lease" ? "http://192.168.64.2:3211" : null),
+            restartDesktop: (id) => Effect.sync(() => void restarts.push(id)),
+          }),
+        ),
+        Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, http)),
+      ),
+      { disableLogger: true },
+    );
+    return { ...handler, [Symbol.asyncDispose]: handler.dispose };
+  })();
+  const restart = (lease: string) =>
+    server.handler(
+      new Request(`http://t3.test/api/vm-viewer/${lease}/viewer/t3-restart-desktop`, {
+        method: "POST",
+      }),
+    );
+  expect((await restart("unknown")).status).toBe(401);
+  const response = await restart("issued-lease");
+  expect(response.status).toBe(204);
+  expect(response.headers.get("access-control-allow-origin")).toBe("null");
+  expect(restarts).toEqual(["issued-lease"]);
 });
 
 class ViewerSocket implements Socket.WebSocketLike {
