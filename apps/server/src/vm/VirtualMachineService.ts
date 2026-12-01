@@ -141,6 +141,11 @@ const commandFailure = (output: string): NonNullable<VirtualMachineError["failur
 // Lume's pull API requires name:tag; Cua's dated tags are immutable.
 const MACOS_IMAGE = "ghcr.io/trycua/macos:26-20261003-a7b1e34";
 export const VM_VIEWER_PREFIX = "/api/vm-viewer";
+// Cua's guest service can keep media sessions opening while its screen capture delivers no
+// video, until the service restarts. Every viewer of that guest asks; one restart serves them.
+const DESKTOP_RESTART_INTERVAL_MS = 120_000;
+const RESTART_DESKTOP_COMMAND =
+  '(sleep 1; launchctl kickstart -k "gui/$(id -u)/com.trycua.spacesd") >/dev/null 2>&1 &';
 
 /**
  * Cua's sandbox record for a clone of a Lume VM that Cua did not make. With it, Cua
@@ -338,6 +343,8 @@ export class VirtualMachineService extends Context.Service<
     >;
     readonly viewerLifetime: (leaseId: string) => Effect.Effect<void>;
     readonly viewerUpstream: (leaseId: string) => Effect.Effect<string | null>;
+    /** Restarts the guest's desktop service when this lease's viewer gets no video. */
+    readonly restartDesktop: (leaseId: string) => Effect.Effect<void>;
   }
 >()("t3/vm/VirtualMachineService") {}
 
@@ -467,6 +474,7 @@ const make = Effect.gen(function* () {
     string,
     { name: string; threadId: ThreadId; origin: string; expiresAt: number }
   >();
+  const desktopRestarts = new Map<string, number>();
   type ClosedBy = NonNullable<VirtualMachineError["closedBy"]>;
   // Why a thread lost its session, so its next tool call can say so. Cleared on reopen.
   const closures = new Map<string, ClosedBy>();
@@ -1728,6 +1736,31 @@ const make = Effect.gen(function* () {
         return null;
       }
       return lease.origin;
+    }),
+    restartDesktop: Effect.fn("VirtualMachineService.restartDesktop")(function* (id) {
+      const lease = leases.get(id);
+      const now = yield* Clock.currentTimeMillis;
+      if (!lease || lease.expiresAt <= now) return;
+      const last = desktopRestarts.get(lease.name);
+      if (last !== undefined && now - last < DESKTOP_RESTART_INTERVAL_MS) return;
+      desktopRestarts.set(lease.name, now);
+      yield* Effect.logWarning("VM desktop stream has no video; restarting the guest service", {
+        name: lease.name,
+      });
+      // The delay lets this exec reply before the restart ends the service that runs it.
+      const reply = yield* guestShell(lease.name, RESTART_DESKTOP_COMMAND, 30).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (reply?.returncode !== 0) {
+        desktopRestarts.delete(lease.name);
+        return yield* Effect.logWarning("VM guest service restart did not start", {
+          name: lease.name,
+          returncode: reply?.returncode,
+        });
+      }
+      // The restart drops every thread's guest transport and Cua's element tokens with it.
+      guestSettings.delete(lease.name);
+      yield* disconnectGuest(lease.name);
     }),
   });
 });

@@ -10,7 +10,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
-  Power,
+  Square,
   Trash2,
   Unlink,
   X,
@@ -444,6 +444,33 @@ export function VirtualMachineDeviceSection(props: {
                         : gt("This environment · macOS · Stopped")}
                   </span>
                 </div>
+                {running && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="outline"
+                          size="icon-sm"
+                          disabled={!canOperate || busy === machine.name}
+                          aria-label={gt("Suspend {name}", { name: machine.name })}
+                          onClick={() => void suspendMachine(machine.name)}
+                        />
+                      }
+                    >
+                      {busy === machine.name ? <Spinner size="xs" /> : <Square />}
+                    </TooltipTrigger>
+                    <TooltipPopup>
+                      <div className="flex max-w-60 flex-col gap-0.5">
+                        <span>
+                          <T context="verb, suspends a virtual machine">Suspend</T>
+                        </span>
+                        <span className="text-muted-foreground">
+                          <T>Releases CPU and memory and disconnects all open views of this VM.</T>
+                        </span>
+                      </div>
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -479,21 +506,6 @@ export function VirtualMachineDeviceSection(props: {
                     <MoreHorizontal />
                   </MenuTrigger>
                   <MenuPopup align="end">
-                    <MenuItem
-                      variant="destructive"
-                      disabled={!canOperate || !running}
-                      onClick={() => void suspendMachine(machine.name)}
-                    >
-                      <Power />
-                      <div className="flex max-w-60 flex-col gap-0.5 whitespace-normal">
-                        <span>
-                          <T context="verb, suspends a virtual machine">Suspend</T>
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          <T>Releases CPU and memory and disconnects all open views of this VM.</T>
-                        </span>
-                      </div>
-                    </MenuItem>
                     <MenuItem disabled={!canOperate} onClick={() => setDeleteName(machine.name)}>
                       {machine.adopted ? (
                         <>

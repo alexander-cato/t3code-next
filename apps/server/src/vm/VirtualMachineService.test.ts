@@ -347,6 +347,35 @@ it.effect(
     ),
 );
 
+it.effect("restarts a guest desktop service once for every viewer that gets no video", () =>
+  provide(
+    Effect.gen(function* () {
+      let returncode = 1;
+      const { vms, calls } = yield* fixture({
+        exec: () => output(json({ stdout: "", stderr: "", returncode }), returncode),
+      });
+      const restarts = () => calls.filter((call) => call.args.includes("exec")).length;
+      const first = yield* vms.open({ name: "native-tile", threadId });
+      const second = yield* vms.open({ name: "native-tile", threadId: ThreadId.make("vm-other") });
+      yield* vms.restartDesktop("unknown-lease");
+      expect(restarts()).toBe(0);
+      // A restart that did not start leaves the next viewer free to try again.
+      yield* vms.restartDesktop(first.viewerPath.split("/")[3]!);
+      returncode = 0;
+      yield* vms.restartDesktop(first.viewerPath.split("/")[3]!);
+      yield* vms.restartDesktop(second.viewerPath.split("/")[3]!);
+      expect(restarts()).toBe(2);
+      expect(calls.findLast((call) => call.args.includes("exec"))?.args.at(-1)).toBe(
+        '(sleep 1; launchctl kickstart -k "gui/$(id -u)/com.trycua.spacesd") >/dev/null 2>&1 &',
+      );
+      yield* TestClock.adjust("2 minutes");
+      const third = yield* vms.open({ name: "native-tile", threadId });
+      yield* vms.restartDesktop(third.viewerPath.split("/")[3]!);
+      expect(restarts()).toBe(3);
+    }),
+  ),
+);
+
 it.effect.each(["ready", "running"])(
   "resumes a guest despite stale %s inventory before requesting its desktop",
   (status) =>
