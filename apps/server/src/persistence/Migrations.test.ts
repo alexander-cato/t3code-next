@@ -19,6 +19,11 @@ import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 
+import coordinatorHubs from "./Migrations/123_CoordinatorHubs.ts";
+import threadNotes from "./Migrations/124_ThreadNotes.ts";
+import nativeMessages from "./Migrations/125_NativeSubagentMessages.ts";
+import taskPages from "./Migrations/126_HubTaskPages.ts";
+
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
 
@@ -39,6 +44,55 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each([122, 123, 124, 125])(
+    "upgrades the fork's coordinator history through %i without replaying it",
+    (head) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 121 });
+        const forkMigrations = [
+          ["CoordinatorHubs", coordinatorHubs],
+          ["ThreadNotes", threadNotes],
+          ["NativeSubagentMessages", nativeMessages],
+          ["HubTaskPages", taskPages],
+        ] as const;
+        for (const [index, [name, migration]] of forkMigrations.slice(0, head - 121).entries()) {
+          yield* migration;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${122 + index}, ${name})`;
+        }
+        yield* sql`INSERT INTO coordinator_hubs VALUES ('thread', 'preserved')`;
+        if (head === 125) {
+          yield* sql`CREATE TRIGGER fail_receipts BEFORE INSERT ON effect_sql_migrations
+            WHEN NEW.name = 'WorkflowOpenedRunReceipts' BEGIN SELECT RAISE(ABORT, 'fixture'); END`;
+          const before = yield* history;
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+          assert.deepStrictEqual(yield* history, before);
+          yield* sql`DROP TRIGGER fail_receipts`;
+        }
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(yield* sql`SELECT config FROM coordinator_hubs`, [
+          { config: "preserved" },
+        ]);
+        yield* sql`INSERT INTO workflow_opened_run_receipts VALUES ('workflow', 'key')`;
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("preserves existing nightly workflow receipts while applying fork migrations", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 122 });
+      yield* sql`INSERT INTO workflow_opened_run_receipts VALUES ('workflow', 'key')`;
+      yield* runMigrations();
+      yield* sql`INSERT INTO coordinator_hubs VALUES ('thread', 'config')`;
+      assert.deepStrictEqual(yield* sql`SELECT idempotency_key FROM workflow_opened_run_receipts`, [
+        { idempotency_key: "key" },
+      ]);
+      assert.deepStrictEqual(yield* history, migrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
