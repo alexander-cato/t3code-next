@@ -32,6 +32,7 @@ import { Dialog } from "~/components/ui/dialog";
 import { DiscoveryList } from "~/components/ui/discovery-list";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
+import { Radio, RadioGroup } from "~/components/ui/radio-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -49,6 +50,8 @@ import { isRunningVirtualMachine } from "./VirtualMachineDeviceView";
 import { requestVirtualMachineOpen } from "./virtualMachinePanelSession";
 
 const isValidName = Schema.is(VirtualMachineName);
+// VM names cannot contain "@", so this never names a clone source.
+const NEW_DOWNLOAD = "@download";
 
 function LumeSetupGuide(props: { readonly reason: string }) {
   return (
@@ -194,6 +197,9 @@ export function VirtualMachineDeviceSection(props: {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const [source, setSource] = useState(NEW_DOWNLOAD);
+  // "Retry setup" must repeat a failed clone from its own source, not download Tahoe.
+  const [attemptedSources, setAttemptedSources] = useState<Readonly<Record<string, string>>>({});
   const [deleteName, setDeleteName] = useState<string | null>(null);
   const [adoptName, setAdoptName] = useState<string | null>(null);
   const failure = error ?? props.discoveryError;
@@ -234,15 +240,23 @@ export function VirtualMachineDeviceSection(props: {
     if (await run(machineName, () => adopt({ environmentId, input: { name: machineName } })))
       openMachine(machineName);
   };
+  const external = state.external ?? [];
+  // Lume clones only a shut-down VM, such as a prepared macOS 27 base.
+  const cloneSources = external.filter((machine) => machine.status === "stopped");
+  const from = source === NEW_DOWNLOAD ? undefined : source;
+  const sourceUnavailable =
+    from !== undefined && !cloneSources.some((machine) => machine.name === from);
   const createMachine = async () => {
-    if (!isValidName(name) || nameError || !canOperate) return;
-    if (await run(name, () => create({ environmentId, input: { name, cpu: 4, memoryGb: 8 } }))) {
+    if (!isValidName(name) || nameError || sourceUnavailable || !canOperate) return;
+    const input = { name, cpu: 4, memoryGb: 8, ...(from ? { from } : {}) };
+    if (await run(name, () => create({ environmentId, input }))) {
+      setAttemptedSources((current) => ({ ...current, [name]: source }));
       setCreating(false);
       setName("");
+      setSource(NEW_DOWNLOAD);
     }
   };
 
-  const external = state.external ?? [];
   const deleteAdopted =
     state.machines.find((machine) => machine.name === deleteName)?.adopted === true;
   const machines = state.machines
@@ -384,6 +398,7 @@ export function VirtualMachineDeviceSection(props: {
                           return;
                         }
                         setName(operation.name);
+                        setSource(attemptedSources[operation.name] ?? NEW_DOWNLOAD);
                         setCreating(true);
                       }}
                     >
@@ -642,17 +657,69 @@ export function VirtualMachineDeviceSection(props: {
                     {nameError}
                   </p>
                 )}
+                {(cloneSources.length > 0 || from !== undefined) && (
+                  <RadioGroup
+                    aria-label={gt("Start the virtual machine from")}
+                    value={source}
+                    onValueChange={(value) => setSource(String(value))}
+                  >
+                    <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+                      <Radio value={NEW_DOWNLOAD} />
+                      <span className="font-medium">
+                        <T>macOS Tahoe, new download</T>
+                      </span>
+                    </label>
+                    {cloneSources.map((machine) => (
+                      <label
+                        key={machine.name}
+                        className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm"
+                      >
+                        <Radio value={machine.name} />
+                        <span className="min-w-0 flex-1 truncate font-medium">{machine.name}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          <T>Copy of Lume VM</T>
+                        </span>
+                      </label>
+                    ))}
+                  </RadioGroup>
+                )}
                 <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
-                  <p className="font-medium">
-                    <T>macOS Tahoe · 4 CPUs · 8 GB memory</T>
-                  </p>
-                  <p className="text-muted-foreground">
-                    <T>First download: about 24 GB. Keep at least 60 GB of disk space free.</T>
-                  </p>
+                  {from ? (
+                    <>
+                      <p className="font-medium">
+                        <T>
+                          Copy of <Var>{from}</Var>
+                        </T>
+                      </p>
+                      <p className="text-muted-foreground">
+                        <T>
+                          Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute;
+                          the original stays untouched.
+                        </T>
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-medium">
+                        <T>macOS Tahoe · 4 CPUs · 8 GB memory</T>
+                      </p>
+                      <p className="text-muted-foreground">
+                        <T>First download: about 24 GB. Keep at least 60 GB of disk space free.</T>
+                      </p>
+                    </>
+                  )}
                   <p className="text-muted-foreground">
                     <T>Up to two macOS VMs can run at once.</T>
                   </p>
                 </div>
+                {sourceUnavailable && (
+                  <p role="alert" className="text-xs text-destructive">
+                    <T>
+                      <Var>{from}</Var> can no longer be copied because it is running or was
+                      removed. Shut it down in Lume or choose another source.
+                    </T>
+                  </p>
+                )}
                 {error && (
                   <p role="alert" className="text-xs text-destructive">
                     {error}
@@ -666,7 +733,13 @@ export function VirtualMachineDeviceSection(props: {
               </Button>
               <Button
                 type="submit"
-                disabled={busy !== null || !canOperate || !isValidName(name) || nameError !== null}
+                disabled={
+                  busy !== null ||
+                  !canOperate ||
+                  !isValidName(name) ||
+                  nameError !== null ||
+                  sourceUnavailable
+                }
               >
                 {busy === name && <Spinner size="xs" />}
                 <T>Create VM</T>

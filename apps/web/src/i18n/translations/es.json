@@ -5568,9 +5568,9 @@
   "5baf8d3c07dc272e": "Tamaño del texto del dispositivo",
   "9d3f0671145613a4": "Capturando pantalla",
   "1d850045fd3402df": "Guardar captura de pantalla",
-  "5fe055936de3e41a": "Más acciones del dispositivo",
   "eef612e277a12aef": "Devolver el dispositivo al grupo",
   "cc5b6cf4203d7a7b": "Apagar dispositivo",
+  "5fe055936de3e41a": "Más acciones del dispositivo",
   "214a9bfe872966ea": "Vista 3D",
   "251447c6c1883a57": "Vista plana",
   "17e4e4d6883057a2": "Separar el Magic Keyboard",
@@ -13277,11 +13277,11 @@
   "53493056306708cf": "30 días",
   "c719359d18d37ad3": "90 días",
   "84f0eabdd4cac9de": "Controles de la máquina virtual",
+  "79d303024474c1b4": "Suspender VM",
   "634da9f77135bc0b": "Más acciones de la VM",
   "c4e62ee189421fe0": "Hacer flotar la VM sobre el chat",
   "63952cf9379a9eca": "Volver a conectar el visor de la VM",
   "ea16ed0e1c13e6a8": "Cerrar la vista de la VM",
-  "79d303024474c1b4": "Suspender VM",
   "565e053aaec26668": "Comprobando Lume y Cua…",
   "cd59c946958511d0": "Lume y Cua están disponibles. Cada VM es un Mac independiente que no comparte las carpetas del host ni tu portapapeles.",
   "e17992fe29f0d006": "La compatibilidad con VM de macOS requiere atención.",
@@ -13303,12 +13303,14 @@
   "4e6092953e71aa55": "Lume · macOS · Detenida",
   "b69292163aa7f86f": "Este entorno · macOS · En ejecución",
   "ff9f0b1e1668adeb": "Este entorno · macOS · Detenida",
+  "45b3986926c99ba2": "Suspender {name}",
   "a23f6a80bc8334c5": "Acciones para {name}",
   "13a5708b808897b6": "Lume · macOS · Suspendida",
   "a8d28ccda1fb3047": "Lume · macOS · En ejecución fuera de T3. Apágala en Lume para abrirla aquí.",
   "ca41eff603c19088": "Abrir {name} en T3",
   "7b9b298133f0f035": "Crear una máquina virtual",
   "b12fd02a48731150": "Un Mac independiente para probar apps y que los agentes lo controlen.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "Comprobar la compatibilidad con VM de macOS",
   "ef473b3c8dfdbeda": "Máquinas virtuales de macOS",
   "b9cafcf919500099": "Reintentar la detección de VM",
@@ -13335,9 +13337,28 @@
   "643324664fb14f81": "Abrir en T3",
   "f341b53e2f8d158c": "Nombre de la máquina virtual",
   "152a237db32d71f4": "Empieza con una letra o un número. Usa hasta 64 letras, números, guiones o guiones bajos.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPU · 8 GB de memoria",
   "219276a9e53bd45b": "Primera descarga: unos 24 GB. Mantén al menos 60 GB de espacio libre en disco.",
   "245f82694022d0fa": "Se pueden ejecutar hasta dos VM de macOS a la vez.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     "¿Quitar ",
     {
@@ -13367,7 +13388,6 @@
   "cb23dc9ea10726ad": "No se pudo guardar la captura de pantalla",
   "75c424f053802fcb": "Máquina virtual de macOS",
   "bf92f4eae71d6303": "No se pudo conectar el escritorio. Intenta volver a conectarte o cierra esta vista.",
-  "45b3986926c99ba2": "Suspender {name}",
   "d35cc14872c2ffeb": "El arranque de macOS puede tardar unos minutos. Si cierras esta vista, la VM sigue en ejecución.",
   "6a2f6bbd4798e8c8": "Cerrar vista",
   "6bc82694ee1b3f7b": "Reintentar la conexión",

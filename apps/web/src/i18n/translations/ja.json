@@ -5552,9 +5552,9 @@
   "5baf8d3c07dc272e": "デバイスの文字サイズ",
   "9d3f0671145613a4": "スクリーンショットを撮影しています",
   "1d850045fd3402df": "スクリーンショットを保存",
-  "5fe055936de3e41a": "その他のデバイス操作",
   "eef612e277a12aef": "デバイスをプールに戻す",
   "cc5b6cf4203d7a7b": "デバイスの電源を切る",
+  "5fe055936de3e41a": "その他のデバイス操作",
   "214a9bfe872966ea": "3D 表示",
   "251447c6c1883a57": "フラット表示",
   "17e4e4d6883057a2": "Magic Keyboard を取り外す",
@@ -13234,11 +13234,11 @@
   "53493056306708cf": "30 日間",
   "c719359d18d37ad3": "90 日間",
   "84f0eabdd4cac9de": "仮想マシンのコントロール",
+  "79d303024474c1b4": "VM を一時停止",
   "634da9f77135bc0b": "VM のその他の操作",
   "c4e62ee189421fe0": "VM をチャットの上にフローティング表示",
   "63952cf9379a9eca": "VM ビューアーに再接続",
   "ea16ed0e1c13e6a8": "VM のビューを閉じる",
-  "79d303024474c1b4": "VM を一時停止",
   "565e053aaec26668": "Lume と Cua を確認しています…",
   "cd59c946958511d0": "Lume と Cua を利用できます。各 VM は独立した Mac で、ホストのフォルダーやクリップボードは共有しません。",
   "e17992fe29f0d006": "macOS VM のサポートに対応が必要です。",
@@ -13260,12 +13260,14 @@
   "4e6092953e71aa55": "Lume · macOS · 停止",
   "b69292163aa7f86f": "この環境 · macOS · 実行中",
   "ff9f0b1e1668adeb": "この環境 · macOS · 停止",
+  "45b3986926c99ba2": "{name} を一時停止",
   "a23f6a80bc8334c5": "{name} の操作",
   "13a5708b808897b6": "Lume · macOS · 一時停止中",
   "a8d28ccda1fb3047": "Lume · macOS · T3 の外部で実行中。ここで開くには Lume でシャットダウンしてください。",
   "ca41eff603c19088": "{name} を T3 で開く",
   "7b9b298133f0f035": "仮想マシンを作成",
   "b12fd02a48731150": "アプリのテストやエージェントの操作に使う独立した Mac です。",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "macOS VM のサポートを確認",
   "ef473b3c8dfdbeda": "macOS 仮想マシン",
   "b9cafcf919500099": "VM の検出を再試行",
@@ -13291,9 +13293,28 @@
   "643324664fb14f81": "T3 で開く",
   "f341b53e2f8d158c": "仮想マシン名",
   "152a237db32d71f4": "英字または数字で始めてください。英字、数字、ハイフン、アンダースコアを最大 64 文字まで使用できます。",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPU · 8 GB メモリ",
   "219276a9e53bd45b": "最初のダウンロード: 約 24 GB。60 GB 以上のディスク空き容量を確保してください。",
   "245f82694022d0fa": "同時に実行できる macOS VM は 2 台までです。",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     {
       "i": 1,
@@ -13321,7 +13342,6 @@
   "cb23dc9ea10726ad": "スクリーンショットを保存できませんでした",
   "75c424f053802fcb": "macOS 仮想マシン",
   "bf92f4eae71d6303": "デスクトップに接続できませんでした。再接続するか、このビューを閉じてください。",
-  "45b3986926c99ba2": "{name} を一時停止",
   "d35cc14872c2ffeb": "macOS の起動には数分かかることがあります。このビューを閉じても VM は実行されたままです。",
   "6a2f6bbd4798e8c8": "ビューを閉じる",
   "6bc82694ee1b3f7b": "接続を再試行",
