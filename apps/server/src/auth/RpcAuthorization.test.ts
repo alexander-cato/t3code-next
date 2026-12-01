@@ -20,6 +20,7 @@ import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
   CommandId,
+  clientRpcRequiredScopes,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
@@ -42,6 +43,12 @@ import * as RpcAuthorization from "./RpcAuthorization.ts";
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
+  });
+
+  // Client queries carry no permission guard, so a read the UI queries stays server-only.
+  it("keeps the MCP connector list behind providers:manage on the server alone", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.mcpConnectorsList)).toBe(AuthProvidersManageScope);
+    expect(clientRpcRequiredScopes(WS_METHODS.mcpConnectorsList, {})).toEqual([]);
   });
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {

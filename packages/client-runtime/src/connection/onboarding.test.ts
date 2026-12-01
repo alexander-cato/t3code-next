@@ -173,6 +173,7 @@ function layerPairingOnboarding(
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
   provision?: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"],
   savedCredential?: BearerConnectionCredential,
+  register?: Persistence.ConnectionRegistrationStore["Service"]["register"],
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -182,7 +183,7 @@ function layerPairingOnboarding(
       listDisabled: Effect.succeed([]),
     }),
     Layer.mock(Persistence.ConnectionRegistrationStore)({
-      register: () => Effect.void,
+      register: register ?? (() => Effect.void),
       setEnabled: () => Effect.void,
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
@@ -246,50 +247,144 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
 });
 
 describe("connection onboarding", () => {
-  it.effect("prepares a persisted bearer registration from pairing details", () =>
+  it.effect.each([false, true])(
+    "persists a bearer registration that reflects enrollment %s",
+    (enrolled) =>
+      Effect.gen(function* () {
+        const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+        const registration = yield* preparePairingRegistration({
+          host: "remote.example.test",
+          pairingCode: "pairing-token",
+        }).pipe(
+          Effect.provide(layerPairingOnboarding(undefined, calls)),
+          Effect.provideService(
+            ClientCapabilities.PinnedTlsEnrollments,
+            Effect.succeed(
+              enrolled
+                ? [{ environmentId: PAIRED_ENVIRONMENT_ID, origin: "https://remote.example.test" }]
+                : [],
+            ),
+          ),
+        );
+
+        expect(registration).toMatchObject({
+          _tag: "BearerConnectionRegistration",
+          target: {
+            environmentId: "environment-paired",
+            label: "Paired environment",
+            connectionId: "bearer:environment-paired:https://remote.example.test",
+          },
+          profile: {
+            environmentId: "environment-paired",
+            label: "Paired environment",
+            connectionId: "bearer:environment-paired:https://remote.example.test",
+            httpBaseUrl: "https://remote.example.test/",
+            wsBaseUrl: "wss://remote.example.test/",
+          },
+          credential: {
+            token: "bearer-token",
+          },
+        });
+        expect(registration.profile.transport).toBe(enrolled ? "pinned_tls" : undefined);
+        expect(calls.map((call) => call.url)).toEqual([
+          "https://remote.example.test/.well-known/t3/environment",
+          "https://remote.example.test/oauth/token",
+        ]);
+
+        const tokenRequest = calls.find((call) => call.url.endsWith("/oauth/token"));
+        const tokenBody =
+          tokenRequest?.init.body instanceof Uint8Array
+            ? new TextDecoder().decode(tokenRequest.init.body)
+            : String(tokenRequest?.init.body);
+        const tokenParams = new URLSearchParams(tokenBody);
+        expect(tokenParams.get("subject_token")).toBe("pairing-token");
+        expect(tokenParams.has("scope")).toBe(false);
+        expect(tokenParams.get("client_label")).toBe("T3 Code Test");
+        expect(tokenParams.get("client_device_type")).toBe("desktop");
+        expect(tokenParams.get("client_os")).toBe("Test OS");
+      }),
+  );
+
+  it.effect(
+    "never spends a pairing code when the enrolled identity does not match the address",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+        const error = yield* preparePairingRegistration({
+          host: "remote.example.test",
+          pairingCode: "pairing-token",
+        }).pipe(
+          Effect.provide(layerPairingOnboarding(undefined, calls)),
+          Effect.provideService(
+            ClientCapabilities.PinnedTlsEnrollments,
+            Effect.succeed([
+              { environmentId: PAIRED_ENVIRONMENT_ID, origin: "https://enrolled.example.test" },
+            ]),
+          ),
+          Effect.flip,
+        );
+        expect(error).toMatchObject({ reason: "configuration" });
+        expect(calls.map((call) => call.url)).toEqual([
+          "https://remote.example.test/.well-known/t3/environment",
+        ]);
+      }),
+  );
+
+  it.effect("rejects the public carrier address before connecting", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
-      const registration = yield* preparePairingRegistration({
+      const error = yield* preparePairingRegistration({
         host: "remote.example.test",
         pairingCode: "pairing-token",
-      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)));
-
-      expect(registration).toMatchObject({
-        _tag: "BearerConnectionRegistration",
-        target: {
-          environmentId: "environment-paired",
-          label: "Paired environment",
-          connectionId: "bearer:environment-paired:https://remote.example.test",
-        },
-        profile: {
-          environmentId: "environment-paired",
-          label: "Paired environment",
-          connectionId: "bearer:environment-paired:https://remote.example.test",
-          httpBaseUrl: "https://remote.example.test/",
-          wsBaseUrl: "wss://remote.example.test/",
-        },
-        credential: {
-          token: "bearer-token",
-        },
-      });
-      expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t3/environment",
-        "https://remote.example.test/oauth/token",
-      ]);
-
-      const tokenRequest = calls.find((call) => call.url.endsWith("/oauth/token"));
-      const tokenBody =
-        tokenRequest?.init.body instanceof Uint8Array
-          ? new TextDecoder().decode(tokenRequest.init.body)
-          : String(tokenRequest?.init.body);
-      const tokenParams = new URLSearchParams(tokenBody);
-      expect(tokenParams.get("subject_token")).toBe("pairing-token");
-      expect(tokenParams.has("scope")).toBe(false);
-      expect(tokenParams.get("client_label")).toBe("T3 Code Test");
-      expect(tokenParams.get("client_device_type")).toBe("desktop");
-      expect(tokenParams.get("client_os")).toBe("Test OS");
+      }).pipe(
+        Effect.provide(layerPairingOnboarding(undefined, calls)),
+        Effect.provideService(
+          ClientCapabilities.PinnedTlsEnrollments,
+          Effect.succeed([
+            {
+              environmentId: PAIRED_ENVIRONMENT_ID,
+              origin: "https://enrolled.t3-connect.invalid",
+              carrierOrigin: "https://remote.example.test",
+            },
+          ]),
+        ),
+        Effect.flip,
+      );
+      expect(error).toMatchObject({ reason: "configuration" });
+      expect(calls).toEqual([]);
     }),
   );
+
+  it.effect("commits the enrollment only after persisting the paired route", () => {
+    const writing = Promise.withResolvers<void>();
+    const finishWrite = Promise.withResolvers<void>();
+    let committed = false;
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const pairing = yield* onboarding
+        .registerPairing(
+          PAIRING_INPUT,
+          Effect.sync(() => {
+            committed = true;
+          }),
+        )
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => writing.promise);
+      expect(committed).toBe(false);
+      finishWrite.resolve();
+      yield* Fiber.join(pairing);
+      expect(committed).toBe(true);
+    }).pipe(
+      Effect.provide(
+        layerPairingOnboarding(undefined, [], undefined, undefined, () =>
+          Effect.promise(() => {
+            writing.resolve();
+            return finishWrite.promise;
+          }),
+        ),
+      ),
+    );
+  });
 
   it.effect("turns a switched-off environment back on, keeping its label, when paired again", () =>
     Effect.gen(function* () {

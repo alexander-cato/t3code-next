@@ -19,6 +19,107 @@ import { OPENCODE2_TITLE_GENERATION } from "./OpenCode2TextGeneration.fixture.ts
 const layer = TestProviderHost.layer().pipe(Layer.provideMerge(NodeServices.layer));
 
 it.layer(layer)("OpenCode2TextGeneration", (it) => {
+  it.effect(
+    "predicts with the selected upstream account through a temporary tool-gated session",
+    () =>
+      Effect.gen(function* () {
+        const [subscribe, connected, , created] = OPENCODE2_TITLE_GENERATION;
+        const sessionID = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+        const prompts: Array<unknown> = [];
+        const connection = yield* OpenCode2AdapterV2Testkit.replayServer(
+          {
+            provider: "opencode",
+            protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+            version: "2.0.18",
+            scenario: "opencode2_next_prompt",
+            entries: [
+              subscribe!,
+              connected!,
+              {
+                type: "expect_outbound",
+                frame: {
+                  type: "session.create",
+                  input: {
+                    title: "T3 Code predictNextPrompt",
+                    location: { directory: "<any>" },
+                    model: { providerID: "openai", id: "gpt-5-mini" },
+                    permissions: [{ action: "*", resource: "*", effect: "ask" }],
+                  },
+                },
+              },
+              created!,
+              {
+                type: "expect_outbound",
+                frame: { type: "session.prompt", input: { sessionID, text: "<any>" } },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  type: "sdk.response",
+                  operation: "session.prompt",
+                  data: {
+                    data: {
+                      id: "msg_prediction_user",
+                      sessionID,
+                      time: { created: 1 },
+                      type: "user",
+                      payload: { text: "fixture" },
+                      delivery: "steer",
+                    },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  type: "sdk.event",
+                  event: {
+                    id: "evt_0f137a9b6001W0DZEOeIf3qavZ",
+                    created: 2,
+                    type: "session.text.ended",
+                    data: {
+                      sessionID,
+                      assistantMessageID: "msg_prediction",
+                      ordinal: 0,
+                      text: '{"suggestion":"Run the tests."}',
+                    },
+                    durable: { aggregateID: sessionID, seq: 1, version: 1 },
+                  },
+                },
+              },
+              ...OPENCODE2_TITLE_GENERATION.filter(
+                (entry) =>
+                  "label" in entry &&
+                  (entry.label === "session.execution.succeeded" ||
+                    entry.label === "session.remove" ||
+                    entry.label === "session.remove.response"),
+              ),
+              { type: "runtime_exit", status: "success" },
+            ],
+          },
+          { external: true, onPrompt: (input) => prompts.push(input) },
+        );
+        const generation = yield* OpenCode2TextGeneration.make().pipe(
+          Effect.provideService(OpenCode2Server.OpenCode2Server, connection),
+        );
+        const text = yield* generation.predictNextPrompt!({
+          cwd: process.cwd(),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("opencode-work"),
+            model: "openai/gpt-5-mini",
+          },
+          userText: "Fix login.",
+          assistantText: "Updated the callback.",
+        });
+        assert.equal(text, "Run the tests.");
+        assert.notProperty(prompts[0], "files");
+        assert.match(
+          String(Reflect.get(prompts[0] as object, "text")),
+          /JSON object with one string key, "suggestion"/,
+        );
+      }),
+  );
+
   it.effect.each([false, true] as const)(
     "generates a title in a temporary session on the free tier and removes it (external: %s)",
     (external) =>

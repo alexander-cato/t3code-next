@@ -546,6 +546,8 @@ it.effect.each([
   "starting-other-request",
   "starting-own-request",
   "starting-scheduled",
+  "starting-delegated-health-restart",
+  "starting-delegated-health-accepted",
   "starting-steered",
   "running",
   "running-delegated",
@@ -559,21 +561,29 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const healthRestart = scenario.startsWith("starting-delegated-health");
+  const resent =
+    scenario === "starting-scheduled" ||
+    scenario === "running-delegated" ||
+    scenario === "starting-delegated-health-restart";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
     scenario === "starting-steered" ||
+    scenario === "starting-delegated-health-accepted" ||
     scenario === "running-delegated-capped" ||
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
     scenario === "running-resume";
   const startedAt =
-    status === "running" || scenario === "starting-steered"
+    status === "running" || scenario === "starting-steered" || healthRestart
       ? DateTime.makeUnsafe("2026-11-01T19:34:40.403Z")
       : null;
   const threadId = ThreadId.make("thread_queued_restart");
   const runId = RunId.make("run_queued_restart");
+  const messageId = MessageId.make(
+    healthRestart ? `delegated-worker-restart:${threadId}:${runId}:1` : "message_queued_restart",
+  );
   const attemptId = RunAttemptId.make("attempt_queued_restart");
   const steeredAttemptId = RunAttemptId.make("attempt_queued_restart_steered");
   const rootNodeId = NodeId.make("node_queued_restart");
@@ -617,11 +627,12 @@ it.effect.each([
     providerSessions: [],
     providerThreads: [],
     providerTurns:
-      scenario === "starting-steered"
+      scenario === "starting-steered" || healthRestart
         ? [
             {
               id: ProviderTurnId.make("provider_turn_queued_restart_steered"),
-              runAttemptId: steeredAttemptId,
+              runAttemptId:
+                scenario === "starting-delegated-health-accepted" ? attemptId : steeredAttemptId,
               status: "interrupted",
             },
           ]
@@ -633,7 +644,7 @@ it.effect.each([
         startedAt,
         rootNodeId,
         activeAttemptId: attemptId,
-        userMessageId: MessageId.make("message_queued_restart"),
+        userMessageId: messageId,
         queuePosition: 1,
         providerInstanceId: ProviderInstanceId.make("codex"),
         ...(scenario === "running-resume"
@@ -651,7 +662,7 @@ it.effect.each([
       },
     ],
     attempts: [
-      ...(scenario === "starting-steered"
+      ...(scenario === "starting-steered" || healthRestart
         ? [{ id: steeredAttemptId, runId, rootNodeId, status: "interrupted" }]
         : []),
       {
@@ -684,10 +695,11 @@ it.effect.each([
       status === "starting" || status === "running"
         ? [
             {
-              id: MessageId.make("message_queued_restart"),
+              id: messageId,
+              threadId,
               ...(scenario.startsWith("running-delegated")
                 ? { createdBy: "agent", creationSource: "mcp" }
-                : scenario === "running-resume"
+                : scenario === "running-resume" || healthRestart
                   ? { createdBy: "agent", creationSource: "server" }
                   : { createdBy: "user" }),
               ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
@@ -771,7 +783,7 @@ it.effect.each([
     const nodeEvent = command.events.find((event) => event.type === "node.updated");
     assert.deepInclude(runEvent?.type === "run.updated" ? runEvent.payload : null, {
       status: terminalized ? "cancelled" : resent ? "starting" : "queued",
-      startedAt: scenario === "starting-steered" ? startedAt : null,
+      startedAt: scenario === "starting-steered" || healthRestart ? startedAt : null,
     });
     assert.isEmpty(command.effects);
     assert.deepEqual(

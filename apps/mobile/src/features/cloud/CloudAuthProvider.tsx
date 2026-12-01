@@ -2,17 +2,32 @@ import { ClerkProvider, getClerkInstance } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import type { ReactNode } from "react";
 
-import { cloudAccountService, deactivateCloudRelayAccount } from "./cloudAccountService";
-import { resolveCloudPublicConfig } from "./publicConfig";
+import {
+  clerkAccountSource,
+  cloudAccountService,
+  deactivateCloudRelayAccount,
+} from "./cloudAccountService";
+import { getOidcSession } from "./oidcAuth";
+import { cloudAuthProvider, hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig";
 
 const cloudConfig = resolveCloudPublicConfig();
-// Build-time constant: null when this build has no cloud config.
-const publishableKey = cloudConfig.relay.url ? cloudConfig.clerk.publishableKey : null;
+const oidcSession =
+  hasCloudPublicConfig() && cloudAuthProvider(cloudConfig) === "oidc" ? getOidcSession() : null;
+// Build-time constant: null when this build has no Clerk cloud config.
+const publishableKey =
+  hasCloudPublicConfig() && cloudAuthProvider(cloudConfig) === "clerk"
+    ? cloudConfig.clerk.publishableKey
+    : null;
 
-if (publishableKey) {
+if (oidcSession) {
+  cloudAccountService.attach({
+    addListener: oidcSession.addListener,
+    readRelayToken: oidcSession.getAccessToken,
+  });
+} else if (publishableKey) {
   // The same native singleton ClerkProvider renders with, so the service
   // observes it for the app's lifetime without a React subscription.
-  cloudAccountService.attach(getClerkInstance({ publishableKey }));
+  cloudAccountService.attach(clerkAccountSource(getClerkInstance({ publishableKey })));
 } else {
   // Without cloud config no account can ever activate, so drop anything a
   // previous build with cloud enabled left registered.

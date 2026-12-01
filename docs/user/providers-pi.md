@@ -5,8 +5,10 @@ Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) install
 ## Set up Pi
 
 1. Install Pi on the server machine (via Pi's installer or `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`).
-2. Run `pi` and `/login` in a terminal on the server (over SSH for remote hosts, or set your model provider's API key in the Pi instance's environment variables).
-3. Open **Settings → Providers**, enable **Pi**, and refresh. Set **Binary path** if `pi` isn't on `PATH`.
+2. Open **Settings → Providers**, enable **Pi**, and refresh. Set **Binary path** if `pi` isn't on `PATH`.
+3. On Pi 1.5.1+, sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile, choosing Claude, ChatGPT, or GitHub Copilot. T3 Code runs `pi auth login` on the server and shows its terminal in the app. On older Pi, run `pi` and `/login` in a terminal on the server, or set your model provider's API key in the Pi instance's environment variables.
+
+Pi instances share one login unless an instance sets its own `PI_CODING_AGENT_DIR` in its **Environment** settings. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
 
 - In **Launch arguments**, `--provider` must be paired with `--model`. Flags that alter Pi's execution mode or session selection are rejected because T3 Code manages them.
 - Update installer-managed Pi with `pi update`, or via your package manager (e.g. `nix profile upgrade pi`).

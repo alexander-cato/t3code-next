@@ -73,6 +73,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_runs",
   "orchestration_v2_projection_subagents",
   "orchestration_v2_projection_context_handoffs",
+  "orchestration_v2_projection_native_subagent_messages",
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
   "mcp_app_model_context",

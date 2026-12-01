@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as TelemetryConsent from "../telemetry/TelemetryConsent.ts";
 import { resolveRelayClientTracingConfig } from "./publicConfig.ts";
 
 const relayClientTracingConfig = resolveRelayClientTracingConfig();
@@ -26,7 +27,10 @@ export const allowedFor = (
   env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
   isRelayTracingEnabled(env);
 
-/** Relay traces leave the machine for T3 Connect, so a policy with `telemetry: false` stops them. */
+/**
+ * Relay traces leave the machine for T3 Connect, so a policy with `telemetry: false` or the
+ * user's usage data opt-out stops them.
+ */
 export const relayLayer = (
   resource: Omit<RelayTracing.RelayClientTracingResource, "serviceInstanceId">,
   tracingConfig = relayClientTracingConfig,
@@ -36,11 +40,12 @@ export const relayLayer = (
       const policy = yield* ManagedPolicy.ManagedPolicy;
       // Desktop shell discovery updates this record in place, so it is reread per span.
       const environment = yield* HostProcess.Environment;
+      const { consent } = yield* TelemetryConsent.follow(environment);
       return RelayTracing.layer(
         ManagedPolicy.deniedBy(policy, "telemetry") === undefined ? tracingConfig : null,
         // Never the operator's own `service.instance.id`: it names their machine for their receiver.
         { ...resource, serviceInstanceId: processServiceInstanceId() },
-        { isEnabled: () => allowedFor(environment, undefined) },
+        { isEnabled: () => consent.current === true && allowedFor(environment, undefined) },
       );
     }),
   );

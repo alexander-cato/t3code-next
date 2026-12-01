@@ -115,6 +115,41 @@ deployed relay URL and tracing configuration into the repository-root `.env`, so
 builds point at the relay that was just deployed without copying values manually. It runs only when
 one of those outputs changed, and `T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
+### Deployment with existing Postgres
+
+The relay can bind an existing Cloudflare Hyperdrive configuration backed by operator-managed
+Postgres. This path uses the same Worker, queues, tunnel bindings, and schema as the hosted relay.
+Use a separate Alchemy stage such as `fork`. Each stage needs its own database and API origin.
+
+1. Migrate an empty relay database with `vp run --filter t3code-relay migrate:postgres`. Supply
+   `RELAY_DATABASE_URL` in the command environment through your secret manager, using a database
+   role with schema permissions. Run migrations once per database at a time and before upgrading
+   the Worker. Use a separate runtime role with read/write access to the relay tables.
+2. Point a Hyperdrive configuration in your Cloudflare account at that database with caching
+   disabled. Set `RELAY_HYPERDRIVE_ID` to its configuration ID in the relay's deployment env.
+   Alchemy looks up this binding and leaves the database and Hyperdrive lifecycle with the operator.
+3. Set `RELAY_API_ZONE_NAME`, `RELAY_TUNNEL_ZONE_NAME`, and `RELAY_DOMAIN` to your own DNS zones and
+   relay hostname. The stage adopts the zones in your Cloudflare account. Configure your Clerk
+   and APNs settings using the [Connect setup runbook](../../docs/operations/02_connect-setup.md#fork-operated-connect).
+4. Deploy with `vp run --filter t3code-relay deploy -- --stage fork`. Preserve the stage's Alchemy
+   state across deploys since it includes the relay signing key. Use the output Worker URL in your
+   client build profile. This deployment path leaves the repository-root client env file alone.
+
+Relay tracing and mobile Observe are opt-in. Set `RELAY_OBSERVABILITY_DATASET_PREFIX` to your own
+lowercase prefix, such as `my-fork`, and configure your Axiom account. The relay scopes its ingest
+tokens to the resulting trace, log, and metric datasets. To enable client tracing, use the trace
+endpoint, dataset, and ingest-only token from the stack outputs in your client build. For mobile
+Observe, set `T3CODE_MOBILE_OBSERVE_URL` to `/v1/mobile/observe` on the fork relay's HTTPS origin.
+When updating an existing upstream-managed observability stage manually, set the prefix to
+`t3-code` to keep its datasets. Upstream deployment CI passes that prefix explicitly.
+
+To exercise the configuration and backend locally without provider credentials, run the
+`deploymentConfig`, `EnvironmentLinks`, `Api`, `OidcAccessTokens`, `AccountDeletion`,
+`AgentActivityPublisher`, and `ApnsClient` tests. The database fixture applies the shipped
+migrations to disposable Postgres in PGlite. The OIDC fixture supplies discovery, public keys, and
+signed tokens for a local relay token exchange. The tests simulate Clerk, Cloudflare, and APNs
+at their boundaries.
+
 ### Deployment CI
 
 The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` deploys

@@ -125,6 +125,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
             Layer.provide(McpOAuth.layer),
             Layer.provide(
               Layer.mock(CloudLink.CloudLink)({
+                pinnedTlsOrigin: null,
                 linkState: () =>
                   Effect.succeed({
                     linked: false,

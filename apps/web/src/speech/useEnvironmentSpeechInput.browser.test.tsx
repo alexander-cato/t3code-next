@@ -30,6 +30,7 @@ import {
   pendingCloudAudioChoice,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
+import { shareWebStorageWith } from "../../test/isolatedWebStorage";
 
 const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
@@ -772,6 +773,8 @@ it("revokes across windows even before the storage event and survives stale pref
   expect(mocks.voice.state.phase).toBe("recording");
   const other = document.createElement("iframe");
   document.body.append(other);
+  // Browser test files get storage of their own; this frame is another window of this app.
+  shareWebStorageWith(other.contentWindow!);
   try {
     const storage = other.contentWindow!.localStorage;
     const key = "t3code:voice-audio-grant:v1";

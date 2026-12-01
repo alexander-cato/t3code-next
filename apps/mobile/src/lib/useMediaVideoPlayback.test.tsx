@@ -6,13 +6,17 @@ import type { AppStateStatus } from "react-native";
 import { expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
 
+const ordinaryVideoUri = "https://media.example/clip.mp4";
+
 const mocks = vi.hoisted(() => ({
   focused: true,
+  assetUri: "",
   appState: "active" as AppStateStatus,
   appStateListeners: new Set<(state: AppStateStatus) => void>(),
   players: [] as ReturnType<typeof createPlayer>[],
   refresh: vi.fn<() => Promise<string | null>>(),
   replace: vi.fn<() => Promise<void>>(),
+  cachedThumbnail: vi.fn((_key: string) => null),
   thumbnail: vi.fn<(key: string, source: unknown, signal: AbortSignal) => Promise<null>>(),
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => mocks.focused }));
@@ -96,12 +100,13 @@ vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], sharing: false }),
 }));
 vi.mock("../state/assets", () => ({
-  useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
+  useAssetUrlState: () => ({ _tag: "Success", url: mocks.assetUri }),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
-vi.mock("./videoThumbnails", () => ({
-  cachedVideoThumbnail: () => null,
+vi.mock(import("./videoThumbnails"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  cachedVideoThumbnail: mocks.cachedThumbnail,
   loadVideoThumbnail: mocks.thumbnail,
 }));
 vi.mock("../components/ui/FilePreviewGallery", () => ({
@@ -154,11 +159,13 @@ function createPlayer() {
 function setup(kind: "thread" | "PR" | "files", compact = false) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
+  mocks.assetUri = ordinaryVideoUri;
   mocks.appState = "active";
   mocks.players = [];
   mocks.appStateListeners.clear();
   mocks.refresh.mockReset().mockResolvedValue("https://media.example/clip.mp4");
   mocks.replace.mockReset().mockResolvedValue();
+  mocks.cachedThumbnail.mockClear();
   mocks.thumbnail.mockReset().mockResolvedValue(null);
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -304,6 +311,24 @@ it.each([
     expect(mocks.thumbnail).toHaveBeenCalledTimes(requests);
     await act(async () => screen.render(true));
     expect(mocks.thumbnail).toHaveBeenCalledTimes(requests * 2);
+  },
+);
+
+it.each([false, true])(
+  "keeps the pinned cache scope while a PR poster is hidden (compact: %s)",
+  (compact) => {
+    using screen = setup("PR", compact);
+    const origin = `https://${"a".repeat(48)}.t3-connect.invalid`;
+    mocks.assetUri = `${origin}/api/assets/first-signature/clip.mp4`;
+    const scopedKey = JSON.stringify([origin, "https://github.com/user-attachments/assets/video"]);
+
+    screen.render(true);
+    expect(mocks.cachedThumbnail).toHaveBeenLastCalledWith(scopedKey);
+    mocks.thumbnail.mockClear();
+    mocks.assetUri = `${origin}/api/assets/renewed-signature/clip.mp4`;
+    screen.render(false);
+    expect(mocks.cachedThumbnail).toHaveBeenLastCalledWith(scopedKey);
+    expect(mocks.thumbnail).not.toHaveBeenCalled();
   },
 );
 

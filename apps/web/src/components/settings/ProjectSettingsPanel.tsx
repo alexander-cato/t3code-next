@@ -55,6 +55,7 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
+import { ProjectRelocateDialog } from "./ProjectRelocateDialog";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -433,6 +434,7 @@ function ProjectDetail({
     }
   };
 
+  const [relocatingMember, setRelocatingMember] = useState<SidebarProjectGroupMember | null>(null);
   const checkoutsByEnvironment = new Map<EnvironmentId, SidebarProjectGroupMember[]>();
   for (const member of group.memberProjects) {
     const members = checkoutsByEnvironment.get(member.environmentId);
@@ -446,6 +448,15 @@ function ProjectDetail({
       <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
         <CheckoutGroupingSelect member={member} />
       </div>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!editableIds.has(member.environmentId) || member.isScratch}
+        onClick={() => setRelocatingMember(member)}
+        aria-label={gt("Change folder of {path}", { path: member.workspaceRoot })}
+      >
+        {gt("Change folder", { $context: "verb, points a project at the folder it moved to" })}
+      </Button>
       {hasMultipleCheckouts ? (
         <Button
           size="sm"
@@ -736,6 +747,12 @@ function ProjectDetail({
         </SettingsSection>
       </SettingsPageContainer>
 
+      <ProjectRelocateDialog
+        member={relocatingMember}
+        onOpenChange={(open) => {
+          if (!open) setRelocatingMember(null);
+        }}
+      />
       <ProjectFaviconPickerDialog
         key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
         cwd={filePickerProject.workspaceRoot}

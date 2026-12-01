@@ -2,6 +2,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseForkTelemetryUrl } from "@t3tools/shared/forkTelemetry";
 import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
@@ -471,6 +472,7 @@ const remoteCache = Effect.fn("nativeClient.remoteCache")(
     const { endpoint } = yield* decodeEndpoint(
       yield* fs.readFileString(path.join((yield* roots).repo, ".task-cache.json")),
     );
+    if (!parseForkTelemetryUrl(endpoint)) return null;
     const credentials = yield* decodeCredentials(
       yield* fs.readFileString(path.join(home, ".config/t3-task-cache/credentials.json")),
     );
@@ -1079,9 +1081,10 @@ const reportTelemetry = Effect.fn("nativeClient.reportTelemetry")(
     source: "local" | "remote" | "executed" | "failed",
     savedMs: number,
   ) {
+    const environment = yield* HostProcess.Environment;
+    if (environment.T3_TASK_CACHE_TELEMETRY === "off") return;
     const remote = yield* remoteCache(home);
     if (!remote) return;
-    const environment = yield* HostProcess.Environment;
     const recordedAt = yield* Clock.currentTimeMillis;
     // Same machine label as Vite task reports (infra/task-cache/src/telemetry.ts).
     const fs = yield* FileSystem.FileSystem;
@@ -1096,20 +1099,22 @@ const reportTelemetry = Effect.fn("nativeClient.reportTelemetry")(
         ? `${environment.RUNNER_ENVIRONMENT || "github"}/${environment.RUNNER_OS}/${environment.RUNNER_ARCH}`
         : yield* HostProcess.Hostname);
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-    yield* client.execute(
-      authorized(remote, HttpClientRequest.post(remote.telemetry)).pipe(
-        HttpClientRequest.bodyJsonUnsafe({
-          id: yield* digest(`${host}:${task}:${recordedAt}:${yield* Random.nextInt}`),
-          recordedAt,
-          host,
-          platform: yield* HostProcess.Platform,
-          arch: yield* HostProcess.Architecture,
-          ci: environment.CI === "true" || environment.CI === "1",
-          runId: environment.GITHUB_RUN_ID ?? "",
-          tasks: [{ package: "@t3tools/mobile", task, source, savedMs: Math.round(savedMs) }],
-        }),
-      ),
-    );
+    yield* client
+      .execute(
+        authorized(remote, HttpClientRequest.post(remote.telemetry)).pipe(
+          HttpClientRequest.bodyJsonUnsafe({
+            id: yield* digest(`${host}:${task}:${recordedAt}:${yield* Random.nextInt}`),
+            recordedAt,
+            host,
+            platform: yield* HostProcess.Platform,
+            arch: yield* HostProcess.Architecture,
+            ci: environment.CI === "true" || environment.CI === "1",
+            runId: environment.GITHUB_RUN_ID ?? "",
+            tasks: [{ package: "@t3tools/mobile", task, source, savedMs: Math.round(savedMs) }],
+          }),
+        ),
+      )
+      .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
   },
   (effect) => effect.pipe(Effect.timeout("5 seconds"), Effect.ignore),
 );

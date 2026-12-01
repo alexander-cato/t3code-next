@@ -28,6 +28,8 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { HubPanel } from "../hub/HubPanel";
+import { ThreadNotesPanel } from "./ThreadNotesPanel";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -161,7 +163,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt("Pull requests unavailable")}
-            error={gt("Update this environment's T3 Code server to browse pull requests.")}
+            error={gt("Update this environment's CCode server to browse pull requests.")}
           />
         );
       }
@@ -219,7 +221,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt("Issues unavailable")}
-            error={gt("Update this environment's T3 Code server to browse issues.")}
+            error={gt("Update this environment's CCode server to browse issues.")}
           />
         );
       }
@@ -261,6 +263,10 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "hub":
+      return <HubPanel threadRef={threadRef} />;
+    case "notes":
+      return <ThreadNotesPanel threadRef={threadRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

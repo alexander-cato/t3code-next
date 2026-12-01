@@ -49,3 +49,42 @@ describe("standard painted theme colors", () => {
     }
   });
 });
+
+it("lets the native material show through one sidebar tint after theme sync", () => {
+  const root = document.documentElement;
+  const body = document.body;
+  const previousRootStyle = root.style.cssText;
+  const previousBodyStyle = body.style.cssText;
+  const previousSetting = root.dataset.windowTranslucency;
+  const sidebar = document.createElement("div");
+  sidebar.dataset.slot = "sidebar-inner";
+  sidebar.className = "bg-sidebar";
+  const content = document.createElement("main");
+  content.className = "bg-background";
+  body.append(sidebar, content);
+  const alpha = (element: HTMLElement) =>
+    toRgb(getComputedStyle(element).backgroundColor)!.alpha ?? 1;
+  try {
+    // Theme boot and browser chrome sync paint inline colors on both ancestors.
+    root.style.backgroundColor = "white";
+    body.style.backgroundColor = "white";
+    root.dataset.windowTranslucency = "true";
+    for (const [opacity, tint] of [
+      [40, 0],
+      [70, 0.5],
+      [100, 1],
+    ]) {
+      root.style.setProperty("--glass-opacity", `${opacity}%`);
+      expect([alpha(root), alpha(body), alpha(sidebar), alpha(content)]).toEqual([0, 0, tint, 1]);
+    }
+    root.dataset.windowTranslucency = "false";
+    expect([alpha(root), alpha(body), alpha(sidebar)]).toEqual([1, 1, 1]);
+  } finally {
+    root.style.cssText = previousRootStyle;
+    body.style.cssText = previousBodyStyle;
+    if (previousSetting === undefined) delete root.dataset.windowTranslucency;
+    else root.dataset.windowTranslucency = previousSetting;
+    sidebar.remove();
+    content.remove();
+  }
+});

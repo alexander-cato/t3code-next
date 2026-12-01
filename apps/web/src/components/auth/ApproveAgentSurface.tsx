@@ -1,4 +1,4 @@
-import { useAuth, useClerk } from "@clerk/react";
+import { useClerk } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import {
@@ -11,6 +11,9 @@ import * as Schema from "effect/Schema";
 import { msg, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { useCloudAuth } from "../../cloud/cloudAuth";
+import { signOutOidc, startOidcSignIn } from "../../cloud/oidcAuth";
+import { cloudAuthProvider } from "../../cloud/publicConfig";
 import { m } from "../../i18n/messages";
 
 import { isElectron } from "../../env";
@@ -89,18 +92,17 @@ export function ApproveAgentSurface() {
   const [transport] = useState(() =>
     environmentId === null ? null : connectTransport(environmentId, setEnvironment),
   );
-  const clerk = useClerk();
-  const { isLoaded, isSignedIn } = useAuth();
+  const { openSignIn, switchAccount } = useApproveAgentAccount();
+  const { isLoaded, isSignedIn } = useCloudAuth();
   const loadFailed = useClerkLoadFailed();
   const session = useAtomValue(managedRelaySessionAtom);
   const signInOpened = useRef(false);
-
-  const openSignIn = () =>
-    clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
   const openSignInOnLoad = useEffectEvent(openSignIn);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens Clerk sign-in once Clerk has loaded and nobody is signed in
   useEffect(() => {
+    // An OIDC sign-in leaves the page, so it waits for a click rather than looping on a refusal.
+    if (cloudAuthProvider() === "oidc") return;
     if (!isLoaded || isSignedIn || signInOpened.current || framed) return;
     signInOpened.current = true;
     openSignInOnLoad();
@@ -188,12 +190,7 @@ export function ApproveAgentSurface() {
               <T>Use a sign-in code instead</T>
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="link"
-            onClick={() => void clerk.signOut({ redirectUrl: window.location.href })}
-            type="button"
-          >
+          <Button size="sm" variant="link" onClick={switchAccount} type="button">
             <T>Use another account</T>
           </Button>
         </div>
@@ -201,6 +198,23 @@ export function ApproveAgentSurface() {
     />
   );
 }
+
+function useClerkApproveAgentAccount() {
+  const clerk = useClerk();
+  return {
+    openSignIn: () => clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron)),
+    switchAccount: () => void clerk.signOut({ redirectUrl: window.location.href }),
+  };
+}
+
+const oidcApproveAgentAccount = {
+  openSignIn: () => void startOidcSignIn(),
+  switchAccount: () => void signOutOidc().then(() => startOidcSignIn({ switchAccount: true })),
+};
+const readOidcApproveAgentAccount = () => oidcApproveAgentAccount;
+
+const useApproveAgentAccount =
+  cloudAuthProvider() === "oidc" ? readOidcApproveAgentAccount : useClerkApproveAgentAccount;
 
 function Message({
   title,

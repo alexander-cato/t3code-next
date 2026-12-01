@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -10,6 +11,8 @@ import * as DateTime from "effect/DateTime";
 
 import {
   deriveWorkflowGroups,
+  formatNativeSubagentMessageStatus,
+  nativeSubagentReply,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
   resolveWorkflowOpening,
@@ -341,5 +344,62 @@ describe("resolveWorkflowOpening", () => {
     expect(
       isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
     ).toBe(false);
+  });
+});
+
+describe("nativeSubagentReply", () => {
+  const nativeChild = {
+    lineage: { relationshipToParent: "subagent" },
+    creationSource: "provider",
+  } as Parameters<typeof nativeSubagentReply>[0]["thread"] & object;
+  const message = (id: string, createdAt: string, status: "pending" | "queued" | "failed") => ({
+    id: MessageId.make(id),
+    text: id,
+    status,
+    error: status === "failed" ? "The subagent finished first." : null,
+    createdAt: at(createdAt),
+    updatedAt: at(createdAt),
+  });
+
+  it("sends only when the server marks the native child addressable", () => {
+    expect(nativeSubagentReply({ thread: nativeChild, messages: undefined }).canSend).toBe(false);
+    expect(
+      nativeSubagentReply({
+        thread: { ...nativeChild, acceptsNativeSubagentMessages: true },
+        messages: undefined,
+      }).canSend,
+    ).toBe(true);
+    expect(
+      nativeSubagentReply({
+        thread: { ...nativeChild, creationSource: "mcp", acceptsNativeSubagentMessages: true },
+        messages: [message("a", "2026-11-29T00:00:00.000Z", "queued")],
+      }),
+    ).toEqual({ canSend: false, latest: null });
+  });
+
+  it("keeps the newest message after the child stops taking replies", () => {
+    const reply = nativeSubagentReply({
+      thread: nativeChild,
+      messages: [
+        message("newer", "2026-11-29T00:00:02.000Z", "failed"),
+        message("older", "2026-11-29T00:00:01.000Z", "queued"),
+      ],
+    });
+    expect(reply.latest?.id).toBe("newer");
+  });
+
+  it("never calls a queued message received", () => {
+    expect(formatNativeSubagentMessageStatus({ status: "pending", error: null })).toBe(
+      "Sending. Waiting for the provider to accept it.",
+    );
+    expect(formatNativeSubagentMessageStatus({ status: "queued", error: null })).toBe(
+      "Queued for this subagent. It reads it at its next step.",
+    );
+    expect(formatNativeSubagentMessageStatus({ status: "received", error: null })).toBe(
+      "Received by the subagent.",
+    );
+    expect(formatNativeSubagentMessageStatus({ status: "failed", error: "Worker ended." })).toBe(
+      "Not delivered: Worker ended.",
+    );
   });
 });

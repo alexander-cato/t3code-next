@@ -19,6 +19,7 @@ export const isEntrypoint = (input: {
   }
   // npm/npx keep the symlink in argv[1], but Node resolves the module URL.
   try {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Resolve the entrypoint before the server runtime starts.
     return input.moduleUrl === NodeURL.pathToFileURL(NodeFS.realpathSync(input.entryPath)).href;
   } catch {
     return false;

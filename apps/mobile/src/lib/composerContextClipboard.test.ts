@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
   dispose: vi.fn(),
   sequence: 0,
+  origin: "https://source.example",
 }));
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("expo-file-system", () => ({
@@ -30,9 +31,7 @@ vi.mock("expo-file-system", () => ({
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: unknown) =>
-      atom === "environments"
-        ? []
-        : { _tag: "Some", value: { httpBaseUrl: "https://source.example" } },
+      atom === "environments" ? [] : { _tag: "Some", value: { httpBaseUrl: mocks.origin } },
   },
 }));
 vi.mock("../state/workspace", () => ({
@@ -141,6 +140,7 @@ const mixedClipboard = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.sequence = 0;
+  mocks.origin = "https://source.example";
   mocks.local.mockReturnValue(undefined);
   mocks.execute.mockResolvedValue({ _tag: "Success", value: { relativeUrl: "/assets/source" } });
   mocks.download.mockResolvedValue({ uri: "file:///download.png", dispose: mocks.dispose });
@@ -174,6 +174,17 @@ describe("mobile context clipboard imports", () => {
     expect(result?.failures).toEqual(["checkout.png"]);
     expect(result?.text).toContain("/image/import-1)");
     expect(result?.context.records).toEqual([{ ...terminal, contextId: "import-2" }]);
+  });
+
+  it("rejects a signed clipboard download outside the pinned environment", async () => {
+    mocks.origin = `https://${"a".repeat(48)}.t3-connect.invalid`;
+    mocks.execute.mockResolvedValueOnce({
+      _tag: "Success",
+      value: { relativeUrl: "//outside.example/api/assets/signed/file.png" },
+    });
+    const result = await importComposerContextClipboard(clipboard, 0, new AbortController().signal);
+    expect(result?.failures).toEqual(["checkout.png"]);
+    expect(mocks.download).not.toHaveBeenCalled();
   });
 
   it("releases a newly owned file if the destination closes during its copy", async () => {

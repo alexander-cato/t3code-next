@@ -32,6 +32,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
+import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
@@ -46,6 +47,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { presentSavedCloudEnvironmentConnection } from "./cloudEnvironmentConnectionPresentation";
+import { pinnedTlsEnrollmentTemplate } from "./pinnedTlsEnrollment";
 
 const EMPTY_DISCOVERY_REFRESH_INTERVAL_MS = 5_000;
 
@@ -140,6 +142,11 @@ export function CloudEnvironmentConnectRows({
       .filter((environment) => !environment.relayManaged)
       .map((environment) => environment.environmentId),
   );
+  const pinnedTlsIds = new Set(
+    [...discovered.values()]
+      .filter(({ environment }) => environment.transport === "pinned_tls")
+      .map(({ environment }) => environment.environmentId),
+  );
   const desktopLocalIds = new Set(
     savedEnvironments
       .filter((environment) => isDesktopLocalConnectionTarget(environment.entry.target))
@@ -162,6 +169,8 @@ export function CloudEnvironmentConnectRows({
   }, [refreshRelayEnvironments, refreshWhileEmpty, onDiscoveryReady, only]);
 
   const connectEnvironment = async (environment: RelayClientEnvironmentRecord) => {
+    // Pinned TLS environments take no relay route; each client enrolls them with its own files.
+    if (environment.transport === "pinned_tls") return false;
     if (
       discoveredCompatibilityError(
         environmentsState.environments.get(environment.environmentId)?.status,
@@ -221,7 +230,9 @@ export function CloudEnvironmentConnectRows({
     environmentId !== primaryEnvironmentId &&
     !desktopLocalIds.has(environmentId) &&
     (showSavedEnvironments || !savedById.has(environmentId)) &&
-    !(selection && savedWithoutRelay.has(environmentId));
+    !(selection && savedWithoutRelay.has(environmentId)) &&
+    // Saved by its own route, a pinned environment has nothing left to add here.
+    !(pinnedTlsIds.has(environmentId) && savedWithoutRelay.has(environmentId));
   const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
     isVisibleEnvironment(environment.environmentId),
   );
@@ -234,6 +245,7 @@ export function CloudEnvironmentConnectRows({
         const id = environment.environmentId;
         if (availability === "checking") continue;
         if (
+          environment.transport === "pinned_tls" ||
           discoveredCompatibilityError(status) !== null ||
           savedById.get(id)?.connection.phase === "unsupported"
         ) {
@@ -300,6 +312,22 @@ export function CloudEnvironmentConnectRows({
     };
   }, [shouldRefreshWhileEmpty]);
 
+  const copyPinnedTlsSetup = async (environment: RelayClientEnvironmentRecord) => {
+    try {
+      await navigator.clipboard.writeText(pinnedTlsEnrollmentTemplate(environment));
+    } catch {
+      toastManager.add({ type: "error", title: gt("Could not copy the enrollment template") });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt("Enrollment template copied"),
+      description: gt(
+        "Save it as connect-tls.json in your T3 home folder, readable only by you. Replace the paths with this device's certificate files, restart CCode, then add the environment with its pairing link.",
+      ),
+    });
+  };
+
   const standalone = showSavedEnvironments || savedEnvironments.length === desktopLocalIds.size;
 
   if (
@@ -340,11 +368,21 @@ export function CloudEnvironmentConnectRows({
   return visibleEnvironments.map(({ environment, availability, error, status }) => {
     const savedEnvironment = savedById.get(environment.environmentId);
     const compatibilityError = discoveredCompatibilityError(status);
+    const pinnedTls = environment.transport === "pinned_tls";
     const unsupported =
-      compatibilityError !== null || savedEnvironment?.connection.phase === "unsupported";
-    const unsupportedDetail =
-      thrownErrorMessage(compatibilityError, m) ??
-      (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null);
+      pinnedTls ||
+      compatibilityError !== null ||
+      savedEnvironment?.connection.phase === "unsupported";
+    const unsupportedDetail = pinnedTls
+      ? isElectron
+        ? gt(
+            "This environment uses pinned TLS. Add it to connect-tls.json in your T3 home folder with this device's certificate files, restart CCode, then add the environment with its pairing link.",
+          )
+        : gt(
+            "This environment uses pinned TLS. Enroll it in the CCode desktop or mobile app with the certificate files its operator gave you.",
+          )
+      : (thrownErrorMessage(compatibilityError, m) ??
+        (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null));
     const savedConnection = unsupported
       ? presentSavedCloudEnvironmentConnection(
           {
@@ -386,20 +424,22 @@ export function CloudEnvironmentConnectRows({
       ? gt("Saved without T3 Connect")
       : gt("Not added");
     const statusText =
-      unsupported && !savedEnvironment
-        ? `T3 Connect · ${notAdded} · ${gt("Client not supported")}`
-        : offlineReason !== null
-          ? offlineReason
-          : savedConnection
-            ? savedConnection.statusText
-            : availability === "online"
-              ? `T3 Connect · ${notAdded} · ${gt("Relay online")}`
-              : availability === "offline"
-                ? `T3 Connect · ${notAdded} · ${gt("Relay offline")}`
-                : availability === "checking"
-                  ? `T3 Connect · ${notAdded} · ${gt("Checking relay status…")}`
-                  : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                    `T3 Connect · ${notAdded} · ${gt("Relay status unavailable")}`);
+      pinnedTls && !savedEnvironment
+        ? `T3 Connect · ${notAdded} · ${gt("Pinned TLS enrollment required")}`
+        : unsupported && !savedEnvironment
+          ? `T3 Connect · ${notAdded} · ${gt("Client not supported")}`
+          : offlineReason !== null
+            ? offlineReason
+            : savedConnection
+              ? savedConnection.statusText
+              : availability === "online"
+                ? `T3 Connect · ${notAdded} · ${gt("Relay online")}`
+                : availability === "offline"
+                  ? `T3 Connect · ${notAdded} · ${gt("Relay offline")}`
+                  : availability === "checking"
+                    ? `T3 Connect · ${notAdded} · ${gt("Checking relay status…")}`
+                    : (errorDisplayMessage(Option.getOrNull(error), m) ??
+                      `T3 Connect · ${notAdded} · ${gt("Relay status unavailable")}`);
     if (selection) {
       return (
         <label
@@ -507,7 +547,27 @@ export function CloudEnvironmentConnectRows({
               {statusText}
             </p>
           </div>
-          {unsupported && !savedEnvironment ? (
+          {pinnedTls && !savedEnvironment ? (
+            <div className="flex shrink-0 items-center gap-2">
+              {isElectron ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void copyPinnedTlsSetup(environment)}
+                >
+                  <T>Copy setup</T>
+                </Button>
+              ) : null}
+              <SharedTooltipTrigger
+                render={<span className="inline-flex" tabIndex={0} />}
+                label={unsupportedDetail ?? gt("Pinned TLS enrollment required")}
+              >
+                <Button size="sm" disabled>
+                  <T context="verb, adds an environment">Add</T>
+                </Button>
+              </SharedTooltipTrigger>
+            </div>
+          ) : unsupported && !savedEnvironment ? (
             <SharedTooltipTrigger
               render={<span className="inline-flex" tabIndex={0} />}
               label={unsupportedDetail ?? gt("Client not supported")}

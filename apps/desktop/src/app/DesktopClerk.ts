@@ -97,6 +97,23 @@ function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean
   });
 }
 
+// Mirrors OIDC_CALLBACK_PATH in @t3tools/client-runtime/relay, which the main process does not import.
+const OIDC_CALLBACK_PATH = "/oidc/callback";
+
+/** An OIDC sign-in returning through the system browser; the renderer completes the exchange. */
+export function desktopOidcCallbackUrl(
+  value: string | undefined,
+  desktopOrigin: string,
+): string | undefined {
+  const url = value === undefined ? null : URL.parse(value);
+  if (url === null || url.username || url.password) return undefined;
+  if (`${url.protocol}//${url.host}` !== desktopOrigin || url.pathname !== OIDC_CALLBACK_PATH) {
+    return undefined;
+  }
+  url.hash = "";
+  return url.toString();
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -198,8 +215,9 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const resumeProviderAuth = (value: string | undefined) => {
-        const destination = providerAuthReturnUrl(value);
         const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
+        const destination =
+          providerAuthReturnUrl(value) ?? desktopOidcCallbackUrl(value, expectedOrigin);
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {

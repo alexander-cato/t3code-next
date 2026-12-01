@@ -1,5 +1,5 @@
 import {
-  buildConnectClerkAuthorizeUrl,
+  buildConnectOAuthAuthorizeUrl,
   connectLoopbackRedirectUri,
   CONNECT_OAUTH_SCOPES,
   type ConnectAuthorizeRequest,
@@ -7,7 +7,12 @@ import {
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 
 import { isHostedStaticApp } from "../hostedPairing";
-import { hasCloudPublicConfig, resolveCloudPublicConfig, trimNonEmpty } from "./publicConfig";
+import {
+  cloudAuthProvider,
+  hasCloudPublicConfig,
+  resolveCloudPublicConfig,
+  trimNonEmpty,
+} from "./publicConfig";
 
 function resolveConnectCliOAuthClientId(): string | null {
   return trimNonEmpty(import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID as string | undefined);
@@ -20,7 +25,13 @@ function hasConnectCliAuthConfig(): boolean {
 }
 
 export function connectCliAuthRoutesEnabled(): boolean {
-  return isHostedStaticApp() && hasCloudPublicConfig() && hasConnectCliAuthConfig();
+  // OIDC builds sign the CLI in with the provider directly, without this hosted page.
+  return (
+    isHostedStaticApp() &&
+    cloudAuthProvider() === "clerk" &&
+    hasCloudPublicConfig() &&
+    hasConnectCliAuthConfig()
+  );
 }
 
 export function buildConnectCliClerkAuthorizeUrl(request: ConnectAuthorizeRequest): string | null {
@@ -29,7 +40,7 @@ export function buildConnectCliClerkAuthorizeUrl(request: ConnectAuthorizeReques
   if (!clerkPublishableKey || !clientId) {
     return null;
   }
-  return buildConnectClerkAuthorizeUrl({
+  return buildConnectOAuthAuthorizeUrl({
     authorizationEndpoint: `${clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey)}/oauth/authorize`,
     clientId,
     redirectUri: connectLoopbackRedirectUri(request.loopbackPort),

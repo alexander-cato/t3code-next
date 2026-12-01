@@ -4,7 +4,9 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  diffBaseRefRepositoryKey,
   resolveToolCallDiffTarget,
+  selectThreadBranchBaseRef,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
@@ -14,6 +16,7 @@ describe("diffPanelStore", () => {
     useDiffPanelStore.setState({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
+      baseRefByRepositoryKey: {},
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
   });
@@ -52,6 +55,47 @@ describe("diffPanelStore", () => {
       kind: "branch",
       baseRef: null,
     });
+  });
+
+  it("shares a picked compare target with every thread of the repository", () => {
+    const environmentId = EnvironmentId.make("env");
+    const first = { environmentId, threadId: ThreadId.make("first") };
+    const second = { environmentId, threadId: ThreadId.make("second") };
+    const repositoryKey = diffBaseRefRepositoryKey(environmentId, {
+      identityKey: "github.com/acme/app",
+      rootPath: "/worktrees/first",
+    });
+    const otherRepositoryKey = diffBaseRefRepositoryKey(environmentId, {
+      identityKey: "github.com/acme/other",
+    });
+    const store = useDiffPanelStore.getState();
+    store.selectBranchBaseRef(second, "main", repositoryKey);
+    store.selectBranchBaseRef(first, "v1.2.0", repositoryKey);
+
+    const state = useDiffPanelStore.getState();
+    expect(selectThreadBranchBaseRef(state, second, repositoryKey)).toBe("v1.2.0");
+    // A thread of another repository keeps its own target.
+    expect(selectThreadBranchBaseRef(state, second, otherRepositoryKey)).toBe("main");
+
+    store.selectBranchBaseRef(first, null, repositoryKey);
+    expect(selectThreadBranchBaseRef(useDiffPanelStore.getState(), second, repositoryKey)).toBe(
+      null,
+    );
+  });
+
+  it("names a repository by its identity across worktrees, or by its folder without one", () => {
+    const environmentId = EnvironmentId.make("env");
+    expect(diffBaseRefRepositoryKey(environmentId, { identityKey: "repo", rootPath: "/a" })).toBe(
+      diffBaseRefRepositoryKey(environmentId, { identityKey: "repo", rootPath: "/b" }),
+    );
+    expect(diffBaseRefRepositoryKey(environmentId, { rootPath: "/a" })).not.toBe(
+      diffBaseRefRepositoryKey(environmentId, { rootPath: "/b" }),
+    );
+    expect(diffBaseRefRepositoryKey(EnvironmentId.make("other"), { identityKey: "repo" })).not.toBe(
+      diffBaseRefRepositoryKey(environmentId, { identityKey: "repo" }),
+    );
+    expect(diffBaseRefRepositoryKey(environmentId, {})).toBeNull();
+    expect(diffBaseRefRepositoryKey(null, { identityKey: "repo" })).toBeNull();
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {

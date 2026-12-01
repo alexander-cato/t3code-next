@@ -257,6 +257,24 @@ describe("OtelEnvironment", () => {
     });
     it.each([
       {
+        name: "a blocked T3 endpoint does not fall through to a lower-priority endpoint",
+        otel: withLogs(otelExport),
+        t3Url: "https://ingest.t3.codes./v1/logs",
+        expected: undefined,
+      },
+      {
+        name: "an upstream OTEL dataset is blocked even on a shared collector domain",
+        otel: withLogs(
+          OtelEnvironment.OtelSignal.Export({
+            ...otelExport,
+            url: "https://api.axiom.co/v1/logs",
+            headers: { "X-Axiom-Dataset": "t3-code-mobile-logs-prod" },
+          }),
+        ),
+        t3Url: undefined,
+        expected: undefined,
+      },
+      {
         name: "T3CODE_OTLP_*_URL wins over a signal the OTEL variables turned off",
         otel: withLogs(OtelEnvironment.OtelSignal.Off()),
         t3Url: "http://t3:4318/v1/logs",

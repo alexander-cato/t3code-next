@@ -17,6 +17,7 @@ import {
   useLocalAttachmentPreview,
 } from "../lib/localAttachmentPreview";
 import { downloadAndShareAttachment } from "../lib/attachmentDownload";
+import { usePinnedAssetUri } from "../lib/usePinnedAssetUri";
 import { assetImageSource } from "../lib/assetImageSource";
 import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
@@ -50,6 +51,7 @@ export function ComposerContextAttachment(props: {
   const uri = local
     ? localPreview.uri
     : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
+  const image = usePinnedAssetUri(record.kind === "image" ? uri : null);
   const share = async () => {
     if (sharing) return;
     setSharing(true);
@@ -87,7 +89,7 @@ export function ComposerContextAttachment(props: {
   };
   return (
     <View className="gap-3">
-      {record.kind === "image" && uri ? (
+      {image.uri ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Preview {name}", { name: record.name })}
@@ -96,8 +98,8 @@ export function ComposerContextAttachment(props: {
           <Image
             source={
               remoteEnvironmentId === null
-                ? { uri }
-                : assetImageSource(remoteEnvironmentId, resource, uri)
+                ? { uri: image.uri }
+                : assetImageSource(remoteEnvironmentId, resource, image.uri)
             }
             style={{ width: "100%", height: 280 }}
             contentFit="contain"
@@ -105,7 +107,7 @@ export function ComposerContextAttachment(props: {
           />
         </Pressable>
       ) : null}
-      {error || (!local && asset._tag === "Failure") ? (
+      {error || image.failed || (!local && asset._tag === "Failure") ? (
         <Text className="text-foreground-muted">
           {error ?? <T>Attachment unavailable. Reconnect and try again.</T>}
         </Text>

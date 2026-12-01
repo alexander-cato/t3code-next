@@ -148,6 +148,14 @@ export const PreviewStreamHostSetup = Schema.Struct({
 export type PreviewStreamHostSetup = typeof PreviewStreamHostSetup.Type;
 export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
 
+export const PreviewDocumentId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+export const PreviewWebMcpDocument = Schema.Struct({
+  documentId: PreviewDocumentId,
+  origin: Schema.String,
+  approved: Schema.Boolean,
+});
+export type PreviewWebMcpDocument = typeof PreviewWebMcpDocument.Type;
+
 export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,
   tabId: PreviewTabId,
@@ -162,6 +170,8 @@ export const PreviewSessionSnapshot = Schema.Struct({
   runtime: Schema.optional(PreviewRuntime),
   /** The server runs this tab in headless Chromium, so the desktop streams it like other clients. */
   headless: Schema.optional(Schema.Boolean),
+  /** Present when the current server-owned document exposes WebMCP. */
+  webMcp: Schema.optionalKey(PreviewWebMcpDocument),
   automationOwner: Schema.optional(Schema.String),
   reveal: Schema.optional(Schema.Boolean),
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),

@@ -29,3 +29,9 @@ Agents can open tabs, navigate, click, type, inspect accessibility snapshots, an
 - Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts).
 - **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab. Set **Settings → Browser → Open agent previews in** to **Right panel** to open agent tabs there instead and to close the panel without a float.
 - **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.
+
+## Page tools (WebMCP)
+
+Some pages declare tools that agents can call directly. In a tab that runs on the environment, choose the page tools button beside the browser's menu (on mobile, **Allow page tools** in the tab menu) to let agents in that thread use the tools of the page on screen. Only pages on `https://` or on this computer's `localhost` qualify.
+
+Approval covers that one page in that one tab. It ends when the page navigates or reloads, when you approve another tab, or when you choose **Page tools on** (**Turn off page tools** on mobile) to turn it off.

@@ -15,6 +15,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { RELAY_PINNED_TLS_PATH } from "@t3tools/contracts/relay";
 
 import type {
   RelayManagedEndpoint,
@@ -384,6 +385,15 @@ function formatOriginService(origin: RelayManagedEndpointOrigin): string {
   return `http://${host}:${origin.localHttpPort}`;
 }
 
+function originIngressPath(origin: RelayManagedEndpointOrigin) {
+  return origin.transport === "pinned_tls" ? `^${RELAY_PINNED_TLS_PATH}$` : undefined;
+}
+
+function originIngressRule(hostname: string, origin: RelayManagedEndpointOrigin) {
+  const path = originIngressPath(origin);
+  return { hostname, service: formatOriginService(origin), ...(path ? { path } : {}) };
+}
+
 function normalizeHostname(hostname: string): string {
   return hostname
     .trim()
@@ -676,7 +686,8 @@ const make = Effect.gen(function* () {
       allocation.dnsRecordId === null ||
       allocation.tunnelReleasedAt !== null ||
       allocation.origin?.localHttpHost !== origin.localHttpHost ||
-      allocation.origin.localHttpPort !== origin.localHttpPort
+      allocation.origin.localHttpPort !== origin.localHttpPort ||
+      allocation.origin.transport !== origin.transport
     ) {
       return Option.none<ManagedEndpointProvisioningResult>();
     }
@@ -713,6 +724,7 @@ const make = Effect.gen(function* () {
       endpoint: managedEndpointForHostname(allocation.hostname),
       runtime: {
         providerKind: "cloudflare_tunnel",
+        ...(origin.transport ? { transport: origin.transport } : {}),
         connectorToken,
         tunnelId,
         tunnelName: allocation.tunnelName,
@@ -813,7 +825,8 @@ const make = Effect.gen(function* () {
       const originService = formatOriginService(input.origin);
       if (
         allocation.origin?.localHttpHost === input.origin.localHttpHost &&
-        allocation.origin.localHttpPort === input.origin.localHttpPort
+        allocation.origin.localHttpPort === input.origin.localHttpPort &&
+        allocation.origin.transport === input.origin.transport
       ) {
         // Live ingress can drift from the recorded origin; only a matching rule skips the rewrite.
         const configuration = yield* verifyTunnel(tunnels.getConfiguration(input.tunnelId));
@@ -830,8 +843,17 @@ const make = Effect.gen(function* () {
             (candidate.startsWith("*.") && hostname.endsWith(candidate.slice(1)))
           );
         });
-        // A path-restricted rule leaves other paths to later rules, so it cannot prove routing.
-        if (rule?.service === originService && !rule.path) {
+        const path = originIngressPath(input.origin);
+        const index = rule ? configuration.value.ingress.indexOf(rule) : -1;
+        const onlyCarrier =
+          path === undefined ||
+          (index === 0 &&
+            rule?.hostname === allocation.hostname &&
+            configuration.value.ingress.length === 2 &&
+            configuration.value.ingress[1]?.service === "http_status:404" &&
+            !configuration.value.ingress[1]?.hostname &&
+            !configuration.value.ingress[1]?.path);
+        if (rule?.service === originService && (rule.path || undefined) === path && onlyCarrier) {
           return "ready";
         }
       }
@@ -847,7 +869,7 @@ const make = Effect.gen(function* () {
           tunnels
             .putConfiguration(input.tunnelId, {
               ingress: [
-                { hostname: allocation.hostname, service: originService },
+                originIngressRule(allocation.hostname, input.origin),
                 { service: "http_status:404" },
               ],
             })
@@ -1393,13 +1415,7 @@ const make = Effect.gen(function* () {
           },
           tunnels
             .putConfiguration(tunnel.id, {
-              ingress: [
-                {
-                  hostname,
-                  service: formatOriginService(input.origin),
-                },
-                { service: "http_status:404" },
-              ],
+              ingress: [originIngressRule(hostname, input.origin), { service: "http_status:404" }],
             })
             .pipe(
               Effect.mapError(
@@ -1604,6 +1620,7 @@ const make = Effect.gen(function* () {
         endpoint: managedEndpointForHostname(hostname),
         runtime: {
           providerKind: "cloudflare_tunnel",
+          ...(input.origin.transport ? { transport: input.origin.transport } : {}),
           connectorToken,
           tunnelId: tunnel.id,
           tunnelName: tunnel.name,

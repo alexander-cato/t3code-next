@@ -13,6 +13,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { usePreparedConnection } from "~/state/session";
+import { desktopAssetUrlState } from "./assetUrls";
 
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
@@ -84,8 +85,10 @@ export function useLongLivedAssetUrl(
       : longLivedAssetUrl({ environmentId, input: { resource } }),
   );
   if (blocked !== null) return blocked;
-  return assetUrlStateFromResult(
-    result,
-    preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+  return desktopAssetUrlState(
+    assetUrlStateFromResult(
+      result,
+      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+    ),
   );
 }

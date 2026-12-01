@@ -6,6 +6,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { parseForkCacheUrl } from "./remoteCache.ts";
+
 export interface SummaryEvent {
   id: string;
   recordedAt: number;
@@ -218,7 +220,11 @@ async function drainTelemetry(
       if (!file) return true;
       const path = NodePath.join(queue, file);
       const { endpoint, event } = JSON.parse(NodeFS.readFileSync(path, "utf8"));
-      const url = new URL(endpoint);
+      const url = parseForkCacheUrl(endpoint);
+      if (!url) {
+        skipped.add(file);
+        continue;
+      }
       const configured = env.VP_REMOTE_CACHE_URL ? new URL(env.VP_REMOTE_CACHE_URL) : undefined;
       const configuredEndpoint = configured && new URL(configured.href);
       if (configuredEndpoint) {
@@ -260,6 +266,7 @@ async function drainTelemetry(
       url.pathname = `${url.pathname.replace(/\/$/, "")}/telemetry`;
       const response = await fetch(url, {
         method: "POST",
+        redirect: "error",
         headers: { Authorization: authorization, "Content-Type": "application/json" },
         body: JSON.stringify(event),
         signal: AbortSignal.timeout(3000),

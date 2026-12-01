@@ -15,11 +15,14 @@ import { Cause } from "effect";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
+import { findTerminalMatches, type TerminalFindMatch } from "~/terminal/ghostty/find";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -31,6 +34,9 @@ const fixture = vi.hoisted(() => ({
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
   messages: [] as string[],
+  findLines: [] as string[],
+  revealedMatches: [] as TerminalFindMatch[],
+  surfaceFocusCount: 0,
   resetSessions: () => {},
   terminalMetadata: (
     _environmentId: EnvironmentId,
@@ -66,6 +72,12 @@ const fakeSurface: object = new Proxy(
   {
     input: document.createElement("textarea"),
     write: (data: string) => fixture.messages.push(data),
+    findMatches: (query: string) => findTerminalMatches(fixture.findLines, 0, query),
+    viewportTopRow: () => 0,
+    revealFindMatch: (match: TerminalFindMatch) => fixture.revealedMatches.push(match),
+    focus: () => {
+      fixture.surfaceFocusCount += 1;
+    },
     // The real surface re-reports its measured grid.
     resendSize: () => {
       const size = fixture.reportedSize;
@@ -301,6 +313,9 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
   fixture.pressKey = null;
   fixture.writes = [];
   fixture.messages = [];
+  fixture.findLines = [];
+  fixture.revealedMatches = [];
+  fixture.surfaceFocusCount = 0;
   fixture.surfaceOptions = [];
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
@@ -391,6 +406,111 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     true,
   ]);
 });
+
+it("opens find from the terminal and steps through matches without sending keys to the shell", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  fixture.findLines = ["error: one", "ok", "ERROR two"];
+  await using screen = await render(
+    <Drawer
+      threadRef={threadRef}
+      onCloseTerminal={() => {}}
+      keybindings={compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS)}
+    />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const press = (init: KeyboardEventInit) =>
+    fixture.surfaceOptions.at(-1)!.beforeKey(new KeyboardEvent("keydown", init));
+
+  // Ctrl+F stays with the shell (readline forward-char) outside macOS.
+  expect(press({ key: "f", code: "KeyF", ctrlKey: true })).toBe(true);
+  expect(screen.container.querySelector("[data-terminal-find-bar]")).toBeNull();
+
+  let handled = true;
+  await act(() => {
+    handled = press({ key: "F", code: "KeyF", ctrlKey: true, shiftKey: true });
+  });
+  expect(handled).toBe(false);
+  const input = screen.getByRole("searchbox", { name: "Find in terminal" });
+  await expect.element(input).toHaveFocus();
+
+  const count = () =>
+    screen.container.querySelector("[data-terminal-find-bar] [aria-live]")?.textContent;
+  await userEvent.fill(input, "error");
+  await expect.poll(count).toBe("1/2");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(count).toBe("2/2");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  await expect.poll(count).toBe("1/2");
+  expect(fixture.revealedMatches).toEqual([
+    { row: 0, startColumn: 0, endColumn: 4 },
+    { row: 2, startColumn: 0, endColumn: 4 },
+    { row: 0, startColumn: 0, endColumn: 4 },
+  ]);
+
+  await userEvent.keyboard("{Escape}");
+  expect(screen.container.querySelector("[data-terminal-find-bar]")).toBeNull();
+  expect(fixture.surfaceFocusCount).toBeGreaterThan(0);
+  expect(fixture.writes).toEqual([]);
+});
+
+it.each([900, 280])(
+  "keeps the find bar clear of the pane actions in a %ipx drawer",
+  async (width) => {
+    const { other: threadRef } = setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    fixture.findLines = ["error: one", "ERROR two"];
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <div style={{ width }}>
+        <Drawer
+          threadRef={threadRef}
+          onCloseTerminal={() => {}}
+          keybindings={compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS)}
+        />
+      </div>,
+    );
+    await act(async () => {
+      fixture.pendingSurfaces.shift()?.();
+    });
+    await act(() => {
+      fixture.surfaceOptions
+        .at(-1)!
+        .beforeKey(
+          new KeyboardEvent("keydown", { key: "F", code: "KeyF", ctrlKey: true, shiftKey: true }),
+        );
+    });
+    const input = screen.getByRole("searchbox", { name: "Find in terminal" });
+    await expect.element(input).toHaveFocus();
+    // A match enables previous/next, so every control can take a pointer.
+    await userEvent.fill(input, "error");
+    await expect.element(screen.getByRole("button", { name: "Next match" })).toBeEnabled();
+    const findBar = screen.container.querySelector<HTMLElement>("[data-terminal-find-bar]")!;
+    const actions = screen.container.querySelector<HTMLElement>("[data-terminal-pane-actions]")!;
+    const bar = findBar.getBoundingClientRect();
+    const toolbar = actions.firstElementChild!.getBoundingClientRect();
+    expect(bar.top).toBeGreaterThanOrEqual(toolbar.bottom);
+    expect(bar.right).toBeLessThanOrEqual(
+      screen.container.querySelector("[data-thread-terminal-drawer]")!.getBoundingClientRect()
+        .right,
+    );
+    // Every control on both rows is the topmost element under its own center.
+    const buttons = [
+      ...findBar.querySelectorAll<HTMLElement>("button"),
+      ...actions.querySelectorAll<HTMLElement>("button"),
+    ];
+    expect(buttons.length).toBeGreaterThanOrEqual(7);
+    for (const button of buttons) {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(button.contains(hit), button.getAttribute("aria-label") ?? "").toBe(true);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Close find" }));
+    expect(screen.container.querySelector("[data-terminal-find-bar]")).toBeNull();
+  },
+);
 
 it("only activates terminal paths confirmed to exist on their environment", async () => {
   const { other: threadRef } = setup();

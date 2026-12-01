@@ -13,9 +13,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
-import type * as SqlClient from "effect/sql/SqlClient";
-import type { MigrationError } from "effect/sql/Migrator";
-import type { SqlError } from "effect/sql/SqlError";
 
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
@@ -198,6 +195,12 @@ export interface OrchestratorV2ProviderReplayHarness<
   >;
 }
 
+type FileDatabaseLayer = ReturnType<typeof SqlitePersistence.layerFromPath>;
+type ReplayDatabaseLayer = Layer.Layer<
+  Layer.Success<FileDatabaseLayer>,
+  Layer.Error<FileDatabaseLayer>
+>;
+
 export function runOrchestratorV2ProviderReplayScenario<
   Transcript extends ProviderReplayTranscript,
   Error,
@@ -205,10 +208,7 @@ export function runOrchestratorV2ProviderReplayScenario<
   scenario: OrchestratorV2ProviderReplayScenario<Transcript>,
   harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
   options: {
-    readonly databaseLayer?: Layer.Layer<
-      SqlClient.SqlClient,
-      MigrationError | PlatformError.PlatformError | SqlError
-    >;
+    readonly databaseLayer?: ReplayDatabaseLayer;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
     readonly recoverOnStartup?: boolean;
@@ -223,9 +223,7 @@ export function runOrchestratorV2ProviderReplayScenario<
   | Orchestrator.OrchestratorV2Error
   | OrchestratorV2ScenarioStepError
   | Error
-  | MigrationError
-  | PlatformError.PlatformError
-  | SqlError,
+  | Layer.Error<ReplayDatabaseLayer>,
   never
 > {
   const replayGate = makeProviderReplayGate(
@@ -251,10 +249,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   scenario: OrchestratorV2ProviderReplayScenario<Transcript>,
   harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
   options: {
-    readonly databaseLayer?: Layer.Layer<
-      SqlClient.SqlClient,
-      MigrationError | PlatformError.PlatformError | SqlError
-    >;
+    readonly databaseLayer?: ReplayDatabaseLayer;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
     readonly recoverOnStartup?: boolean;
@@ -271,7 +266,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
   | ProviderSessionManager.ProviderSessionManagerV2,
-  Error | MigrationError | PlatformError.PlatformError | SqlError
+  Error | Layer.Error<ReplayDatabaseLayer>
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
     scenario.transcript,
@@ -288,10 +283,7 @@ export function layerWithRegistry<Error>(
     McpProviderSessions.McpProviderSessions
   >,
   options: {
-    readonly databaseLayer?: Layer.Layer<
-      SqlClient.SqlClient,
-      MigrationError | PlatformError.PlatformError | SqlError
-    >;
+    readonly databaseLayer?: ReplayDatabaseLayer;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
     readonly recoverOnStartup?: boolean;
@@ -314,7 +306,7 @@ export function layerWithRegistry<Error>(
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
   | ThreadCommandExecutor.ThreadCommandExecutor,
-  Error | MigrationError | PlatformError.PlatformError | SqlError
+  Error | Layer.Error<ReplayDatabaseLayer>
 > {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
@@ -632,25 +624,24 @@ export function layerWithRegistry<Error>(
   // Build recovery before runtime so it commits before the effect worker claims work.
   const layerStartupRecovery: Layer.Layer<
     never,
-    MigrationError | PlatformError.PlatformError | SqlError
-  > =
-    options.recoverOnStartup === true
-      ? Layer.effectDiscard(
-          ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
-            (recovery) => recovery.recover,
-          ).pipe(Effect.orDie),
-        ).pipe(
-          Layer.provide(ProviderRuntimeRecoveryService.layer),
-          Layer.provide(
-            Layer.mergeAll(
-              layerStores,
-              layerEventSinkProvided,
-              IdAllocator.layer,
-              layerServerSettings,
-            ),
+    Layer.Error<ReplayDatabaseLayer>
+  > = options.recoverOnStartup === true
+    ? Layer.effectDiscard(
+        ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
+          (recovery) => recovery.recover,
+        ).pipe(Effect.orDie),
+      ).pipe(
+        Layer.provide(ProviderRuntimeRecoveryService.layer),
+        Layer.provide(
+          Layer.mergeAll(
+            layerStores,
+            layerEventSinkProvided,
+            IdAllocator.layer,
+            layerServerSettings,
           ),
-        )
-      : Layer.empty;
+        ),
+      )
+    : Layer.empty;
   return Layer.effect(
     Orchestrator.OrchestratorV2,
     Effect.gen(function* () {

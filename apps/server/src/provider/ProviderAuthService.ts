@@ -284,6 +284,13 @@ export const makeProviderAuthService = Effect.gen(function* () {
       return yield* credentialChanges.withPermit(
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "logout");
+          if (auth.supportsLogout === false) {
+            return yield* new ProviderSetupError({
+              instanceId: input.instanceId,
+              operation: "logout",
+              detail: "Use the provider's own CLI to remove its saved credentials.",
+            });
+          }
           yield* checkSharedBinding(input.instanceId, "logout", auth);
           return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
         }),

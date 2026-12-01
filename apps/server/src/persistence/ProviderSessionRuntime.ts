@@ -13,6 +13,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import {
   AgentSessionImportSource,
   IsoDateTime,
+  NonNegativeInt,
   ProviderInstanceId,
   RuntimeMode,
   ThreadId,
@@ -46,9 +47,17 @@ export type GetProviderSessionRuntimeInput = typeof GetProviderSessionRuntimeInp
 export const DeleteProviderSessionRuntimeInput = Schema.Struct({ threadId: ThreadId });
 export type DeleteProviderSessionRuntimeInput = typeof DeleteProviderSessionRuntimeInput.Type;
 
+export const ImportedTranscript = AgentSessionImportSource.mapFields(
+  Struct.assign({
+    history: Schema.optionalKey(Schema.Literals(["pending", "all", "historical"])),
+    historyMessageCount: Schema.optionalKey(NonNegativeInt),
+  }),
+);
+export type ImportedTranscript = typeof ImportedTranscript.Type;
+
 export const RecordImportedTranscriptInput = Schema.Struct({
   threadId: ThreadId,
-  source: AgentSessionImportSource,
+  source: ImportedTranscript,
 });
 export type RecordImportedTranscriptInput = typeof RecordImportedTranscriptInput.Type;
 
@@ -116,7 +125,7 @@ const GetRuntimeRequestSchema = Schema.Struct({
 const DeleteRuntimeRequestSchema = GetRuntimeRequestSchema;
 
 const RecordImportedTranscriptRequestSchema = RecordImportedTranscriptInput.mapFields(
-  Struct.assign({ source: Schema.fromJsonString(AgentSessionImportSource) }),
+  Struct.assign({ source: Schema.fromJsonString(ImportedTranscript) }),
 );
 
 function toPersistenceSqlOrDecodeError(

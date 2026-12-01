@@ -99,9 +99,17 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./oidc": {
+      "types": "./src/oidc.ts",
+      "import": "./src/oidc.ts"
+    },
     "./otelEnvironment": {
       "types": "./src/otelEnvironment.ts",
       "import": "./src/otelEnvironment.ts"
+    },
+    "./forkTelemetry": {
+      "types": "./src/forkTelemetry.ts",
+      "import": "./src/forkTelemetry.ts"
     },
     "./httpObservability": {
       "types": "./src/httpObservability.ts",
@@ -358,6 +366,14 @@
     "./relayClient": {
       "types": "./src/relayClient.ts",
       "import": "./src/relayClient.ts"
+    },
+    "./connectTlsEnrollment": {
+      "types": "./src/connectTlsEnrollment.ts",
+      "import": "./src/connectTlsEnrollment.ts"
+    },
+    "./connectTlsClient": {
+      "types": "./src/connectTlsClient.ts",
+      "import": "./src/connectTlsClient.ts"
     },
     "./relayTracing": {
       "types": "./src/relayTracing.ts",

@@ -1,4 +1,4 @@
-import { useAuth } from "@clerk/react";
+import { useCloudAuth } from "../../cloud/cloudAuth";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
@@ -40,16 +40,23 @@ import {
   TerminalIcon,
 } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
@@ -99,6 +106,8 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
+import type { SettingsRow } from "../settings/settingsLayout";
 import { getProviderSummary } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -288,7 +297,7 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              <T>Welcome to T3 Code</T>
+              <T>Welcome to CCode</T>
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
               <T>
@@ -300,7 +309,7 @@ export function WelcomePage({
               </T>
             </p>
             {window.desktopBridge?.getInstallationDataState &&
-            window.desktopBridge.getAppBranding()?.baseName === "T3 Code Fork" ? (
+            window.desktopBridge.getAppBranding()?.baseName === desktopForkIdentity.baseName ? (
               <div className="mt-3">
                 <Button variant="link" render={<Link to="/settings/connections" />}>
                   <T>Import or connect an existing T3 installation</T>
@@ -371,40 +380,35 @@ export function WelcomePage({
   );
 }
 
+/**
+ * This fork has no default receiver: usage data goes only where the server's operator pointed it,
+ * so the notice never claims collection, and says so plainly when an opt-out already applies.
+ */
 function TelemetryNotice({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const messages = useMessages();
   const telemetryOff = managedTelemetryOffMessage(useManagedPolicy(environmentId), messages);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const optedOut =
+    config?.observability.telemetryBlockedBy !== undefined ||
+    config?.settings.telemetryEnabled === false;
+  const linkClassName =
+    "underline decoration-current/40 underline-offset-2 hover:text-muted-foreground";
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
-      {telemetryOff === undefined ? (
+      {telemetryOff !== undefined ? (
+        telemetryOff
+      ) : optedOut ? (
+        <T>Usage data and diagnostics are off on this computer.</T>
+      ) : (
         <T>
-          T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the{" "}
-          <a
-            className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-            href={PRIVACY_POLICY_URL}
-            target="_blank"
-            rel="noreferrer noopener"
-          >
-            privacy policy
-          </a>
+          Usage data and diagnostics leave this computer only if whoever builds or runs your CCode
+          server set up their own receiver, and never include prompts, code, or file paths. Turn
+          them off in{" "}
+          <Link className={linkClassName} to="/settings/maintenance">
+            Privacy settings
+          </Link>
           .
         </T>
-      ) : (
-        <>
-          {telemetryOff}{" "}
-          <T>
-            See the{" "}
-            <a
-              className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-              href={PRIVACY_POLICY_URL}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              privacy policy
-            </a>
-            .
-          </T>
-        </>
       )}
     </p>
   );
@@ -684,14 +688,54 @@ function AgentsSection({
 
   return (
     <WelcomeSection title={gt("Agents")}>
-      {found.map((provider) => (
-        <AgentRow
-          key={provider.instanceId}
-          provider={provider}
-          state={stateOf(provider)}
-          action={actionFor(provider)}
-        />
-      ))}
+      {found.map((provider) => {
+        const state = stateOf(provider);
+        if (
+          state === "signIn" &&
+          !isInstallableDriver(provider.driver) &&
+          !isBrokenVersion(provider) &&
+          provider.setup?.canAuthenticate !== false
+        ) {
+          const name = agentName(provider);
+          return (
+            <div
+              key={provider.instanceId}
+              role="group"
+              aria-label={name}
+              className="flex gap-3 py-1"
+            >
+              <div className="pt-1">
+                <RowIcon>
+                  <ProviderInstanceIcon
+                    driverKind={provider.driver}
+                    displayName={name}
+                    iconClassName="size-[18px]"
+                  />
+                </RowIcon>
+              </div>
+              <div className="min-w-0 flex-1">
+                <ProviderAuthenticationSection
+                  environmentId={environmentId}
+                  environmentLabel={label}
+                  instanceId={provider.instanceId}
+                  provider={provider}
+                  readOnly={!canManageProviders}
+                  title={name}
+                  Row={WelcomeAuthRow}
+                />
+              </div>
+            </div>
+          );
+        }
+        return (
+          <AgentRow
+            key={provider.instanceId}
+            provider={provider}
+            state={state}
+            action={actionFor(provider)}
+          />
+        );
+      })}
       {checking && found.length === 0 ? (
         <p className="text-sm leading-10 text-muted-foreground">
           <T>
@@ -875,7 +919,7 @@ function FindProjectsSection({
           </span>
           <span className="block text-xs text-muted-foreground">
             <T>
-              T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the
+              CCode can read your <Var>{importSourcesLabel}</Var> session history to find the
               folders you worked in, and their git remotes.
             </T>
           </span>
@@ -1147,7 +1191,7 @@ function PhoneStep({ step, children }: { readonly step: number; readonly childre
 }
 
 function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn, userId } = useCloudAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
@@ -1326,6 +1370,31 @@ function TerminalAction({
       <TerminalIcon className="size-3.5" />
       {label}
     </Button>
+  );
+}
+
+function WelcomeAuthRow({
+  title,
+  description,
+  control,
+  status,
+  children,
+}: Pick<
+  ComponentProps<typeof SettingsRow>,
+  "title" | "description" | "control" | "status" | "children"
+>) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-sm font-medium">{title}</span>
+          <div className="text-xs text-muted-foreground">{description}</div>
+        </div>
+        {control}
+      </div>
+      {status}
+      {children}
+    </>
   );
 }
 
@@ -1790,14 +1859,17 @@ function useProjectImport({
             candidate.key,
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
-          skippedThreadCount += threadImportResult.value.skippedCount;
+          // Onboarding imports one batch; sessions it leaves for later are reported as not imported.
+          const notImported =
+            threadImportResult.value.skippedCount + threadImportResult.value.remainingCount;
+          skippedThreadCount += notImported;
           if (threadImportResult.value.importedCount > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
               scopeProjectRef(environmentId, projectId),
             );
           }
-          if (threadImportResult.value.skippedCount === 0) {
+          if (notImported === 0) {
             importedProjectsCount += 1;
             importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
           }

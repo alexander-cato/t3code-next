@@ -28,7 +28,7 @@ const layer = EventSink.layer.pipe(
   Layer.provide(Sqlite.layerMemory),
 );
 
-it.effect("rejects a planned fork whose source was deleted before it committed", () =>
+it.effect("fences stale guarded commands and forks after the source changes", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -72,6 +72,7 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
         },
       ],
     });
+    const observedSequence = yield* sink.latestSequence({ threadId: sourceId });
     const plannedFork = {
       commandId: CommandId.make("fork"),
       commandType: "thread.fork",
@@ -103,6 +104,32 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
         },
       ],
     });
+    const stale = {
+      commandId: CommandId.make("guarded-worker-command"),
+      commandType: "thread.delete",
+      threadId: sourceId,
+      acceptedAt: now,
+      effects: [],
+      expectedThreadSequence: observedSequence,
+      events: [
+        {
+          id: EventId.make("guarded-worker-command-event"),
+          type: "thread.deleted" as const,
+          threadId: sourceId,
+          occurredAt: now,
+          payload: { ...source, deletedAt: now },
+        },
+      ],
+    };
+    assert.isTrue(yield* sink.commitCommand(stale).pipe(Effect.isFailure));
+    const nextSequence = yield* sink.latestSequence({ threadId: sourceId });
+    assert.equal(
+      (yield* sink.commitCommand({ ...stale, expectedThreadSequence: nextSequence })).committed,
+      true,
+    );
+    const replay = yield* sink.commitCommand(stale);
+    assert.equal(replay.committed, false);
+    assert.equal(replay.storedEvents.length, 1);
     const rejected = yield* sink.commitCommand(plannedFork);
     assert.equal(rejected.receipt.status, "rejected");
     assert.isFalse(rejected.committed);

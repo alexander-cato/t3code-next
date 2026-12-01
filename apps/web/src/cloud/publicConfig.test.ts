@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig } from "./publicConfig.ts";
+import {
+  cloudAuthProvider,
+  hasCloudPublicConfig,
+  resolveOidcClientConfig,
+} from "./publicConfig.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -74,5 +78,57 @@ describe("hasCloudPublicConfig", () => {
 
       expect(hasCloudPublicConfig()).toBe(true);
     });
+  });
+});
+
+describe("OIDC accounts", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "pk_test_example");
+    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t3-relay");
+    vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
+  });
+
+  it("replaces Clerk once any OIDC setting is present, even an incomplete one", () => {
+    expect(cloudAuthProvider()).toBe("clerk");
+    vi.stubEnv("VITE_T3CODE_OIDC_DESKTOP_CLIENT_ID", "desktop");
+    vi.stubGlobal("window", {
+      location: new URL("https://app.example.com"),
+      isSecureContext: true,
+    });
+
+    expect(cloudAuthProvider()).toBe("oidc");
+    expect(resolveOidcClientConfig()).toBeNull();
+    expect(hasCloudPublicConfig()).toBe(false);
+  });
+
+  it("picks the client registered for the running surface", () => {
+    vi.stubEnv("VITE_T3CODE_OIDC_ISSUER", "https://id.example.test");
+    vi.stubEnv("VITE_T3CODE_OIDC_WEB_CLIENT_ID", "web");
+    vi.stubEnv("VITE_T3CODE_OIDC_DESKTOP_CLIENT_ID", "desktop");
+
+    vi.stubGlobal("window", {
+      location: new URL("https://app.example.com"),
+      isSecureContext: true,
+    });
+    expect(resolveOidcClientConfig()).toEqual({
+      issuer: "https://id.example.test",
+      clientId: "web",
+    });
+    expect(hasCloudPublicConfig()).toBe(true);
+
+    vi.stubGlobal("window", { location: new URL("t3code://app"), desktopBridge: {} });
+    expect(resolveOidcClientConfig()?.clientId).toBe("desktop");
+    expect(hasCloudPublicConfig()).toBe(true);
+  });
+
+  it("stays off on insecure browser origins, where PKCE has no WebCrypto", () => {
+    vi.stubEnv("VITE_T3CODE_OIDC_ISSUER", "https://id.example.test");
+    vi.stubEnv("VITE_T3CODE_OIDC_WEB_CLIENT_ID", "web");
+    vi.stubGlobal("window", {
+      location: new URL("http://192.168.1.2:3773"),
+      isSecureContext: false,
+    });
+
+    expect(hasCloudPublicConfig()).toBe(false);
   });
 });

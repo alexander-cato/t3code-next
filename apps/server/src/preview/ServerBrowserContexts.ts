@@ -156,6 +156,7 @@ export class ServerBrowserContexts {
       env,
       args: [
         "--disable-gpu",
+        "--enable-blink-features=WebMCP",
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),

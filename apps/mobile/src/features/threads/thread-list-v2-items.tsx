@@ -13,6 +13,8 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
+import { threadNotesSupportedAtom } from "../../state/threadNotes";
+import { useThreadExport } from "./useThreadExport";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -31,6 +33,7 @@ import {
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
@@ -955,6 +958,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     !useEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope) &&
     !canOperateThread;
   const canShareWithGuest = useCanShareWithGuest(thread.environmentId);
+  const threadNotesSupported = useAtomValue(threadNotesSupportedAtom(thread.environmentId));
+  const exportThread = useThreadExport();
   const navigation = useNavigation();
   const handleRegenerateTitle = useCallback(
     () => onRegenerateThreadTitle(thread),
@@ -1139,6 +1144,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...(canShareWithGuest
         ? [{ id: "share-guest", title: gt("Share with guest"), image: "person.badge.plus" }]
         : []),
+      ...(threadNotesSupported
+        ? [{ id: "notes", title: gt("Notes", { $context: "a thread's notes" }), image: "doc.text" }]
+        : []),
+      { id: "export", title: gt("Export as ZIP"), image: "square.and.arrow.up" },
     ];
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
@@ -1219,6 +1228,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [
     autoSettleMenuItems,
     canShareWithGuest,
+    threadNotesSupported,
     canUnsettle,
     pinMenuItems,
     props.settlementSupported,
@@ -1274,6 +1284,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           threadId: thread.id,
         });
       }
+      if (nativeEvent.event === "notes") {
+        navigation.navigate("ThreadNotes", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
+      if (nativeEvent.event === "export") {
+        void exportThread(scopeThreadRef(thread.environmentId, thread.id));
+      }
       if (nativeEvent.event === "delete") handleDelete();
       if (nativeEvent.event === "snooze:custom") {
         setCustomSnoozeOpen(true);
@@ -1317,6 +1336,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,
+      exportThread,
     ],
   );
   const primaryAction = useMemo(() => {

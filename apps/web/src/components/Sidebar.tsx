@@ -37,7 +37,11 @@ import {
   createInboxReturnTracker,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeThreadSortKey,
+  resolveSettledThreadTimestamp,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -218,6 +222,8 @@ import {
   useSnoozeWakeClock,
   threadShortcutContext,
   useThreadJumpHintsVisible,
+  resolveSettledDateGroup,
+  type SettledDateGroup,
   type SidebarListItem,
   type SidebarSection,
 } from "./Sidebar.logic";
@@ -260,8 +266,14 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import {
+  SidebarChromeFooter,
+  SidebarChromeHeader,
+  SidebarDestinations,
+} from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarNeedsYou } from "./sidebar/SidebarNeedsYou";
+import { openThreadInNewTab, openThreadInSplit } from "../workspaceActions";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -287,6 +299,7 @@ import {
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
+  SidebarDateGroupLabel,
   SidebarDragBoundary,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
@@ -2785,6 +2798,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              workspace: {
+                canOpenInNewTab: routeThreadKey !== threadKey,
+                canOpenInSplit: routeThreadKey !== null && routeThreadKey !== threadKey,
+              },
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2818,6 +2835,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "open-in-new-tab":
+            if (isMobile) setOpenMobile(false);
+            openThreadInNewTab(router, threadRef);
+            return;
+          case "open-in-split":
+            openThreadInSplit(router, threadRef);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(
@@ -3115,6 +3139,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     openCommandPalette({ open: "new-thread-in" });
   };
+  const handleNewThreadRowClick = useStableCallback(handleNewThreadClick);
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
@@ -3125,6 +3150,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarDestinations
+        onNewThread={handleNewThreadRowClick}
+        newThreadDisabled={projects.length === 0}
+      />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -3396,6 +3425,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {isSearchingThreads ? null : <SidebarNeedsYou routeThreadKey={routeThreadKey} />}
           </SidebarGroup>
         }
       >
@@ -3680,11 +3710,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const now = new Date();
+                    let settledGroup: SettledDateGroup | null = null;
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        const thread = threadByKey.get(item.key)!;
+                        if (item.section === "settled") {
+                          const group = resolveSettledDateGroup(
+                            resolveSettledThreadTimestamp(thread),
+                            now,
+                          );
+                          if (group !== settledGroup) {
+                            settledGroup = group;
+                            items.push(
+                              <SidebarDateGroupLabel
+                                key={`settled-date:${group}`}
+                                label={
+                                  group === "today"
+                                    ? gt("Today", { $context: "sidebar date group" })
+                                    : group === "yesterday"
+                                      ? gt("Yesterday", { $context: "sidebar date group" })
+                                      : gt("Earlier", { $context: "sidebar date group" })
+                                }
+                              />,
+                            );
+                          }
+                        }
+                        items.push(renderThreadRow(thread, item.section));
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {

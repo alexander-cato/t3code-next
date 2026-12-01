@@ -133,17 +133,20 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import { McpConnectors } from "./mcpConnectors/McpConnectors.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as Hubs from "./hubs/HubService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
+import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   bufferShellLiveStream,
@@ -204,6 +207,7 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
+import * as TelemetryConsent from "./telemetry/TelemetryConsent.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -213,6 +217,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as JsDebugger from "./jsDebugger/JsDebugger.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
@@ -1493,6 +1498,7 @@ export const layerWsRpc = (
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const connectors = yield* McpConnectors;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -1516,6 +1522,7 @@ export const layerWsRpc = (
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const hubs = yield* Hubs.HubService;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -1524,6 +1531,7 @@ export const layerWsRpc = (
         new WorkflowRequestError({ message: error.message });
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
+      const threadNotes = yield* ThreadNotes.ThreadNotes;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -1578,6 +1586,7 @@ export const layerWsRpc = (
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const terminalManager = yield* TerminalManager.TerminalManager;
+      const jsDebugger = yield* JsDebugger.JsDebugger;
       const prepareTerminalLaunch = yield* makePrepareTerminalLaunch(
         threadManagement.getThreadShell,
       );
@@ -1910,6 +1919,10 @@ export const layerWsRpc = (
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
+        const telemetryBlockedBy = TelemetryConsent.blockedBy(
+          hostEnvironment,
+          serverSettings.managedPolicy,
+        );
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: externalLauncher.resolveAvailableEditors(),
           fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
@@ -1958,10 +1971,10 @@ export const layerWsRpc = (
                 }
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
-            relayTracingAllowed: RelayTracing.allowedFor(
-              hostEnvironment,
-              serverSettings.managedPolicy,
-            ),
+            relayTracingAllowed:
+              settings.telemetryEnabled &&
+              RelayTracing.allowedFor(hostEnvironment, serverSettings.managedPolicy),
+            ...(telemetryBlockedBy === undefined ? {} : { telemetryBlockedBy }),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -2453,6 +2466,39 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.hubsSubscribe]: ({ coordinatorThreadId }) =>
+          hubs.subscribe(coordinatorThreadId),
+        [WS_METHODS.hubsConfigure]: ({ coordinatorThreadId, config }) =>
+          hubs.configure(coordinatorThreadId, config),
+        [WS_METHODS.hubsTask]: ({ coordinatorThreadId, change }) =>
+          hubs.task(coordinatorThreadId, change),
+        [WS_METHODS.hubsTasksPage]: ({ coordinatorThreadId, ...page }) =>
+          hubs.tasksPage(coordinatorThreadId, page),
+        [WS_METHODS.hubsReadDocuments]: ({ coordinatorThreadId, change }) =>
+          hubs.readDocuments(coordinatorThreadId, change),
+        [WS_METHODS.hubsWriteDocument]: ({ coordinatorThreadId, change }) =>
+          hubs.writeDocument(coordinatorThreadId, change),
+        [WS_METHODS.threadNotesSubscribe]: (input) =>
+          Stream.unwrap(
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.as(threadNotes.subscribe(input.threadId)),
+            ),
+          ),
+        [WS_METHODS.threadNotesSetBody]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadNotes.setBody(input)),
+          ),
+        [WS_METHODS.threadNotesPin]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadNotes.pin(input)),
+          ),
+        [WS_METHODS.threadNotesUnpin]: (input) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(threadNotes.unpin(input)),
+          ),
+        [WS_METHODS.dailyRecapsSubscribe]: (_input) => threadNotes.subscribeRecaps(),
+        [WS_METHODS.dailyRecapsSave]: (input) => threadNotes.saveRecap(input),
+        [WS_METHODS.dailyRecapsDelete]: (input) => threadNotes.deleteRecap(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
@@ -2723,6 +2769,15 @@ export const layerWsRpc = (
             }),
           };
         }),
+        [WS_METHODS.mcpConnectorsList]: () => connectors.list,
+        [WS_METHODS.mcpConnectorsSave]: (input) => connectors.save(input),
+        [WS_METHODS.mcpConnectorsRemove]: ({ name }) => connectors.remove(name),
+        [WS_METHODS.mcpConnectorsSignInStart]: ({ name }) =>
+          connectors.start(name, currentSessionId),
+        [WS_METHODS.mcpConnectorsSignInComplete]: ({ name, callbackUrl }) =>
+          connectors.complete(name, currentSessionId, callbackUrl),
+        [WS_METHODS.mcpConnectorsRevoke]: ({ name }) => connectors.revoke(name),
+        [WS_METHODS.previewWebMcpAccess]: (input) => serverBrowser.webMcpAccess(input),
         [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
         [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
         [WS_METHODS.mcpAppsUpdateModelContext]: (input) => mcpAppRequests.updateModelContext(input),
@@ -3522,6 +3577,7 @@ export const layerWsRpc = (
         [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
         [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
+        [WS_METHODS.reviewGetBlame]: (input) => review.getBlame(input),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>
@@ -3546,6 +3602,8 @@ export const layerWsRpc = (
           terminalManager.resize(input, terminalViewerId(metadata)),
         [WS_METHODS.terminalClear]: (input) => terminalManager.clear(input),
         [WS_METHODS.terminalClose]: (input) => terminalManager.close(input),
+        [WS_METHODS.jsDebuggerStart]: (input) => jsDebugger.start(input),
+        [WS_METHODS.jsDebuggerControl]: (input) => jsDebugger.control(input),
         [WS_METHODS.terminalObserve]: (input) =>
           terminalOutputStream(
             (listener, registerCleanup) =>
@@ -3907,6 +3965,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
+    const connectors = yield* McpConnectors;
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -4000,7 +4059,12 @@ export const layer = Layer.unwrap(
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
-              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(SqlClient.SqlClient, sql),
+                  Layer.succeed(McpConnectors, connectors),
+                ),
+              ),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(

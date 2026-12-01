@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
   AuthTerminalOperateScope,
@@ -9,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type AgentSessionImportResult,
   type AgentSessionProjectCandidate,
   type AuthEnvironmentScope,
   type AuthSessionState,
@@ -31,6 +33,8 @@ const state = vi.hoisted(() => ({
   sessions: new Map<string, unknown>(),
   projects: null as unknown,
   providers: null as unknown,
+  providerAuth: null as unknown,
+  startProviderAuth: vi.fn(),
   config: null as unknown,
   candidates: null as unknown,
   createProject: vi.fn(),
@@ -110,6 +114,8 @@ vi.mock(import("../../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      providerAuthState: (() => state.providerAuth) as never,
+      startProviderAuth: "startProviderAuth" as never,
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
@@ -183,6 +189,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((
     command:
+      | "startProviderAuth"
       | "createProject"
       | "importThreads"
       | "refreshProviders"
@@ -357,9 +364,14 @@ function setup() {
   state.createProject
     .mockReset()
     .mockImplementation(async (input: CreateProjectInput) => recordProject(input));
-  state.importThreads
-    .mockReset()
-    .mockResolvedValue(AsyncResult.success({ importedCount: 1, skippedCount: 0 }));
+  state.importThreads.mockReset().mockResolvedValue(
+    AsyncResult.success({
+      importedCount: 1,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    }),
+  );
   state.refreshProviders.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.completeOnboarding.mockReset().mockResolvedValue(undefined);
@@ -386,6 +398,7 @@ it("reads no agent history until Find my projects is pressed, which can also all
   using _now = setup();
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     settings: { providerInstances: {} },
+    observability: {},
   });
   await using _screen = await mountWelcome({ findProjects: false });
   expect(pageText()).toContain("Bring in your projects");
@@ -405,6 +418,21 @@ it("reads no agent history until Find my projects is pressed, which can also all
     },
   });
   await vi.waitFor(() => button("Import 2 projects and start"));
+});
+
+it("never claims usage data is collected, and says when it is off", async () => {
+  using _now = setup();
+  await using _screen = await mountWelcome();
+  expect(pageText()).toContain("leave this computer only if whoever builds or runs");
+  expect(pageText()).not.toContain("collects");
+
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    settings: { providerInstances: {}, telemetryEnabled: true },
+    observability: { telemetryBlockedBy: "environment" },
+  });
+  await vi.waitFor(() =>
+    expect(pageText()).toContain("Usage data and diagnostics are off on this computer."),
+  );
 });
 
 it("rechecks after project creation and can retry its history without recreating the project", async () => {
@@ -438,7 +466,7 @@ it("rechecks after project creation and can retry its history without recreating
 it("completes accepted imports when permission is revoked after the final server write", async () => {
   using _now = setup();
   appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first")]);
-  const imported = deferred<{ importedCount: number; skippedCount: number }>();
+  const imported = deferred<AgentSessionImportResult>();
   state.importThreads.mockImplementationOnce(async () =>
     AsyncResult.success(await imported.promise),
   );
@@ -446,7 +474,7 @@ it("completes accepted imports when permission is revoked after the final server
   await click("Import 1 project and start");
   await act(async () => {
     setGrant(primaryId, false);
-    imported.resolve({ importedCount: 1, skippedCount: 0 });
+    imported.resolve({ importedCount: 1, skippedCount: 0, remainingCount: 0, truncated: false });
     await imported.promise;
   });
   expect(state.createProject).toHaveBeenCalledOnce();
@@ -599,7 +627,9 @@ it("keeps the project choice across a visit to Settings until setup finishes", a
 it("stays busy while setup saves after an import with nothing to open", async () => {
   using _now = setup();
   appAtomRegistry.set(candidatesAtom(), [candidate("/projects/first")]);
-  state.importThreads.mockResolvedValue(AsyncResult.success({ importedCount: 0, skippedCount: 1 }));
+  state.importThreads.mockResolvedValue(
+    AsyncResult.success({ importedCount: 0, skippedCount: 1, remainingCount: 0, truncated: false }),
+  );
   const saved = deferred<void>();
   state.completeOnboarding.mockImplementationOnce(() => saved.promise);
   await using _screen = await mountWelcome();
@@ -645,7 +675,7 @@ it("leaves projects already in T3 Code out of the default import, unless the box
 
 it("keeps the started projects checked when the page opens again after a quit", async () => {
   using _now = setup();
-  const imported = deferred<{ importedCount: number; skippedCount: number }>();
+  const imported = deferred<AgentSessionImportResult>();
   state.importThreads.mockImplementationOnce(async () =>
     AsyncResult.success(await imported.promise),
   );
@@ -689,6 +719,48 @@ it("keeps saved picks when Start comes before the project list loads", async () 
   expect(localStorage.getItem(welcomeImportSelectionKey(primaryId))).toBe(saved);
 });
 
+it("starts Cursor sign-in inside Welcome and preserves the project selection", async () => {
+  using _now = setup();
+  const instanceId = ProviderInstanceId.make("cursor");
+  const providers = state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>;
+  const cursor: ServerProvider = {
+    ...readyClaude,
+    instanceId,
+    driver: ProviderDriverKind.make("cursor"),
+    displayName: "Cursor",
+    auth: { status: "unauthenticated" },
+    setup: { canAuthenticate: true, canInstall: false },
+  };
+  const auth = Atom.make(AsyncResult.success({ phase: "idle", flowId: "" })).pipe(Atom.keepAlive);
+  state.providerAuth = auth;
+  state.startProviderAuth.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  appAtomRegistry.set(providers, [readyClaude, cursor]);
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
+  );
+  await using screen = await mountWelcome();
+  const start = screen.getByRole("button", { name: "Import 2 projects and start" });
+  await expect.element(start).toBeEnabled();
+  await screen.getByRole("button", { name: "Sign in", exact: true }).click();
+  expect(state.startProviderAuth).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: { instanceId },
+  });
+  await act(async () =>
+    appAtomRegistry.set(auth, AsyncResult.success({ phase: "waiting", flowId: "cursor-flow" })),
+  );
+  await expect.element(screen.getByRole("button", { name: "Cancel sign-in" })).toBeVisible();
+  await act(async () =>
+    appAtomRegistry.set(providers, [readyClaude, { ...cursor, auth: { status: "authenticated" } }]),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Cancel sign-in" }))
+    .not.toBeInTheDocument();
+  await expect.element(start).toBeEnabled();
+  expect(state.onDone).not.toHaveBeenCalled();
+});
+
 it("offers Update for a signed-in agent whose version is broken, and keeps Start off", async () => {
   using _now = setup();
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
@@ -722,6 +794,7 @@ it("checks an agent again once its install command finishes in the setup termina
     environment: { platform: { os: "darwin" } },
     keybindings: [],
     settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    observability: {},
   });
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },

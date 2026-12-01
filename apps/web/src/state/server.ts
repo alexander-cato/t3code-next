@@ -89,7 +89,12 @@ export const primaryRelayTracingAllowedAtom = Atom.make((get): boolean | null =>
   const environmentId = get(primaryEnvironmentIdAtom);
   const config =
     environmentId === null ? null : get(environmentSession.initialConfigValueAtom(environmentId));
-  return config === null ? null : config.observability.relayTracingAllowed !== false;
+  if (config === null) return null;
+  // The user's opt-out arrives as a settings change, after the initial config.
+  const live = get(serverEnvironment.configValueAtom(environmentId));
+  return (
+    config.observability.relayTracingAllowed !== false && live?.settings.telemetryEnabled !== false
+  );
 }).pipe(Atom.withLabel("web-primary-relay-tracing-allowed"));
 
 export const primaryServerConfigEventAtom = Atom.make(

@@ -36,6 +36,7 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text.
   "@t3tools/evals": ["t3"],
+  "t3code-relay": ["t3"],
   "@t3tools/provider-pi": ["@t3tools/client-runtime"],
   "@t3tools/scripts": [
     "@t3tools/desktop",
@@ -67,6 +68,8 @@ const DESKTOP_LAUNCH = [
 ];
 
 const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const WEB_SCENARIO_INPUT =
+  /^scripts\/(?:dev-runner\.ts|e2e\.config\.ts|scenarios\/(?:t3|shell|start-app|thread-opens-by-link\.e2e)\.ts)$/;
 
 function readWorkspace() {
   const patterns = [];
@@ -182,6 +185,11 @@ function decide(files, packages, full) {
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
       test_web: has("@t3tools/web"),
+      test_web_scenarios:
+        everything ||
+        has("@t3tools/web") ||
+        has("t3") ||
+        (files ?? []).some((file) => WEB_SCENARIO_INPUT.test(file)),
       test_server: has("t3"),
       rust: everything || rust,
       release_smoke: scriptsChanged,

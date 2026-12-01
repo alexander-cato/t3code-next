@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { msg, useGT, useMessages } from "gt-react-native";
+import { webMcpDocument, type WebMcpDocument } from "@t3tools/client-runtime/preview-web-mcp";
 
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
@@ -74,6 +75,13 @@ export function BrowserTabMenu({
   const gt = useGT();
   const resolveMessage = useMessages();
   const target = { threadId: tab.threadId as PreviewAdjustInput["threadId"], tabId: tab.tabId };
+  // Page tools (WebMCP) are approved by the user for the document on screen, never by an agent.
+  const canApproveWebMcp = useAtomValue(
+    previewEnvironment.webMcpAccess.permissionAtom(environmentId),
+  );
+  const webMcpAccess = useAtomCommand(previewEnvironment.webMcpAccess, { reportFailure: false });
+  // The streamed snapshot is the only authority, so another client's revoke always shows.
+  const webMcp = canApproveWebMcp && streaming ? webMcpDocument(tab) : null;
   const colorScheme = tab.colorScheme ?? "system";
   const zoomFactor = tab.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
   const zoomIndex = PREVIEW_ZOOM_LEVELS.indexOf(zoomFactor);
@@ -106,6 +114,24 @@ export function BrowserTabMenu({
       : []),
     ...(onReleaseControl
       ? [{ id: "release-control", title: gt("Release control"), image: "hand.raised" }]
+      : []),
+    ...(webMcp
+      ? [
+          webMcp.approved
+            ? {
+                id: "web-mcp:revoke",
+                title: gt("Turn off page tools"),
+                subtitle: webMcp.origin,
+                image: "puzzlepiece.extension",
+                state: "on" as const,
+              }
+            : {
+                id: "web-mcp:grant",
+                title: gt("Allow page tools"),
+                subtitle: webMcp.origin,
+                image: "puzzlepiece.extension",
+              },
+        ]
       : []),
     { id: "hard-reload", title: gt("Hard reload"), image: "arrow.clockwise.circle" },
     {
@@ -155,7 +181,40 @@ export function BrowserTabMenu({
     if (result._tag === "Failure") Dialog.alert(m(msg("Could not change this browser tab")));
   };
 
+  // The page is captured when the menu action fires, so a grant reaches only the document shown.
+  const changeWebMcp = async (action: "grant" | "revoke", page: WebMcpDocument) => {
+    const result = await webMcpAccess({
+      environmentId,
+      input: {
+        ...target,
+        action,
+        documentId: page.documentId,
+        ...(action === "grant" ? { origin: page.origin } : {}),
+      },
+    });
+    if (result._tag === "Failure")
+      Dialog.alert(
+        action === "grant"
+          ? m(msg("Couldn't allow page tools"))
+          : m(msg("Couldn't turn off page tools")),
+      );
+  };
+
   const onAction = (id: string) => {
+    if ((id === "web-mcp:grant" || id === "web-mcp:revoke") && webMcp) {
+      const page = webMcp;
+      if (id === "web-mcp:revoke") return void changeWebMcp("revoke", page);
+      Dialog.confirm({
+        title: gt("Allow page tools?"),
+        message: gt(
+          "Let agents in this thread use the tools {origin} offers on this page? Approval ends when the page navigates or reloads, or when you approve another tab.",
+          { origin: page.origin },
+        ),
+        confirmText: gt("Allow", { $context: "allow page tools" }),
+        onConfirm: () => void changeWebMcp("grant", page),
+      });
+      return;
+    }
     if (id === "close") {
       void close({ environmentId, input: target }).then((result) => {
         if (result._tag === "Failure") Dialog.alert(m(msg("Could not close this browser tab")));

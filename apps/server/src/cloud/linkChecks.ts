@@ -95,6 +95,7 @@ export function managedEndpointRuntimeConfigsMatch(
 ): boolean {
   return (
     left.providerKind === right.providerKind &&
+    left.transport === right.transport &&
     left.connectorToken === right.connectorToken &&
     left.tunnelId === right.tunnelId &&
     left.tunnelName === right.tunnelName

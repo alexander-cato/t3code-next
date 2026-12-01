@@ -61,7 +61,7 @@ const make = Effect.gen(function* () {
     const allocation = yield* allocations.getByTunnelName(
       managedEndpointTunnelNameForKey(settings.managedEndpointNamespace, endpointKey),
     );
-    if (allocation === null) return null;
+    if (allocation === null || allocation.origin?.transport === "pinned_tls") return null;
     const [link] = yield* links.findActiveManagedForEnvironment({
       environmentId: allocation.environmentId,
       userId: allocation.userId,

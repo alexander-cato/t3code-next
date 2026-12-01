@@ -4,7 +4,7 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## Existing T3 installations in the fork
 
-In T3 Code Fork, open **Settings → Environments → Existing T3 installations**, or choose
+In CCode, open **Settings → Environments → Existing T3 installations**, or choose
 **Import or connect an existing T3 installation** during setup.
 
 - **Import once** makes an independent copy of projects, conversations, attachments, themes,
@@ -42,6 +42,103 @@ By default, any device signed into your T3 Connect account can connect. Turn on 
 ### More machines with T3 Chat
 
 Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+
+### Managed T3 Connect with pinned TLS
+
+Pinned TLS uses T3 Connect to discover the host and open a WebSocket carrier. The client and host
+authenticate each other with TLS 1.3 inside that carrier. The browser on the client machine and
+the app on the host each use HTTP on loopback.
+
+1. Prepare a self-signed environment TLS certificate, a dedicated client CA, and a client TLS
+   certificate and key for each device. Keep each private key on its own machine. Give clients
+   the public environment certificate, environment ID, and expected managed hostname through
+   an independently trusted channel such as an already trusted SSH connection.
+2. If the host already uses T3 Connect, turn off **Hold webhooks while offline** to clear the
+   relay's pending webhook deliveries. On the host, run `t3 connect link`.
+   Start or restart the host with the TLS files configured and T3 Code bound to loopback.
+
+   ```sh
+   T3CODE_CONNECT_TLS_CERT=/path/to/environment.pem \
+   T3CODE_CONNECT_TLS_KEY=/path/to/environment.key \
+   T3CODE_CONNECT_TLS_CLIENT_CA=/path/to/client-ca.pem \
+   t3 serve --host 127.0.0.1 --port 3773
+   ```
+
+3. On the client, run `t3 connect login` and `t3 connect discover`. Use discovery to find the
+   linked host. Confirm the information using your trusted channel before adding the host to
+   `connect-tls.json` in your T3 home (usually `~/.t3`). On Unix, set the file mode to `0600`.
+
+   ```json
+   {
+     "environments": {
+       "YOUR_ENVIRONMENT_ID": {
+         "origin": "https://your-managed-hostname.example",
+         "environmentCert": "/path/to/environment.pem",
+         "clientCert": "/path/to/device.pem",
+         "clientKey": "/path/to/device.key"
+       }
+     }
+   }
+   ```
+
+4. Run `t3 connect forward --environment YOUR_ENVIRONMENT_ID --port 9773` on the client.
+   On the host, create a one-time link with
+   `t3 auth pairing create --base-url http://127.0.0.1:9773`. Share it privately and open it
+   in the client's browser while the forwarder is running.
+
+The desktop app reads `connect-tls.json` when it starts and needs no forwarder. Restart it after
+you edit the file, then add the environment with a pairing link created with
+`--base-url https://your-managed-hostname.example`. In **Settings → Environments**, **Copy setup**
+on a pinned environment copies its `connect-tls.json` entry with placeholder paths. In the mobile
+app, tap the pinned environment under **T3 Connect** in **Settings → Environments**. Choose the
+environment certificate PEM and the device's PKCS#12 identity (`.p12` or `.pfx`), then enter the
+identity password and a pairing link for the managed hostname. Removing the environment from a
+phone deletes its stored identity. Enrolling again requires a new pairing link. To revoke a lost
+device's transport access, replace the client CA.
+
+The forwarder closes on a discovery mismatch or failed initial handshake. Keep it running while
+using the loopback URL. Hosted web cannot open the managed carrier directly. Pinned TLS uses
+ordinary environment pairing. Managed webhook forwarding and cloud activity delivery are
+unavailable with this mode.
+
+## Self-managed Cloudflare tunnel with pinned TLS
+
+Use `t3 tls-tunnel` when you manage the Cloudflare tunnel and want HTTP and WebSocket traffic
+encrypted through the Cloudflare edge. Use a trusted host and client machine. Each end uses
+local HTTP on loopback and the tunnel between the machines uses mutual TLS 1.3.
+
+1. Prepare a self-signed TLS server certificate for the host and a dedicated client CA. Issue a
+   TLS client certificate for each device. Keep private keys on their respective machines and
+   distribute the host's public certificate through a trusted channel, such as a file transfer
+   over an already trusted SSH connection. The client pins the full certificate. Renewing the host
+   certificate requires distributing the new pin. Revoke application sessions in Sharing & access.
+   To revoke transport access before a client certificate expires, replace the client CA and
+   restart the ingress with the new trust material.
+2. Run T3 Code on host loopback, for example `t3 serve --host 127.0.0.1 --port 3773`, and run:
+
+   ```sh
+   t3 tls-tunnel ingress --port 8773 --environment-port 3773 \
+     --cert environment.pem --key environment.key --client-ca client-ca.pem
+   ```
+
+3. Set the public hostname's Cloudflare service to `http://127.0.0.1:8773` with WebSockets enabled.
+   Keep the app port off public routes, including any managed T3 Connect hostname for this
+   environment. The public hostname answers regular HTTP requests with `426 Upgrade Required`.
+4. On the client machine, use a distinct local port for each environment and run:
+
+   ```sh
+   t3 tls-tunnel forward --port 9773 --endpoint https://t3.example.com \
+     --cert device.pem --key device.key --environment-cert environment.pem
+   ```
+
+5. On the host, create a one-time link with
+   `t3 auth pairing create --base-url http://127.0.0.1:9773`. Share the link privately, then open
+   it in a browser on the client machine while the forwarder is running. Keep the forwarder running
+   while using that local address. A failed certificate check or tunnel upgrade closes the connection.
+
+The CLI forwarder is the TLS client. A desktop browser can use its local address. Hosted web, the
+mobile app, and automatic T3 Connect discovery lack built-in support for this transport. Pairing and
+session management for this tunnel use the running environment's standard one-time links.
 
 ## Pair over a LAN or private network
 

@@ -316,6 +316,14 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   }) => Effect.Effect<void>;
+  readonly predictNextPrompt?: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly modelSelection: ModelSelection;
+    readonly cwd: string;
+    readonly userText: string;
+    readonly assistantText: string;
+  }) => Effect.Effect<void>;
   /** The thread's latest predicted next prompt, then each replacement. */
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
@@ -491,8 +499,7 @@ export const layerWithOptions = (
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const agentScope = yield* AgentScope;
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
-      // Unreadable settings keep it off.
+      // Read live so opening settings takes effect without restarting a provider.
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
@@ -3105,6 +3112,18 @@ export const layerWithOptions = (
         };
       };
 
+      const publishSuggestion = (threadId: ThreadId, runId: RunId, text: string) =>
+        SubscriptionRef.update(promptSuggestionStore, (current) => {
+          const next = new Map(current);
+          next.delete(threadId);
+          next.set(threadId, { runId, text });
+          for (const oldest of next.keys()) {
+            if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+            next.delete(oldest);
+          }
+          return next;
+        });
+
       const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
         let stoppedByProvider = false;
         let lastSessionStatus = entry.runtime.providerSession.status;
@@ -3139,19 +3158,7 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              return publishSuggestion(nativeEvent.threadId, nativeEvent.runId, nativeEvent.text);
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
@@ -3408,7 +3415,9 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: promptSuggestionsEnabled,
+                    promptSuggestions: registry.predictNextPrompt
+                      ? Effect.succeed(false)
+                      : promptSuggestionsEnabled,
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),
@@ -3866,6 +3875,50 @@ export const layerWithOptions = (
             return new Map(current).set(key, { ...entry, loadedProviderThreadKeyByThread });
           }),
         // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
+        predictNextPrompt: Effect.fn("ProviderSessionManagerV2.predictNextPrompt")(
+          function* (input) {
+            const isCurrent = projectionStore
+              .getThreadRecords(input.threadId, ["runs"], { latestRunLimit: 1 })
+              .pipe(
+                Effect.map(({ thread, runs }) => {
+                  const latest = runs.at(-1);
+                  return (
+                    thread.archivedAt === null &&
+                    thread.deletedAt === null &&
+                    latest?.id === input.runId &&
+                    latest.status === "completed"
+                  );
+                }),
+                Effect.orElseSucceed(() => false),
+              );
+            if (!registry.predictNextPrompt || !(yield* promptSuggestionsEnabled)) return;
+            // Capture the cursor before checking the run so a concurrent send cannot slip
+            // between the check and the subscription.
+            const sequence = yield* eventSink
+              .latestSequence({ threadId: input.threadId })
+              .pipe(Effect.option);
+            if (Option.isNone(sequence) || !(yield* isCurrent)) return;
+            const superseded = eventSink
+              .stream({ threadId: input.threadId, afterSequence: sequence.value })
+              .pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "run.created" ||
+                    event.type === "run.updated" ||
+                    event.type === "thread.archived" ||
+                    event.type === "thread.deleted",
+                ),
+                Stream.mapEffect(() => isCurrent),
+                Stream.filter((current) => !current),
+                Stream.runHead,
+                Effect.as(""),
+                Effect.orElseSucceed(() => ""),
+              );
+            const text = yield* Effect.raceFirst(registry.predictNextPrompt(input), superseded);
+            if (!text || !(yield* promptSuggestionsEnabled) || !(yield* isCurrent)) return;
+            yield* publishSuggestion(input.threadId, input.runId, text);
+          },
+        ),
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(
             Stream.map((suggestions) => suggestions.get(threadId) ?? null),

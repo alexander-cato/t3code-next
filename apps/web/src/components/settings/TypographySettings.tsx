@@ -285,6 +285,36 @@ function WordWrapRow() {
   );
 }
 
+function IdeEditorRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...searchableSetting("ide-editor")}
+      description={gt(
+        "Edit workspace files in Monaco with problems, quick fixes, rename, go to definition, and a JavaScript debugger. Loads the first time you open a file.",
+      )}
+      resetAction={
+        settings.ideEditor !== DEFAULT_UNIFIED_SETTINGS.ideEditor ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset IDE editor to default")}
+            onClick={() => updateSettings({ ideEditor: DEFAULT_UNIFIED_SETTINGS.ideEditor })}
+          />
+        ) : null
+      }
+      control={
+        <Switch
+          checked={settings.ideEditor}
+          onCheckedChange={(checked) => updateSettings({ ideEditor: Boolean(checked) })}
+          aria-label={gt("Use the IDE editor for workspace files")}
+        />
+      }
+    />
+  );
+}
+
 function FontSettingsGroup() {
   return (
     <>
@@ -376,6 +406,7 @@ export function TypographySection() {
     <SettingsSection id="typography" title={gt("Typography")}>
       {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
       <WordWrapRow />
+      <IdeEditorRow />
       <AdvancedSettings
         targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}
       >

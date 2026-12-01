@@ -78,11 +78,21 @@ describe("DesktopEnvironment", () => {
       const fork = yield* makeEnvironment({ fork: true, appVersion: "0.1.7-nightly.20261104.1" });
       const upstream = yield* makeEnvironment({ appVersion: "0.1.7-nightly.20261104.1" });
       assert.equal(fork.stateDir, "/Users/alice/.t3-fork/userdata");
-      assert.equal(fork.displayName, "T3 Code Fork (Nightly)");
+      assert.equal(fork.displayName, "CCode (Nightly)");
       assert.equal(fork.appUserModelId, "com.alexandercato.t3code.fork");
       assert.notEqual(fork.baseDir, upstream.baseDir);
       assert.notEqual(fork.desktopSettingsPath, upstream.desktopSettingsPath);
       assert.notEqual(fork.appUserModelId, upstream.appUserModelId);
     }),
   );
+
+  it("labels the local v2 fork build v2 even on a nightly version", () => {
+    const branding = DesktopEnvironment.resolveDesktopAppBranding({
+      fork: true,
+      variant: true,
+      isDevelopment: false,
+      appVersion: "0.1.7-nightly.20261104.1",
+    });
+    assert.equal(branding.displayName, "CCode (v2)");
+  });
 });

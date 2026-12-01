@@ -8,14 +8,17 @@ import {
   appleSpeechTranscribe,
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
+import * as HostComputerUseIpc from "./methods/hostComputerUse.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
+import { getForkBuildSwitchTarget, switchForkBuild } from "./methods/forkBuildSwitch.ts";
 import {
   getInstallationDataState,
   importInstallationData,
   restoreInstallationData,
 } from "./methods/installationData.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
+import { getOidcSession, requestOidcToken, setOidcSession } from "./methods/oidcSession.ts";
 import {
   getHostEnvironmentId,
   getLocalEnvironmentEnabled,
@@ -102,6 +105,7 @@ import {
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
+  yield* HostComputerUseIpc.install();
   yield* PreviewIpc.installPreviewEventForwarding();
 
   yield* ipc.handle(AppActivationIpc.setReady);
@@ -127,10 +131,15 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
+  yield* ipc.handle(getForkBuildSwitchTarget);
+  yield* ipc.handle(switchForkBuild);
   yield* ipc.handle(getInstallationDataState);
   yield* ipc.handle(importInstallationData);
   yield* ipc.handle(restoreInstallationData);
   yield* ipc.handle(getConnectionCatalog);
+  yield* ipc.handle(getOidcSession);
+  yield* ipc.handle(setOidcSession);
+  yield* ipc.handle(requestOidcToken);
   yield* ipc.handle(getSnapShotState);
   yield* ipc.handle(setupSnapShot);
   yield* ipc.handle(previewSnapShotConfig);

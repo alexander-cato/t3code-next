@@ -67,6 +67,7 @@ import {
   type OrchestrationV2TurnItem,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
+  parseDebugCommand,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
   ProviderInstanceId,
@@ -110,6 +111,13 @@ import {
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
+import {
+  isDelegatedWorkerNudge,
+  isDelegatedWorkerRestart,
+  isHubWorkerWork,
+  isWorkerNudge,
+  legacyHubWorkerModeCeiling,
+} from "./workerHealth.ts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -441,6 +449,7 @@ export interface OrchestratorV2Shape {
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
+    expectedThreadSequence?: number,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
@@ -464,7 +473,10 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, OrchestratorProjectionError>;
-  readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, OrchestratorV2Error>;
+  readonly getMessageCount: (
+    threadId: ThreadId,
+    options?: { readonly runlessOnly?: boolean },
+  ) => Effect.Effect<number, OrchestratorV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, OrchestratorV2Error>;
   readonly getMessagesById: (
     threadId: ThreadId,
@@ -688,6 +700,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
     case "provider-session.detach":
+    case "delegated-worker.attention":
+    case "thread.native-subagent-message.send":
     case "message.dispatch":
     case "notification.delivery.accept":
     case "prepared-run.release":
@@ -3661,8 +3675,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
-      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+      const workerNudge = isWorkerNudge({ threadId, messageId: message.id });
+      // An automatic status request is only useful in its original turn.
+      if (workerNudge || (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -3674,35 +3689,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
           },
-          {
-            type: "turn-item.updated",
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
-              threadId,
-              runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
-          },
+          ...(workerNudge
+            ? []
+            : [
+                {
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: run.id,
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: idAllocator.derive.runSignalTurnItem({
+                      runId: run.id,
+                      signal: `unread-steer:${message.id}`,
+                    }),
+                    threadId,
+                    runId: run.id,
+                    nodeId: item.nodeId,
+                    providerThreadId: item.providerThreadId ?? null,
+                    providerTurnId: item.providerTurnId ?? null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: item.ordinal,
+                    type: "system_notice" as const,
+                    status: "completed" as const,
+                    title: "Steer delivery not confirmed",
+                    message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ]),
         ]);
         continue;
       }
@@ -6036,6 +6055,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    if (command.type === "thread.settle" && updatedThread.settledAt !== null) {
+      const settledAt = DateTime.formatIso(updatedThread.settledAt);
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:device.cleanup`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "device.cleanup", settledAt },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
     if (command.type === "thread.archive") {
       yield* Ref.update(effects, (existing) => [
         ...existing,
@@ -6858,6 +6889,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+    if (
+      isWorkerNudge({ threadId: input.command.threadId, messageId: input.messageId }) &&
+      (steeringPolicy !== "active_steering" ||
+        session.providerSession.capabilities.turns.activeSteeringInterruptsTools === true)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause:
+          "The provider cannot deliver an automatic status request without interrupting the turn.",
+      });
+    }
+
     if (steeringPolicy === "active_steering") {
       yield* refuseAboveDispatchModeLimit(
         input.command,
@@ -7392,7 +7436,132 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
   });
 
-  // Providers own native subagent conversations; messages cannot target them, and adapters ask questions on the parent.
+  const dispatchNativeSubagentMessage = Effect.fn("Orchestrator.dispatchNativeSubagentMessage")(
+    function* (
+      command: Extract<
+        OrchestrationV2Command,
+        { readonly type: "thread.native-subagent-message.send" }
+      >,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const unavailable = new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This native subagent is no longer available for messaging.",
+      });
+      const { thread: child, nativeSubagentMessages } = yield* loadProjectionForCommand(command, [
+        "nativeSubagentMessages",
+      ]);
+      const parentThreadId = child.lineage.parentThreadId;
+      if (
+        !isProviderNativeSubagentThread(child) ||
+        parentThreadId === null ||
+        child.archivedAt !== null ||
+        child.deletedAt !== null
+      )
+        return yield* unavailable;
+      if (nativeSubagentMessages?.some((message) => message.id === command.messageId)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This message has already been submitted.",
+        });
+      }
+      const parent = yield* projectionStore
+        .getThreadRecords(parentThreadId, ["subagents", "nodes", "providerThreads"], {
+          subagentChildThreadIds: [child.id],
+          omitSettledSubagents: true,
+        })
+        .pipe(mapDispatchError(command));
+      const matches = parent.subagents.filter(
+        (task) =>
+          task.childThreadId === child.id &&
+          task.status === "running" &&
+          task.origin === "provider_native",
+      );
+      const worker = matches[0];
+      const providerThreadId = parent.nodes.find(
+        (node) => node.id === worker?.id,
+      )?.providerThreadId;
+      const owner = parent.providerThreads.find((thread) => thread.id === providerThreadId);
+      const nativeTaskId = worker?.nativeTaskRef?.nativeId;
+      const startedAt = worker?.startedAt;
+      const providerSessionId = owner?.providerSessionId;
+      if (
+        matches.length !== 1 ||
+        startedAt == null ||
+        worker?.nativeTaskRef?.strength !== "strong" ||
+        !nativeTaskId ||
+        (owner?.status !== "active" && owner?.status !== "idle") ||
+        parent.thread.activeProviderThreadId !== owner.id ||
+        providerSessionId == null ||
+        worker.nativeSubagentMessageSessionId !== providerSessionId ||
+        owner.providerInstanceId !== worker.providerInstanceId ||
+        owner.driver !== worker.driver ||
+        parent.thread.archivedAt !== null ||
+        parent.thread.deletedAt !== null
+      )
+        return yield* unavailable;
+
+      const nativeSession = yield* providerSessions
+        .get(providerSessionId)
+        .pipe(mapDispatchError(command));
+      if (
+        Option.isNone(nativeSession) ||
+        nativeSession.value.instanceId !== worker.providerInstanceId ||
+        nativeSession.value.driver !== worker.driver ||
+        nativeSession.value.sendNativeSubagentMessage === undefined
+      )
+        return yield* unavailable;
+      const limit = yield* DispatchModeLimit;
+      if (limit !== undefined) {
+        // The relay may start after the current turn ends, under the live query's modes.
+        yield* refuseAboveDispatchModeLimit(
+          command,
+          parentThreadId,
+          turnStartedModes([], undefined),
+        );
+      }
+
+      const now = yield* DateTime.now;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "native-subagent-message.updated",
+        threadId: child.id,
+        providerInstanceId: worker.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: command.messageId,
+          text: command.text,
+          status: "pending",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* Ref.update(effects, (pending) => [
+        ...pending,
+        {
+          id: `effect:${command.commandId}:native-subagent-message.send`,
+          threadId: child.id,
+          commandId: command.commandId,
+          request: {
+            type: "native-subagent-message.send",
+            messageId: command.messageId,
+            parentThreadId,
+            providerSessionId,
+            providerThreadId: owner.id,
+            nativeTaskId,
+            startedAt: DateTime.formatIso(startedAt),
+          },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    },
+  );
+
   const refuseNativeSubagentMessage = Effect.fnUntraced(function* (
     command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
   ) {
@@ -7417,6 +7586,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    const hubWorkerModeCeiling =
+      isHubWorkerWork(command) &&
+      command.createdBy === "agent" &&
+      command.creationSource === "server"
+        ? ((yield* DispatchModeLimit) ?? legacyHubWorkerModeCeiling)
+        : undefined;
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
     // its busy check below looks for a delegated result's message under any old run.
@@ -7548,6 +7723,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
         return;
+      }
+    }
+
+    if (isDelegatedWorkerNudge(command) || isDelegatedWorkerRestart(command)) {
+      const parentId = projection.thread.lineage.parentThreadId;
+      const source = projection.thread.forkedFrom;
+      if (
+        parentId === null ||
+        source?.type !== "node" ||
+        command.createdBy !== "agent" ||
+        command.creationSource !== "server" ||
+        command.senderThreadId !== parentId
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The delegated worker is no longer owned by the parent.",
+        });
+      }
+      const parent = yield* projectionStore
+        .getThreadRecords(parentId, ["subagents"], {
+          subagentIds: [source.nodeId],
+        })
+        .pipe(mapDispatchError(command));
+      const task = parent.subagents.find((candidate) => candidate.id === source.nodeId);
+      if (
+        exceededDispatchModeLimit(
+          {
+            runtimeMode: parent.thread.runtimeMode,
+            interactionMode: parent.thread.interactionMode,
+          },
+          projection.thread,
+        ) !== undefined ||
+        task?.origin !== "app_owned" ||
+        task.childThreadId !== command.threadId ||
+        task.cancelledRunId !== undefined ||
+        task.result !== null ||
+        !isOrchestrationV2WorkActive(task.status) ||
+        (task.runId !== null &&
+          (yield* projectionStore
+            .hasRunInterruptRequest(parentId, task.runId)
+            .pipe(mapDispatchError(command))))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The parent task has already settled or stopped.",
+        });
       }
     }
 
@@ -7754,6 +7977,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
+    const portableDebug = parseDebugCommand(command.text) !== null;
     const goalCommand =
       parsedGoalCommand === null ||
       (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
@@ -7859,7 +8083,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const output = outputSchema === undefined ? {} : { outputSchema };
     if (
-      (freshContext || command.outputSchema !== undefined) &&
+      (freshContext ||
+        command.outputSchema !== undefined ||
+        portableDebug ||
+        (parsedGoalCommand !== null && goalCommand === null)) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -8155,6 +8382,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    if (isDelegatedWorkerRestart(command) && dispatchMode.type !== "restart_active") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The delegated worker no longer supports a same-run restart.",
+      });
+    }
+    if (isWorkerNudge(command) && dispatchMode.type !== "steer_active") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The worker can no longer receive a status request in its active turn.",
+      });
+    }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
@@ -8419,6 +8660,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) + 1;
       }
       const run: OrchestrationV2Run = {
+        ...(hubWorkerModeCeiling === undefined
+          ? {}
+          : {
+              hubWorkerModeCeiling: {
+                runtimeMode: hubWorkerModeCeiling.runtimeMode,
+                interactionMode: hubWorkerModeCeiling.interactionMode,
+              },
+            }),
         id: runId,
         threadId: command.threadId,
         ordinal,
@@ -8862,6 +9111,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 mapDispatchError(command),
               );
       const run: OrchestrationV2Run = {
+        ...(hubWorkerModeCeiling === undefined
+          ? {}
+          : {
+              hubWorkerModeCeiling: {
+                runtimeMode: hubWorkerModeCeiling.runtimeMode,
+                interactionMode: hubWorkerModeCeiling.interactionMode,
+              },
+            }),
         id: runId,
         threadId: command.threadId,
         ordinal,
@@ -16431,6 +16688,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
+      case "delegated-worker.attention": {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: yield* DateTime.now,
+          payload: { ...thread, delegatedWorkerAttention: command.attention },
+        });
+        break;
+      }
+      case "thread.native-subagent-message.send":
+        yield* dispatchNativeSubagentMessage(command, events, effects);
+        break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         const guestSend =
@@ -16732,6 +17007,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
+    expectedThreadSequence?: number,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -16754,6 +17030,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
+    if (expectedThreadSequence !== undefined) {
+      const sequence = yield* eventSink
+        .latestSequence({ threadId: commandThreadId(command) })
+        .pipe(mapDispatchError(command));
+      if (sequence !== expectedThreadSequence) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread changed before the command could be delivered.",
+        });
+      }
+    }
+
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
     if (limit !== undefined) {
@@ -16770,6 +17059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steer follow-up takes its place first and starts the queue after it commits. A send that
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
+      expectedThreadSequence === undefined &&
       command.type === "message.dispatch" &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
@@ -16829,6 +17119,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               maxRuntimeMode,
               organization,
             });
+          }
+          if (
+            expectedThreadSequence !== undefined &&
+            (yield* eventSink
+              .latestSequence({ threadId: commandThreadId(command) })
+              .pipe(mapDispatchError(command))) !== expectedThreadSequence
+          ) {
+            return yield* cause;
           }
           const rejectedAt = yield* DateTime.now;
           const receipt = yield* eventSink
@@ -16914,6 +17212,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        ...(expectedThreadSequence === undefined ? {} : { expectedThreadSequence }),
         acceptedAt,
         events:
           cancelledTask === undefined
@@ -17020,7 +17319,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+  const dispatchWithReceipt = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    expectedThreadSequence?: number,
+  ) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -17038,7 +17340,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      dispatchWithReceiptEffect(command, [], undefined, expectedThreadSequence),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
@@ -17091,7 +17393,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (message?.type === "message.dispatch")
       return yield* messageIntake.withLock(
         message.threadId,
-        mayStartSubagentFollowup(message)
+        mayStartSubagentFollowup(message) ||
+          isDelegatedWorkerNudge(message) ||
+          isDelegatedWorkerRestart(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
@@ -17696,9 +18000,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getTimelinePage(threadId, options)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
-    getMessageCount: Effect.fn("OrchestratorV2.getMessageCount")(function (threadId) {
+    getMessageCount: Effect.fn("OrchestratorV2.getMessageCount")(function (threadId, options) {
       return projectionStore
-        .getMessageCount(threadId)
+        .getMessageCount(threadId, options)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
     getRunCount: Effect.fn("OrchestratorV2.getRunCount")(function (threadId) {

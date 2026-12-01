@@ -9,6 +9,11 @@ import * as ManagedRelayLayer from "../features/cloud/managedRelayLayer";
 import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
 import * as Tracing from "../features/observability/tracing";
 import * as NativeWebSocket from "../native/nativeWebSocket";
+import {
+  pinnedTlsEnrollmentsLayer,
+  pinnedTlsFetch,
+  withPinnedTlsSockets,
+} from "../native/pinnedTls";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
 import { whenProtectedDataAvailable } from "./protectedData";
@@ -19,11 +24,12 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetch);
+const layerHttpClient = layerRemoteHttpClient(pinnedTlsFetch);
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>
   | typeof NativeWebSocket.layer
+  | typeof pinnedTlsEnrollmentsLayer
   | typeof Dpop.layer
   | typeof layerHttpClient
   | typeof Persistence.layer
@@ -31,9 +37,10 @@ type RuntimeLayerSource =
 
 const layerRuntime = Layer.merge(
   ManagedRelayLayer.layer(configuredRelayUrl()),
-  NativeWebSocket.layer,
+  withPinnedTlsSockets(NativeWebSocket.layer),
 ).pipe(
   Layer.provideMerge(Dpop.layer),
+  Layer.provideMerge(pinnedTlsEnrollmentsLayer),
   Layer.provideMerge(layerHttpClient),
   Layer.provideMerge(Tracing.layer.pipe(Layer.provide(layerHttpClient))),
   Layer.provideMerge(Persistence.layer),

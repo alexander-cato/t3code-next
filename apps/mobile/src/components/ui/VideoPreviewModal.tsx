@@ -7,6 +7,7 @@ import { msg } from "gt-react-native";
 import { useEffect, useEffectEvent, useId } from "react";
 
 import { m } from "../../i18n/messages";
+import { acquireAssetFile } from "../../lib/pinnedAssetFile";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import { usePreviewPresentation, videoPreviewKey } from "../../lib/previewPresentation";
 import { fullscreenVideoClosed, fullscreenVideoOpened } from "../../lib/videoAudioSession";
@@ -50,10 +51,12 @@ function NativeVideoPreview(props: {
   const name = source.type === "media" ? source.name : source.attachment.name;
   // Mints a fresh URL for each presentation: AVKit retains the URL and offers no retry,
   // so a cached link that expired while the app was suspended would fail to play.
-  const resolvePlaybackUrl = useEffectEvent(async (): Promise<string> => {
+  const resolvePlaybackUrl = useEffectEvent(async (signal: AbortSignal): Promise<string> => {
     if (source.type !== "media") throw new Error(m(msg("Could not load this video.")));
     if (!("resource" in source)) return source.uri;
-    const url = await refreshAssetUrl(source.environmentId, source.resource).catch(() => null);
+    const url = await refreshAssetUrl(source.environmentId, source.resource, signal).catch(
+      () => null,
+    );
     const playbackUrl = mediaVideoPreviewUri(source, url);
     if (playbackUrl !== null) return playbackUrl;
     throw new Error(
@@ -100,33 +103,31 @@ function NativeVideoPreview(props: {
       const file =
         localAttachment !== null
           ? await loadLocalAttachmentPreview(localAttachment, controller.signal)
-          : null;
-      if (localAttachment !== null && !file) return;
-      const uri = file?.uri ?? (await resolvePlaybackUrl());
-      if (controller.signal.aborted) {
-        file?.dispose();
-        return;
-      }
-      const current = acquire();
-      if (
-        !current ||
-        !(await activateAudioSession(current, { nativePlayback: true })) ||
-        controller.signal.aborted
-      ) {
-        release();
-        file?.dispose();
+          : await acquireAssetFile(await resolvePlaybackUrl(controller.signal), controller.signal);
+      if (!file) return;
+      // React Compiler cannot lower try/finally without catch, so cleanup rides the promise.
+      await (async () => {
+        if (controller.signal.aborted) return;
+        const current = acquire();
+        if (
+          !current ||
+          !(await activateAudioSession(current, { nativePlayback: true })) ||
+          controller.signal.aborted
+        ) {
+          if (!controller.signal.aborted) onRequestClose();
+          return;
+        }
+        ready = true;
+        const presented = await settlePromise(() =>
+          NativeControls.presentVideo(file.uri, name, source.sourceIdentifier ?? "", identifier),
+        );
+        if (AsyncResult.isFailure(presented)) throw squashAtomCommandFailure(presented);
         if (!controller.signal.aborted) onRequestClose();
-        return;
-      }
-      ready = true;
-      const presented = await settlePromise(() =>
-        NativeControls.presentVideo(uri, name, source.sourceIdentifier ?? "", identifier),
-      );
-      // Native completion follows dismissal, so local playback keeps its file lease.
-      file?.dispose();
-      release();
-      if (AsyncResult.isFailure(presented)) throw squashAtomCommandFailure(presented);
-      if (!controller.signal.aborted) onRequestClose();
+      })().finally(() => {
+        // Native completion follows dismissal, so playback keeps the local file lease.
+        file.dispose();
+        release();
+      });
     })().catch((error: unknown) => {
       release();
       if (controller.signal.aborted) return;

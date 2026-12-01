@@ -180,6 +180,7 @@ const openOwnershipLock = (stateDir: string) =>
   Effect.try({
     try: () => {
       const lockPath = ownershipLockPath(stateDir);
+      /* oxlint-disable t3code/no-sync-filesystem -- Existing server startup lock protocol uses synchronous descriptor and inode checks. */
       NodeFS.mkdirSync(stateDir, { recursive: true });
       let before = NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
       if (before === undefined) {
@@ -191,6 +192,7 @@ const openOwnershipLock = (stateDir: string) =>
         // An idle service launcher probes this lock for a moment; wait out that probe.
         db.exec("PRAGMA busy_timeout = 250; BEGIN EXCLUSIVE;");
         const identity = NodeFS.statSync(lockPath, { bigint: true });
+        /* oxlint-enable t3code/no-sync-filesystem */
         return {
           db,
           identity,
@@ -278,6 +280,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
       // Closing another descriptor for this inode releases SQLite's POSIX locks. Stat by path only.
       const current = yield* Effect.sync(() => {
         try {
+          // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing server startup lock protocol uses synchronous descriptor and inode checks.
           return NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
         } catch (cause) {
           return cause instanceof Error && "code" in cause ? String(cause.code) : "unknown";

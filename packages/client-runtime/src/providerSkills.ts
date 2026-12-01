@@ -60,6 +60,15 @@ export function getProviderSlashCommandsForSlashMenu(
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
 }
 
+export type PortableSlashCommand = "goal" | "debug";
+
+/**
+ * Message-start commands the server turns into prompts for providers without a native one.
+ * They replace a provider command of the same name in the slash menu. Provider-only commands,
+ * such as Claude's `/design`, appear only when the provider reports them.
+ */
+export const PORTABLE_SLASH_COMMANDS: ReadonlyArray<PortableSlashCommand> = ["goal", "debug"];
+
 export function resolveProviderSkillSourceKind(
   skill: Pick<ServerProviderSkill, "path" | "scope">,
 ): ProviderSkillSourceKind {

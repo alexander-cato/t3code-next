@@ -13,6 +13,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { GitActionsControl, PublishRepositoryDialog } from "./GitActionsControl";
+import { requestThreadCommitPush } from "./gitActionBus";
+import { toastManager } from "./ui/toast";
 
 const publish = vi.hoisted(() => ({ run: vi.fn() }));
 const commit = vi.hoisted(() => ({
@@ -171,4 +173,110 @@ it("keeps edits to a retry selection when branch status arrives after the failur
   await expect
     .element(page.getByRole("checkbox", { name: "Include also-later.txt" }))
     .not.toBeChecked();
+});
+
+const shortcutThreadRef = {
+  environmentId: EnvironmentId.make("test"),
+  threadId: ThreadId.make("shortcut"),
+};
+const shortcutThreadKey = "test:shortcut";
+
+function changedStatus(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
+  return {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    isDefaultRef: false,
+    refName: "feature/shortcut",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [{ path: "changed.txt", insertions: 1, deletions: 0 }],
+      insertions: 1,
+      deletions: 0,
+    },
+    hasUpstream: true,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+    ...overrides,
+  };
+}
+
+function shortcutControl() {
+  return (
+    <GitActionsControl
+      threadRef={shortcutThreadRef}
+      target={{ key: "repo", cwd: "/repo", name: "Repo" }}
+      showChanges={false}
+      handlesCommitPushShortcut
+    />
+  );
+}
+
+it("runs Commit & push with a generated message when the shortcut asks", async () => {
+  commit.status = changedStatus();
+  commit.run.mockReset();
+  commit.run.mockReturnValue(new Promise(() => {}));
+  await using _screen = await render(shortcutControl());
+
+  await act(() => expect(requestThreadCommitPush(shortcutThreadKey)).toBe(true));
+
+  expect(commit.run).toHaveBeenCalledOnce();
+  expect(commit.run.mock.calls[0]?.[0]).toMatchObject({ action: "commit_push" });
+  expect(commit.run.mock.calls[0]?.[0]).not.toHaveProperty("commitMessage");
+});
+
+it("asks before the shortcut commits and pushes on the default ref", async () => {
+  commit.status = changedStatus({ refName: "main", isDefaultRef: true });
+  commit.run.mockReset();
+  commit.run.mockReturnValue(new Promise(() => {}));
+  await using _screen = await render(shortcutControl());
+
+  await act(() => requestThreadCommitPush(shortcutThreadKey));
+
+  await expect.element(page.getByText("Commit & push to default ref?")).toBeVisible();
+  expect(commit.run).not.toHaveBeenCalled();
+  await act(() => {
+    page
+      .getByRole("button", { name: "Commit & push to main" })
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  expect(commit.run).toHaveBeenCalledOnce();
+  expect(commit.run.mock.calls[0]?.[0]).toMatchObject({ action: "commit_push" });
+});
+
+it("takes a shortcut request made before the thread's git controls mounted", async () => {
+  commit.status = changedStatus();
+  commit.run.mockReset();
+  commit.run.mockReturnValue(new Promise(() => {}));
+  expect(requestThreadCommitPush(shortcutThreadKey)).toBe(false);
+
+  await using _screen = await render(shortcutControl());
+
+  expect(commit.run).toHaveBeenCalledOnce();
+  expect(commit.run.mock.calls[0]?.[0]).toMatchObject({ action: "commit_push" });
+});
+
+it("explains instead of committing when the worktree is clean", async () => {
+  commit.status = changedStatus({
+    hasWorkingTreeChanges: false,
+    workingTree: { files: [], insertions: 0, deletions: 0 },
+  });
+  commit.run.mockReset();
+  const addToast = vi.spyOn(toastManager, "add");
+  try {
+    await using _screen = await render(shortcutControl());
+
+    await act(() => requestThreadCommitPush(shortcutThreadKey));
+
+    expect(addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Commit & push",
+        description: "Worktree is clean. Make changes before committing.",
+      }),
+    );
+    expect(commit.run).not.toHaveBeenCalled();
+  } finally {
+    addToast.mockRestore();
+  }
 });

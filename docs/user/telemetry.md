@@ -1,21 +1,24 @@
 # Product usage data and diagnostics
 
-T3 Code sends lightweight product usage events and relay connection traces to keep the app reliable and fast. Prompts, responses, file contents, and credentials are never included (unless you explicitly approve an [agent feedback](#agent-feedback) card with conversation text attached).
+This fork has no default product analytics, relay trace, or mobile crash-report destination. Operators can configure their own receivers. Prompts, responses, file contents, and credentials are excluded from product usage events. An [agent feedback](#agent-feedback) report can include conversation text if you explicitly approve it.
 
 ## Product usage events
 
-The server sends usage events to `ingest.t3.codes` under a hashed random install ID (plus a hashed T3 Connect account ID when signed in, and random client device IDs). Events contain provider, catalog model name (non-catalog models report as custom), reasoning effort, permission mode, turn/request outcome, duration, release channel, and token counts.
+To enable usage events, set `T3CODE_TELEMETRY_HOST` and `T3CODE_TELEMETRY_KEY` in the server or desktop launcher environment. The configured receiver gets events under a hashed random install ID, with provider, catalog model name, reasoning effort, permission mode, turn outcome, duration, release channel, and token counts. Agent feedback stays local unless this receiver is configured and enabled.
 
 ## Disable telemetry
 
-- **Server / CLI**: Set `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` before starting (`DO_NOT_TRACK=1` takes precedence). CI environments (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`) disable telemetry by default unless `T3CODE_TELEMETRY_ENABLED=true`.
+- **Settings**: Turn off **Settings → Maintenance → Privacy → Share usage and diagnostics** (web, desktop, and mobile, per environment). It stops usage events and relay traces at once, discards anything not yet sent, and stays off across restarts. The switch is locked off when one of the opt-outs below already applies.
+- **Server / CLI**: Set `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` before starting (`DO_NOT_TRACK=1` takes precedence). A server started with `DO_NOT_TRACK=1` also saves the Settings switch as off, so removing the variable later does not turn sharing back on. CI environments (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`) disable telemetry by default unless `T3CODE_TELEMETRY_ENABLED=true`.
 - **Desktop app**: Export `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` in your shell profile (macOS/Linux) or user environment variables (Windows) and restart.
 - **Managed policy**: Administrators can set `"telemetry": false` in [managed policy](./managed-policy.md#other-capabilities) for servers and desktop apps.
 - **Mobile app**: Toggle **Send crash reports** and **Send connection traces** separately in **Settings → About T3 Code → Diagnostics**.
 
 ## Relay connection diagnostics
 
-T3 Connect sends connection timings, request paths, environment/thread IDs, and error types (no addresses, logs, or stack frames) to Axiom. Disabled by the server telemetry opt-outs above or by `T3CODE_OTEL_SDK_DISABLED` / `OTEL_SDK_DISABLED`.
+Configure a fork-owned connection-trace receiver with `T3CODE_RELAY_CLIENT_OTLP_TRACES_URL`, `T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET`, and `T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN` for CLI and desktop/web builds. Mobile builds use the corresponding `T3CODE_MOBILE_OTLP_TRACES_*` variables. Connection traces contain timings, request paths, environment/thread IDs, and error types. Server telemetry opt-outs and `T3CODE_OTEL_SDK_DISABLED` / `OTEL_SDK_DISABLED` also stop the server's relay trace exporter.
+
+Mobile crash reporting requires `T3CODE_MOBILE_OBSERVE_URL` at build time. Configure `T3CODE_MOBILE_EAS_PROJECT_ID` for the ID the receiver accepts. Mobile builds only check for OTA updates when a fork-owned EAS project ID is configured.
 
 ## Agent feedback
 

@@ -1,3 +1,6 @@
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as DelegatedWorkerHealth from "./DelegatedWorkerHealth.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Exit from "effect/Exit";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -123,6 +126,11 @@ const layerTestProviderInstanceRegistry = Layer.merge(
 );
 
 const layerTest = Layer.mergeAll(
+  DelegatedWorkerHealth.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(RuntimeLayer.layer, ProjectionStore.layer, CommandReceiptStore.layer),
+    ),
+  ),
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
   ThreadCommandExecutor.layer,
@@ -6403,3 +6411,108 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       }),
   );
 });
+
+it.effect("flags a stalled delegate_task launch and delivers its eventual result once", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const health = yield* DelegatedWorkerHealth.DelegatedWorkerHealth;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:worker-health-parent");
+    const projectId = ProjectId.make("project:worker-health");
+    const runId = RunId.make("run:worker-health-parent");
+    const rootNodeId = NodeId.make("node:worker-health-parent");
+    yield* seedParentWithTerminalTask({
+      threadId,
+      projectId,
+      runId,
+      rootNodeId,
+      taskId: NodeId.make("node:worker-health-seed"),
+      deliveryState: "acknowledged",
+      now,
+    });
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("worker-health-parent-root"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: {
+            id: rootNodeId,
+            threadId,
+            runId,
+            parentNodeId: null,
+            rootNodeId,
+            kind: "root_turn",
+            status: "running",
+            countsForRun: true,
+            providerThreadId: parentProviderThreadId(threadId),
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+      ],
+    });
+    const launched = yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      createdBy: "agent",
+      creationSource: "mcp",
+      commandId: CommandId.make("delegate-worker-health"),
+      parentThreadId: threadId,
+      parentRunId: runId,
+      parentNodeId: rootNodeId,
+      task: "Investigate the build",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      completionWake: "always",
+    });
+    const task = launched.storedEvents.flatMap(({ event }) =>
+      event.type === "subagent.updated" ? [event.payload] : [],
+    )[0]!;
+    const childId = task.childThreadId!;
+    const childRun = (yield* orchestrator.getThreadRecords(childId, ["runs"])).runs[0]!;
+    assert.equal(childRun.status, "starting");
+    yield* TestClock.adjust("2 minutes");
+    yield* health.reconcile;
+    assert.isUndefined((yield* orchestrator.getThreadShell(childId))?.delegatedWorkerAttention);
+    yield* TestClock.adjust("1 minute");
+    yield* Effect.all([health.reconcile, health.reconcile], { concurrency: 2 });
+    assert.deepInclude((yield* orchestrator.getThreadShell(childId))?.delegatedWorkerAttention, {
+      runId: childRun.id,
+      reason: "starting",
+    });
+    const completedAt = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("worker-health-child-completed"),
+          type: "run.updated",
+          threadId: childId,
+          runId: childRun.id,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: completedAt,
+          payload: { ...childRun, status: "completed", startedAt: completedAt, completedAt },
+        },
+      ],
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    yield* orchestrator.recoverDelegatedTasks;
+    const finished = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(finished.subagents.find((row) => row.id === task.id)?.status, "completed");
+    const child = yield* orchestrator.getThreadProjection(childId);
+    assert.lengthOf(
+      child.contextTransfers.filter((transfer) => transfer.type === "subagent_result"),
+      1,
+    );
+    assert.isUndefined((yield* orchestrator.getThreadShell(childId))?.delegatedWorkerAttention);
+  }).pipe(Effect.provide(layerTest)),
+);

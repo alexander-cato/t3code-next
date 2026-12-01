@@ -36,3 +36,7 @@ Conversation import is best-effort:
 - Keeps the first user prompt and the most recent visible user/assistant messages (up to 200 messages total), omitting tool activity and attachments.
 - Skips malformed/empty sessions, files over 4 GiB, sessions over 32 MiB of kept text/metadata, or sessions with over 100,000 records.
 - Each import pass reads up to 100 conversations and 4 GiB per project. Reopen the Welcome page and select the project in **Review all** to continue importing a larger batch; already-imported conversations are skipped.
+
+### Import a project's full history
+
+Run **Import Codex and Claude history** from the command palette to import every conversation of the current project, not only the last 30 days. It reads every Codex, Claude, and Pi account set up as a provider on each of the project's machines, including archived Codex chats, and keeps importing in batches until none are left. The result says how many conversations could not be read and whether any were left over. Run it again any time; already-imported conversations are skipped.

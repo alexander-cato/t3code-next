@@ -1,3 +1,4 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { TextGenerationError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -154,6 +155,16 @@ export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
         ),
       );
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled: enabled,
+      credentialKey: "devin:native",
+      command: effectiveConfig.binaryPath,
+      cwd: yield* HostProcess.HomeDirectory,
+      env: processEnv,
+      methods: [{ id: "login", name: "Sign in with Devin", args: ["auth", "login"] }],
+      refresh: snapshot.refresh,
+    });
     return {
       instanceId,
       driverKind: DEVIN_DRIVER_KIND,
@@ -162,6 +173,7 @@ export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
       accentColor,
       enabled,
       snapshot,
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
     } satisfies ProviderInstance;

@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -23,11 +23,11 @@ const PACKAGE_ENTRY_CANDIDATES = [
   ["..", "Packages", "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe", "claude.exe"],
 ] as const;
 
-export type ExecutableFileCheck = (filePath: string) => boolean;
+export type ExecutableFileCheck = (filePath: string) => boolean | Promise<boolean>;
 
-function isExistingFile(filePath: string): boolean {
+async function isExistingFile(filePath: string): Promise<boolean> {
   try {
-    return NodeFS.statSync(filePath).isFile();
+    return (await NodeFSP.stat(filePath)).isFile();
   } catch {
     return false;
   }
@@ -61,7 +61,7 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
     const shimDirectory = NodePath.win32.dirname(resolved);
     for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
       const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
-      if (isFile(candidate)) {
+      if (yield* Effect.promise(async () => isFile(candidate))) {
         return candidate;
       }
     }
@@ -88,7 +88,7 @@ export const claudeProgramReader = Effect.fn("claudeProgramReader")(function* (
   return Effect.promise(async () => {
     try {
       const resolved = await resolveExecutable(binaryPath, platform, environment);
-      return resolved === undefined ? undefined : await NodeFS.promises.realpath(resolved);
+      return resolved === undefined ? undefined : await NodeFSP.realpath(resolved);
     } catch {
       return undefined;
     }

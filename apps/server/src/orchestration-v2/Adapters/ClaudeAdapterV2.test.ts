@@ -4079,6 +4079,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly allocateSessionId?: Effect.Effect<string>;
     readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
     readonly promptSuggestions?: boolean;
+    readonly supportedCommands?: ReadonlyArray<{
+      readonly name: string;
+      readonly builtin?: boolean;
+    }>;
     readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
   }) =>
     Effect.gen(function* () {
@@ -4218,6 +4222,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               processQueues.push(sdkMessages);
               return {
                 messages,
+                ...(options?.supportedCommands === undefined
+                  ? {}
+                  : { supportedCommands: Effect.succeed(options.supportedCommands) }),
                 offer: (message) =>
                   Effect.sync(() => {
                     offeredMessages.push(message);
@@ -9933,6 +9940,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             hasSubagents: false,
             inputTokens: queryExits ? 3100 : 603 + 2847 + 11455,
             outputTokens: queryExits ? 40 : 46,
+            uncachedInputTokens: queryExits ? 600 : 603,
             cachedInputTokens: queryExits ? 2000 : 11455,
             cacheCreationTokens: queryExits ? 500 : 2847,
             ...(queryExits ? {} : { models: ["claude-sonnet-4-6"] }),
@@ -12877,6 +12885,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             hasSubagents: false,
             inputTokens: 1,
             outputTokens: 1,
+            uncachedInputTokens: 1,
             cachedInputTokens: 0,
             cacheCreationTokens: 0,
             otherUsage: { inputTokens: 0, outputTokens: 0 },
@@ -14282,6 +14291,68 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.call(createTask("1", "Ambiguous"), { extraToolResult: true });
       yield* harness.finishTurn();
       assert.deepEqual(harness.plans(), []);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("retries a Cloudflare rejection without resending the original prompt", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-cloudflare-retry"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      const rejection = makeResultFrame({
+        uuid: "00000000-0000-4000-8000-000000000701",
+        result: "API Error: 403 <html><title>Cloudflare</title></html>",
+        isError: true,
+        apiErrorStatus: 403,
+        terminalReason: "api_error",
+        usage: {
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+        },
+      });
+      const rejectPrompt = (index: number) =>
+        claudeSdkFrame({
+          ...rejection,
+          uuid: `00000000-0000-4000-8000-00000000070${index}`,
+          user_message_uuid: harness.promptUuid(index),
+        });
+      const delays = [5_000, 15_000, 45_000];
+      for (const [index, delay] of delays.entries()) {
+        yield* harness.offerAndWait(rejectPrompt(index));
+        assert.lengthOf(harness.terminalEvents(), 0);
+        yield* TestClock.adjust(delay - 1);
+        assert.lengthOf(harness.offeredMessages, index + 1);
+        yield* TestClock.adjust(1);
+        yield* harness.until(() => harness.offeredMessages.length === index + 2);
+        assert.deepEqual(harness.offeredMessages.at(-1)?.message.content, []);
+      }
+      yield* Queue.offer(harness.sdkMessages, rejectPrompt(delays.length));
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status === "failed") {
+        assert.equal(terminal.failure.code, "cloudflare_403");
+      }
+      assert.lengthOf(harness.offeredMessages, 4);
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -20872,6 +20943,364 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    { kind: "design", native: false, saved: true },
+    { kind: "slides", native: false, saved: true },
+    { kind: "slides", native: false, saved: false },
+    { kind: "design", native: true, saved: true },
+    { kind: "slides", native: true, saved: true },
+  ] as const)(
+    "opens only verified workspace files for Claude artifact commands ($kind, native=$native, saved=$saved)",
+    ({ kind, native, saved }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspace = yield* fileSystem.makeTempDirectoryScoped();
+        const harness = yield* makeWakeHarnessWithOptions({
+          supportedCommands: [{ name: kind, ...(native ? { builtin: true } : {}) }],
+        });
+        const request = `/${kind} Explain the release process.`;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("claude-artifact-command"),
+            text: request,
+            attachments: [],
+            runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: workspace },
+          }),
+        );
+        const prompt = harness.offeredMessages[0]?.message.content;
+        assert.isString(prompt);
+        const filename = native
+          ? "Release preview.html"
+          : `t3-${kind}-${harness.promptUuid(0)}.html`;
+        if (native) {
+          assert.equal(prompt, request);
+        } else {
+          assert.include(
+            prompt,
+            kind === "slides" ? "an HTML slide deck" : "a responsive HTML design preview",
+          );
+          assert.include(prompt, filename);
+          assert.include(prompt, "Explain the release process.");
+        }
+        if (saved) {
+          yield* fileSystem.writeFileString(
+            path.join(workspace, filename),
+            "<!doctype html><html><body><section>Release process</section></body></html>",
+          );
+        }
+        if (native && kind === "design") {
+          const outside = path.join(harness.attachmentsDir, "outside.html");
+          yield* fileSystem.writeFileString(outside, "<!doctype html><html>Outside</html>");
+          yield* fileSystem.symlink(outside, path.join(workspace, "symlink.html"));
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "files_persisted",
+              files: [
+                { filename: path.join(workspace, filename), file_id: "file_local" },
+                { filename: outside, file_id: "file_outside" },
+                { filename: "symlink.html", file_id: "file_symlink" },
+                { filename: "cloud-only.html", file_id: "file_cloud_only" },
+              ],
+              failed: [],
+              processed_at: "2026-11-01T00:00:00.000Z",
+              uuid: "00000000-0000-4000-8000-000000000954",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        if (native && kind === "slides") {
+          const toolUseId = "toolu-native-slides";
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              uuid: "00000000-0000-4000-8000-000000000956",
+              message: {
+                id: "msg-native-slides",
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: toolUseId,
+                    name: "Write",
+                    input: { file_path: filename },
+                  },
+                ],
+              },
+            }),
+          );
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "user",
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              uuid: "00000000-0000-4000-8000-000000000957",
+              message: {
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: toolUseId, content: "Saved" }],
+              },
+            }),
+          );
+        }
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000955",
+            result: "Done.",
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+        const assistant = harness.events.flatMap((event) =>
+          event.type === "message.updated" && event.message.role === "assistant"
+            ? [event.message.text]
+            : [],
+        );
+        if (saved) {
+          assert.include(
+            assistant,
+            `[Open ${kind === "slides" ? "slide deck" : "design preview"}](./${encodeURIComponent(filename)})`,
+          );
+        } else {
+          assert.include(
+            assistant,
+            "Claude did not save the requested artifact in this workspace.",
+          );
+          assert.isFalse(assistant.some((message) => message.includes("](./")));
+        }
+        assert.isFalse(
+          assistant.some((message) => /outside.html|symlink.html|cloud-only.html/.test(message)),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect.each(["exact", "wrong", "refused", "interrupted", "no-tool", "no-marker"] as const)(
+    "queues a native subagent relay only on an exact provider receipt (%s)",
+    (receiptTarget) =>
+      Effect.gen(function* () {
+        const workerId = "a16cd647583d7a900";
+        const harness = yield* makeWakeHarness;
+        const send = harness.runtime.sendNativeSubagentMessage!;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-native-worker-relay"),
+            text: "Launch a worker.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...wakeTurnInit,
+            tools: ["Agent", "SendMessage"],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeSubagentTaskStartedFrame({
+            taskId: workerId,
+            toolUseId: "toolu-probeagent",
+            uuid: "00000000-0000-4000-8000-000000000951",
+          }),
+        );
+        const { subagent } = yield* Queue.take(harness.subagentReceipts);
+        assert.equal(subagent.nativeSubagentMessageSessionId, harness.runtime.providerSessionId);
+        if (
+          receiptTarget === "exact" ||
+          receiptTarget === "no-tool" ||
+          receiptTarget === "no-marker"
+        ) {
+          yield* harness.offerAndWait(
+            makeResultFrame({
+              uuid: "00000000-0000-4000-8000-000000000958",
+              result: "The worker is running in the background.",
+            }),
+          );
+        }
+        const target = {
+          providerThread: harness.providerThread,
+          nativeTaskId: workerId,
+          childThreadId: subagent.childThreadId!,
+          startedAt: subagent.startedAt!,
+          messageId: MessageId.make("test-native-relay"),
+          text: "Focus on the flaky test.",
+        };
+        assert.isTrue(
+          Exit.isFailure(
+            yield* send({
+              ...target,
+              childThreadId: ThreadId.make("different-child"),
+            }).pipe(Effect.exit),
+          ),
+        );
+        assert.lengthOf(harness.offeredMessages, 1);
+
+        const relay = yield* send(target).pipe(Effect.exit, Effect.forkChild);
+        yield* harness.until(() => harness.offeredMessages.length === 2);
+        if (receiptTarget === "interrupted") {
+          yield* Fiber.interrupt(relay);
+          assert.isTrue(Exit.isFailure(yield* send(target).pipe(Effect.exit)));
+          assert.lengthOf(harness.offeredMessages, 2);
+          return;
+        }
+        const prompt = harness.offeredMessages[1];
+        assert.isTrue(prompt?.client_composed);
+        if (receiptTarget === "no-tool" || receiptTarget === "no-marker") {
+          const relayUuid = harness.promptUuid(1);
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              ...makeResultFrame({ uuid: "relay-other-session", result: "Finished." }),
+              session_id: "00000000-0000-4000-8000-000000000950",
+              user_message_uuid: relayUuid,
+            }),
+          );
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              ...makeResultFrame({ uuid: "relay-other-prompt", result: "Finished." }),
+              user_message_uuid: harness.promptUuid(0),
+            }),
+          );
+          yield* harness.offerAndWait(
+            makeResultFrame({ uuid: "relay-unknown-prompt", result: "Finished." }),
+          );
+          assert.isUndefined(relay.pollUnsafe());
+          if (receiptTarget === "no-tool") {
+            yield* harness.offerAndWait(
+              claudeSdkFrame({
+                ...makeResultFrame({ uuid: "relay-no-receipt", result: "Queued for delivery." }),
+                user_message_uuids: [relayUuid, harness.promptUuid(0)],
+                user_message_uuid: harness.promptUuid(0),
+              }),
+            );
+          } else {
+            yield* TestClock.adjust("59 seconds");
+            assert.isUndefined(relay.pollUnsafe());
+            yield* TestClock.adjust("1 second");
+          }
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(relay)));
+          assert.isTrue(Exit.isFailure(yield* send(target).pipe(Effect.exit)));
+          assert.lengthOf(harness.offeredMessages, 2);
+          return;
+        }
+        const content = prompt?.message.content;
+        assert.isString(content);
+        assert.include(content, 'ToolSearch using query "select:SendMessage"');
+        const args = {
+          ...(JSON.parse(String(content).split("\n").at(-1)!) as object),
+          type: "message",
+          recipient: workerId,
+          recipient_kind: "agent",
+          content: target.text,
+        };
+        const hook = harness.getOpenedOptions()?.hooks?.PreToolUse?.[0]?.hooks[0];
+        assert.isDefined(hook);
+        const invoke = (input: unknown) =>
+          Effect.promise((signal) =>
+            hook!(
+              {
+                hook_event_name: "PreToolUse",
+                session_id: WAKE_NATIVE_SESSION,
+                cwd: "/tmp",
+                transcript_path: "/tmp/fake.jsonl",
+                tool_name: "SendMessage",
+                tool_input: input,
+                tool_use_id: "toolu-probesend",
+              },
+              "toolu-probesend",
+              { signal },
+            ),
+          );
+        for (const wrong of [
+          { ...args, to: "a0000000000000000" },
+          { ...args, recipient: "a0000000000000000" },
+          { ...args, content: "Different text." },
+        ]) {
+          assert.deepInclude(yield* invoke(wrong), {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason:
+                "The native subagent relay does not match a live worker and pending message.",
+            },
+          });
+        }
+        assert.deepEqual(yield* invoke(args), {});
+        assert.isUndefined(relay.pollUnsafe());
+
+        const receipt = (sessionId: string, id: string) =>
+          claudeSdkFrame({
+            type: "user",
+            session_id: sessionId,
+            parent_tool_use_id: null,
+            uuid: id,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "toolu-probesend",
+                  content: "Native receipt",
+                  ...(receiptTarget === "refused" ? { is_error: true } : {}),
+                },
+              ],
+            },
+            tool_use_result: {
+              success: true,
+              message: "Message queued for delivery",
+              pin: {
+                id: receiptTarget === "wrong" ? "a0000000000000000" : workerId,
+                name: workerId,
+                ref: "bce828",
+              },
+            },
+          });
+        yield* harness.offerAndWait(
+          receipt("00000000-0000-4000-8000-000000000950", "00000000-0000-4000-8000-000000000952"),
+        );
+        assert.isUndefined(relay.pollUnsafe());
+        yield* harness.offerAndWait(
+          receipt(WAKE_NATIVE_SESSION, "00000000-0000-4000-8000-000000000953"),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...makeResultFrame({ uuid: "relay-completed", result: "Finished." }),
+            user_message_uuid: harness.promptUuid(1),
+          }),
+        );
+        assert.equal(Exit.isSuccess(yield* Fiber.join(relay)), receiptTarget === "exact");
+        assert.equal(
+          Exit.isSuccess(yield* send(target).pipe(Effect.exit)),
+          receiptTarget === "exact",
+        );
+        assert.lengthOf(harness.offeredMessages, 2);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("streams a background subagent's work while the root turn is idle", () =>

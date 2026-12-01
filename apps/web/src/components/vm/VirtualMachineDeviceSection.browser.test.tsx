@@ -87,6 +87,82 @@ it("blocks an existing VM name before creation even when the form is submitted d
   await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeEnabled();
 });
 
+it("creates a VM as a copy of a stopped Lume base instead of downloading Tahoe", async () => {
+  setup({
+    external: [
+      { name: "macos27-3-agent-base", status: "stopped" },
+      { name: "busy-base", status: "running" },
+    ],
+  });
+  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await screen.getByRole("button", { name: "Create VM", exact: true }).click();
+  await expect.element(page.getByRole("radio", { name: /busy-base/ })).not.toBeInTheDocument();
+  await page
+    .getByRole("radiogroup", { name: "Start the virtual machine from" })
+    .getByText("macos27-3-agent-base", { exact: true })
+    .click();
+  await expect
+    .element(page.getByRole("radio", { name: /macos27-3-agent-base/ }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect.element(page.getByText("Copy of macos27-3-agent-base")).toBeVisible();
+  await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
+  await page.getByRole("button", { name: "Create VM", exact: true }).click();
+  expect(mocks.create).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { name: "tile-27-3", cpu: 4, memoryGb: 8, from: "macos27-3-agent-base" },
+  });
+});
+
+it("keeps a chosen base that starts running instead of falling back to a Tahoe download", async () => {
+  setup({ external: [{ name: "macos27-3-agent-base", status: "stopped" }] });
+  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await screen.getByRole("button", { name: "Create VM", exact: true }).click();
+  await page
+    .getByRole("radiogroup", { name: "Start the virtual machine from" })
+    .getByText("macos27-3-agent-base", { exact: true })
+    .click();
+  await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
+  mocks.state = {
+    ...mocks.state!,
+    external: [{ name: "macos27-3-agent-base", status: "running" }],
+  };
+  await screen.rerender(<VirtualMachineDeviceSection threadRef={{ ...threadRef }} />);
+  await expect.element(page.getByText(/can no longer be copied/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeDisabled();
+  await act(() => document.querySelector("form")!.requestSubmit());
+  expect(mocks.create).not.toHaveBeenCalled();
+  await page.getByText("macOS Tahoe, new download").click();
+  await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeEnabled();
+});
+
+it("retries a failed clone from its own base after a later Tahoe create", async () => {
+  setup({ external: [{ name: "macos27-3-agent-base", status: "stopped" }] });
+  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await screen.getByRole("button", { name: "Create VM", exact: true }).click();
+  await page
+    .getByRole("radiogroup", { name: "Start the virtual machine from" })
+    .getByText("macos27-3-agent-base", { exact: true })
+    .click();
+  await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
+  await page.getByRole("button", { name: "Create VM", exact: true }).click();
+  await screen.getByRole("button", { name: "Create VM", exact: true }).click();
+  await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tahoe-later");
+  await page.getByRole("button", { name: "Create VM", exact: true }).click();
+  expect(mocks.create).toHaveBeenLastCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { name: "tahoe-later", cpu: 4, memoryGb: 8 },
+  });
+  mocks.state = {
+    ...mocks.state!,
+    operations: [{ name: "tile-27-3", status: "failed", error: "Clone failed" }],
+  };
+  await screen.rerender(<VirtualMachineDeviceSection threadRef={{ ...threadRef }} />);
+  await userEvent.click(screen.getByRole("button", { name: "Retry setup", exact: true }));
+  await expect
+    .element(page.getByRole("radio", { name: /macos27-3-agent-base/ }))
+    .toHaveAttribute("aria-checked", "true");
+});
+
 it("shows one VM while creation finishes, then replaces its progress with Open", async () => {
   setup({
     machines: [{ name: "native-tile-tests", status: "running" }],

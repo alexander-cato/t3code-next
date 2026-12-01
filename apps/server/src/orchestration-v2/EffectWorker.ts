@@ -1,5 +1,6 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { isWorkerNudge } from "./workerHealth.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -284,6 +285,23 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "native-subagent-message.send": {
+            const relay = providerTurnControl.relayNativeSubagentMessage;
+            return (
+              relay === undefined
+                ? Effect.die("Native subagent message relay is unavailable.")
+                : relay({ ...effect.request, threadId: effect.threadId })
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "provider-turn.interrupt": {
             const request = effect.request;
             return providerTurnControl
@@ -404,6 +422,14 @@ export const layerExecutor: Layer.Layer<
                       effect.request.type !== "provider-turn.steer"
                     ) {
                       return yield* error;
+                    }
+                    if (
+                      isWorkerNudge({
+                        threadId: effect.threadId,
+                        messageId: effect.request.messageId,
+                      })
+                    ) {
+                      return;
                     }
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -658,6 +684,28 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "device.cleanup": {
+            const { settledAt } = effect.request;
+            return Effect.gen(function* () {
+              const thread = yield* projectionStore.findThread(effect.threadId);
+              if (
+                thread?.settledOverride === "settled" &&
+                thread.settledAt !== null &&
+                DateTime.formatIso(thread.settledAt) === settledAt
+              ) {
+                yield* resourceCleanup.cleanupDevices(effect.threadId, { settledAt });
+              }
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           // Archive and delete queue this one per-thread teardown, so it also releases the
           // thread's device claims; the devices stay booted for other threads.
           case "terminal.cleanup":

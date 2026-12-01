@@ -18,6 +18,10 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
 
+## Move a project to another folder
+
+If you moved or renamed a project's folder, open **Settings → Projects**, pick the project, and click **Change folder** next to the checkout. Enter the new path (desktop can browse) and click **Move project**. Its threads, settings, and icon stay with the project. The new folder must exist and must not already be another project. Threads that run in their own worktrees keep using those worktrees.
+
 ## Project icons and multi-repo projects
 
 - **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, T3 Code generates a two-character monogram (or single CJK character) from the project name.

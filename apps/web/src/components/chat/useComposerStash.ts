@@ -69,6 +69,7 @@ import {
 } from "react";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInSideChatPane } from "../../lib/sideChatPane";
+import { isInFileEditor } from "../files/fileEditorShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 /**
@@ -807,7 +808,9 @@ export function useComposerStash(input: {
         capture: true,
         context: readShortcutContext,
         // A side chat's composer takes the keys pressed in its pane; the main one takes the rest.
-        when: (event) => isInSideChatPane(event.target) === embedded,
+        // In a file editor Mod+S saves the file instead.
+        when: (event) =>
+          isInSideChatPane(event.target) === embedded && !isInFileEditor(event.target),
       },
     );
   }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext]);

@@ -32,6 +32,7 @@ import {
   type DirectDpopConnection,
 } from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
+import { findPinnedTlsEnrollment } from "../connection/pinnedTls.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -438,6 +439,7 @@ export const make = Effect.gen(function* () {
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
   ) {
+    yield* findPinnedTlsEnrollment({ environmentId: input.expectedEnvironmentId });
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
       return yield* sessionPending();
@@ -788,10 +790,12 @@ export const make = Effect.gen(function* () {
       let now = yield* Clock.currentTimeMillis;
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
-      while (direct !== undefined || now < expiresAtEpochMs) {
+      while (true) {
+        const beforeExpiry = now < expiresAtEpochMs;
+        if (!beforeExpiry && direct === undefined) break;
         // getDpopToken reuses a cached token until it is within the skew of expiry.
         // The floor spaces out retries and keeps a wall-clock jump from spinning.
-        const floor = now < expiresAtEpochMs ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
+        const floor = beforeExpiry ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
         yield* Effect.sleep(
           Math.max(floor, expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now),
         );

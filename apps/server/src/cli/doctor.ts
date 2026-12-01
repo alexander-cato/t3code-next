@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
+import * as DatabaseBackup from "../persistence/DatabaseBackup.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -31,9 +32,10 @@ const formatElapsed = (nanos: bigint) => {
 
 const COMPACT_STEP_LABELS: Record<DatabaseMaintenance.DatabaseCompactStep, string> = {
   "prune-events": "Removing superseded events",
-  vacuum: "Rewriting the database file",
+  vacuum: "Writing a compacted database copy",
   "rebuild-search": "Rebuilding the search index",
-  checkpoint: "Flushing the write-ahead log",
+  verify: "Verifying the database",
+  install: "Installing the verified database",
 };
 
 // Holding the server lock refuses a server launched mid-repair, such as one started over SSH.
@@ -202,6 +204,10 @@ export const doctorCommand = Command.make("doctor", {
     Flag.withDescription("Show the repairs without changing anything, even with --fix."),
     Flag.withDefault(false),
   ),
+  restoreBackup: Flag.String("restore-backup").pipe(
+    Flag.withDescription("Restore a verified SQLite gzip backup with the database offline."),
+    Flag.optional,
+  ),
 }).pipe(
   Command.withDescription(
     "Inspect this T3 Code data directory and repair it. Pauses and restarts the background service as needed.",
@@ -212,6 +218,20 @@ export const doctorCommand = Command.make("doctor", {
       const config = yield* resolveCliAuthConfig(flags, logLevel, {
         prepareDirectories: !flags.dryRun,
       });
+      if (Option.isSome(flags.restoreBackup)) {
+        const archive = flags.restoreBackup.value;
+        if (flags.dryRun) {
+          yield* Console.log(`Dry run: would restore the database from ${archive}.`);
+          return;
+        }
+        yield* Effect.scoped(
+          lockServerHome(config).pipe(
+            Effect.andThen(DatabaseBackup.restore(config.dbPath, archive)),
+          ),
+        );
+        yield* Console.log(`Restored the database from ${archive}.`);
+        return;
+      }
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

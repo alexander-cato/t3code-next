@@ -378,7 +378,7 @@ function SkillList({
                 { count: updates },
               )
             : gt(
-                "Turn a tool on to link the catalog copy into its skills folder. Locked tools hold their own copy, which T3 Code leaves alone.",
+                "Turn a tool on to link the catalog copy into its skills folder. Locked tools hold their own copy, which CCode leaves alone.",
               )
         }
         control={

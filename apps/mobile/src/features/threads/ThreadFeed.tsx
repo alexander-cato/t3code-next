@@ -101,7 +101,7 @@ import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { resolveEnvironmentAssetUrl } from "../../lib/environmentAssetUrl";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import {
   executeAtomQuery,
@@ -163,6 +163,7 @@ import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
+import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
 import { assetImageSource } from "../../lib/assetImageSource";
 import {
   filePreviewSourceIdentifier,
@@ -671,7 +672,7 @@ function MessageAttachmentImage(props: {
   const previewSource = remoteAttachmentImageSource(props.environmentId, props.attachmentId, props);
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
-  const uri = useAssetUrl(props.environmentId, resource);
+  const { uri } = usePinnedAssetUri(useAssetUrl(props.environmentId, resource));
   const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
   const retriedImage = useRef(false);
   const { handoff } = props;
@@ -814,7 +815,7 @@ function MessageAttachmentFile(props: {
         const error = squashAtomCommandFailure(result);
         return finish(errorDisplayMessage(error, m) ?? gt("The attachment is unavailable."));
       }
-      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+      const url = resolveEnvironmentAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (url === null) return finish(gt("The attachment could not be opened."));
       const shared = await settlePromise(() =>
         downloadAndShareAttachment({
@@ -2441,7 +2442,7 @@ function renderFeedEntry(
         >
           {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-              {m(msg("Sent by T3 Code"))}
+              {m(msg("Sent by CCode"))}
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (

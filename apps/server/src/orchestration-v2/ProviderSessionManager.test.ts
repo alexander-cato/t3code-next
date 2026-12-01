@@ -698,6 +698,9 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly predictNextPrompt?: NonNullable<
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["predictNextPrompt"]
+  >;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -751,7 +754,21 @@ function layerTest(input: {
       ...(input.eventStreamsEnded === undefined
         ? {}
         : { eventStreamsEnded: input.eventStreamsEnded }),
-    }).pipe(Effect.map(ProviderAdapterRegistry.layerSingle)),
+    }).pipe(
+      Effect.map((adapter) => {
+        const base = ProviderAdapterRegistry.layerSingle(adapter);
+        const predictNextPrompt = input.predictNextPrompt;
+        return predictNextPrompt === undefined
+          ? base
+          : Layer.effect(
+              ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+              Effect.map(ProviderAdapterRegistry.ProviderAdapterRegistryV2, (registry) => ({
+                ...registry,
+                predictNextPrompt,
+              })),
+            ).pipe(Layer.provide(base));
+      }),
+    ),
   );
   const layerConfiguredMcpRegistry =
     input.pauseResolve === undefined
@@ -3485,6 +3502,109 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
 
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 publishes current predictions and cancels a superseded run",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const started = yield* Queue.unbounded<void>();
+      const replies = yield* Queue.unbounded<string>();
+      const cancelled = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const threadId = ThreadId.make("thread-provider-session-manager-prediction");
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const addRun = Effect.fnUntraced(function* (
+          ordinal: number,
+          status: "completed" | "queued",
+        ) {
+          const runId = idAllocator.derive.run({ threadId, ordinal });
+          const rootNodeId = idAllocator.derive.rootNode({ runId });
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "run.created",
+                threadId,
+                runId,
+                nodeId: rootNodeId,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: {
+                  id: runId,
+                  threadId,
+                  ordinal,
+                  providerInstanceId: modelSelection.instanceId,
+                  modelSelection,
+                  providerThreadId: null,
+                  userMessageId: MessageId.make(`message:prediction:${ordinal}`),
+                  rootNodeId,
+                  activeAttemptId: null,
+                  status,
+                  requestedAt: now,
+                  startedAt: status === "completed" ? now : null,
+                  completedAt: status === "completed" ? now : null,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+              },
+            ],
+          });
+          return runId;
+        });
+        const predict = (runId: RunId) =>
+          manager.predictNextPrompt!({
+            threadId,
+            runId,
+            modelSelection,
+            cwd: "/workspace",
+            userText: "Fix login.",
+            assistantText: "Updated the callback.",
+          });
+        const suggestions = yield* Queue.unbounded<OrchestrationV2PromptSuggestion>();
+        yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.runForEach((suggestion) => Queue.offer(suggestions, suggestion)),
+          Effect.forkScoped,
+        );
+        assert.isNull(yield* Queue.take(suggestions));
+        const firstRun = yield* addRun(1, "completed");
+        const first = yield* predict(firstRun).pipe(Effect.forkChild);
+        yield* Queue.take(started);
+        yield* Queue.offer(replies, "Run the tests.");
+        yield* Fiber.join(first);
+        assert.deepEqual(yield* Queue.take(suggestions), {
+          runId: firstRun,
+          text: "Run the tests.",
+        });
+        const secondRun = yield* addRun(2, "completed");
+        const second = yield* predict(secondRun).pipe(Effect.forkChild);
+        yield* Queue.take(started);
+        yield* addRun(3, "queued");
+        yield* Deferred.await(cancelled);
+        yield* Fiber.join(second);
+        assert.equal(yield* Queue.size(suggestions), 0);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerTest({
+            state,
+            serverSettingsLayer: ServerSettings.layerTest(),
+            predictNextPrompt: () =>
+              Queue.offer(started, undefined).pipe(
+                Effect.andThen(Queue.take(replies)),
+                Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+              ),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect(

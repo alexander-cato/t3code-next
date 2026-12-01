@@ -19,7 +19,7 @@ function compareVersion(left, right) {
 // The retired alexander-cato/t3code fork published up to this tag; versions continue above it.
 const RETIRED_FORK_LAST_RELEASE = { tag_name: "v0.1.10-nightly.20261112.391" };
 
-function nextVersion(packageVersion, releases, now = new Date()) {
+function nextVersion(packageVersion, releases, now = new Date(), runNumber) {
   if (!/^\d+\.\d+\.\d+$/.test(packageVersion))
     throw new Error("Expected a stable package version.");
   let core = packageVersion.split(".").map(BigInt);
@@ -41,14 +41,30 @@ function nextVersion(packageVersion, releases, now = new Date()) {
   let date = BigInt(now.toISOString().slice(0, 10).replaceAll("-", ""));
   const sameCore = nightlies.filter((version) => compareVersion(version.slice(0, 3), core) === 0);
   for (const version of sameCore) if (version[3] > date) date = version[3];
-  let sequence = 0n;
-  for (const version of sameCore) {
-    if (version[3] === date && version[4] > sequence) sequence = version[4];
+  let nextSequence = 1n;
+  for (const [, , , releaseDate, sequence] of sameCore) {
+    if (releaseDate === date && sequence >= nextSequence) nextSequence = sequence + 1n;
   }
-  return `${core.join(".")}-nightly.${date}.${sequence + 1n}`;
+  if (runNumber !== undefined) {
+    if (!/^[1-9]\d*$/.test(runNumber)) throw new Error("Invalid build run number.");
+    // Unpublished candidates have no release tag, so reserve a run-specific sequence.
+    // Keep the prefix above every version this workflow used before candidates existed.
+    const candidateSequence = 100_000n + BigInt(runNumber);
+    if (candidateSequence < nextSequence) {
+      throw new Error("This build run is older than an existing candidate release.");
+    }
+    nextSequence = candidateSequence;
+  }
+  return `${core.join(".")}-nightly.${date}.${nextSequence}`;
 }
 
-async function resolveRelease({ github, context, force = false, now = new Date() }) {
+function publishedNightlies(releases) {
+  return releases
+    .filter((release) => !release.draft && release.published_at && parseNightly(release.tag_name))
+    .sort((a, b) => compareVersion(parseNightly(b.tag_name), parseNightly(a.tag_name)));
+}
+
+async function resolveRelease({ github, context, force = false, now = new Date(), runNumber }) {
   const repository = context.repo;
   if (
     `${repository.owner}/${repository.repo}` !== "alexander-cato/t3code-next" ||
@@ -100,9 +116,7 @@ async function resolveRelease({ github, context, force = false, now = new Date()
     ...repository,
     per_page: 100,
   });
-  const previous = current
-    .filter((release) => !release.draft && release.published_at && parseNightly(release.tag_name))
-    .sort((a, b) => compareVersion(parseNightly(b.tag_name), parseNightly(a.tag_name)))[0];
+  const previous = publishedNightlies(current)[0];
   let previousRef;
   if (previous) {
     const { data: previousSource } = await github.rest.repos.getCommit({
@@ -148,8 +162,16 @@ async function resolveRelease({ github, context, force = false, now = new Date()
     JSON.parse(Buffer.from(manifest.content, "base64").toString("utf8")).version,
     [...current, RETIRED_FORK_LAST_RELEASE],
     now,
+    runNumber,
   );
-  return { build: true, ref, previousRef, version, tag: `v${version}` };
+  return {
+    build: true,
+    ref,
+    previousRef,
+    version,
+    tag: `v${version}`,
+    ...(previous && { previousTag: previous.tag_name }),
+  };
 }
 
-module.exports = { nextVersion, resolveRelease };
+module.exports = { nextVersion, parseNightly, compareVersion, publishedNightlies, resolveRelease };

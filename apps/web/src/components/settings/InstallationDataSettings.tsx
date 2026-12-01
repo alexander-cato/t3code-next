@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 import type { DesktopInstallationDataState } from "@t3tools/contracts";
+import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -53,7 +54,7 @@ export function InstallationDataSettings({
     state?.supported === false
   )
     return null;
-  if (!state && bridge.getAppBranding()?.baseName !== "T3 Code Fork") return null;
+  if (!state && bridge.getAppBranding()?.baseName !== desktopForkIdentity.baseName) return null;
   const selectedDirectory = directory || state?.installations[0]?.directory || "";
   const selected = state?.installations.find(
     (installation) => installation.directory === selectedDirectory,

@@ -17,6 +17,8 @@ import { isSqlError } from "effect/sql/SqlError";
 
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
+import { guardReplacement, verifyFile } from "./DatabaseBackup.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
   "DatabaseMissingError",
@@ -62,6 +64,11 @@ export class DatabaseCompactError extends Schema.TaggedError<DatabaseCompactErro
   }
 }
 
+class CompactVerificationError extends Schema.TaggedError<CompactVerificationError>()(
+  "CompactVerificationError",
+  { autoVacuum: Schema.NullOr(Schema.Int) },
+) {}
+
 export class LegacyDatabaseRemoveError extends Schema.TaggedError<LegacyDatabaseRemoveError>()(
   "LegacyDatabaseRemoveError",
   { path: Schema.String, cause: Schema.Defect() },
@@ -91,7 +98,12 @@ export class DiskSpaceCheckError extends Schema.TaggedError<DiskSpaceCheckError>
 
 type LegacyOnlyRecords = { readonly projects: number; readonly threads: number };
 
-export type DatabaseCompactStep = "prune-events" | "vacuum" | "rebuild-search" | "checkpoint";
+export type DatabaseCompactStep =
+  | "prune-events"
+  | "vacuum"
+  | "rebuild-search"
+  | "verify"
+  | "install";
 
 export class DatabaseMaintenance extends Context.Service<
   DatabaseMaintenance,
@@ -108,7 +120,7 @@ export class DatabaseMaintenance extends Context.Service<
       DatabaseMissingError | DatabaseInspectError
     >;
     /**
-     * Compacts history, then VACUUMs into incremental auto_vacuum. Refuses while a server has it open.
+     * Compacts a copy and installs it after verification. Refuses while a server has the database open.
      * Calls `onStep` as each step starts; VACUUM time grows with the whole database size.
      */
     readonly compact: (
@@ -239,27 +251,54 @@ const make = Effect.gen(function* () {
     ) {
       yield* locate(databasePath);
       const beforeBytes = Number((yield* fs.stat(databasePath)).size);
-      const result = yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* lockExclusively(databasePath);
-        const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-        yield* onStep("prune-events");
-        const summary = yield* maintenance.pruneEventStore();
+      const stage = yield* fs.makeTempDirectoryScoped({
+        directory: path.dirname(databasePath),
+        prefix: ".compact-",
+      });
+      const copy = path.join(stage, "compacted.sqlite");
+      yield* lockExclusively(databasePath).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
+      );
+      const compactCopy = Effect.gen(function* () {
+        const original = yield* SqlClient.SqlClient;
         yield* onStep("vacuum");
-        // VACUUM is required to enable incremental auto_vacuum on existing databases.
-        yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-        yield* sql`VACUUM`;
-        yield* onStep("rebuild-search");
-        yield* rebuildMessageSearch(sql);
-        yield* onStep("checkpoint");
-        yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
-        return summary;
-      }).pipe(
-        Effect.provide(
-          ProjectionMaintenance.layer.pipe(
-            Layer.provideMerge(NodeSqliteClient.layer({ filename: databasePath })),
+        const [mode] = yield* original<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
+        // Switching between enabled modes can update the live header. Set FULL to INCREMENTAL on the copy.
+        if (mode?.auto_vacuum === 0) yield* original`PRAGMA auto_vacuum = INCREMENTAL`;
+        yield* original`VACUUM INTO ${copy}`;
+        const summary = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          yield* onStep("prune-events");
+          const summary = yield* maintenance.pruneEventStore();
+          yield* onStep("rebuild-search");
+          yield* rebuildMessageSearch(sql);
+          yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+          yield* sql`PRAGMA incremental_vacuum`;
+          const [mode] = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`;
+          if (mode?.auto_vacuum !== 2) {
+            return yield* new CompactVerificationError({ autoVacuum: mode?.auto_vacuum ?? null });
+          }
+          return summary;
+        }).pipe(
+          Effect.provide(
+            ProjectionMaintenance.layer.pipe(
+              Layer.provideMerge(NodeSqliteClient.layer({ filename: copy })),
+            ),
           ),
-        ),
+        );
+        return summary;
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath })));
+      const result = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const install = yield* guardReplacement(databasePath);
+          const summary = yield* compactCopy;
+          yield* onStep("verify");
+          yield* verifyFile(copy);
+          yield* onStep("install");
+          yield* install(copy);
+          return summary;
+        }),
       );
       const afterBytes = Number((yield* fs.stat(databasePath)).size);
       return {
@@ -271,6 +310,7 @@ const make = Effect.gen(function* () {
     },
     (effect, databasePath) =>
       effect.pipe(
+        Effect.scoped,
         Effect.mapError((cause) =>
           isDomainError(cause) ? cause : new DatabaseCompactError({ path: databasePath, cause }),
         ),
@@ -328,11 +368,12 @@ export const reclaimFiles = (path: Path.Path, databasePath: string) => ({
 
 /** Runs a repair that Settings requested. The server calls this on exit, once its database is closed. */
 export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedReclaim")(
-  function* (databasePath: string) {
+  function* (databasePath: string, serverRuntimeStatePath: string) {
     const fs = yield* FileSystem.FileSystem;
     const files = reclaimFiles(yield* Path.Path, databasePath);
     if (!(yield* fs.exists(files.request))) return;
-    // One attempt per request, so a repair killed midway (it rolls back) cannot delay later exits.
+    yield* ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath);
+    // One attempt per request, so an interrupted repair cannot delay later exits.
     yield* fs.remove(files.request, { force: true });
     yield* Effect.logInfo("Reclaiming database space before the restart. This can take minutes.");
     const maintenance = yield* DatabaseMaintenance;
@@ -362,6 +403,7 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
       }),
     );
   },
+  Effect.scoped,
   Effect.catchCause((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
 );
 
@@ -394,7 +436,7 @@ const freeBytes = (directory: string) =>
   }).pipe(Effect.map((stats) => stats.bavail * stats.bsize));
 
 /**
- * VACUUM copies the live pages to a temporary file, then writes them again to the WAL.
+ * The verified copy and the WAL for installing it live beside the database.
  * Returns the free space the repair needs when either file system has less, else null.
  */
 export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpaceShortfall")(
@@ -415,7 +457,8 @@ export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpace
         ? { neededBytes: 2 * copyBytes, freeBytes: databaseFree }
         : null;
     }
-    if (databaseFree < copyBytes) return { neededBytes: copyBytes, freeBytes: databaseFree };
+    if (databaseFree < 2 * copyBytes)
+      return { neededBytes: 2 * copyBytes, freeBytes: databaseFree };
     return tempFree < copyBytes ? { neededBytes: copyBytes, freeBytes: tempFree } : null;
   },
 );

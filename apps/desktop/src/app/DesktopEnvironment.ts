@@ -16,7 +16,11 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
-import { desktopForkIdentity, isDesktopForkBuild } from "../forkIdentity.ts";
+import {
+  desktopForkIdentity,
+  isDesktopForkBuild,
+  isDesktopForkVariantBuild,
+} from "../forkIdentity.ts";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
 export interface MakeDesktopEnvironmentInput {
@@ -93,22 +97,28 @@ const APP_BASE_NAME = "T3 Code";
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly variant: boolean;
 }): DesktopAppStageLabel {
   if (input.isDevelopment) {
     return "Dev";
   }
+  if (input.variant) return "v2";
 
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
 }
 
 export function resolveDesktopAppBranding(input: {
   readonly fork?: boolean;
+  readonly variant?: boolean;
   readonly isDevelopment: boolean;
   readonly appVersion: string;
 }): DesktopAppBranding {
-  const stageLabel = resolveDesktopAppStageLabel(input);
-  const baseName =
-    (input.fork ?? isDesktopForkBuild) ? desktopForkIdentity.baseName : APP_BASE_NAME;
+  const fork = input.fork ?? isDesktopForkBuild;
+  const stageLabel = resolveDesktopAppStageLabel({
+    ...input,
+    variant: fork && (input.variant ?? isDesktopForkVariantBuild),
+  });
+  const baseName = fork ? desktopForkIdentity.baseName : APP_BASE_NAME;
   return {
     baseName,
     stageLabel,

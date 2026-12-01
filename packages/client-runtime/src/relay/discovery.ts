@@ -386,18 +386,20 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     Effect.forkScoped,
   );
   yield* wakeups.changes.pipe(
-    Stream.runForEach((reason) =>
-      reason === "credentials-changed"
-        ? Effect.gen(function* () {
-            yield* Ref.update(accountGeneration, (current) => current + 1);
-            yield* Ref.set(activeAccountId, Option.none());
-            yield* Ref.set(offlineReportFingerprints, new Map());
-            yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
-            yield* refresh.pipe(Effect.forkScoped);
-          })
-        : ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)
-          ? requestRegistrationCheck.pipe(Effect.forkScoped)
-          : Effect.void,
+    Stream.runForEach(
+      Effect.fnUntraced(function* (reason) {
+        if (reason === "credentials-changed") {
+          yield* Ref.update(accountGeneration, (current) => current + 1);
+          yield* Ref.set(activeAccountId, Option.none());
+          yield* Ref.set(offlineReportFingerprints, new Map());
+          yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
+        }
+        if (reason === "credentials-changed" || reason === "credentials-available") {
+          yield* refresh.pipe(Effect.forkScoped);
+        } else if (ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)) {
+          yield* requestRegistrationCheck.pipe(Effect.forkScoped);
+        }
+      }),
     ),
     Effect.forkScoped,
   );

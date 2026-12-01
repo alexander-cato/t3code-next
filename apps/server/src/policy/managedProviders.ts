@@ -178,13 +178,14 @@ export const providerHostEnvironment = (
       enumerable: true,
       configurable: true,
       get: () => environment.PATH ?? environment.Path ?? environment.path,
-      set: (value) =>
+      set: (value) => {
         Object.defineProperty(next, "PATH", {
           value,
           enumerable: true,
           writable: true,
           configurable: true,
-        }),
+        });
+      },
     });
   }
   return next;
@@ -418,6 +419,9 @@ export function makeManagedProviders(
         : null,
       reviewGuideModelSelection: allowedSelection(settings, settings.reviewGuideModelSelection)
         ? settings.reviewGuideModelSelection
+        : null,
+      sideChatModelSelection: allowedSelection(settings, settings.sideChatModelSelection)
+        ? settings.sideChatModelSelection
         : null,
     };
     cache.set(settings, result);

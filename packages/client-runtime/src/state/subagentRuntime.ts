@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import type {
   ModelSelection,
   OrchestrationV2AppThread,
+  OrchestrationV2NativeSubagentMessage,
   OrchestrationV2Subagent,
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2TurnItem,
@@ -476,4 +477,52 @@ export function workflowOpeningHeadline(
       opening.description !== null && opening.description !== title ? opening.description : null,
     agents,
   };
+}
+
+export interface NativeSubagentReply {
+  /** The server says this child can take a message now. */
+  readonly canSend: boolean;
+  /** The newest message sent to this child, kept after it finishes so a failure stays visible. */
+  readonly latest: OrchestrationV2NativeSubagentMessage | null;
+}
+
+/** Whether a provider-native child accepts a reply, and what happened to the last one. */
+export function nativeSubagentReply(input: {
+  readonly thread:
+    | (Pick<OrchestrationV2AppThread, "lineage" | "creationSource"> & {
+        readonly acceptsNativeSubagentMessages?: true | undefined;
+      })
+    | null
+    | undefined;
+  readonly messages: ReadonlyArray<OrchestrationV2NativeSubagentMessage> | undefined;
+}): NativeSubagentReply {
+  if (!input.thread || !isProviderNativeSubagentThread(input.thread)) {
+    return { canSend: false, latest: null };
+  }
+  let latest: OrchestrationV2NativeSubagentMessage | null = null;
+  for (const message of input.messages ?? []) {
+    if (latest === null || DateTime.isGreaterThanOrEqualTo(message.createdAt, latest.createdAt)) {
+      latest = message;
+    }
+  }
+  return { canSend: input.thread.acceptsNativeSubagentMessages === true, latest };
+}
+
+/** Says only what the provider confirmed. Queued is not read: no provider reports that. */
+export function formatNativeSubagentMessageStatus(
+  message: Pick<OrchestrationV2NativeSubagentMessage, "status" | "error">,
+  resolve: MFunctionType = mFallback,
+): string {
+  switch (message.status) {
+    case "pending":
+      return resolve(msg("Sending. Waiting for the provider to accept it."));
+    case "queued":
+      return resolve(msg("Queued for this subagent. It reads it at its next step."));
+    case "received":
+      return resolve(msg("Received by the subagent."));
+    case "failed":
+      return message.error === null
+        ? resolve(msg("Not delivered."))
+        : resolve(msg("Not delivered: {error}", { error: message.error }));
+  }
 }

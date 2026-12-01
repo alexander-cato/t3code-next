@@ -91,3 +91,15 @@ t3 doctor --fix    # Non-interactive recommended repairs
 
 - Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
 - `t3 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
+
+## Recover from a failed database migration
+
+Before upgrading an existing database, the desktop app and headless server save a gzip backup in `userdata/statev2.sqlite.backups` under the T3 Code data directory. Startup logs the archive path. T3 Code keeps the five most recent backups. If a migration fails or is interrupted, restarting the same build verifies and restores the original backup before retrying the upgrade.
+
+To roll back the database, quit the desktop app and stop any server using that data directory. Run the following command against the archive you want to restore, using `--base-dir` if you use a custom data directory.
+
+```sh
+t3 doctor --restore-backup /path/to/backup.sqlite.gz
+```
+
+Restore verifies the archive and replaces the database contents with the state saved before the upgrade. Changes made since that backup are lost. Start the version that created the backup's database to roll back the upgrade. Starting a newer version will try its migrations again.

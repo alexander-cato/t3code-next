@@ -50,6 +50,8 @@ import {
   CircleDotIcon,
   Smartphone,
   Monitor,
+  Network,
+  NotebookPen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -177,6 +179,10 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Hubs are not offered, such as on a thread another chat coordinates. */
+  onAddHub?: (() => void) | undefined;
+  /** Absent where thread notes are not offered, such as on an older server. */
+  onAddNotes?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -206,7 +212,7 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SURFACE_DISABLED_REASONS = {
-  browser: msg("Browser previews are only available in the T3 Code desktop app."),
+  browser: msg("Browser previews are only available in the CCode desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
@@ -359,6 +365,10 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where Hubs are not offered, such as on a thread another chat coordinates. */
+  onAddHub?: (() => void) | undefined;
+  /** Absent where thread notes are not offered, such as on an older server. */
+  onAddNotes?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -442,6 +452,34 @@ function RightPanelEmptyState(props: {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
             onClick: props.onAddSideChat,
+          },
+        ]
+      : []),
+    ...(props.onAddHub
+      ? [
+          {
+            label: msg("Hub", { $context: "right panel tab for a coordinator chat's workers" }),
+            description: msg("Run tasks on parallel worker chats from this one."),
+            icon: Network,
+            shortcut: "H",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddHub,
+          },
+        ]
+      : []),
+    ...(props.onAddNotes
+      ? [
+          {
+            label: msg("Notes", {
+              $context: "right panel tab with the thread's notes and pinned messages",
+            }),
+            description: msg("Keep notes, pinned messages and [[links]] to other threads."),
+            icon: NotebookPen,
+            shortcut: "N",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddNotes,
           },
         ]
       : []),
@@ -631,6 +669,12 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "hub":
+      return resolve(msg("Hub", { $context: "right panel tab for a coordinator chat's workers" }));
+    case "notes":
+      return resolve(
+        msg("Notes", { $context: "right panel tab with the thread's notes and pinned messages" }),
+      );
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -734,6 +778,10 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "hub":
+      return <Network className="size-3 shrink-0" />;
+    case "notes":
+      return <NotebookPen className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1342,6 +1390,32 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddHub
+      ? [
+          {
+            label: msg("Hub", { $context: "right panel tab for a coordinator chat's workers" }),
+            icon: Network,
+            shortcut: "H",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddHub,
+          },
+        ]
+      : []),
+    ...(props.onAddNotes
+      ? [
+          {
+            label: msg("Notes", {
+              $context: "right panel tab with the thread's notes and pinned messages",
+            }),
+            icon: NotebookPen,
+            shortcut: "N",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddNotes,
+          },
+        ]
+      : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1835,6 +1909,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddHub={props.onAddHub}
+            onAddNotes={props.onAddNotes}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

@@ -8,16 +8,16 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
    ```bash
    curl -fsSL https://fx.sh/setup.sh | bash
    ```
-2. Run `fx login` on that machine.
-3. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
+2. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
+3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile, choosing Vercel AI Gateway, Codex, or Grok. T3 Code runs the matching `fx login` command on the server and shows its terminal in the app.
 
-All fx instances on a machine share that machine's fx login.
+fx instances on a machine share its fx login unless an instance sets its own `FX_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
 
 - **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 
 ## Backends, models, skills, and MCP
 
-- **Backends**: fx supports Vercel AI Gateway, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends show their login command (e.g. `fx login grok`).
+- **Backends**: fx supports Vercel AI Gateway, Codex, Grok, and custom OpenAI-compatible endpoints. Each backend appears under its own heading in the model picker; switching backends applies per thread without changing your terminal's `fx provider` default. Signed-out backends show their login command (e.g. `fx login grok`); sign in to them from the same **Sign in** menu.
 - **Default model & effort**: **Default** uses fx's configured default for that project folder. **Effort** defaults to Medium.
 - **Skills & MCP**: Type `$` to invoke skills discovered by fx (case-insensitive deduplication; type exact case if two skills differ only in casing). MCP servers load from `~/.fx/mcp.json`.
 

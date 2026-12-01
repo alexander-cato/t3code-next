@@ -6,6 +6,8 @@ import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
   | "find"
+  | "open-in-new-tab"
+  | "open-in-split"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -127,12 +129,19 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Where the menu opens a thread other than the shown one, it can open it as a tab or a split pane. */
+  readonly workspace?: {
+    readonly canOpenInNewTab: boolean;
+    readonly canOpenInSplit: boolean;
+  };
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "open-in-new-tab",
+    "open-in-split",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -172,6 +181,18 @@ export function buildThreadActionMenuItems(
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
+      : []),
+    ...(state.workspace?.canOpenInNewTab
+      ? [{ id: "open-in-new-tab" as const, label: resolve(msg("Open in new tab")), icon: "plus" }]
+      : []),
+    ...(state.workspace?.canOpenInSplit
+      ? [
+          {
+            id: "open-in-split" as const,
+            label: resolve(msg("Open in split view")),
+            icon: "columns-2",
+          },
+        ]
       : []),
     ...(state.branch
       ? [

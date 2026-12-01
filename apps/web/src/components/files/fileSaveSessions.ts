@@ -124,6 +124,11 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   return {
     /** Holds the file's session open until the returned release runs. */
     acquire,
+    /** Writes a held file's pending draft now instead of after the debounce. */
+    flush(target: FileSaveTarget): void {
+      const session = sessions.get(fileSaveKey(target));
+      if (session && session.leases > 0) session.coordinator.flush();
+    },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
       const session = sessions.get(fileSaveKey(target));
@@ -175,4 +180,17 @@ export function useFileSaveSession(
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
+}
+
+/** Save now (Mod+S); autosave would write the same draft after its debounce. */
+export function flushFileSaveSession(target: FileSaveTarget): void {
+  fileSaveSessions.flush(target);
+}
+
+/** For files an editor changes without showing them, such as a rename's edits in other files. */
+export function acquireFileSaveSession(
+  target: FileSaveTarget,
+  onPendingChange: FilePendingListener,
+): () => void {
+  return fileSaveSessions.acquire(target, onPendingChange);
 }

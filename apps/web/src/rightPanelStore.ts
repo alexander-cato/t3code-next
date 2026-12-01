@@ -29,6 +29,8 @@ const RIGHT_PANEL_KINDS = [
   "terminal",
   "pull-request",
   "pull-requests",
+  "hub",
+  "notes",
   "issue",
   "thread",
   "linked-thread",
@@ -95,6 +97,10 @@ export type RightPanelSurface =
       detailTab?: PullRequestDetailTab;
     }
   | { id: "pull-requests"; kind: "pull-requests" }
+  /** The coordinator chat's Hub: workers, to-dos, memory and library. */
+  | { id: "hub"; kind: "hub" }
+  /** The thread's notes, pinned messages and backlinks. */
+  | { id: "notes"; kind: "notes" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -311,6 +317,10 @@ const singletonSurface = (
       return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
+    case "hub":
+      return { id: "hub", kind };
+    case "notes":
+      return { id: "notes", kind };
     case "device":
       return { id: "device", kind };
   }

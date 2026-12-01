@@ -476,6 +476,10 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly hubWorker?: {
+    readonly prompt: "initial" | "retry" | "user";
+    readonly ceiling?: OrchestrationV2ThreadProjection["runs"][number]["hubWorkerModeCeiling"];
+  };
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -535,7 +539,9 @@ function makeLocalCommandHarness(input: {
 }) {
   const settledRuns: Array<string> = [];
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
-  const threadId = ThreadId.make("thread-native-account-command");
+  const threadId = ThreadId.make(
+    input.hubWorker ? "hub-worker:test" : "thread-native-account-command",
+  );
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
@@ -545,7 +551,14 @@ function makeLocalCommandHarness(input: {
   const oldInstanceId = ProviderInstanceId.make("antigravity-personal");
   const newInstanceId = ProviderInstanceId.make("codex-personal");
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
-  const messageId = MessageId.make("message-native-account-command");
+  const messageId = MessageId.make(
+    input.hubWorker?.prompt === "initial"
+      ? `hub-message:${threadId}`
+      : input.hubWorker?.prompt === "retry"
+        ? `hub-retry:${threadId}:attempt`
+        : "message-native-account-command",
+  );
+  const automatedHubPrompt = input.hubWorker !== undefined && input.hubWorker.prompt !== "user";
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
     ...(input.manualContinuation ? { manualContinuationOfRunId: RunId.make("stopped-run") } : {}),
     id: runId,
@@ -555,6 +568,9 @@ function makeLocalCommandHarness(input: {
     modelSelection: { instanceId: newInstanceId, model: "gpt-5.4" },
     providerThreadId,
     userMessageId: messageId,
+    ...(input.hubWorker?.ceiling === undefined
+      ? {}
+      : { hubWorkerModeCeiling: input.hubWorker.ceiling }),
     rootNodeId,
     activeAttemptId: attemptId,
     status: "starting",
@@ -592,8 +608,8 @@ function makeLocalCommandHarness(input: {
     text: input.text,
     attachments: [],
     streaming: false,
-    createdBy: input.createdBy ?? "user",
-    creationSource: input.createdBy === undefined ? "web" : "mcp",
+    createdBy: automatedHubPrompt ? "agent" : (input.createdBy ?? "user"),
+    creationSource: automatedHubPrompt ? "server" : input.createdBy === undefined ? "web" : "mcp",
     ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
     createdAt: now,
     updatedAt: now,
@@ -1196,7 +1212,7 @@ function makeLocalCommandHarness(input: {
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
   const open = vi.fn(() =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.hubWorker?.prompt === "user"
       ? Effect.succeed(sideChatSession as never)
       : input.interruptOpen === true
         ? Effect.interrupt
@@ -1232,7 +1248,7 @@ function makeLocalCommandHarness(input: {
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.hubWorker?.prompt === "user"
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -2484,6 +2500,41 @@ effectIt.effect("sends new steering text when restarting a manual continuation",
   }),
 );
 
+effectIt.effect.each([
+  { prompt: "initial", ceiling: { runtimeMode: "auto", interactionMode: "plan" } },
+  { prompt: "retry" },
+] as const)("blocks a pending Hub $prompt prompt when the worker's mode was raised", (hubWorker) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Review this", hubWorker });
+    yield* harness.start;
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    expect(harness.settledRuns).toEqual(["failed"]);
+    expect(harness.projection().turnItems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "error",
+          title: "Worker mode is above the Hub task limit",
+        }),
+      ]),
+    );
+  }),
+);
+
+effectIt.effect("keeps a user's own message available on a Hub worker", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Review this",
+      hubWorker: {
+        prompt: "user",
+        ceiling: { runtimeMode: "approval-required", interactionMode: "plan" },
+      },
+    });
+    yield* harness.start;
+    expect(harness.startTurn).toHaveBeenCalledTimes(1);
+  }),
+);
+
 effectIt.effect("refuses unsupported resume instead of manufacturing a user prompt", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
@@ -2768,7 +2819,7 @@ effectIt.effect.each(
     { ...choice, resuming: true },
   ]),
 )(
-  "$goalDriver goal prompts go verbatim whether or not goals are native: $nativeGoals, resuming: $resuming",
+  "$goalDriver sends native or portable goal prompts: native=$nativeGoals, resuming=$resuming",
   ({ goalDriver, nativeGoals, resuming }) =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
@@ -2791,8 +2842,30 @@ effectIt.effect.each(
       }
       harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
       yield* harness.start;
-      expect(harness.startTurn.mock.calls[0]?.[0].message.text).toBe("/goal all tests pass");
+      const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+      if (nativeGoals) {
+        expect(prompt).toBe("/goal all tests pass");
+      } else {
+        expect(prompt).toContain("Work toward this objective");
+        expect(prompt).toContain("Objective: all tests pass");
+      }
     }),
+);
+
+effectIt.effect("expands Debug as a normal prompt on a provider without a Debug command", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      goalDriver: "opencode",
+      text: "/debug the checkout never starts",
+      sideChat: { contextRun: "failed", switchedProvider: true },
+    });
+    harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+    yield* harness.start;
+    const prompt = harness.startTurn.mock.calls[0]?.[0].message.text;
+    expect(prompt).toContain("Reproduce it or find concrete evidence");
+    expect(prompt).toContain("the checkout never starts");
+    expect(prompt).not.toContain("/debug");
+  }),
 );
 
 effectIt.effect.each(["before-start", "during-fork"] as const)(

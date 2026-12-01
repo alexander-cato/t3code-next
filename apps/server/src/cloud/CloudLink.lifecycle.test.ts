@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse, HttpServer, type HttpClientRequest } from "effect/http";
 import { RELAY_LINK_PROOF_TYP, signRelayJwt, verifyRelayJwt } from "@t3tools/shared/relayJwt";
 import * as NetAddress from "effect/net/NetAddress";
+import * as NodeURL from "node:url";
 
 import { EnvironmentId } from "@t3tools/contracts";
 import * as EnvironmentKeys from "./environmentKeys.ts";
@@ -150,6 +151,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly getExisting?: CliTokenManager.CloudCliTokenManager["Service"]["getExisting"];
     readonly latestReachability?: ConnectReachability.ConnectReachability["Service"]["latest"];
     readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
+    readonly env?: Readonly<Record<string, string>>;
   }
 
   const writeLauncherState = (update: ServiceUpdateRecord) =>
@@ -263,7 +265,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+            ConfigProvider.fromEnv({
+              env: { T3CODE_RELAY_URL: "https://relay.example.test", ...harness.env },
+            }),
           ),
         ]),
         Effect.scoped,
@@ -531,6 +535,85 @@ describe("releaseManagedTunnelOnShutdown", () => {
         applyConfigCalls,
         requests,
         respond: () => Response.json({ ok: false }),
+      }),
+    );
+  });
+
+  it.effect("never starts or re-registers a stored pinned TLS tunnel without its TLS files", () => {
+    const { store } = makeMemorySecretStore([
+      [
+        CLOUD_ENDPOINT_RUNTIME_CONFIG,
+        '{"providerKind":"cloudflare_tunnel","transport":"pinned_tls","connectorToken":"existing-token","tunnelId":"existing-tunnel"}',
+      ],
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "environment-credential"],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+    const origin = "http://127.0.0.1:3773";
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.registerManagedTunnelRecovery(origin)).toEqual({ status: "superseded" });
+      expect(
+        yield* link.startManagedTunnelIfOriginConfirmed(origin, { requireConfirmedOrigin: false }),
+      ).toBe(false);
+      expect(yield* link.recoverManagedTunnel(origin)).toBe(false);
+      expect(applyConfigCalls).toEqual([]);
+      expect(requests).toEqual([]);
+    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
+  });
+
+  it.live("signs the carrier listener instead of the app port for managed TLS", () => {
+    const { store } = makeMemorySecretStore();
+    const cert = NodeURL.fileURLToPath(
+      new URL("../peer/fixtures/localhost-cert.pem", import.meta.url),
+    );
+    const key = NodeURL.fileURLToPath(
+      new URL("../peer/fixtures/localhost-key.pem", import.meta.url),
+    );
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const relayIssuer = "https://relay.example.test";
+      const proof = yield* link.linkProof({
+        challenge: "fixture-challenge",
+        relayIssuer,
+        endpoint: {
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+          providerKind: "cloudflare_tunnel",
+        },
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      });
+      const keys = yield* EnvironmentKeys.getOrCreateEnvironmentKeyPairFromSecretStore(store);
+      const verified = yield* verifyRelayJwt(RelayEnvironmentLinkProofPayload, {
+        publicKey: keys.publicKey,
+        token: proof,
+        typ: RELAY_LINK_PROOF_TYP,
+        issuer: "t3-env:env_123",
+        audience: relayIssuer,
+      });
+      expect(link.pinnedTlsOrigin).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d*$/);
+      expect(verified).toMatchObject({
+        scopes: ["managed_tunnels"],
+        origin: {
+          localHttpHost: "127.0.0.1",
+          localHttpPort: Number(new URL(link.pinnedTlsOrigin!).port),
+          transport: "pinned_tls",
+        },
+      });
+      expect(link.pinnedTlsOrigin).not.toBe("http://127.0.0.1:3773");
+    }).pipe(
+      provideReleaseHarness({
+        store,
+        applyConfigCalls: [],
+        requests: [],
+        env: {
+          T3CODE_CONNECT_TLS_CERT: cert,
+          T3CODE_CONNECT_TLS_KEY: key,
+          T3CODE_CONNECT_TLS_CLIENT_CA: cert,
+        },
       }),
     );
   });

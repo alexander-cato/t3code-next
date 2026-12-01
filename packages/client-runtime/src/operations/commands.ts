@@ -36,6 +36,7 @@ import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2Pend
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -586,6 +587,24 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
     creationSource: input.creationSource ?? "web",
   });
 });
+
+export interface SendNativeSubagentMessageInput extends ThreadCommandInput {
+  readonly messageId: MessageId;
+  readonly text: string;
+}
+/** Asks the server to relay text to a running provider-native subagent through its parent session. */
+export const sendNativeSubagentMessage = Effect.fn("EnvironmentCommands.sendNativeSubagentMessage")(
+  function* (input: SendNativeSubagentMessageInput) {
+    return yield* dispatch({
+      type: "thread.native-subagent-message.send",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      messageId: input.messageId,
+      text: input.text.trim(),
+      createdAt: DateTime.formatIso(yield* DateTime.now),
+    });
+  },
+);
 
 export const archiveThread = Effect.fn("EnvironmentCommands.archiveThread")(function* (
   input: ArchiveThreadInput,

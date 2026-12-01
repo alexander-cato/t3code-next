@@ -39,7 +39,11 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
+  McpConnectorError,
   PreviewClearProfileError,
+  type PreviewWebMcpAccess,
+  type PreviewWebMcpAccessInput,
+  type PreviewWebMcpDocument,
   type PreviewEvent,
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
@@ -88,6 +92,13 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import {
+  captureWebMcpDocument,
+  isCurrentWebMcpDocument,
+  runWebMcp,
+  webMcpOrigin,
+  type WebMcpDocumentHandle,
+} from "./WebMcpDocument.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -403,6 +414,9 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+    readonly webMcpAccess: (
+      input: PreviewWebMcpAccessInput,
+    ) => Effect.Effect<typeof PreviewWebMcpAccess.Type, McpConnectorError>;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -462,6 +476,9 @@ interface PendingDialog {
 }
 
 interface ServerTab {
+  webMcpDocument?: WebMcpDocumentHandle & { readonly documentId: string; approval?: symbol };
+  webMcpProbe?: symbol;
+  webMcpGrant?: symbol;
   readonly threadId: ThreadId;
   readonly tabId: string;
   readonly page: Page;
@@ -550,6 +567,19 @@ interface ServerDownload {
   readonly url: string;
   readonly completedAt: string;
 }
+
+const clearWebMcpApproval = (tab: ServerTab) => {
+  delete tab.webMcpGrant;
+  if (tab.webMcpDocument) delete tab.webMcpDocument.approval;
+};
+
+const clearWebMcpDocument = (tab: ServerTab) => {
+  const document = tab.webMcpDocument;
+  delete tab.webMcpDocument;
+  delete tab.webMcpProbe;
+  delete tab.webMcpGrant;
+  if (document) void document.document.dispose().catch(constVoid);
+};
 
 /** Read-only operations remain available during human control; evaluate requires control because scripts can mutate the page. */
 const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
@@ -921,6 +951,55 @@ const make = Effect.gen(function* () {
     ]);
   };
 
+  const currentWebMcp = (tab: ServerTab): PreviewWebMcpDocument | undefined => {
+    const document = tab.webMcpDocument;
+    if (
+      !document ||
+      tab.loading ||
+      tab.closing ||
+      tab.loadError ||
+      tab.crash ||
+      tabs.get(tabKey(tab.threadId, tab.tabId)) !== tab ||
+      webMcpOrigin(tab.page.url()) !== document.origin
+    )
+      return undefined;
+    return {
+      documentId: document.documentId,
+      origin: document.origin,
+      approved: document.approval !== undefined,
+    };
+  };
+
+  const readWebMcp = (tab: ServerTab, snapshot: PreviewSessionSnapshot) =>
+    snapshot.navStatus._tag === "Success" &&
+    snapshot.navStatus.url === ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048)
+      ? currentWebMcp(tab)
+      : undefined;
+
+  const publishWebMcp = (tab: ServerTab) =>
+    manager
+      .updateWebMcp(tab, (snapshot) => {
+        // The same tab can acquire a replacement browser page while this waits for the lock.
+        const current = tabs.get(tabKey(tab.threadId, tab.tabId));
+        return current && readWebMcp(current, snapshot);
+      })
+      .pipe(Effect.ignore);
+
+  const probeWebMcp = async (tab: ServerTab, url: string) => {
+    const origin = webMcpOrigin(url);
+    if (origin === null || tab.webMcpProbe !== undefined) return;
+    const probe = Symbol();
+    tab.webMcpProbe = probe;
+    const document = await captureWebMcpDocument(tab.page, origin).catch(() => null);
+    if (!document) return;
+    if (tab.webMcpProbe !== probe || tab.closing) {
+      void document.document.dispose().catch(constVoid);
+      return;
+    }
+    tab.webMcpDocument = { ...document, documentId: NodeCrypto.randomUUID() };
+    runFork(publishWebMcp(tab));
+  };
+
   const report = (tab: ServerTab, navStatus: PreviewNavStatus) => {
     const generation = tab.navigationGeneration;
     const loadError = tab.loadError;
@@ -947,7 +1026,14 @@ const make = Effect.gen(function* () {
         };
         if (NodeUtil.isDeepStrictEqual(tab.lastReport, input)) return;
         tab.lastReport = input;
-        runFork(manager.reportStatus(input).pipe(Effect.ignore));
+        runFork(
+          manager
+            .reportStatus({
+              ...input,
+              readWebMcp: (snapshot) => readWebMcp(tab, snapshot),
+            })
+            .pipe(Effect.ignore),
+        );
       });
   };
 
@@ -971,6 +1057,7 @@ const make = Effect.gen(function* () {
       url: ServerBrowserPage.withoutDataPayload(url).slice(0, 2048),
       title,
     });
+    void probeWebMcp(tab, url);
     void watchTitle(tab, title);
   };
 
@@ -1199,9 +1286,11 @@ const make = Effect.gen(function* () {
   );
 
   const dropTab = (tab: ServerTab, closeSession: boolean, reopening = false) => {
+    clearWebMcpDocument(tab);
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
+    runFork(publishWebMcp(tab));
     tab.closing = true;
     tab.viewerAttached?.resolve();
     clearAbortedNavigation(tab);
@@ -1498,9 +1587,13 @@ const make = Effect.gen(function* () {
       tab.loading = false;
       void reportLoaded(tab);
     });
-    // frameNavigated is cross-document only; a select's handle dies with its document.
+    // CDP frameNavigated fires for a new document even when its URL hasn't changed.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      if (frame.parentId) return;
+      clearWebMcpDocument(tab);
+      runFork(publishWebMcp(tab));
+      if (!tab.loading && tab.page.url() === frame.url) void reportLoaded(tab);
+      for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
     });
     page.on("framenavigated", (frame) => {
       const open = tab.fileChooser;
@@ -2727,6 +2820,67 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const webMcpAccess = Effect.fn("ServerBrowser.webMcpAccess")(function* (
+    input: PreviewWebMcpAccessInput,
+  ) {
+    const tab = tabs.get(tabKey(input.threadId, input.tabId));
+    if (!tab || tab.closing)
+      return yield* new McpConnectorError({
+        code: "not_found",
+        message: "That server browser tab is no longer open.",
+      });
+    const status = () => currentWebMcp(tab) ?? { origin: null, approved: false };
+    if (input.action === "status") return status();
+    const changed = () =>
+      new McpConnectorError({
+        code: "denied",
+        message:
+          "The browser document changed. Review the current page before changing WebMCP access.",
+      });
+    if (input.action === "revoke") {
+      if (input.documentId !== undefined && input.documentId !== tab.webMcpDocument?.documentId)
+        return yield* changed();
+      clearWebMcpApproval(tab);
+      yield* publishWebMcp(tab);
+      return status();
+    }
+    const document = tab.webMcpDocument;
+    const current = currentWebMcp(tab);
+    if (
+      !document ||
+      !current ||
+      input.documentId !== current.documentId ||
+      input.origin !== current.origin
+    )
+      return yield* changed();
+
+    const generation = tab.navigationGeneration;
+    const grant = Symbol();
+    for (const candidate of tabs.values()) {
+      if (candidate.threadId === tab.threadId) delete candidate.webMcpGrant;
+    }
+    tab.webMcpGrant = grant;
+    const matches = yield* Effect.promise(() => isCurrentWebMcpDocument(document));
+    if (
+      !matches ||
+      tab.webMcpGrant !== grant ||
+      generation !== tab.navigationGeneration ||
+      currentWebMcp(tab)?.documentId !== document.documentId
+    )
+      return yield* changed();
+
+    const revokedTabs: ServerTab[] = [];
+    for (const candidate of tabs.values()) {
+      if (candidate === tab || candidate.threadId !== tab.threadId) continue;
+      if (candidate.webMcpDocument?.approval !== undefined) revokedTabs.push(candidate);
+      clearWebMcpApproval(candidate);
+    }
+    delete tab.webMcpGrant;
+    document.approval = grant;
+    yield* Effect.forEach([...revokedTabs, tab], publishWebMcp, { discard: true });
+    return status();
+  });
+
   const requireTab = async (request: PreviewAutomationRequest) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
@@ -2735,7 +2889,8 @@ const make = Effect.gen(function* () {
     const owned = [...tabs.values()].filter(
       (tab) => tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
     );
-    if (!request.tabIdExplicit && owned.length > 1)
+    const webMcp = request.operation === "webMcpList" || request.operation === "webMcpCall";
+    if (!request.tabIdExplicit && owned.length > 1 && !(webMcp && request.tabId !== undefined))
       throw new BrowserControlInterrupted({
         message:
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
@@ -3085,7 +3240,8 @@ const make = Effect.gen(function* () {
           // Electron resizes no hidden guest it does not paint; a pending capture makes the desktop paint it.
           let waiting = true;
           void (async () => {
-            while (waiting && !tab.closing) {
+            for (;;) {
+              if (!waiting || tab.closing) return;
               await tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE);
             }
           })().catch(constVoid);
@@ -3187,6 +3343,29 @@ const make = Effect.gen(function* () {
         return recordAction(tab, "scroll", () =>
           ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
         );
+      case "webMcpList":
+      case "webMcpCall": {
+        const document = tab.webMcpDocument;
+        const approval = document?.approval;
+        if (!document || approval === undefined)
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: "Ask the user to approve WebMCP for the current document in this tab.",
+          });
+        const isApproved = () =>
+          tab.webMcpDocument === document &&
+          document.approval === approval &&
+          currentWebMcp(tab) !== undefined &&
+          tab.control.agentCanActNow(request.agentSessionId ?? "");
+        return runWebMcp(
+          document,
+          isApproved,
+          deadlineMs,
+          request.operation === "webMcpCall"
+            ? (input as { tool: string; arguments?: Schema.JsonObject })
+            : undefined,
+        );
+      }
       case "evaluate":
         return ServerBrowserPage.evaluate(
           tab.cdp,
@@ -3926,6 +4105,7 @@ const make = Effect.gen(function* () {
     profileReporter,
     openDownload,
     answerFileChooser,
+    webMcpAccess,
   });
 });
 

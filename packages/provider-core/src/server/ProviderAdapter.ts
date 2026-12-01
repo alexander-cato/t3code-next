@@ -859,6 +859,15 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /** Succeeds only after the provider acknowledges the message for this exact worker. */
+  readonly sendNativeSubagentMessage?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly nativeTaskId: string;
+    readonly childThreadId: ThreadId;
+    readonly startedAt: NonNullable<OrchestrationV2Subagent["startedAt"]>;
+    readonly messageId: ProviderAdapterV2TurnMessage["messageId"];
+    readonly text: string;
+  }) => Effect.Effect<void, ProviderAdapterV2Error>;
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;

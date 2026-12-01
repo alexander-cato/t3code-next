@@ -1,4 +1,3 @@
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
@@ -16,10 +15,14 @@ import type {
 import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { isPinnedTlsAddress } from "../native/pinnedTlsAddress";
+import { resolveEnvironmentAssetUrl } from "./environmentAssetUrl";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
@@ -234,27 +237,45 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-      signal,
-      ...(onProgress
-        ? {
-            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-            onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
-              if (total > 0) onProgress(Number(bytesSent) / total);
-            },
-          }
-        : {}),
-    });
-    if (result.status < 200 || result.status >= 300) {
+    const contentType = composerAttachmentWireMimeType(attachment);
+    const status = isPinnedTlsAddress(url)
+      ? await (
+          await import("../native/pinnedTls")
+        ).transferPinnedTlsFile({
+          url,
+          uri: file.uri,
+          signal,
+          upload: {
+            contentType,
+            maxBytes: isComposerImageAttachment(attachment)
+              ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+              : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+            onProgress,
+          },
+        })
+      : (
+          await file.upload(url, {
+            httpMethod: "POST",
+            uploadType: UploadType.BINARY_CONTENT,
+            headers: { "Content-Type": contentType },
+            signal,
+            ...(onProgress
+              ? {
+                  // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+                  onProgress: ({ bytesSent, totalBytes }) => {
+                    const total = Number(totalBytes);
+                    if (total > 0) onProgress(Number(bytesSent) / total);
+                  },
+                }
+              : {}),
+          })
+        ).status;
+    if (status < 200 || status >= 300) {
       throw new Error(
         m(
           msg("Upload failed for ''{name}'' ({status}).", {
             name: attachment.name,
-            status: String(result.status),
+            status: String(status),
           }),
         ),
       );
@@ -324,7 +345,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       );
       return Option.isNone(connection)
         ? null
-        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+        : resolveEnvironmentAssetUrl(connection.value.httpBaseUrl, relativeUrl);
     },
     transport: (url) =>
       Effect.tryPromise({

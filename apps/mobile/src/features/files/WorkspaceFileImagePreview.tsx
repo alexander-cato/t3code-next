@@ -9,11 +9,13 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
+import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
 import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 
 function ResolvedWorkspaceFileImagePreview(props: {
   readonly accessibilityLabel: string;
   readonly uri: string;
+  readonly previewUri: string;
   readonly actionsSource?: MediaActionsSource;
 }) {
   const gt = useGT();
@@ -40,7 +42,7 @@ function ResolvedWorkspaceFileImagePreview(props: {
           onPress={() =>
             setPreview({
               kind: "image",
-              uri: props.uri,
+              uri: props.previewUri,
               name: props.accessibilityLabel,
               sourceIdentifier,
               actionsSource: props.actionsSource,
@@ -80,14 +82,20 @@ export function WorkspaceFileImagePreview(props: {
   readonly actionsSource?: MediaActionsSource;
 }) {
   const gt = useGT();
-  if (props.uri === null) {
+  const image = usePinnedAssetUri(props.uri);
+  if (image.failed)
+    return (
+      <EmptyState title={gt("Image unavailable")} detail={gt("The image could not be rendered.")} />
+    );
+  if (image.uri === null || props.uri === null) {
     return <FilePreviewLoading message={gt("Preparing image preview...")} background="card" />;
   }
 
   return (
     <ResolvedWorkspaceFileImagePreview
       accessibilityLabel={props.accessibilityLabel}
-      uri={props.uri}
+      uri={image.uri}
+      previewUri={props.uri}
       actionsSource={props.actionsSource}
     />
   );

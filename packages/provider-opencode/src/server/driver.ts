@@ -1,3 +1,4 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   ProviderDriverKind,
@@ -235,6 +236,11 @@ function selectOpenCodeRuntimeTextGeneration(
       byOpenCodeRuntime(resolve, {
         v1: v1.generateReviewGuide(input),
         v2: v2.generateReviewGuide(input),
+      }),
+    predictNextPrompt: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.predictNextPrompt?.(input) ?? Effect.succeed(""),
+        v2: v2.predictNextPrompt?.(input) ?? Effect.succeed(""),
       }),
     generateTranscriptionPostProcessing: (input) =>
       byOpenCodeRuntime(resolve, {
@@ -812,6 +818,16 @@ export const OpenCodeDriver: ProviderDriver<
       ),
     );
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled: enabled && effectiveConfig.serverUrl.length === 0,
+      credentialKey: `opencode:${processEnv.XDG_DATA_HOME?.trim() || pathService.join(processEnv.HOME || processEnv.USERPROFILE || "", ".local", "share")}`,
+      command: effectiveConfig.binaryPath,
+      cwd: host.paths.cwd,
+      env: processEnv,
+      methods: [{ id: "login", name: "Connect an OpenCode provider", args: ["auth", "login"] }],
+      refresh: snapshot.refresh,
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -926,6 +942,7 @@ export const OpenCodeDriver: ProviderDriver<
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
       invalidateCaches: openCode2Server.forget,
       afterUpdate,
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

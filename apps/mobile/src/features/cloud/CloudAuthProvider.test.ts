@@ -61,7 +61,7 @@ type ClerkListener = (resources: { readonly user: { readonly id: string } | null
 function fakeClerk() {
   const listeners = new Set<ClerkListener>();
   const clerk = {
-    session: null,
+    readRelayToken: async () => null,
     addListener: (listener: ClerkListener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

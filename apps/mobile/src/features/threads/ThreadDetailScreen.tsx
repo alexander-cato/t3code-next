@@ -14,7 +14,18 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
-import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
+import {
+  useChildThreadInputs,
+  useThreadNativeSubagentMessages,
+  useThreadReportedModelSelection,
+} from "../../state/entities";
+import { useDelegatedWorkerAttention } from "../../state/delegatedWorkers";
+import {
+  delegatedWorkerAttentionDescription,
+  delegatedWorkerAttentionOf,
+  delegatedWorkerAttentionTitle,
+} from "@t3tools/client-runtime/state/delegated-worker-attention";
+import { nativeSubagentReply } from "@t3tools/client-runtime/state/subagentRuntime";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
@@ -191,6 +202,7 @@ import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
+import { NativeSubagentReplyForm } from "./NativeSubagentReplyForm";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
@@ -522,6 +534,11 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
   });
+  const stuckWorkers = useDelegatedWorkerAttention({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+  });
+  const [stoppingWorkerRunId, setStoppingWorkerRunId] = useState<string | null>(null);
   const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
@@ -533,6 +550,13 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
+  const nativeSubagentMessages = useThreadNativeSubagentMessages(
+    isProviderSubagent ? props.selectedThreadDetailRef : null,
+  );
+  const nativeReply = nativeSubagentReply({
+    thread: props.selectedThread.source,
+    messages: nativeSubagentMessages,
+  });
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -740,6 +764,22 @@ function ThreadDetailBody(
       );
     }
   };
+  const stopStuckWorker = async (attention: (typeof stuckWorkers)[number]) => {
+    if (!props.canOperateThread || stoppingWorkerRunId !== null) return;
+    setStoppingWorkerRunId(attention.runId);
+    // Names the flagged run, so a restart that already replaced it is left running.
+    const result = await interruptThreadTurn({
+      environmentId: attention.worker.environmentId,
+      input: { threadId: attention.worker.threadId, runId: attention.runId },
+    });
+    setStoppingWorkerRunId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        gt("Could not stop the worker"),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+      );
+    }
+  };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
   const runGoalCommand = async (command: string) => {
     if (goalCommandPending || !props.canOperateThread) return;
@@ -898,6 +938,46 @@ function ThreadDetailBody(
           Keyboard.dismiss();
           openLinkedThread({ environmentId: childInput.environmentId, threadId: childInput.id });
         },
+      };
+    }
+    // The worker's own screen explains why it is flagged; its composer is the other way out.
+    const ownAttention = delegatedWorkerAttentionOf(props.selectedThread);
+    const stuckWorker = stuckWorkers[0] ?? ownAttention;
+    if (stuckWorker && contentPresentationKind === "ready") {
+      const own = stuckWorker === ownAttention;
+      return {
+        kind: "worker-attention",
+        label: delegatedWorkerAttentionTitle(stuckWorker.reason, messages),
+        accessibilityLabel: own
+          ? delegatedWorkerAttentionDescription(stuckWorker.reason, messages)
+          : gt("Open worker {title}: {cause}", {
+              title: stuckWorker.workerTitle,
+              cause: delegatedWorkerAttentionDescription(stuckWorker.reason, messages),
+            }),
+        onPress: () => {
+          Keyboard.dismiss();
+          if (own) {
+            Dialog.alert(
+              delegatedWorkerAttentionTitle(stuckWorker.reason, messages),
+              gt("{cause} Send it a message to get it going, or stop this run.", {
+                cause: delegatedWorkerAttentionDescription(stuckWorker.reason, messages),
+              }),
+            );
+          } else {
+            openLinkedThread(stuckWorker.worker);
+          }
+        },
+        action: props.canOperateThread
+          ? {
+              label:
+                stoppingWorkerRunId === stuckWorker.runId
+                  ? gt("Stopping…")
+                  : gt("Stop", { $context: "stop a stuck delegated worker's run" }),
+              accessibilityLabel: gt("Stop worker {title}", { title: stuckWorker.workerTitle }),
+              disabled: stoppingWorkerRunId !== null,
+              onPress: () => void stopStuckWorker(stuckWorker),
+            }
+          : null,
       };
     }
     if (props.selectedThread.goal !== null && contentPresentationKind === "ready") {
@@ -1935,6 +2015,15 @@ function ThreadDetailBody(
                                 })
                         }
                       />
+                      {nativeReply.canSend || nativeReply.latest !== null ? (
+                        <NativeSubagentReplyForm
+                          key={props.selectedThread.id}
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
+                          reply={nativeReply}
+                          canOperate={props.canOperateThread}
+                        />
+                      ) : null}
                     </View>
                   ) : (
                     <>

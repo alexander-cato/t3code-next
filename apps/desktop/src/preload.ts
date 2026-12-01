@@ -104,6 +104,42 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  getConnectTlsRoutes: () => ipcRenderer.invoke(IpcChannels.GET_CONNECT_TLS_ROUTES_CHANNEL),
+  hostComputerUse: {
+    getState: () =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "getState" }),
+    setEnabled: (enabled) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "setEnabled",
+        enabled,
+      }),
+    listTargets: () =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "listTargets" }),
+    start: (target) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "start", target }),
+    act: (input) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "act", ...input }),
+    preview: (sessionId) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "preview",
+        sessionId,
+      }),
+    stop: () => ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "stop" }),
+    audit: () => ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, { operation: "audit" }),
+    agentInstructions: (sessionId) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "agentInstructions",
+        sessionId,
+      }),
+    openPermissions: (permission) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "openPermissions",
+        permission,
+      }),
+  },
+  getForkBuildSwitchTarget: () =>
+    ipcRenderer.invoke(IpcChannels.GET_FORK_BUILD_SWITCH_TARGET_CHANNEL),
+  switchForkBuild: () => ipcRenderer.invoke(IpcChannels.SWITCH_FORK_BUILD_CHANNEL),
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {
@@ -191,6 +227,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.DISMISS_SNAP_SHOT_ANIMATION_CHANNEL, id),
   acknowledgeSnapShot: (id) => ipcRenderer.invoke(IpcChannels.ACKNOWLEDGE_SNAP_SHOT_CHANNEL, id),
   getConnectionCatalog: () => ipcRenderer.invoke(IpcChannels.GET_CONNECTION_CATALOG_CHANNEL),
+  getOidcSession: () => ipcRenderer.invoke(IpcChannels.GET_OIDC_SESSION_CHANNEL),
+  setOidcSession: (value) => ipcRenderer.invoke(IpcChannels.SET_OIDC_SESSION_CHANNEL, value),
+  requestOidcToken: (endpoint, form) =>
+    ipcRenderer.invoke(IpcChannels.REQUEST_OIDC_TOKEN_CHANNEL, { endpoint, form }),
   setConnectionCatalog: (catalog) =>
     ipcRenderer.invoke(IpcChannels.SET_CONNECTION_CATALOG_CHANNEL, catalog),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),

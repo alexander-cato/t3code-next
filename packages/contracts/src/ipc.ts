@@ -14,6 +14,7 @@ import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
+import type { HostComputerUseBridge } from "./hostComputerUse.ts";
 import type { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
@@ -91,7 +92,7 @@ export type DesktopUpdateStatus =
 export type DesktopRuntimeArch = "arm64" | "x64" | "other";
 export type DesktopTheme = "light" | "dark" | "system";
 export type DesktopUpdateChannel = "latest" | "nightly";
-export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly";
+export type DesktopAppStageLabel = "Alpha" | "Beta" | "Dev" | "Nightly" | "v2";
 
 export const DesktopUpdateStatusSchema = Schema.Literals([
   "disabled",
@@ -106,7 +107,13 @@ export const DesktopUpdateStatusSchema = Schema.Literals([
 export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"]);
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
 export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
-export const DesktopAppStageLabelSchema = Schema.Literals(["Alpha", "Beta", "Dev", "Nightly"]);
+export const DesktopAppStageLabelSchema = Schema.Literals([
+  "Alpha",
+  "Beta",
+  "Dev",
+  "Nightly",
+  "v2",
+]);
 
 export interface DesktopAppBranding {
   baseName: string;
@@ -1123,8 +1130,28 @@ export const DesktopInstallationDataStateSchema = Schema.Struct({
 });
 export type DesktopInstallationDataState = typeof DesktopInstallationDataStateSchema.Type;
 
+export interface DesktopConnectTlsRoute {
+  readonly environmentId: string;
+  readonly origin: string;
+  readonly httpOrigin: string;
+}
+
 export interface DesktopBridge {
+  getConnectTlsRoutes?: () => Promise<readonly DesktopConnectTlsRoute[]>;
+  /** The OIDC account session, encrypted at rest with the OS keychain. */
+  getOidcSession?: () => Promise<string | null>;
+  setOidcSession?: (value: string | null) => Promise<void>;
+  /** Form-encoded POST to an OIDC token endpoint, sent from the main process. */
+  requestOidcToken?: (
+    endpoint: string,
+    form: Readonly<Record<string, string>>,
+  ) => Promise<{ readonly status: number; readonly body: unknown }>;
+  hostComputerUse?: HostComputerUseBridge;
   getAppBranding: () => DesktopAppBranding | null;
+  /** macOS fork builds: the other fork build installed beside this one (its stage label), if any. */
+  getForkBuildSwitchTarget?: () => Promise<DesktopAppStageLabel | null>;
+  /** Opens that build, then quits this one. */
+  switchForkBuild?: () => Promise<void>;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;

@@ -1,3 +1,5 @@
+export const WEB_APP_BASE_NAME = "CCode";
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
@@ -32,6 +34,8 @@ export function resolveServerBackedAppStageLabel(input: {
   readonly primaryServerVersion: string | null | undefined;
   readonly fallbackStageLabel: string;
 }): string {
+  // The local v2 fork build runs a nightly server but must not read as the released Nightly.
+  if (input.fallbackStageLabel === "v2") return input.fallbackStageLabel;
   return input.primaryServerVersion &&
     NIGHTLY_SERVER_VERSION_PATTERN.test(input.primaryServerVersion)
     ? // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name

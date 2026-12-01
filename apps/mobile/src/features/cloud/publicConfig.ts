@@ -1,4 +1,6 @@
 import Constants from "expo-constants";
+import { resolveForkTracingConfig } from "@t3tools/shared/forkTelemetry";
+import { normalizeOidcIssuer } from "@t3tools/shared/oidc";
 import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
@@ -21,6 +23,10 @@ export interface CloudPublicConfig {
   };
   readonly relay: {
     readonly url: string | null;
+  };
+  readonly oidc: {
+    readonly issuer: string | null;
+    readonly clientId: string | null;
   };
   readonly observability: {
     readonly tracesUrl: string | null;
@@ -65,6 +71,10 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
     relay: {
       url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
     },
+    oidc: {
+      issuer: trimNonEmpty(extra?.oidc?.issuer),
+      clientId: trimNonEmpty(extra?.oidc?.clientId),
+    },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),
       tracesDataset: trimNonEmpty(extra?.observability?.tracesDataset),
@@ -73,9 +83,23 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
   } satisfies CloudPublicConfig;
 }
 
+/** A build with any OIDC setting uses OIDC accounts only, matching the server and relay. */
+export function cloudAuthProvider(config = resolveCloudPublicConfig()): "clerk" | "oidc" {
+  return config.oidc.issuer || config.oidc.clientId ? "oidc" : "clerk";
+}
+
+export function resolveOidcClientConfig(
+  config = resolveCloudPublicConfig(),
+): { issuer: string; clientId: string } | null {
+  const issuer = normalizeOidcIssuer(config.oidc.issuer);
+  return issuer && config.oidc.clientId ? { issuer, clientId: config.oidc.clientId } : null;
+}
+
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
-  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+  if (!config.relay.url) return false;
+  if (cloudAuthProvider(config) === "oidc") return resolveOidcClientConfig(config) !== null;
+  return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate);
 }
 
 type Configured<T> = {
@@ -89,11 +113,7 @@ type TracingPublicConfig = Omit<CloudPublicConfig, "observability"> & {
 export function hasTracingPublicConfig(
   config: CloudPublicConfig = resolveCloudPublicConfig(),
 ): config is TracingPublicConfig {
-  return Boolean(
-    config.observability.tracesUrl &&
-    config.observability.tracesDataset &&
-    config.observability.tracesToken,
-  );
+  return Boolean(resolveForkTracingConfig(config.observability));
 }
 
 export function resolveRelayClerkTokenOptions() {

@@ -1,5 +1,33 @@
 # Release Runbook
 
+## Personal fork desktop releases
+
+In `alexander-cato/t3code-next`, **Fork nightly desktop** stages signed Apple Silicon candidates from protected `main` after exact-commit CI passes. With the workflow enabled in GitHub Actions, set the repository variable `FORK_RELEASE_ENABLED=true` to build candidates after successful CI pushes and check for an eligible nightly at 17 and 47 minutes past each hour (UTC). Removing the variable or setting it to `false` pauses both automatic steps. Manual candidate builds, promotion, and rollback remain available. Both release paths honor the `fork-release` environment's protection rules.
+
+Each scheduled check first resumes pending verification of the current public nightly. Otherwise it chooses the newest eligible CI-built candidate after its six-hour soak. For new publications it skips expired artifacts, published tags, withdrawn versions and their source commits, and candidates whose notes describe a different release baseline. If two candidates share a baseline, promoting one makes the other stale. The next successful CI push builds against the new baseline. To release the current source without waiting for another push, dispatch `operation=candidate` on `main` and promote that run after its soak. Manually staged candidates only publish through manual promotion. Set `force=true` on a candidate dispatch to rebuild the currently released source or include workflow-only changes.
+
+Download the candidate from its Actions run. Try the DMG and review `release-notes.md` before promoting. The workflow launches both the signed DMG and the ZIP against the migration fixture, then attests the source, release notes, and payload checksums in `source.json`. Use a `Release-Note: <user-facing change>` trailer to prioritize a highlight or `Release-Note: none` to omit a commit.
+
+To promote manually after six hours, pass the exact candidate run ID. Artifacts are available for 14 days.
+
+```sh
+gh workflow run fork-nightly-desktop.yml -R alexander-cato/t3code-next --ref main \
+  -f operation=promote -f run_id="$CANDIDATE_RUN_ID"
+```
+
+Promotion checks the attestation and notes baseline, then stages a GitHub draft and checks each upload against its verified digest before publishing. Publication records pending feed verification in a hidden release-note comment bound to the release ID, source, candidate run and attempt, and asset digests. The workflow marks it verified after checking the public Atom feed, manifest, and download sizes. If those checks fail, the scheduler retries them on the same release without downloading the original build or changing its uploads. It can also recover a release published before verification records existed if its exact CI candidate is still available. To retry a specific interrupted draft or repeat public checks manually, dispatch promotion with the original candidate ID.
+
+GitHub can require **Workflows: write** to create a tag for a soaked commit after workflow files change on `main`. For this case, configure `FORK_RELEASE_TOKEN` in the protected `fork-release` environment with a repository-scoped token that grants **Contents: write** and **Workflows: write**. The default Actions token handles promotion when GitHub permits the tag.
+
+Withdraw the current nightly by specifying its exact tag. The workflow verifies an earlier nightly's public downloads, returns the withdrawn release to draft, removes its tag, then checks that the earlier nightly is served. This requires mutable releases and a deletable nightly tag. If interrupted, run the same command again. Machines that already installed the withdrawn build need a newer fixed release or a manual reinstall with compatible user data.
+
+```sh
+gh workflow run fork-nightly-desktop.yml -R alexander-cato/t3code-next --ref main \
+  -f operation=rollback -f tag="$BAD_NIGHTLY_TAG"
+```
+
+## Upstream release workflow
+
 Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
 
 ## Channels and triggers
@@ -42,6 +70,8 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 ## Windows payload topology and update validation
 
 Windows packages the bundled server and its unpacked native modules in `resources/server.asar` (+ `server.asar.unpacked`) and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
+
+The Windows verification job scans the final installer, unpacked app, and CLI archive with Microsoft Defender before running native checks. A scan failure blocks release.
 
 ## One-time credentials setup
 

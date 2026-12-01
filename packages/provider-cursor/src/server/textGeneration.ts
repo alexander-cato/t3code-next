@@ -71,6 +71,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly mapError: (step: "create" | "dispose" | "send" | "cancel" | "wait", cause: unknown) => E;
+  readonly enableAgentRetries?: boolean;
   readonly logDisposeErrors?: boolean;
 }): Effect.Effect<RunResult, E> => {
   const agentOptions = {
@@ -84,7 +85,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
       autoReview: false,
       sandboxOptions: { enabled: true },
       settingSources: [],
-      enableAgentRetries: true,
+      enableAgentRetries: input.enableAgentRetries ?? true,
     },
   } satisfies AgentOptions;
 
@@ -184,6 +185,9 @@ export const runCursorTextGenerationInProcess = Effect.fn("CursorTextGeneration.
       apiKey: input.apiKey,
       model: input.model,
       cwd: input.cwd,
+      ...(input.enableAgentRetries === undefined
+        ? {}
+        : { enableAgentRetries: input.enableAgentRetries }),
       mapError: (step, cause) =>
         new CursorAgentSdk.CursorAgentSdkRunnerError({ method: `textGenerate.${step}`, cause }),
     });
@@ -252,6 +256,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         getModels?.() ?? [],
         getSdkModels?.() ?? [],
       );
+      const enableAgentRetries = operation !== "predictNextPrompt";
       const runInWorker = sdkRunner?.textGenerate;
       const executePrompt: Effect.Effect<RunResult, TextGenerationError> =
         runInWorker !== undefined
@@ -261,6 +266,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
               model: resolvedModel,
               cwd,
               stateRoot,
+              enableAgentRetries,
             }).pipe(
               Effect.mapError((error) => sdkFailure(workerTextGenerationDetail(error))(error)),
             )
@@ -296,6 +302,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
                 model: resolvedModel,
                 cwd,
                 mapError: (step, cause) => sdkFailure(textGenerationErrorDetail[step])(cause),
+                enableAgentRetries,
                 logDisposeErrors: true,
               });
             });
@@ -311,13 +318,16 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         }
 
         return yield* TextGenerationOperations.decodeJsonReply(input, "Cursor SDK", rawResult);
-      }).pipe(
-        Effect.retry({
-          times: 1,
-          while: (cause) => isTextGenerationError(cause) && Schema.isSchemaError(cause.cause),
-        }),
-      );
-      return yield* request.pipe(
+      });
+      const generation = enableAgentRetries
+        ? request.pipe(
+            Effect.retry({
+              times: 1,
+              while: (cause) => isTextGenerationError(cause) && Schema.isSchemaError(cause.cause),
+            }),
+          )
+        : request;
+      return yield* generation.pipe(
         Effect.timeoutOrElse({
           duration: CURSOR_TIMEOUT_MS,
           orElse: () =>

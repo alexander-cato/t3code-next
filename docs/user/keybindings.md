@@ -15,6 +15,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Start thread in background  | `mod+Alt+Enter`   | Also `mod+Enter` in a new thread; opens a fresh draft immediately. |
 | Send first queued message   | `mod+Shift+Enter` | Steers if running, or starts a turn if stopped.                    |
 | Pick model                  | `mod+shift+m`     | `mod+shift+up/down` switches providers inside the picker.          |
+| Next / previous model       | `mod+alt+down/up` | Steps through the current provider's models without a menu.        |
 | Pick host / environment     | `mod+shift+h`     | Bind **Composer: Cycle Host** to step without a menu.              |
 | Pick effort                 | `mod+shift+e`     | Bind **Increase/Decrease Effort** to step without a menu.          |
 | Pick permissions            | `mod+shift+a`     |                                                                    |
@@ -37,6 +38,7 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 - **Current thread** (`chat.find`, default `mod+f` outside terminals/previews): Searches all messages and plans in the thread (requires an up-to-date server). Use `Enter` / `Shift+Enter` to step through matches and `Esc` to close.
 - **Diffs** (`mod+f` inside a diff or PR Code tab): Searches all loaded files in the diff, unfolding matching files. Not configurable. Very large uncommitted diffs only search files loaded so far.
 - **Browser page** (`preview.find`, default `mod+f` in a desktop browser tab): Searches the open page. If a page handles `mod+f` itself, use the browser's **⋮** menu. Not supported in web clients or streamed browser tabs.
+- **Terminal** (`terminal.find`, default `cmd+f` on macOS and `ctrl+shift+f` elsewhere, in a focused terminal): Searches the terminal's output, including scrollback, ignoring case. Use `Enter` / `Shift+Enter` to step through matches and `Esc` to return to the terminal. Text that wraps onto the next line is not matched across the break.
 
 ## Hardware keyboards on iPad and Android
 
@@ -84,6 +86,9 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
+- `thread.archive` (`mod+alt+backspace`), `thread.snooze` (`mod+alt+z`, opens snooze presets or wakes a snoozed thread), `thread.markUnread` (`mod+alt+u`): Act on the thread the keyboard is in, including a [split view](./thread-sidebar.md#split-view-and-tabs-webdesktop) pane.
+- `thread.split` (`mod+\`), `thread.toggleSideChat` (`mod+alt+s`), `thread.nextNeedsYou` (`mod+alt+y`), `workspace.nextTab` / `workspace.previousTab` (`mod+alt+]` / `mod+alt+[`, plus `Ctrl+Tab` / `Ctrl+Shift+Tab` on desktop): See [Split view and tabs](./thread-sidebar.md#split-view-and-tabs-webdesktop) and [What needs you](./thread-sidebar.md#what-needs-you).
+- `git.commitPush` (`mod+alt+p`): Commits all changes in the thread's folder with a generated message and pushes, opening thread details to show progress. On the default branch it asks first, as **Commit & push** does.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 
 ## Reserved and platform shortcuts

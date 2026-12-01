@@ -12,6 +12,10 @@ const harness = vi.hoisted(() => ({
   clearComposerErrors: vi.fn(),
 }));
 
+vi.mock("../native/pinnedTls", () => ({
+  forgetPinnedTlsEnvironment: async () => undefined,
+}));
+
 vi.mock("../state/thread-outbox-removal", () => ({
   clearThreadOutboxEnvironment: harness.clearOutbox,
 }));

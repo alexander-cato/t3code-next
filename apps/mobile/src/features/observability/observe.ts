@@ -1,11 +1,13 @@
 import Constants from "expo-constants";
 import { Observe } from "expo-observe";
+import { parseForkTelemetryUrl } from "@t3tools/shared/forkTelemetry";
 
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
-const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
+const endpointUrl: unknown = Constants.expoConfig?.extra?.eas?.observe?.endpointUrl;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
 
-export const crashReportingAvailable = typeof relayUrl === "string" && relayUrl.trim() !== "";
+export const crashReportingAvailable =
+  typeof endpointUrl === "string" && parseForkTelemetryUrl(endpointUrl)?.protocol === "https:";
 
 interface PromiseRejectionTracker {
   readonly enablePromiseRejectionTracker?: (options: {
@@ -15,7 +17,7 @@ interface PromiseRejectionTracker {
 }
 
 // React Native tracks unhandled rejections only in development, for LogBox; Observe has no hook.
-if (!__DEV__) {
+if (crashReportingAvailable && !__DEV__) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,

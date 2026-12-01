@@ -60,6 +60,14 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "node.updated"), subagents)).toBe(
       false,
     );
+    const nativeWorkerLifecycle = {
+      event: {
+        type: "node.updated",
+        threadId: "child",
+        payload: { kind: "root_turn", runId: null, nativeItemRef: { strength: "strong" } },
+      },
+    } as ApplicationStoredEvent;
+    expect(shouldPublishShellApplicationEvent(nativeWorkerLifecycle, subagents)).toBe(true);
     expect(
       shouldPublishShellApplicationEvent(stored("child", "runtime-request.updated"), subagents),
     ).toBe(true);

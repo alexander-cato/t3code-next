@@ -79,6 +79,9 @@ import {
   runStopNowItem,
 } from "./ThreadActivityBanners";
 import { useForceStopThread } from "./useForceStopThread";
+import { workerAttentionNowItem } from "./workerAttentionNow";
+import { delegatedWorkerAttentionOf } from "@t3tools/client-runtime/state/delegated-worker-attention";
+import { useDelegatedWorkerAttention } from "../../state/delegatedWorkers";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
@@ -542,6 +545,60 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     },
     messages,
   );
+  const stuckWorkers = useDelegatedWorkerAttention(activeThreadRef);
+  const [stoppingWorkerRunId, setStoppingWorkerRunId] = useState<string | null>(null);
+  const stopStuckWorker = async (attention: (typeof stuckWorkers)[number]) => {
+    setStoppingWorkerRunId(attention.runId);
+    // Names the flagged run, so a restart that already replaced it is left running.
+    const result = await interruptThreadTurn({
+      environmentId: attention.worker.environmentId,
+      input: { threadId: attention.worker.threadId, runId: attention.runId },
+    });
+    setStoppingWorkerRunId((current) => (current === attention.runId ? null : current));
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Could not stop the worker")),
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    }
+  };
+  const stopStuckWorkerStable = useStableCallback(
+    (attention: (typeof stuckWorkers)[number]) => void stopStuckWorker(attention),
+  );
+  const openStuckWorkerStable = useStableCallback(
+    (attention: (typeof stuckWorkers)[number]) =>
+      void onOpenRelatedThread(attention.worker.threadId, attention.worker.environmentId),
+  );
+  const ownAttention =
+    activeThreadShell === null ? null : delegatedWorkerAttentionOf(activeThreadShell);
+  const ownAttentionNow =
+    ownAttention === null
+      ? null
+      : workerAttentionNowItem(
+          {
+            workers: [ownAttention],
+            self: true,
+            canStop: canOperateThread,
+            stoppingRunId: stoppingWorkerRunId,
+            onOpen: openStuckWorkerStable,
+            onStop: stopStuckWorkerStable,
+          },
+          messages,
+        );
+  const workerAttentionNow = workerAttentionNowItem(
+    {
+      workers: stuckWorkers,
+      canStop: canOperateThread,
+      stoppingRunId: stoppingWorkerRunId,
+      onOpen: openStuckWorkerStable,
+      onStop: stopStuckWorkerStable,
+    },
+    messages,
+  );
 
   const sendStandaloneCommand = async (text: string, failureMessage: string) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
@@ -758,7 +815,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
     // A Stop that went unanswered needs the user; one in progress is the thread's work.
-    attentionNow: runStop?.state === "unresponsive" ? runStopNow : childInputNow,
+    attentionNow:
+      runStop?.state === "unresponsive"
+        ? runStopNow
+        : (childInputNow ?? workerAttentionNow ?? ownAttentionNow),
     workNow: runStop?.state === "stopping" ? runStopNow : backgroundWorkNow,
     childInputNow,
     goalNow,

@@ -20,7 +20,7 @@ import {
   threadLinkContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { resolveEnvironmentAssetUrl } from "./environmentAssetUrl";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -215,7 +215,7 @@ async function importAttachment(
   );
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   checkAborted(signal);
-  const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+  const url = resolveEnvironmentAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
   if (!url) throw new Error(m(msg("Attachment URL unavailable")));
   const temporary = await downloadAttachmentForPreview({
     attachment: { name: record.name, mimeType: record.mimeType },

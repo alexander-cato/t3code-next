@@ -1,6 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
+import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   EnvironmentId,
   EventId,
@@ -44,13 +45,19 @@ import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as Stream from "effect/Stream";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
+import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
@@ -2938,6 +2945,261 @@ const subagentRecordsSelectById = Effect.gen(function* () {
   assert.deepEqual(yield* read([ids[1]!]), [ids[1]]);
   assert.deepEqual(yield* read([]), []);
 });
+
+it.effect(
+  "projects native relay receipts on the child and gates replies on the running owner session",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const parentId = yield* addRolledBackRecoveryCandidate("native-relay");
+      const childId = ThreadId.make("thread:native-relay:child");
+      const parent = (yield* store.getThreadRecords(parentId, [])).thread;
+      const now = yield* DateTime.now;
+      const claude = ProviderDriverKind.make("claudeAgent");
+      const instanceId = ProviderInstanceId.make("claude-work");
+      const sessionId = ProviderSessionId.make("session:native-relay:first");
+      const replacementId = ProviderSessionId.make("session:native-relay:replacement");
+      const providerThreadId = ProviderThreadId.make("provider-thread:native-relay");
+      const workerNodeId = NodeId.make("node:native-relay:worker");
+      const rootNodeId = NodeId.make("node:native-relay:root");
+      const nativeTaskRef = {
+        driver: claude,
+        nativeId: "ab123456789012345",
+        strength: "strong",
+      } as const;
+      yield* store.apply({
+        id: EventId.make("event:native-relay:child"),
+        type: "thread.created",
+        threadId: childId,
+        occurredAt: now,
+        payload: {
+          ...parent,
+          id: childId,
+          createdBy: "agent",
+          creationSource: "provider",
+          lineage: {
+            parentThreadId: parentId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentId,
+          },
+        },
+      });
+      const providerSession = (id: ProviderSessionId) => ({
+        id,
+        driver: claude,
+        providerInstanceId: instanceId,
+        status: "ready" as const,
+        cwd: "/workspace",
+        model: "haiku",
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      });
+      const attach = (id: ProviderSessionId) =>
+        store.apply({
+          id: EventId.make(`event:native-relay:${id}`),
+          type: "provider-session.attached",
+          threadId: parentId,
+          driver: claude,
+          occurredAt: now,
+          payload: providerSession(id),
+        });
+      const bind = (id: ProviderSessionId, status: "active" | "idle" = "active") =>
+        store.apply({
+          id: EventId.make(`event:native-relay:binding:${id}`),
+          type: "provider-thread.updated",
+          threadId: parentId,
+          driver: claude,
+          occurredAt: now,
+          payload: {
+            id: providerThreadId,
+            driver: claude,
+            providerInstanceId: instanceId,
+            providerSessionId: id,
+            appThreadId: parentId,
+            ownerNodeId: rootNodeId,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status,
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      yield* attach(sessionId);
+      yield* bind(sessionId);
+      yield* store.apply({
+        id: EventId.make("event:native-relay:worker-node"),
+        type: "node.updated",
+        threadId: parentId,
+        occurredAt: now,
+        payload: {
+          id: workerNodeId,
+          threadId: parentId,
+          runId: null,
+          rootNodeId,
+          parentNodeId: rootNodeId,
+          kind: "subagent",
+          status: "running",
+          countsForRun: false,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: nativeTaskRef,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      const updateWorker = (status: "running" | "completed", owner: ProviderSessionId) =>
+        store.apply({
+          id: EventId.make(`event:native-relay:worker:${status}:${owner}`),
+          type: "subagent.updated",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: workerNodeId,
+            threadId: parentId,
+            runId: null,
+            parentNodeId: rootNodeId,
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: claude,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: childId,
+            nativeTaskRef,
+            nativeSubagentMessageSessionId: owner,
+            prompt: "",
+            title: "Worker",
+            model: null,
+            status,
+            result: null,
+            startedAt: now,
+            completedAt: status === "completed" ? now : null,
+            updatedAt: now,
+          },
+        });
+      const canReply = store
+        .getThreadShell(childId)
+        .pipe(Effect.map((shell) => shell?.acceptsNativeSubagentMessages));
+      assert.isUndefined(yield* canReply);
+      yield* updateWorker("running", sessionId);
+      assert.isTrue(yield* canReply);
+      assert.isUndefined((yield* store.getThreadShell(parentId))?.acceptsNativeSubagentMessages);
+      yield* attach(replacementId);
+      yield* bind(replacementId, "idle");
+      assert.isUndefined(yield* canReply);
+      yield* updateWorker("running", replacementId);
+      assert.isTrue(yield* canReply);
+
+      const messageId = MessageId.make("message:native-relay");
+      const movedMessageId = MessageId.make("message:native-relay:moved");
+      const childRecords = store.getThreadRecords(childId, ["nativeSubagentMessages"]);
+      const send = vi.fn<NonNullable<ProviderAdapterV2SessionRuntime["sendNativeSubagentMessage"]>>(
+        () => Effect.void,
+      );
+      const unavailable = () => Effect.die("Unused test adapter operation");
+      const relayCases = Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+        const relay = (id: MessageId, owner: ProviderSessionId) =>
+          control.relayNativeSubagentMessage!({
+            threadId: childId,
+            parentThreadId: parentId,
+            providerSessionId: owner,
+            providerThreadId,
+            nativeTaskId: nativeTaskRef.nativeId,
+            startedAt: DateTime.formatIso(now),
+            messageId: id,
+          });
+        const writePending = (id: MessageId, suffix: string) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`event:${id}:${suffix}`),
+                type: "native-subagent-message.updated",
+                threadId: childId,
+                occurredAt: now,
+                payload: {
+                  id,
+                  text: "Check the tests",
+                  status: "pending",
+                  error: null,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        yield* writePending(messageId, "pending");
+        assert.equal((yield* childRecords).nativeSubagentMessages?.[0]?.status, "pending");
+        yield* relay(messageId, replacementId);
+        yield* relay(messageId, replacementId);
+        assert.equal((yield* childRecords).nativeSubagentMessages?.[0]?.status, "queued");
+        yield* writePending(movedMessageId, "pending");
+        yield* relay(movedMessageId, sessionId);
+        const failed = (yield* childRecords).nativeSubagentMessages?.find(
+          ({ id }) => id === movedMessageId,
+        );
+        assert.equal(failed?.status, "failed");
+        assert.isString(failed?.error);
+      }).pipe(
+        Effect.provide(
+          ProviderTurnControlService.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                EventSink.layer.pipe(Layer.provide(EventStore.layer)),
+                McpAppModelContext.layer,
+                Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+                  get: (id) =>
+                    Effect.succeedSome({
+                      instanceId,
+                      driver: claude,
+                      providerSessionId: id,
+                      providerSession: providerSession(id),
+                      events: Stream.empty,
+                      ensureThread: unavailable,
+                      resumeThread: unavailable,
+                      startTurn: unavailable,
+                      steerTurn: unavailable,
+                      interruptTurn: unavailable,
+                      respondToRuntimeRequest: unavailable,
+                      readThreadSnapshot: unavailable,
+                      rollbackThread: unavailable,
+                      forkThread: unavailable,
+                      sendNativeSubagentMessage: send,
+                    }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* relayCases;
+      assert.equal(send.mock.calls.length, 1);
+      assert.include(send.mock.calls[0]?.[0], {
+        childThreadId: childId,
+        nativeTaskId: nativeTaskRef.nativeId,
+        messageId,
+        text: "Check the tests",
+      });
+      assert.equal(send.mock.calls[0]?.[0]?.providerThread.providerSessionId, replacementId);
+      assert.isUndefined(
+        (yield* store.getThreadSnapshot(parentId)).projection.nativeSubagentMessages,
+      );
+      assert.equal(
+        (yield* store.getThreadSnapshot(childId)).projection.nativeSubagentMessages?.[0]?.status,
+        "queued",
+      );
+      yield* updateWorker("completed", replacementId);
+      assert.isUndefined(yield* canReply);
+    }).pipe(Effect.provide(layerTest)),
+);
 
 const recordsAt = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1, 0, 0, second));
 const recordsThreadCreated = (threadId: ThreadId) =>

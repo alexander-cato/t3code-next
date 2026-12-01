@@ -18,7 +18,11 @@ import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-vers
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
-import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
+import {
+  formatAppDisplayName,
+  resolveWebAppStageLabel,
+  WEB_APP_BASE_NAME,
+} from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
@@ -267,7 +271,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: WEB_APP_BASE_NAME, stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };
@@ -339,6 +343,15 @@ export default defineConfig(({ command }) => {
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
       "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
+      "import.meta.env.VITE_T3CODE_OIDC_ISSUER": JSON.stringify(
+        repoEnv.T3CODE_OIDC_ISSUER?.trim() ?? "",
+      ),
+      "import.meta.env.VITE_T3CODE_OIDC_WEB_CLIENT_ID": JSON.stringify(
+        repoEnv.T3CODE_OIDC_WEB_CLIENT_ID?.trim() ?? "",
+      ),
+      "import.meta.env.VITE_T3CODE_OIDC_DESKTOP_CLIENT_ID": JSON.stringify(
+        repoEnv.T3CODE_OIDC_DESKTOP_CLIENT_ID?.trim() ?? "",
+      ),
       "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
       "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(configuredClerkJwtTemplate),
       "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(

@@ -61,6 +61,30 @@ describe("mobile environment settings sections", () => {
     ).toEqual([EnvironmentId.make("environment-new")]);
   });
 
+  it("drops a pinned TLS environment once this device saves it by any route", () => {
+    const enrolled = connectedEnvironment({
+      environmentId: "environment-pinned",
+      isRelayManaged: false,
+    });
+    const lan = connectedEnvironment({ environmentId: "environment-lan", isRelayManaged: false });
+
+    const sections = splitEnvironmentSections({
+      connectedEnvironments: [enrolled, lan],
+      cloudEnvironments: [
+        { ...cloudEnvironment("environment-pinned"), transport: "pinned_tls" },
+        cloudEnvironment("environment-lan"),
+        { ...cloudEnvironment("environment-unenrolled"), transport: "pinned_tls" },
+      ],
+    });
+
+    expect(
+      sections.availableCloudEnvironments.map((environment) => environment.environmentId),
+    ).toEqual([
+      EnvironmentId.make("environment-lan"),
+      EnvironmentId.make("environment-unenrolled"),
+    ]);
+  });
+
   it("keeps saved relay-managed connections visible when cloud listing is unavailable", () => {
     const cloud = connectedEnvironment({
       environmentId: "environment-cloud",

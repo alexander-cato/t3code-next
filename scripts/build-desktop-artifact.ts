@@ -63,11 +63,19 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
+import {
+  DESKTOP_FORK_VARIANT,
+  desktopForkIdentity,
+  desktopForkIdentityFor,
+} from "@t3tools/shared/desktopForkIdentity";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
 const DesktopForkConfig = Config.Boolean("T3CODE_DESKTOP_FORK").pipe(Config.withDefault(false));
+const DesktopForkVariantConfig = Config.String("T3CODE_DESKTOP_FORK_VARIANT").pipe(
+  Config.withDefault(""),
+  Config.map((variant) => variant.trim() === DESKTOP_FORK_VARIANT),
+);
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -1003,6 +1011,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/host-computer-use",
+  "!apps/desktop/prod-resources/host-computer-use/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1125,8 +1135,9 @@ export const LINUX_CAPTURE_EXTRA_RESOURCES = [
 export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/browser-secret", to: "browser-secret" },
 ] as const;
-export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
+export const MAC_NATIVE_HELPER_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
+  { from: "apps/desktop/prod-resources/host-computer-use", to: "host-computer-use" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -1300,7 +1311,10 @@ export function resolveMacPasskeySigningConfiguration(
   }
 
   return {
-    appId: env.T3CODE_DESKTOP_FORK === "true" ? desktopForkIdentity.appId : DESKTOP_APP_ID,
+    appId:
+      env.T3CODE_DESKTOP_FORK === "true"
+        ? desktopForkIdentityFor(env.T3CODE_DESKTOP_FORK_VARIANT?.trim()).appId
+        : DESKTOP_APP_ID,
     teamId,
     rpDomains: uniqueRpDomains,
     provisioningProfilePath,
@@ -2492,7 +2506,7 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
     ChildProcess.make(
       "node",
       [
-        path.join(input.repoRoot, "apps/desktop/scripts/build-apple-speech.mjs"),
+        path.join(input.repoRoot, "apps/desktop/scripts/build-mac-helper.mjs"),
         "--arch",
         input.arch,
         "--output",
@@ -2501,6 +2515,31 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
       { cwd: input.repoRoot },
     ),
     { label: "build macOS Apple Speech helper", verbose: input.verbose },
+  );
+});
+export const stageHostComputerUse = Effect.fn("stageHostComputerUse")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-mac-helper.mjs"),
+        "--host-computer-use",
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(input.stageResourcesDir, "host-computer-use", "t3-host-computer-use"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS host computer use helper", verbose: input.verbose },
   );
 });
 
@@ -2804,7 +2843,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(version: string, fork = false): string {
+export function resolveDesktopProductName(version: string, fork = false, variant = false): string {
+  if (fork && variant) return `${desktopForkIdentity.baseName} (${DESKTOP_FORK_VARIANT})`;
   if (fork)
     return `${desktopForkIdentity.baseName} (${resolveDesktopUpdateChannel(version) === "nightly" ? "Nightly" : "Beta"})`;
   return resolveDesktopUpdateChannel(version) === "nightly"
@@ -2829,11 +2869,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const fork = yield* DesktopForkConfig;
+  const variant = fork && (yield* DesktopForkVariantConfig);
+  const forkIdentity = desktopForkIdentityFor(variant ? DESKTOP_FORK_VARIANT : undefined);
   const buildConfig: Record<string, unknown> = {
     forceCodeSigning: signed,
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: fork ? desktopForkIdentity.appId : DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version, fork),
+    appId: fork ? forkIdentity.appId : DESKTOP_APP_ID,
+    productName: resolveDesktopProductName(version, fork, variant),
     artifactName: fork
       ? "T3-Code-Fork-${version}-${arch}.${ext}"
       : "T3-Code-${version}-${arch}.${ext}",
@@ -2864,7 +2906,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
-      ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_NATIVE_HELPER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -2872,7 +2914,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version) && (!fork || signed)) {
+  // The v2 build is local and must never update itself to a released fork.
+  if (!isDesktopPreviewVersion(version) && !variant && (!fork || signed)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -2926,7 +2969,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ],
       },
       protocols: fork
-        ? [{ name: desktopForkIdentity.baseName, schemes: [desktopForkIdentity.scheme] }]
+        ? [{ name: forkIdentity.baseName, schemes: [forkIdentity.scheme] }]
         : [
             {
               name: "T3 Code",
@@ -2951,7 +2994,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
       // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${resolveDesktopProductName(version, fork)} ${version} Installer`,
+      title: `${resolveDesktopProductName(version, fork, variant)} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
       window: {
         width: 640,
@@ -3963,6 +4006,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  yield* stageHostComputerUse({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
 
   yield* assertPlatformBuildResources(
     options.platform,
@@ -4037,7 +4087,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: (yield* DesktopForkConfig) ? desktopForkIdentity.profileName : "t3code",
+    name: (yield* DesktopForkConfig)
+      ? desktopForkIdentityFor((yield* DesktopForkVariantConfig) ? DESKTOP_FORK_VARIANT : undefined)
+          .profileName
+      : "t3code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,

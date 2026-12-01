@@ -111,6 +111,7 @@ const required = NodeModule.createRequire(import.meta.url);
 const forget = (file: string) => {
   delete required.cache[file];
   try {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing workflow reload clears the CommonJS cache by canonical path.
     delete required.cache[NodeFS.realpathSync(file)];
   } catch {
     // Gone already, so nothing can be kept under its real path either.

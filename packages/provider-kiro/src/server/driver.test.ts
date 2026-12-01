@@ -7,6 +7,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -139,6 +140,25 @@ it.layer(layerTest)("KiroDriver binary path", (it) => {
         [path.join("/test-home", ".local", "bin", "kiro-cli")],
       );
       assert.isTrue(snapshot.installed);
+    }),
+  );
+
+  it.effect("keeps API-key instances enabled and omits the native sign-in flow", () =>
+    Effect.gen(function* () {
+      const instance = yield* KiroDriver.create({
+        instanceId: ProviderInstanceId.make("kiro-api-key"),
+        displayName: undefined,
+        enabled: true,
+        environment: [{ name: "KIRO_API_KEY", value: "ksk_test", sensitive: true }],
+        config: decodeSettings({}),
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner([])),
+        Effect.provideService(PtyAdapter.PtyAdapter, {
+          spawn: () => Effect.die("Provider construction must not start sign-in."),
+        }),
+      );
+      assert.isTrue(instance.enabled);
+      assert.isUndefined(instance.auth);
     }),
   );
 });

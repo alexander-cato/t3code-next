@@ -61,7 +61,8 @@ const withEnvironmentThemes = <A, E>(
   options: {
     /** Receives each theme and appearance the service makes the environment default. */
     selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
-    wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
+    linkTarget?: string;
+    wrapFileSystem?: (fs: FileSystem.FileSystem, themesDir: string) => FileSystem.FileSystem;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -69,7 +70,12 @@ const withEnvironmentThemes = <A, E>(
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-environment-theme-" });
     const themesDir = path.join(baseDir, "userdata", "themes");
-    yield* fs.makeDirectory(themesDir, { recursive: true });
+    if (options.linkTarget === undefined) {
+      yield* fs.makeDirectory(themesDir, { recursive: true });
+    } else {
+      yield* fs.makeDirectory(path.dirname(themesDir), { recursive: true });
+      yield* fs.symlink(options.linkTarget, themesDir);
+    }
     for (const [filename, contents] of Object.entries(seeds)) {
       yield* fs.writeFileString(path.join(themesDir, filename), contents);
     }
@@ -99,7 +105,9 @@ const withEnvironmentThemes = <A, E>(
                     }),
             }),
           ),
-          Layer.provide(Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs) ?? fs)),
+          Layer.provide(
+            Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs, themesDir) ?? fs),
+          ),
         ),
       ),
     );
@@ -352,149 +360,101 @@ describe("environment theme", () => {
       ),
   );
 
+  const restoreLinkedThemesBetweenProbes = (moveAt: "before listing" | "after listing") =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
+      const active = path.join(fixture, "active");
+      const previous = path.join(fixture, "previous");
+      const target = path.join(active, "shared", "themes");
+      yield* fs.makeDirectory(target, { recursive: true });
+
+      const resumeProbes = yield* Deferred.make<void>();
+      const watchSubscribed = yield* Deferred.make<void>();
+      const watchEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      let holdProbes = false;
+      let moveOnNextRead = false;
+      yield* withEnvironmentThemes(
+        { "shared-light.json": encodeThemeFile(SHARED_THEME) },
+        Effect.gen(function* () {
+          const service = yield* EnvironmentTheme.EnvironmentThemeService;
+          const snapshots = yield* service.streamChanges.pipe(
+            Stream.map((themes) => themes.map((theme) => theme.name)),
+            Stream.toQueue({ capacity: "unbounded" }),
+          );
+          assert.deepEqual(yield* Queue.take(snapshots), ["Shared Light"]);
+          yield* Deferred.await(watchSubscribed);
+          yield* Queue.offer(watchEvents, { _tag: "Update", path: "shared-light.json" });
+          assert.deepEqual(yield* Queue.take(snapshots), []);
+          yield* fs.writeFileString(
+            path.join(previous, "shared", "themes", "nightfall.json"),
+            encodeThemeFile(NIGHTFALL_THEME),
+          );
+          yield* fs.rename(previous, active);
+          yield* Deferred.succeed(resumeProbes, undefined);
+          assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
+        }),
+        {
+          linkTarget: target,
+          wrapFileSystem: (fs, linkedEntry) =>
+            FileSystem.FileSystem.of({
+              ...fs,
+              watch: (_directory, options) =>
+                Stream.unwrap(
+                  Effect.gen(function* () {
+                    // The injected event drives the first refresh. Only a replacement watch
+                    // after restoration gets the automatic refresh from onReady.
+                    if (yield* Deferred.isDone(resumeProbes)) {
+                      options?.onReady?.();
+                    }
+                    yield* Deferred.succeed(watchSubscribed, undefined);
+                    return Stream.fromQueue(watchEvents).pipe(
+                      Stream.tap(() =>
+                        Effect.sync(() => {
+                          holdProbes = true;
+                          moveOnNextRead = true;
+                        }),
+                      ),
+                    );
+                  }),
+                ),
+              readDirectory: (directory, options) =>
+                Effect.suspend(() => {
+                  const read = fs.readDirectory(directory, options);
+                  if (directory !== linkedEntry || !moveOnNextRead) return read;
+                  moveOnNextRead = false;
+                  const move = fs.rename(active, previous);
+                  return moveAt === "before listing"
+                    ? move.pipe(Effect.andThen(read))
+                    : read.pipe(Effect.tap(() => move));
+                }),
+              stat: (entry) =>
+                Effect.suspend(() => {
+                  if (entry !== linkedEntry) return fs.stat(entry);
+                  const statAfterRestore = Deferred.await(resumeProbes).pipe(
+                    Effect.andThen(fs.stat(entry)),
+                  );
+                  if (holdProbes) return statAfterRestore;
+                  // A probe already in flight must also wait if the move starts before it returns.
+                  return fs.stat(entry).pipe(
+                    Effect.exit,
+                    Effect.flatMap((result) => (holdProbes ? statAfterRestore : result)),
+                  );
+                }),
+            }),
+        },
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
+
   it.live.skipIf(!symlinksSupported)(
     "publishes themes when a linked theme tree vanishes after listing and returns between probes",
-    () =>
-      Effect.gen(function* () {
-        const resumeProbes = yield* Deferred.make<void>();
-        let linkedEntry: string | undefined;
-        let moveAfterListing: Effect.Effect<void> | undefined;
-        let holdProbes = false;
-        yield* withEnvironmentThemes(
-          { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-          Effect.gen(function* () {
-            const service = yield* EnvironmentTheme.EnvironmentThemeService;
-            const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-            const active = path.join(fixture, "active");
-            const previous = path.join(fixture, "previous");
-            const target = path.join(active, "shared", "themes");
-            yield* fs.makeDirectory(target, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(target, "shared-light.json"),
-              encodeThemeFile(SHARED_THEME),
-            );
-
-            const snapshots = yield* service.streamChanges.pipe(
-              Stream.map((themes) => themes.map((theme) => theme.name)),
-              Stream.toQueue({ capacity: "unbounded" }),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-            linkedEntry = environmentThemesDir;
-            yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
-            yield* fs.symlink(target, environmentThemesDir);
-            assert.deepEqual(
-              (yield* Stream.fromQueue(snapshots).pipe(
-                Stream.filter((names) => names.length > 0),
-                Stream.runHead,
-              )).valueOrUndefined,
-              ["Shared Light"],
-            );
-
-            // The next listing succeeds, then the tree moves before its files are opened.
-            moveAfterListing = Effect.orDie(fs.rename(active, previous));
-            holdProbes = true;
-            yield* fs.writeFileString(
-              path.join(target, "nightfall.json"),
-              encodeThemeFile(NIGHTFALL_THEME),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), []);
-            yield* fs.rename(previous, active);
-            yield* Deferred.succeed(resumeProbes, undefined);
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-          }),
-          {
-            wrapFileSystem: (fs) =>
-              FileSystem.FileSystem.of({
-                ...fs,
-                readDirectory: (directory, options) =>
-                  fs.readDirectory(directory, options).pipe(
-                    Effect.tap(() => {
-                      const move = directory === linkedEntry ? moveAfterListing : undefined;
-                      if (move === undefined) return Effect.void;
-                      moveAfterListing = undefined;
-                      return move;
-                    }),
-                  ),
-                stat: (entry) =>
-                  Effect.suspend(() =>
-                    entry === linkedEntry && holdProbes
-                      ? Deferred.await(resumeProbes).pipe(Effect.andThen(fs.stat(entry)))
-                      : fs.stat(entry),
-                  ),
-              }),
-          },
-        );
-      }),
+    () => restoreLinkedThemesBetweenProbes("after listing"),
   );
 
   it.live.skipIf(!symlinksSupported)(
     "publishes themes when a linked theme directory's original grandparent is restored between probes",
-    () =>
-      Effect.gen(function* () {
-        const resumeProbes = yield* Deferred.make<void>();
-        let linkedEntry: string | undefined;
-        let holdProbes = false;
-        yield* withEnvironmentThemes(
-          { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-          Effect.gen(function* () {
-            const service = yield* EnvironmentTheme.EnvironmentThemeService;
-            const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-            const active = path.join(fixture, "active");
-            const previous = path.join(fixture, "previous");
-            const target = path.join(active, "shared", "themes");
-            yield* fs.makeDirectory(target, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(target, "shared-light.json"),
-              encodeThemeFile(SHARED_THEME),
-            );
-
-            const snapshots = yield* service.streamChanges.pipe(
-              Stream.map((themes) => themes.map((theme) => theme.name)),
-              Stream.toQueue({ capacity: "unbounded" }),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-            linkedEntry = environmentThemesDir;
-            yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
-            yield* fs.symlink(target, environmentThemesDir);
-            assert.deepEqual(
-              (yield* Stream.fromQueue(snapshots).pipe(
-                Stream.filter((names) => names.length > 0),
-                Stream.runHead,
-              )).valueOrUndefined,
-              ["Shared Light"],
-            );
-
-            holdProbes = true;
-            yield* fs.rename(active, previous);
-            yield* fs.writeFileString(
-              path.join(previous, "shared", "themes", "nightfall.json"),
-              encodeThemeFile(NIGHTFALL_THEME),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), []);
-            yield* fs.rename(previous, active);
-            yield* Deferred.succeed(resumeProbes, undefined);
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-          }),
-          {
-            wrapFileSystem: (fs) =>
-              FileSystem.FileSystem.of({
-                ...fs,
-                stat: (entry) =>
-                  Effect.suspend(() =>
-                    entry === linkedEntry && holdProbes
-                      ? Deferred.await(resumeProbes).pipe(Effect.andThen(fs.stat(entry)))
-                      : fs.stat(entry),
-                  ),
-              }),
-          },
-        );
-      }),
+    () => restoreLinkedThemesBetweenProbes("before listing"),
   );
 
   it.effect("skips invalid files while keeping valid ones", () =>

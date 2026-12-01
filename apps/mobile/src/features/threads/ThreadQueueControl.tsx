@@ -38,6 +38,7 @@ import { useAssetUrl } from "../../state/assets";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
@@ -104,7 +105,7 @@ function QueuedRunSender(props: {
             label: senderShell?.title.trim() || linkedSender?.title.trim() || gt("Agent"),
           }
         : attribution === "t3code"
-          ? { icon: null, label: gt("Sent by T3 Code") }
+          ? { icon: null, label: gt("Sent by CCode") }
           : null;
   if (sender === null) return null;
   return (
@@ -545,7 +546,7 @@ function QueueAttachmentThumbnail(props: {
   readonly onPress: () => void;
 }) {
   const resource = queueAttachmentResource(props.attachment);
-  const url = useAssetUrl(props.environmentId, resource);
+  const { uri: url } = usePinnedAssetUri(useAssetUrl(props.environmentId, resource));
   const gt = useGT();
   return (
     // Its own press target, so tapping an image previews it instead of editing the message.

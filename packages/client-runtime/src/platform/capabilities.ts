@@ -8,7 +8,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 
-import type { ConnectionAttemptError } from "../connection/model.ts";
+import type { ConnectionAttemptError, ConnectionBlockedError } from "../connection/model.ts";
 
 export interface PreparedSshEnvironment {
   readonly bootstrap: DesktopSshEnvironmentBootstrap;
@@ -64,6 +64,18 @@ export class PrimaryEnvironmentAuth extends Context.Service<
     readonly bearerToken: Effect.Effect<Option.Option<string>, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
+
+export interface PinnedTlsEnrollment {
+  readonly environmentId: string;
+  readonly origin: string;
+  readonly carrierOrigin?: string;
+}
+
+export class PinnedTlsEnrollments extends Context.Reference<
+  Effect.Effect<readonly PinnedTlsEnrollment[], ConnectionBlockedError>
+>("@t3tools/client-runtime/platform/capabilities/PinnedTlsEnrollments", {
+  defaultValue: () => Effect.succeed([]),
+}) {}
 
 export class SshEnvironmentGateway extends Context.Service<
   SshEnvironmentGateway,

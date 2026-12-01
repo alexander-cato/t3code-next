@@ -1,3 +1,4 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { ClaudeSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
@@ -510,6 +511,29 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled:
+        enabled &&
+        !processEnv.ANTHROPIC_API_KEY &&
+        !processEnv.ANTHROPIC_AUTH_TOKEN &&
+        !processEnv.ANTHROPIC_BASE_URL &&
+        !processEnv.CLAUDE_CODE_OAUTH_TOKEN,
+      credentialKey: `claude:${configDir}`,
+      command: effectiveConfig.binaryPath,
+      cwd: stateDir,
+      env: processEnv,
+      methods: [
+        { id: "claudeai", name: "Sign in with Claude", args: ["auth", "login", "--claudeai"] },
+        {
+          id: "console",
+          name: "Sign in with Anthropic Console",
+          args: ["auth", "login", "--console"],
+        },
+      ],
+      refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(Effect.andThen(snapshot.refresh)),
+    });
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -549,6 +573,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         ),
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration,
       consumeResetCredit,

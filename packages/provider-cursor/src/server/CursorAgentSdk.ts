@@ -205,6 +205,7 @@ export interface CursorAgentSdkTextGenerateInput {
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly stateRoot: string;
+  readonly enableAgentRetries?: boolean;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<

@@ -11,6 +11,7 @@ import {
   type GhosttySnapshot,
   type GhosttyTheme,
 } from "./core";
+import { findTerminalMatches, type TerminalFindMatch } from "./find";
 import {
   measureGhosttyCell,
   renderGhosttySnapshot,
@@ -1066,6 +1067,37 @@ export class GhosttyTerminalSurface {
     const range = this.core.selectAll();
     this.selectionAnchorScreen = range?.start ?? null;
     this.selectionEnd = range ? this.core.screenPointToViewport(range.end.x, range.end.y) : null;
+    this.selectionMode = "cell";
+    this.selectionBase = null;
+    this.setSelectionAutoscroll(0);
+    this.options.onSelectionChange();
+    this.forceFullRender = true;
+    this.requestRender();
+  }
+
+  /** Reads the whole screen once per call; call it per query or step, never per frame. */
+  findMatches(query: string): TerminalFindMatch[] {
+    const screen = this.core.screenText();
+    return screen ? findTerminalMatches(screen.lines, screen.startRow, query) : [];
+  }
+
+  viewportTopRow(): number {
+    return this.core.viewportPointToScreen(0, 0)?.y ?? 0;
+  }
+
+  /** Selects the match and centers it in the viewport when it is out of view. */
+  revealFindMatch(match: TerminalFindMatch): void {
+    const top = this.core.viewportPointToScreen(0, 0)?.y;
+    const viewportRows = this.readScrollbarState()?.len ?? this.rows;
+    if (top !== undefined && (match.row < top || match.row >= top + viewportRows)) {
+      this.scrollViewport(match.row - top - Math.floor(viewportRows / 2));
+    }
+    this.linkActivationRequestId += 1;
+    this.clearPrimedCopy();
+    const start = { x: match.startColumn, y: match.row };
+    this.core.setSelection({ ...start, tag: 2 }, { x: match.endColumn, y: match.row, tag: 2 });
+    this.selectionAnchorScreen = start;
+    this.selectionEnd = this.core.screenPointToViewport(match.endColumn, match.row);
     this.selectionMode = "cell";
     this.selectionBase = null;
     this.setSelectionAutoscroll(0);

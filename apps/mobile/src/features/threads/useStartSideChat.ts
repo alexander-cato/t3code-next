@@ -19,6 +19,7 @@ import { m } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { waitForThreadShell } from "./threadForkNavigation";
@@ -112,7 +113,10 @@ export function useStartSideChat() {
       input: {
         threadId: targetThreadId,
         message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
-        modelSelection: settings.modelSelection,
+        // The environment's side chat model, when set, wins over the composer's.
+        modelSelection:
+          appAtomRegistry.get(serverEnvironment.configValueAtom(source.environmentId))?.settings
+            .sideChatModelSelection ?? settings.modelSelection,
         titleSeed,
         runtimeMode: settings.runtimeMode,
         interactionMode: "default",

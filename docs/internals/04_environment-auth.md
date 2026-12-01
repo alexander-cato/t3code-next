@@ -29,6 +29,11 @@ model.
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **Client guards are for commands only.** `CLIENT_GUARDED_RPC_SCOPES` lets a client check a
+  mutation before sending it, but only `createEnvironmentRpcCommand` installs the permission
+  guard. A query or subscription on a listed method fails with "requires {scope}" for every
+  session. Keep reads out of that map, let the server enforce their scope, and skip the query
+  in the UI when the session lacks it.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
@@ -126,6 +131,15 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **Managed MCP connectors use environment-owned credentials.** Their OAuth flow is bound to
+  the initiating environment session. The broker uses the authenticated thread's provider
+  instance and checks the exact tool grant before contacting the connector, so a provider
+  never receives the OAuth token. Revoking or editing a grant stops further broker access
+  even for an already-running provider session. Provider-native sign-in has its own authority.
+- **WebMCP approval belongs to a browser document.** An authorized client grants access using
+  the document ID and origin from the streamed browser snapshot. The browser checks both against
+  a document-bound handle, so a delayed confirmation cannot approve a replacement document even
+  after a same-URL reload. Changes to approval travel over the preview snapshot stream.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather

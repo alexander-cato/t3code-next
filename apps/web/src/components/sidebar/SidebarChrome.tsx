@@ -1,7 +1,18 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CalendarClockIcon,
+  ChartNoAxesColumnIcon,
+  Columns3Icon,
+  InboxIcon,
+  SearchIcon,
+  SettingsIcon,
+  SquarePenIcon,
+} from "lucide-react";
+import type { DesktopAppStageLabel } from "@t3tools/contracts";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -15,6 +26,8 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
+import { APP_BASE_NAME } from "../../branding";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -23,6 +36,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Button } from "../ui/button";
 import {
   SidebarFooter,
@@ -42,6 +56,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -88,15 +103,66 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         </div>
         {pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
-            <Badge data-environment-identification="pill" size="sm" variant="secondary">
-              {pillLabel}
-            </Badge>
+            <EnvironmentStagePill label={pillLabel} />
           </div>
         ) : null}
+      </div>
+      <div className="relative z-10 flex shrink-0 items-center">
+        <SidebarSearchButton onBackdrop={backdropVariant !== null} />
       </div>
     </div>
   );
 });
+
+/** On a macOS fork build, the pill switches to the other fork build installed beside it. */
+function EnvironmentStagePill({ label }: { label: string }) {
+  const gt = useGT();
+  // undefined while the desktop host looks for the other build.
+  const [target, setTarget] = useState<DesktopAppStageLabel | null | undefined>(undefined);
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const pill = (
+    <Badge data-environment-identification="pill" size="sm" variant="secondary">
+      {label}
+    </Badge>
+  );
+  if (!bridge?.getForkBuildSwitchTarget || !bridge.switchForkBuild) return pill;
+  const { getForkBuildSwitchTarget, switchForkBuild } = bridge;
+  return (
+    <Menu
+      onOpenChange={(open) => {
+        if (!open) return;
+        setTarget(undefined);
+        void getForkBuildSwitchTarget().then(setTarget, () => setTarget(null));
+      }}
+    >
+      <MenuTrigger
+        render={
+          <Badge
+            render={<button type="button" />}
+            data-environment-identification="pill"
+            size="sm"
+            variant="secondary"
+          />
+        }
+      >
+        {label}
+      </MenuTrigger>
+      <MenuPopup side="bottom" align="start">
+        {target ? (
+          <MenuItem onClick={() => void switchForkBuild()}>
+            {gt("Switch to {build}", { build: target })}
+          </MenuItem>
+        ) : (
+          <MenuItem disabled>
+            {target === undefined
+              ? gt("Looking for other builds…")
+              : gt("No other {app} build in this app's folder", { app: APP_BASE_NAME })}
+          </MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
 
 export function SidebarBrandWidthProbe({
   isElectron,
@@ -169,11 +235,43 @@ function HistoryNavigationButton({
   );
 }
 
+function SidebarSearchButton({ onBackdrop }: { onBackdrop: boolean }) {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const gt = useGT();
+  const label = gt("Search");
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          aria-label={label}
+          className={cn(
+            "[-webkit-app-region:no-drag]",
+            onBackdrop && "relative top-auto translate-y-0",
+          )}
+          onClick={() => openCommandPalette({ query: "" })}
+          size="icon-sm"
+          variant={onBackdrop ? "media-navigation" : "ghost"}
+        />
+      }
+      label={
+        <>
+          {label}
+          {shortcutLabel ? ` (${shortcutLabel})` : ""}
+        </>
+      }
+      side="bottom"
+    >
+      <SearchIcon className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
+}
+
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("T3 Code home")}
+      aria-label={gt("{app} home", { app: APP_BASE_NAME })}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -186,6 +284,9 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+  if (APP_BASE_NAME === desktopForkIdentity.baseName) {
+    return <span className="truncate text-sm font-medium tracking-tight">{APP_BASE_NAME}</span>;
+  }
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
       <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
@@ -206,11 +307,23 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  showLabel = false,
 }: {
+  showLabel?: boolean;
   icon: ReactNode;
   label: string;
   onClick: () => void;
 }) {
+  if (showLabel) {
+    return (
+      <SidebarMenuItem className="min-w-0">
+        <SidebarMenuButton onClick={onClick}>
+          {icon}
+          <span className="truncate">{label}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  }
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
@@ -225,9 +338,14 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+export const SidebarDestinations = memo(function SidebarDestinations({
+  onNewThread,
+  newThreadDisabled,
+}: {
+  onNewThread: (event: ReactMouseEvent) => void;
+  newThreadDisabled: boolean;
+}) {
   const navigate = useNavigate();
-  const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
@@ -251,15 +369,84 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+  const handleKanbanClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/kanban" });
+  };
+  const handleInboxClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/inbox" });
+  };
+  const handleScheduledTasksClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/settings/scheduled-tasks" });
+  };
+
+  if (isOnUtilityPage) return null;
+  return (
+    <SidebarMenu className="mx-2 mb-2 w-auto">
+      <SidebarMenuItem className="min-w-0">
+        <SidebarMenuButton disabled={newThreadDisabled} onClick={onNewThread}>
+          <SquarePenIcon />
+          <span className="truncate">{gt("New thread")}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+      <SidebarUtilityItem
+        showLabel
+        icon={<Columns3Icon />}
+        label={gt("Kanban", { $context: "sidebar link to the board of threads" })}
+        onClick={handleKanbanClick}
+      />
+      {pullRequestsSupported ? (
+        <SidebarUtilityItem
+          showLabel
+          icon={<PullRequestGlyph.pullRequest />}
+          label={gt("Pull requests")}
+          onClick={handlePullRequestsClick}
+        />
+      ) : null}
+      {issuesSupported ? (
+        <SidebarUtilityItem
+          showLabel
+          icon={<IssueGlyph.issue />}
+          label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+          onClick={handleIssuesClick}
+        />
+      ) : null}
+      <SidebarUtilityItem
+        showLabel
+        icon={<InboxIcon />}
+        label={gt("Inbox", { $context: "sidebar link to running, waiting and finished work" })}
+        onClick={handleInboxClick}
+      />
+      <SidebarUtilityItem
+        showLabel
+        icon={<CalendarClockIcon />}
+        label={gt("Scheduled tasks")}
+        onClick={handleScheduledTasksClick}
+      />
+    </SidebarMenu>
+  );
+});
+
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+  const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
+  const gt = useGT();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const isOnUtilityPage = useLocation({
+    select: (location) => isSidebarUtilityPage(location.pathname),
+  });
+  const closeMobileSidebar = () => {
+    if (isMobile) setOpenMobile(false);
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
   };
 
   const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to: "/usage" });
   };
 
@@ -282,24 +469,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       ) : (
         <>
           <SidebarUtilityItem
+            showLabel
             icon={<SettingsIcon />}
             label={gt("Settings")}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt("Pull requests")}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
-            />
-          ) : null}
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}
@@ -315,11 +489,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
-    <SidebarFooter>
-      <SidebarHostPressureWarning />
-      <SidebarProviderUpdatePill />
-      <SidebarUpdateArchitectureWarning />
-      <SidebarUtilityMenu />
-    </SidebarFooter>
+    <div className="border-t border-sidebar-border">
+      <SidebarFooter>
+        <SidebarHostPressureWarning />
+        <SidebarProviderUpdatePill />
+        <SidebarUpdateArchitectureWarning />
+        <SidebarUtilityMenu />
+      </SidebarFooter>
+    </div>
   );
 });

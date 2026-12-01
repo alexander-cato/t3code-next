@@ -191,6 +191,7 @@ export function resolveAttachmentPathById(input: {
       attachmentsDir: input.attachmentsDir,
       relativePath: `${normalizedId}.${fileExtension.toLowerCase()}`,
     });
+    /* oxlint-disable t3code/no-sync-filesystem -- Existing attachment lookup and expiry sweep use synchronous filesystem calls. */
     return filePath && NodeFS.existsSync(filePath) ? filePath : null;
   }
   for (const extension of ATTACHMENT_FILENAME_EXTENSIONS) {
@@ -199,6 +200,7 @@ export function resolveAttachmentPathById(input: {
       relativePath: `${normalizedId}${extension}`,
     });
     if (maybePath && NodeFS.existsSync(maybePath)) {
+      /* oxlint-enable t3code/no-sync-filesystem */
       return maybePath;
     }
   }
@@ -266,6 +268,7 @@ export function sweepStalePendingAttachments(input: {
 }): { readonly deleted: number } {
   let entries: string[];
   try {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing attachment lookup and expiry sweep use synchronous filesystem calls.
     entries = NodeFS.readdirSync(input.attachmentsDir);
   } catch {
     return { deleted: 0 };
@@ -295,8 +298,10 @@ export function sweepStalePendingAttachments(input: {
     }
     try {
       const maxAgeMs = isPartial ? PARTIAL_UPLOAD_MAX_AGE_MS : PENDING_ATTACHMENT_MAX_AGE_MS;
+      /* oxlint-disable t3code/no-sync-filesystem -- Existing attachment lookup and expiry sweep use synchronous filesystem calls. */
       if (input.nowMs - NodeFS.statSync(resolved).mtimeMs > maxAgeMs) {
         NodeFS.unlinkSync(resolved);
+        /* oxlint-enable t3code/no-sync-filesystem */
         deleted += 1;
       }
     } catch {

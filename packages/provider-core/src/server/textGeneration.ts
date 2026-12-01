@@ -119,6 +119,13 @@ export interface TranscriptionPostProcessingResult {
 }
 
 export interface ProviderTextGeneration {
+  readonly predictNextPrompt?: (input: {
+    readonly cwd: string;
+    readonly modelSelection: ModelSelection;
+    readonly userText: string;
+    readonly assistantText: string;
+  }) => Effect.Effect<string, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

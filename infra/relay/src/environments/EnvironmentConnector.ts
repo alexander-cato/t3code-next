@@ -387,6 +387,13 @@ const make = Effect.gen(function* () {
       readonly link: EnvironmentLinks.RelayLinkedEnvironmentRecord;
       readonly allocation: ManagedEndpointAllocations.ManagedEndpointAllocation | null;
     }) {
+      if (input.allocation?.origin?.transport === "pinned_tls") {
+        return yield* new EnvironmentConnectNotAuthorized({
+          environmentId: input.link.environmentId,
+          operation: input.operation,
+          reason: "endpoint_provider_not_managed",
+        });
+      }
       const result = validateManagedEndpoint({
         link: input.link,
         allocation: input.allocation,

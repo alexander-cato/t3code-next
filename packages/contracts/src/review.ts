@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GitRefName, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { GitCommandError } from "./git.ts";
 import { VcsError } from "./vcs.ts";
 
@@ -109,6 +109,39 @@ export const ReviewDiffFileContentsResult = Schema.Struct({
   newContents: Schema.String,
 });
 export type ReviewDiffFileContentsResult = typeof ReviewDiffFileContentsResult.Type;
+
+export const ReviewBlameInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  /** Repository-relative, as diff previews name files. */
+  path: Schema.NonEmptyString,
+  /** Absent blames the working tree, where uncommitted lines have no commit. */
+  rev: Schema.optional(GitRefName),
+});
+export type ReviewBlameInput = typeof ReviewBlameInput.Type;
+
+export const ReviewBlameCommit = Schema.Struct({
+  sha: Schema.String,
+  author: Schema.String,
+  /** ISO 8601. */
+  authoredAt: Schema.String,
+  summary: Schema.String,
+});
+export type ReviewBlameCommit = typeof ReviewBlameCommit.Type;
+
+export const ReviewBlameResult = Schema.Struct({
+  commits: Schema.Array(ReviewBlameCommit),
+  /** Runs of consecutive final-file lines from one commit, ascending, 1-based. commit indexes `commits`; null = not committed yet. */
+  ranges: Schema.Array(
+    Schema.Struct({
+      start: PositiveInt,
+      count: PositiveInt,
+      commit: Schema.NullOr(NonNegativeInt),
+    }),
+  ),
+  /** The file was too large to blame in full; ranges cover a prefix. */
+  truncated: Schema.Boolean,
+});
+export type ReviewBlameResult = typeof ReviewBlameResult.Type;
 
 export const ReviewDiffPreviewResult = Schema.Struct({
   cwd: TrimmedNonEmptyString,

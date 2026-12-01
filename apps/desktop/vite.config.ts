@@ -23,8 +23,15 @@ const devElectronCommand =
     : "exec node scripts/dev-electron.mjs";
 const publicConfigDefine = {
   __T3CODE_DESKTOP_FORK__: JSON.stringify(repoEnv.T3CODE_DESKTOP_FORK === "true"),
+  __T3CODE_DESKTOP_FORK_VARIANT__: JSON.stringify(
+    repoEnv.T3CODE_DESKTOP_FORK_VARIANT?.trim() ?? "",
+  ),
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
     repoEnv.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
+  ),
+  __T3CODE_BUILD_OIDC_ISSUER__: JSON.stringify(repoEnv.T3CODE_OIDC_ISSUER?.trim() ?? ""),
+  __T3CODE_BUILD_OIDC_DESKTOP_CLIENT_ID__: JSON.stringify(
+    repoEnv.T3CODE_OIDC_DESKTOP_CLIENT_ID?.trim() ?? "",
   ),
 };
 
@@ -55,7 +62,7 @@ export default defineConfig({
     tasks: {
       build: {
         command:
-          "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",
+          "node scripts/build-browser-secret.mjs && node scripts/build-mac-helper.mjs && node scripts/build-mac-helper.mjs --host-computer-use && node scripts/build-preview-annotation-css.mjs && vp pack",
         dependsOn: ["t3#build"],
         cache: false,
       },
@@ -67,13 +74,13 @@ export default defineConfig({
       },
       dev: {
         command:
-          "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && cross-env T3CODE_DESKTOP_DEV=1 vp pack --watch",
+          "node scripts/build-browser-secret.mjs && node scripts/build-mac-helper.mjs && node scripts/build-mac-helper.mjs --host-computer-use && node scripts/build-preview-annotation-css.mjs && cross-env T3CODE_DESKTOP_DEV=1 vp pack --watch",
         dependsOn: ["t3#build"],
         cache: false,
       },
       "dev:bundle": {
         command:
-          "node scripts/build-browser-secret.mjs && node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack --watch",
+          "node scripts/build-browser-secret.mjs && node scripts/build-mac-helper.mjs && node scripts/build-mac-helper.mjs --host-computer-use && node scripts/build-preview-annotation-css.mjs && vp pack --watch",
         cache: false,
       },
       "dev:electron": {

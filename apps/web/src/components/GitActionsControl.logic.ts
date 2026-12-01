@@ -282,6 +282,37 @@ export function getMenuActionDisabledReason(
   );
 }
 
+/** Why Commit & push cannot run now, in the menu's words, or null when it can. */
+export function getCommitPushDisabledReason(
+  {
+    gitStatus,
+    isBusy,
+    hasPrimaryRemote,
+  }: {
+    gitStatus: VcsStatusResult | null;
+    isBusy: boolean;
+    hasPrimaryRemote: boolean;
+  },
+  resolve: MessageResolver = m,
+): string | null {
+  if (isBusy) return resolve(msg("Git action in progress."));
+  if (!gitStatus) return resolve(msg("Git status is unavailable."));
+  if (!gitStatus.isRepo) return resolve(msg("Not a Git repository"));
+  if (gitStatus.refName === null) {
+    return resolve(msg("Detached HEAD: check out a branch before pushing."));
+  }
+  if (!gitStatus.hasWorkingTreeChanges) {
+    return resolve(msg("Worktree is clean. Make changes before committing."));
+  }
+  if (gitStatus.behindCount > 0) {
+    return resolve(msg("Branch is behind upstream. Pull/rebase before pushing."));
+  }
+  if (!gitStatus.hasUpstream && !hasPrimaryRemote) {
+    return resolve(msg('Add an "origin" remote before pushing.'));
+  }
+  return null;
+}
+
 export function hasUsableGitMenuContent(input: {
   readonly menuItems: readonly GitActionMenuItem[];
   readonly canWriteSourceControl: boolean;

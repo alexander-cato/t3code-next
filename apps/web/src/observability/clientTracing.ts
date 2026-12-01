@@ -9,6 +9,7 @@ import { settleAsyncResult, squashAtomCommandFailure } from "@t3tools/client-run
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary";
 import { releaseChannelOf, releaseResourceAttributes } from "@t3tools/shared/releaseResource";
+import { parseForkTelemetryUrl } from "@t3tools/shared/forkTelemetry";
 import * as ClientTracer from "./clientTracer";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { isElectron } from "../env";
@@ -62,7 +63,7 @@ const CLIENT_TRACING_RESOURCE = {
 } as const;
 
 const layerDelegateRuntime = Layer.mergeAll(
-  PrimaryEnvironmentHttpLayer.layer,
+  PrimaryEnvironmentHttpLayer.layerForCurrentOrigin({ redirect: "error" }),
   OtlpExporter.layerFlusher,
   OtlpSerialization.layerJson,
   Layer.succeed(HttpClient.TracerDisabledWhen, () => true),
@@ -83,6 +84,7 @@ export function configureClientTracing(): Promise<void> {
 
 async function applyClientTracingConfig(): Promise<void> {
   const otlpTracesUrl = resolvePrimaryEnvironmentHttpUrl("/api/observability/v1/traces");
+  if (!parseForkTelemetryUrl(otlpTracesUrl)) return;
   const exportIntervalMs = DEFAULT_EXPORT_INTERVAL_MS;
   const nextConfigKey = `${otlpTracesUrl}|${exportIntervalMs}`;
 

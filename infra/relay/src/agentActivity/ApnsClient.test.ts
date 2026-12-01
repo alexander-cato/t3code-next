@@ -320,7 +320,7 @@ describe("ApnsClient", () => {
       teamId: "team-spans",
       keyId: "key-spans",
       privateKey: Redacted.make(privateKey),
-      bundleId: "com.t3tools.test",
+      bundleId: "org.example.fork",
       environment: "sandbox",
     } satisfies ApnsCredentials;
     const spans: Array<Tracer.NativeSpan> = [];
@@ -332,9 +332,11 @@ describe("ApnsClient", () => {
       },
     });
     const urls: Array<string> = [];
+    const topics: Array<string | undefined> = [];
     let reachable = true;
     const httpClient = HttpClient.make((request) => {
       urls.push(request.url);
+      topics.push(request.headers["apns-topic"]);
       return reachable
         ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 200 })))
         : Effect.fail(
@@ -387,8 +389,14 @@ describe("ApnsClient", () => {
       yield* sendBoth;
 
       expect(urls).toHaveLength(4);
-      expect(urls[0]).toContain("live-activity-device-token");
+      expect(urls[0]).toBe(
+        "https://api.sandbox.push.apple.com/3/device/live-activity-device-token",
+      );
       expect(urls[1]).toContain("push-notification-device-token");
+      expect(topics.slice(0, 2)).toEqual([
+        "org.example.fork.push-type.liveactivity",
+        "org.example.fork",
+      ]);
       const recorded = spans
         .flatMap((span) => [
           span.name,

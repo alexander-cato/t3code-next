@@ -47,6 +47,9 @@ const state = vi.hoisted(() => ({
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
+  validateBaseRefCommand: { label: "validate-base-ref" },
+  validatedBaseRefs: [] as string[],
+  resolvableBaseRefs: new Set<string>(),
 }));
 
 vi.mock("~/state/server", () => ({
@@ -59,6 +62,7 @@ vi.mock("~/state/review", () => ({
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
     diffFileContents: {},
+    validateBaseRef: state.validateBaseRefCommand,
   },
 }));
 vi.mock("~/state/vcs", () => ({
@@ -99,7 +103,17 @@ vi.mock("~/state/queries", () => ({
   }),
   useDebouncedValue: <A,>(value: A) => value,
 }));
-vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
+vi.mock("~/state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) =>
+    command === state.validateBaseRefCommand
+      ? async ({ input }: { input: { baseRef: string } }) => {
+          state.validatedBaseRefs.push(input.baseRef);
+          return state.resolvableBaseRefs.has(input.baseRef)
+            ? AsyncResult.success({ commits: [], truncated: false })
+            : AsyncResult.fail(new Error(`Unknown revision ${input.baseRef}`));
+        }
+      : async () => {},
+}));
 vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => async () => {} }));
 vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
 vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
@@ -116,7 +130,11 @@ vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
-import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
+import {
+  diffBaseRefRepositoryKey,
+  useDiffPanelSessionStore,
+  useDiffPanelStore,
+} from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
 const cwd = "/project-worktree";
@@ -148,8 +166,11 @@ function setup(failedBaseRef: string | null) {
     useDiffPanelStore.setState({
       byThreadKey: {},
       branchBaseRefByThreadKey: {},
+      baseRefByRepositoryKey: {},
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    state.validatedBaseRefs = [];
+    state.resolvableBaseRefs = new Set();
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   };
   reset();
@@ -259,6 +280,37 @@ it.each([
     });
   },
 );
+
+it("compares against a typed commit only once the repository resolves it", async () => {
+  using context = setup("origin/orphan");
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  state.resolvableBaseRefs.add(commit);
+  state.previews.set(commit, Atom.make(AsyncResult.success(preview())));
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  const repositoryKey = diffBaseRefRepositoryKey(context.threadRef.environmentId, {
+    rootPath: cwd,
+  })!;
+  const selector = screen.getByRole("combobox", { name: /Change comparison target/ });
+  await vi.waitFor(() => expect(selector.query()).not.toBeNull());
+
+  await userEvent.click(selector);
+  await userEvent.fill(page.getByPlaceholder("Search refs or enter a commit..."), "no-such-ref");
+  await userEvent.click(page.getByRole("option", { name: "Compare against no-such-ref" }));
+  await vi.waitFor(() => expect(state.validatedBaseRefs).toEqual(["no-such-ref"]));
+  expect(useDiffPanelStore.getState().baseRefByRepositoryKey[repositoryKey]).toBeUndefined();
+
+  await userEvent.click(selector);
+  await userEvent.fill(page.getByPlaceholder("Search refs or enter a commit..."), commit);
+  await userEvent.click(page.getByRole("option", { name: `Compare against ${commit}` }));
+  await vi.waitFor(() =>
+    expect(useDiffPanelStore.getState().baseRefByRepositoryKey[repositoryKey]).toBe(commit),
+  );
+  await expect.element(screen.getByText("No net changes in this selection.")).toBeVisible();
+});
 
 it("opens a repository-relative file from a nested project without a remote", async () => {
   using context = setup("origin/orphan");

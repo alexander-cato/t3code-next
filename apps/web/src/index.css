@@ -182,6 +182,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      3xs is 10px. Provider icon overlays use 4xs (8px) and 5xs (7px) to fit
      their smaller badges. Registered with tailwind-merge in
      lib/utils.ts so cn() treats them as font sizes, not colours. */
+  /* 13px between text-xs and text-sm for sidebar rows and board cards. */
+  --text-compact: 0.8125rem;
+  --text-compact--line-height: calc(1.25 / 0.8125);
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: calc(1 / 0.6875);
   --text-3xs: 0.625rem;
@@ -1205,9 +1208,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-foreground: var(--foreground);
   --sidebar-muted-foreground: var(--muted-foreground);
   --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
+  --sidebar-row-hover: color-mix(in srgb, var(--color-black) 3.5%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--color-black) 6%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--color-black) 5%, transparent);
   --sidebar-border: var(--border);
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
@@ -1262,8 +1265,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 /* Keep both sidebar implementations (default and legacy) on the same quiet
-   zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
-   surfaces. */
+   zinc hierarchy: zinc-50 navigation with see-through gray row states, so rows
+   read the same over the opaque sidebar and over window translucency. */
 [data-app-sidebar] {
   --background: var(--color-zinc-25);
   --foreground: var(--color-zinc-900);
@@ -1279,9 +1282,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-foreground: var(--color-zinc-900);
   --sidebar-muted-foreground: var(--color-zinc-500);
   --sidebar-control-surface: var(--color-zinc-100);
-  --sidebar-row-hover: var(--color-zinc-25);
-  --sidebar-row-active: var(--color-white);
-  --sidebar-row-selected: var(--color-white);
+  --sidebar-row-hover: color-mix(in srgb, var(--color-black) 3.5%, transparent);
+  --sidebar-row-active: color-mix(in srgb, var(--color-black) 6%, transparent);
+  --sidebar-row-selected: color-mix(in srgb, var(--color-black) 5%, transparent);
   --sidebar-border: var(--color-zinc-200);
   --sidebar-stage-fade: var(--sidebar);
 
@@ -2732,4 +2735,22 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+/* Desktop draws the system blur behind the window (vibrancy, acrylic). The app chrome and
+   sidebar let it through by the glass opacity; content panes keep their own opaque surfaces. */
+html[data-window-translucency="true"],
+html[data-window-translucency="true"] body {
+  /* Theme boot and syncBrowserChromeTheme set opaque inline colors on both elements. */
+  background-color: transparent !important;
+}
+
+/* Menus need at least 40% glass to stay readable, but a 40% sidebar tint already hides the
+   material. Spread the slider's 40–100% over the whole tint so its low end shows the material. */
+html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
+  background-color: color-mix(
+    in srgb,
+    var(--sidebar) calc((var(--glass-opacity) - 40%) * 5 / 3),
+    transparent
+  );
 }

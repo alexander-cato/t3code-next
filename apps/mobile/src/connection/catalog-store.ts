@@ -12,10 +12,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { m } from "../i18n/messages";
+import { uuidv4 } from "../lib/uuid";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
 export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
+export const CONNECTION_CATALOG_RECOVERY_KEY = "t3code.connection-catalog-recovery.v1";
 export const LEGACY_CONNECTIONS_KEY = "t3code.connections";
 
 const CATALOG_ERROR_MESSAGES = {
@@ -52,8 +54,14 @@ const encodeCatalog = Effect.fn("mobile.connectionStorage.encodeCatalog")(functi
   );
 });
 
+export interface DurableConnectionTargets {
+  readonly targets: ConnectionCatalogDocumentType["targets"];
+  readonly recoveryId: string | null;
+}
+
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  readonly readDurableTargets: Effect.Effect<DurableConnectionTargets, ConnectionTransientError>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
   ) => Effect.Effect<void, ConnectionTransientError>;
@@ -98,10 +106,12 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     }
     const raw = yield* getItem(CONNECTION_CATALOG_KEY);
     let catalog: ConnectionCatalogDocumentType;
-    if (raw !== null && raw.trim() !== "") {
+    if (raw !== null) {
       catalog = yield* decodeCatalog(raw).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
+            // Persist the loss before replacing the catalog, so an absent route stays ambiguous.
+            Effect.andThen(() => setItem(CONNECTION_CATALOG_RECOVERY_KEY, uuidv4())),
             Effect.andThen(deleteItem(CONNECTION_CATALOG_KEY)),
             Effect.andThen(loadLegacyCatalog()),
           ),
@@ -114,6 +124,14 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     return catalog;
   });
 
+  const readDurableTargets = lock.withPermits(1)(
+    Effect.gen(function* () {
+      const raw = yield* getItem(CONNECTION_CATALOG_KEY);
+      const targets = raw === null ? [] : (yield* decodeCatalog(raw)).targets;
+      const recoveryId = yield* getItem(CONNECTION_CATALOG_RECOVERY_KEY);
+      return { targets, recoveryId };
+    }),
+  );
   const read = lock.withPermits(1)(loadUnlocked());
   const update: CatalogStore["update"] = Effect.fn("mobile.connectionStorage.updateCatalog")(
     function* (transform) {
@@ -128,5 +146,5 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     },
   );
 
-  return { read, update } satisfies CatalogStore;
+  return { read, readDurableTargets, update } satisfies CatalogStore;
 });

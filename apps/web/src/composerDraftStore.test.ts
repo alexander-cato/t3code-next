@@ -1368,8 +1368,10 @@ function modelReconciliationHarness(
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) task();
   };
   const selectedThreadId = ThreadId.make("another-selected-thread");
+  const { delegatedWorkerAttention: _attention, ...appThread } =
+    makeThreadProjectionFixture().thread;
   const thread: OrchestrationV2ThreadShell = {
-    ...makeThreadProjectionFixture().thread,
+    ...appThread,
     latestRunId: null,
     activeRunId: null,
     status: "idle",
