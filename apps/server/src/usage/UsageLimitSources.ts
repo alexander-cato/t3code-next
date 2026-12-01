@@ -1,6 +1,8 @@
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   HttpQuotaResponse,
+  NATIVE_QUOTA_PROVIDERS,
+  type NativeQuotaProvider,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
@@ -34,10 +36,13 @@ import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { readNativeQuota } from "./nativeQuota.ts";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
+const decodeNativeQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
   response: HttpClientResponse.HttpClientResponse,
+  nativeProvider?: NativeQuotaProvider,
 ) {
   let bytes = 0;
   const text = yield* response.stream.pipe(
@@ -59,7 +64,21 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
       (text, chunk) => text + chunk,
     ),
   );
-  return yield* decodeHttpQuotaJson(text);
+  if (!nativeProvider) return yield* decodeHttpQuotaJson(text);
+  const payload = yield* decodeNativeQuotaJson(text);
+  const windows = readNativeQuota(nativeProvider, payload);
+  if (windows.length === 0) {
+    return yield* new HttpClientError.DecodeError({
+      request: response.request,
+      response,
+      description: "No quota windows in provider response.",
+    });
+  }
+  return {
+    accounts: [
+      { id: nativeProvider, label: NATIVE_QUOTA_PROVIDERS[nativeProvider].label, windows },
+    ],
+  };
 });
 
 export class UsageLimitSources extends Context.Service<
@@ -76,6 +95,7 @@ export class UsageLimitSources extends Context.Service<
 
 function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
   if (config.label) return config.label;
+  if (config.nativeProvider) return NATIVE_QUOTA_PROVIDERS[config.nativeProvider].label;
   const fallback = id.trim() || "Usage limit source";
   try {
     return new URL(config.url).host || fallback;
@@ -151,7 +171,8 @@ export const make = Effect.gen(function* () {
     config: UsageLimitSourceConfig,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const url = URL.parse(config.url);
+    const nativeProvider = config.kind === "http" ? config.nativeProvider : undefined;
+    const url = URL.parse(nativeProvider ? NATIVE_QUOTA_PROVIDERS[nativeProvider].url : config.url);
     const base = {
       id,
       kind: config.kind,
@@ -172,18 +193,26 @@ export const make = Effect.gen(function* () {
       if (typeof config.managementKey !== "string" && !managementKey) {
         return { ...base, accounts: [], error: "Could not resolve the quota source token." };
       }
+      if (nativeProvider && !managementKey) {
+        return { ...base, accounts: [], error: "No quota API key configured." };
+      }
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/json"),
       );
       const result = yield* http
         .execute(
           managementKey
-            ? request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${managementKey}`))
+            ? request.pipe(
+                HttpClientRequest.setHeader(
+                  "Authorization",
+                  nativeProvider === "glm" ? managementKey : `Bearer ${managementKey}`,
+                ),
+              )
             : request,
         )
         .pipe(
           Effect.flatMap(HttpClientResponse.filterStatusOk),
-          Effect.flatMap(decodeHttpQuotaResponse),
+          Effect.flatMap((response) => decodeHttpQuotaResponse(response, nativeProvider)),
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
           Effect.timeout("10 seconds"),
           Effect.result,

@@ -331,6 +331,7 @@ import { NativeSubagentReplyForm } from "./chat/NativeSubagentReplyForm";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { ThreadAccountMenu } from "./chat/ThreadAccountMenu";
 import { useSideChat } from "./chat/useSideChat";
 import { useThreadExport } from "../hooks/useThreadExport";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -3211,6 +3212,55 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
+  const setAccountSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
+    label: "switch account",
+  });
+  const onAccountSelect = useStableCallback(
+    async (instanceId: ProviderInstanceId, model: string) => {
+      if (!activeThread || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+        return;
+      if (
+        !isServerThread ||
+        !supportsProviderSwitchingViaHandoff ||
+        ((phase === "running" || phase === "connecting") && selectedProvider !== "claude")
+      ) {
+        onProviderModelSelectStable(instanceId, model);
+        return;
+      }
+      const modelSelection = { instanceId, model };
+      const restartRunId = phase === "running" ? activeRuntime?.activeRunId : null;
+      const result =
+        restartRunId != null
+          ? await startThreadTurn({
+              environmentId,
+              input: {
+                threadId: activeThread.id,
+                message: {
+                  messageId: newMessageId(),
+                  role: "user",
+                  text: gt("Continue the current task."),
+                  attachments: [],
+                },
+                modelSelection,
+                runtimeMode,
+                interactionMode: DEFAULT_INTERACTION_MODE,
+                dispatchMode: "restart",
+                restartRunId,
+              },
+            })
+          : await setAccountSelection({
+              environmentId,
+              input: { threadId: activeThread.id, modelSelection },
+            });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        setThreadError(
+          activeThread.id,
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+            gt("Could not switch provider account."),
+        );
+      }
+    },
+  );
   const { onResume, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
@@ -3713,6 +3763,29 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              accountControl={
+                selectedProviderEntry && !showProviderSubagentBar ? (
+                  <ThreadAccountMenu
+                    active={selectedProviderEntry}
+                    entries={providerInstanceEntries}
+                    model={activeUsageModel}
+                    disabled={
+                      !canOperateThread ||
+                      queuedRunEdit.isEditing ||
+                      (selectedProvider === "claude" &&
+                        (activePendingApproval !== null ||
+                          activePendingUserInput !== null ||
+                          phase === "connecting"))
+                    }
+                    restartsRun={
+                      selectedProvider === "claude" &&
+                      phase === "running" &&
+                      supportsProviderSwitchingViaHandoff
+                    }
+                    onSelect={onAccountSelect}
+                  />
+                ) : null
+              }
             />
           </header>
         )}

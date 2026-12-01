@@ -106,6 +106,15 @@ export const HttpQuotaResponse = Schema.Struct({
   accounts: Schema.Array(HttpQuotaAccount),
 });
 
+export const NativeQuotaProvider = Schema.Literals(["minimax", "kimi", "glm"]);
+export type NativeQuotaProvider = typeof NativeQuotaProvider.Type;
+
+export const NATIVE_QUOTA_PROVIDERS = {
+  minimax: { label: "MiniMax", url: "https://www.minimax.io/v1/token_plan/remains" },
+  kimi: { label: "Kimi Code", url: "https://api.kimi.ai/coding/v1/usages" },
+  glm: { label: "GLM Coding Plan", url: "https://api.z.ai/api/monitor/usage/quota/limit" },
+} as const satisfies Record<NativeQuotaProvider, { label: string; url: string }>;
+
 export const UsageLimitSourceSnapshot = Schema.Struct({
   id: UsageLimitSourceId,
   kind: Schema.Literals(["cliproxy", "http"]),

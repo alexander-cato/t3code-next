@@ -23,6 +23,10 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
+import {
+  projectGroupNotificationsMuted,
+  setProjectGroupNotificationsMuted,
+} from "../../projectNotificationSettings";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
@@ -273,6 +277,9 @@ function ProjectDetail({
 }) {
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
+  const notificationsMuted = useClientSettings((settings) =>
+    projectGroupNotificationsMuted(settings, group.memberProjectRefs),
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const environmentById = new Map(
@@ -651,6 +658,25 @@ function ProjectDetail({
                   <T>Choose file</T>
                 </Button>
               </div>
+            }
+          />
+          <SettingsRow
+            title={gt("Mute project notifications")}
+            description={gt("Suppress thread alerts for this project on this device.")}
+            control={
+              <Switch
+                checked={notificationsMuted}
+                aria-label={gt("Mute project notifications")}
+                onCheckedChange={(checked) => {
+                  void setProjectGroupNotificationsMuted(group.memberProjectRefs, checked).catch(
+                    () =>
+                      toastManager.add({
+                        type: "error",
+                        title: gt("Could not save notification settings"),
+                      }),
+                  );
+                }}
+              />
             }
           />
           {canOrganize ? (

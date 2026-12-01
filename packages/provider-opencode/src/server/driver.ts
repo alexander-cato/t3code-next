@@ -83,6 +83,7 @@ import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
   makeManualOnlyProviderMaintenanceCapabilities,
+  resolveMissingNpmCliInstall,
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -337,13 +338,25 @@ export const OpenCodeDriver: ProviderDriver<
       provider: DRIVER_KIND,
       packageName: null,
     });
+    const canInstallCli =
+      effectiveConfig.binaryPath === "opencode" &&
+      !effectiveConfig.serverUrl.trim() &&
+      (yield* HostProcess.Platform) !== "win32";
     const maintenanceFor = (probed: typeof runtimeProbe.get) =>
       probed.pipe(
         Effect.map((result) => result.generation),
         Effect.option,
         Effect.flatMap((generation) =>
           Option.isNone(generation)
-            ? Effect.succeed(noUpdate)
+            ? canInstallCli
+              ? resolveMissingNpmCliInstall({
+                  provider: DRIVER_KIND,
+                  packageName: "@opencode/cli",
+                  binary: "opencode",
+                  env: processEnv,
+                  allowInstallScript: true,
+                }).pipe(Effect.map((install) => install ?? noUpdate))
+              : Effect.succeed(noUpdate)
             : resolveProviderMaintenanceCapabilitiesEffect(openCodeUpdateFor(generation.value), {
                 binaryPath: effectiveConfig.binaryPath,
                 env: processEnv,

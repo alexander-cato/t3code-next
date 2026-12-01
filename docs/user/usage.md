@@ -32,7 +32,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
-- **In chat**: Run `/usage-limits` in the composer to view the current model's snapshot without running the agent, or enable **Settings → Appearance → Thread details → Usage limits** (web/desktop).
+- **In chat**: The web and desktop chat header shows the active account and its tightest reported limit. Open the menu to see other configured accounts for the same provider and switch to one that offers the current model. Switching a running Claude turn restarts it on the selected account. Run `/usage-limits` in the composer for the full snapshot without running the agent.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:
   - **OpenCode**: OpenCode 2 servers with usage reporting show Go allowances and Console budgets for the connected workspace. Local servers can also report Go usage from a Go API key (`OPENCODE_API_KEY`).
@@ -73,3 +73,7 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+## Connect a MiniMax, Kimi Code, or GLM plan
+
+In **Settings → Providers → Usage providers**, choose **Add provider quota** and select the service. Enter the plan's API key on the environment where you want to monitor it. The key stays on that server and the readings appear in **Usage → Limits**.

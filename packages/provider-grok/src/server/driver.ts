@@ -41,6 +41,7 @@ import {
   type ProviderMaintenanceCapabilitiesResolver,
   resolveHomebrewProviderMaintenance,
   resolveMiseProviderMaintenance,
+  resolveMissingNpmCliInstall,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
@@ -181,10 +182,22 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
     });
     const effectiveConfig = { ...config, enabled } satisfies GrokSettings;
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
-      resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
-        binaryPath: effectiveConfig.binaryPath,
-        env: processEnv,
-        npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
+      Effect.gen(function* () {
+        if (effectiveConfig.enabled && effectiveConfig.binaryPath === "grok") {
+          const install = yield* resolveMissingNpmCliInstall({
+            provider: DRIVER_KIND,
+            packageName: GROK_NPM_PACKAGE,
+            binary: "grok",
+            env: processEnv,
+            allowInstallScript: true,
+          });
+          if (install) return install;
+        }
+        return yield* resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
+          binaryPath: effectiveConfig.binaryPath,
+          env: processEnv,
+          npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
+        });
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
