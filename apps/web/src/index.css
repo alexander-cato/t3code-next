@@ -408,7 +408,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent),
       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent)
     ),
-    color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
+    color-mix(
+      in srgb,
+      var(--background) var(--alert-glass-opacity, var(--glass-opacity)),
+      transparent
+    ) !important;
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
 
@@ -2764,5 +2768,5 @@ html[data-window-translucency="true"] .surface-glass {
 }
 
 html[data-window-translucency="true"] .alert-glass {
-  background-color: var(--background) !important;
+  --alert-glass-opacity: 100%;
 }
