@@ -648,6 +648,25 @@ it("returns the environment's VM tabs to the device list when VM support is turn
   ).toEqual({ id: "device", kind: "device" });
 });
 
+it("suspends the VM from the rail without opening a menu", async () => {
+  setup();
+  const threadRef = threadRefFor("rail-suspend");
+  mocks.state = {
+    ...state,
+    machines: [{ name: "selected-mac", status: "running" }],
+    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
+  };
+  mocks.open.mockResolvedValue(viewer("/viewer"));
+  useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
+  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
+  await screen.getByRole("button", { name: "Suspend VM", exact: true }).click();
+  expect(mocks.stop).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { name: "selected-mac" },
+  });
+});
+
 it("floats the VM over chat, keeping control, and closes it there when the session ends", async () => {
   setup();
   const threadRef = threadRefFor("float");

@@ -2,7 +2,8 @@ import { Camera, MoreHorizontal, PictureInPicture2, Power, RefreshCw, X } from "
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { PreviewControlsRail, PreviewRailButton } from "../preview/PreviewControlsRail";
 import type { VirtualMachineViewerControls } from "./VirtualMachineViewer";
 
@@ -26,19 +27,21 @@ export function VirtualMachineControlsRail(props: {
       >
         <Camera />
       </PreviewRailButton>
+      <PreviewRailButton tooltipSide="left" label={gt("Suspend VM")} onClick={props.onSuspend}>
+        <Power />
+      </PreviewRailButton>
       <Menu>
-        <MenuTrigger
+        <SharedTooltipTrigger
+          side="left"
+          label={gt("More VM actions")}
           render={
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt("More VM actions")}
-              title={gt("More VM actions")}
+            <MenuTrigger
+              render={<Button size="icon-sm" variant="ghost" aria-label={gt("More VM actions")} />}
             />
           }
         >
           <MoreHorizontal />
-        </MenuTrigger>
+        </SharedTooltipTrigger>
         <MenuPopup side="left" align="end">
           <MenuItem onClick={props.onFloat}>
             <PictureInPicture2 />
@@ -51,11 +54,6 @@ export function VirtualMachineControlsRail(props: {
           <MenuItem onClick={props.onClose}>
             <X />
             <T>Close VM view</T>
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={props.onSuspend}>
-            <Power />
-            <T>Suspend VM</T>
           </MenuItem>
         </MenuPopup>
       </Menu>
