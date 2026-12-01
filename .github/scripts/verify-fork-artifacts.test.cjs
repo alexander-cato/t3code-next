@@ -123,6 +123,10 @@ test("uses only the successful trusted attempt's single, unexpired, soaked artif
   const input = { github, context, runId: "10", now };
   assert.deepEqual(await getCandidateRun(input), { artifactId: 42, attempt: "2" });
   await assert.rejects(getCandidateRun({ ...input, now: now - 1 }), /soak ends/);
+  assert.deepEqual(await getCandidateRun({ ...input, now: now - 1, skipSoak: true }), {
+    artifactId: 42,
+    attempt: "2",
+  });
   artifact.expired = true;
   await assert.rejects(getCandidateRun(input), /expired/);
   artifact.expired = false;
