@@ -1,9 +1,10 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
-const DOWNLOAD_URL = `https://github.com/${desktopForkIdentity.updateRepository}/releases`;
-const ISSUE_URL = `https://github.com/${desktopForkIdentity.updateRepository}/issues/new`;
+// Boot errors load before any package, so this repeats desktopForkIdentity.updateRepository.
+const FORK_REPOSITORY_URL = "https://github.com/alexander-cato/t3code-next";
+const DOWNLOAD_URL = `${FORK_REPOSITORY_URL}/releases`;
+const ISSUE_URL = `${FORK_REPOSITORY_URL}/issues/new`;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
