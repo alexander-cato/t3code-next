@@ -46,6 +46,11 @@ Core wire invariants:
 
 ## Server process metrics
 
+`GET /health` and `t3 status --json` report the host's latest event-loop p99 delay and utilization
+and its process-lifetime count of sample windows with a detected stall. Delay and utilization
+are null until sampled. Reading health does not reset the sampler. The stall count excludes
+startup and windows where the event loop was idle during system sleep.
+
 `report:server` measures server CPU, wakeups, RSS, heap, and first-request latency against a fake
 Anthropic API and the real `claude` CLI:
 
@@ -143,6 +148,8 @@ thread's rows, composer keys, and JS and UI frames.
   than scan retained history or decode completed threads just to discover no work remains.
 - Trace and provider logs must use asynchronous, serialized writes and rotation—synchronous appends
   stall the server event loop on slow disks (especially Windows).
+- The server lint rule rejects synchronous Node filesystem calls. CLI-only launchers and
+  explicitly marked legacy operations have scoped exceptions.
 - Background awareness and settlement work must coalesce per thread and ignore high-frequency
   transcript/tool-output deltas.
 

@@ -1,3 +1,4 @@
+import { ServerHealth, SERVER_HEALTH_PATH, type ServerEventLoopHealth } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -7,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -18,6 +20,7 @@ import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
   connectSubcommands,
@@ -508,7 +511,7 @@ export const connectCommand = Command.make("connect", {
 );
 
 /** `t3 status --json`, for scripts and agents. */
-const setupJson = (setup: Setup) =>
+const setupJson = (setup: Setup, eventLoop: ServerEventLoopHealth | null) =>
   JSON.stringify(
     {
       service: {
@@ -524,19 +527,36 @@ const setupJson = (setup: Setup) =>
         inheritedDefault: setup.lanFromOldDefault,
         hostOverride: setup.host ?? null,
       },
+      eventLoop,
     },
     null,
     2,
   );
 
+const readEventLoopHealth = Effect.fn("cli.status.read_event_loop_health")(function* (
+  runtimeStatePath: string,
+) {
+  const state = yield* readLiveServerRuntimeState(runtimeStatePath);
+  if (Option.isNone(state)) return null;
+  const client = yield* HttpClient.HttpClient;
+  return yield* client.get(`${state.value.origin}${SERVER_HEALTH_PATH}`).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(ServerHealth)),
+    Effect.map((health) => health.eventLoop),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeout("2 seconds"),
+    Effect.orElseSucceed(() => null),
+  );
+});
+
 export const statusCommand = Command.make("status", {
   ...projectLocationFlags,
   json: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print the settings as JSON. Does not test connections."),
+    Flag.withDescription("Print service settings and local server health as JSON."),
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Show service setup and remote access settings."),
+  Command.withDescription("Show service setup, remote access settings, and local server health."),
   Command.withExamples([
     { command: "t3 status", description: "Show the settings." },
     { command: "t3 status --json", description: "Print them for scripts and agents." },
@@ -554,12 +574,25 @@ export const statusCommand = Command.make("status", {
           ),
         ),
       );
-      if (flags.json) return yield* Console.log(setupJson(setup));
+      const eventLoop = yield* readEventLoopHealth(config.serverRuntimeStatePath).pipe(
+        Effect.provide(FetchHttpClient.layer),
+      );
+      if (flags.json) return yield* Console.log(setupJson(setup, eventLoop));
       const hints = yield* resolveHints(flags.baseDir);
+      const delay = eventLoop?.delayP99Ms == null ? "sampling" : `${eventLoop.delayP99Ms} ms`;
+      const utilization =
+        eventLoop?.utilization == null
+          ? "sampling"
+          : `${(eventLoop.utilization * 100).toFixed(1)}%`;
+      const health =
+        eventLoop === null
+          ? ""
+          : `\nEvent loop: p99 ${delay}, utilization ${utilization}, stalls ${eventLoop.stallsTotal}`;
+      const status = `This machine\n${formatSetup(setup, hints)}${health}`;
       yield* Console.log(
         setup.service.otherBaseDir !== undefined
-          ? `This machine\n${formatSetup(setup, hints)}`
-          : `This machine\n${formatSetup(setup, hints)}\n\nChange access: \`${hints.up}\`.`,
+          ? status
+          : `${status}\n\nChange access: \`${hints.up}\`.`,
       );
     }),
   ),

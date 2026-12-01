@@ -13,7 +13,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -37,12 +37,21 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
+  title,
+  Row = SettingsRow,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  readonly title?: string;
+  readonly Row?: ComponentType<
+    Pick<
+      ComponentProps<typeof SettingsRow>,
+      "title" | "description" | "control" | "status" | "children"
+    >
+  >;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -175,8 +184,8 @@ export function ProviderAuthenticationSection({
   }
 
   return (
-    <SettingsRow
-      title={gt("Account")}
+    <Row
+      title={title ?? gt("Account")}
       description={
         signedIn && !active && provider.auth.email?.trim() ? (
           <span>
@@ -515,6 +524,6 @@ export function ProviderAuthenticationSection({
           ) : null}
         </>
       ) : null}
-    </SettingsRow>
+    </Row>
   );
 }

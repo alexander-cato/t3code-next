@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type AgentSessionSource,
+  type AgentSessionImportHistory,
   type ServerSettingsError,
   EventId,
   ProjectId,
@@ -10,6 +11,7 @@ import {
   MessageId,
   RunId,
   ThreadId,
+  TurnItemId,
   type ApplicationStoredEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -264,6 +266,40 @@ const makeImporter = Effect.fn(function* (
               }),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
+            getRunCount: (threadId) =>
+              projections
+                .getRunCount(threadId)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+                  ),
+                ),
+            getMessageCount: (threadId, options) =>
+              projections
+                .getMessageCount(threadId, options)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+                  ),
+                ),
+            getMessagesById: (threadId, ids) =>
+              projections
+                .getMessagesById(threadId, ids)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+                  ),
+                ),
+            getTurnItem: (input) =>
+              projections.getTurnItem(input).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new Orchestrator.OrchestratorProjectionError({
+                      threadId: input.threadId,
+                      cause,
+                    }),
+                ),
+              ),
             getThreadRecords: (threadId, fields) =>
               projections
                 .getThreadRecords(threadId, fields)
@@ -285,8 +321,11 @@ const makeImporter = Effect.fn(function* (
     ),
   );
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
+  const importHistory = (history?: AgentSessionImportHistory) =>
+    importer.importRecentAgentThreads({ projectId, ...(history === undefined ? {} : { history }) });
   return {
-    run: importer.importRecentAgentThreads({ projectId }),
+    run: importHistory(),
+    importHistory,
     importNativeHistory: importer.importNativeHistory,
     published,
   };
@@ -335,7 +374,12 @@ it.effect(
         unownedPi,
       ]);
 
-      expect(yield* importer.run).toEqual({ importedCount: 3, skippedCount: 0 });
+      expect(yield* importer.run).toEqual({
+        importedCount: 3,
+        skippedCount: 0,
+        remainingCount: 0,
+        truncated: false,
+      });
       for (const source of [active, archived, deleted, ownedPi]) {
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
@@ -417,7 +461,12 @@ it.effect("tolerates a missing transcript owner but propagates failed ownership 
       source: source.source,
     });
     const importer = yield* makeImporter([source]);
-    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* importer.run).toEqual({
+      importedCount: 1,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    });
 
     yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id = ${threadId}`;
     expect(yield* Effect.flip(importer.run)).toMatchObject({
@@ -448,8 +497,18 @@ it.effect("rechecks ownership after the import reaches the commit transaction", 
     // Commit ownership after all pre-transaction reads, before the import acquires SQLite.
     const ownerId = yield* seedOwner(source);
     yield* Deferred.succeed(continueTransaction, undefined);
-    expect(yield* Fiber.join(pending)).toEqual({ importedCount: 0, skippedCount: 0 });
-    expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+    expect(yield* Fiber.join(pending)).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    });
+    expect(yield* importer.run).toEqual({
+      importedCount: 0,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    });
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const events = yield* EventStore.EventStoreV2;
     const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
@@ -476,7 +535,12 @@ it.effect(
       const threadId = importId(source);
       const importer = yield* makeImporter([source]);
       yield* sql`CREATE TEMP TRIGGER fail_import BEFORE INSERT ON orchestration_events WHEN NEW.event_type = 'message.updated' BEGIN SELECT RAISE(ABORT, 'test publication failure'); END`;
-      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 1 });
+      expect(yield* importer.run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+        remainingCount: 0,
+        truncated: false,
+      });
       expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);
       expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
       expect(yield* runtimes.list()).toEqual([]);
@@ -484,15 +548,30 @@ it.effect(
       yield* sql`DROP TRIGGER fail_import`;
 
       yield* sql`CREATE TEMP TRIGGER fail_runtime BEFORE INSERT ON provider_session_runtime BEGIN SELECT RAISE(ABORT, 'test runtime failure'); END`;
-      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 1 });
+      expect(yield* importer.run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+        remainingCount: 0,
+        truncated: false,
+      });
       const committed = yield* events.read({ threadId }).pipe(Stream.runCollect);
       expect(committed).toHaveLength(6);
       expect(importer.published).toHaveLength(6);
       expect(yield* runtimes.list()).toEqual([]);
       yield* sql`DROP TRIGGER fail_runtime`;
 
-      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
-      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+      expect(yield* importer.run).toEqual({
+        importedCount: 0,
+        skippedCount: 0,
+        remainingCount: 0,
+        truncated: false,
+      });
+      expect(yield* importer.run).toEqual({
+        importedCount: 0,
+        skippedCount: 0,
+        remainingCount: 0,
+        truncated: false,
+      });
       expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual(committed);
       expect(importer.published).toHaveLength(6);
       expect(
@@ -519,7 +598,12 @@ it.effect("counts only new threads when re-importing cached and recovered transc
     );
     const recovered = candidate(CODEX_MODEL_SELECTION, "recovered");
     const initial = yield* makeImporter([cached, recovered]);
-    expect(yield* initial.run).toEqual({ importedCount: 2, skippedCount: 0 });
+    expect(yield* initial.run).toEqual({
+      importedCount: 2,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    });
     const before = yield* events.read({ threadId: importId(recovered) }).pipe(Stream.runCollect);
     // The file changed on disk but still holds the imported messages.
     recovered.source.size += 100;
@@ -534,7 +618,12 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       { _tag: "Skipped" },
     ]);
 
-    expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
+    expect(yield* repeated.run).toEqual({
+      importedCount: 1,
+      skippedCount: 1,
+      remainingCount: 0,
+      truncated: false,
+    });
     expect(yield* events.read({ threadId: importId(recovered) }).pipe(Stream.runCollect)).toEqual(
       before,
     );
@@ -560,7 +649,12 @@ it.effect("certifies new native history only with its messages after a partial i
     const threadId = importId(original);
     const importer = yield* makeImporter([original]);
     yield* sql`CREATE TEMP TRIGGER fail_runtime BEFORE INSERT ON provider_session_runtime BEGIN SELECT RAISE(ABORT, 'test runtime failure'); END`;
-    expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 1 });
+    expect(yield* importer.run).toEqual({
+      importedCount: 0,
+      skippedCount: 1,
+      remainingCount: 0,
+      truncated: false,
+    });
     yield* sql`DROP TRIGGER fail_runtime`;
     expect(yield* runtimes.list()).toEqual([]);
     const continued = candidate(CODEX_MODEL_SELECTION, original.source.providerSessionId);
@@ -573,6 +667,8 @@ it.effect("certifies new native history only with its messages after a partial i
     expect(yield* (yield* makeImporter([continued])).run).toEqual({
       importedCount: 0,
       skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
     });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
@@ -598,6 +694,8 @@ it.effect("does not record a changed transcript as imported without its new mess
     expect(yield* (yield* makeImporter([first])).run).toEqual({
       importedCount: 1,
       skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
     });
 
     const continued = candidate(
@@ -776,7 +874,7 @@ it.effect("a purge already under way leaves a re-imported deleted thread its his
       messages: restored.messages.map((message) => message.text),
       runs: restored.runs,
     }).toEqual({
-      results: [{ importedCount: 1, skippedCount: 0 }],
+      results: [{ importedCount: 1, skippedCount: 0, remainingCount: 0, truncated: false }],
       deletedAt: null,
       title: thread.title,
       messages: ["Fix it", "Fixed"],
@@ -819,6 +917,8 @@ it.effect("re-import waits for a deleted thread's queued teardown before bringin
     expect(yield* (yield* makeImporter([session])).run).toEqual({
       importedCount: 0,
       skippedCount: 1,
+      remainingCount: 0,
+      truncated: false,
     });
     expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toEqual(now);
 
@@ -826,6 +926,8 @@ it.effect("re-import waits for a deleted thread's queued teardown before bringin
     expect(yield* (yield* makeImporter([session])).run).toEqual({
       importedCount: 1,
       skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
     });
     expect((yield* projections.getThreadRecords(threadId, [])).thread.deletedAt).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(persistence)),
@@ -875,6 +977,24 @@ it.effect("re-import leaves an import thread that has runs at its stored message
     );
 
     expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 1 });
+    const full = { ...continued, fullMessages: Stream.fromIterable(continued.thread.messages) };
+    expect(yield* (yield* makeImporter([full])).importHistory("all")).toMatchObject({
+      importedCount: 0,
+      skippedCount: 0,
+      conflictedCount: 1,
+    });
+    const unmatched = {
+      ...full,
+      fullMessages: Stream.fromIterable([
+        { role: "user" as const, text: "Rewritten native prompt", createdAt: timestamp },
+        ...continued.thread.messages.slice(1),
+      ]),
+    };
+    expect(yield* (yield* makeImporter([unmatched])).importHistory("all")).toMatchObject({
+      importedCount: 0,
+      skippedCount: 0,
+      conflictedCount: 1,
+    });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
         (message) => message.text,
@@ -1218,7 +1338,12 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
         },
       ),
     );
-    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* importer.run).toEqual({
+      importedCount: 1,
+      skippedCount: 0,
+      remainingCount: 0,
+      truncated: false,
+    });
     expect((yield* projections.getThread(threadId)).runtimeMode).toBe("auto-accept-edits");
     expect(Option.getOrThrow(yield* runtimes.getByThreadId({ threadId })).runtimeMode).toBe(
       "auto-accept-edits",
@@ -1226,94 +1351,362 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
-it.effect("repeated imports reach linked-worktree sessions behind the scan budget", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-import-worktree-budget-" });
-    const repo = path.join(root, "repo");
-    const worktree = path.join(root, "feature");
-    const worktreeGitDir = path.join(repo, ".git", "worktrees", "feature");
-    yield* fs.makeDirectory(worktreeGitDir, { recursive: true });
-    yield* fs.makeDirectory(worktree);
-    yield* fs.writeFileString(path.join(repo, ".git", "config"), "[core]\n");
-    yield* fs.writeFileString(path.join(worktreeGitDir, "commondir"), "../..\n");
-    yield* fs.writeFileString(path.join(worktreeGitDir, "HEAD"), "ref: refs/heads/feature\n");
-    yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDir}\n`);
+it.effect(
+  "paginates linked-worktree imports and backfills complete Codex and Claude histories",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-import-worktree-budget-" });
+      const repo = path.join(root, "repo");
+      const worktree = path.join(root, "feature");
+      const worktreeGitDir = path.join(repo, ".git", "worktrees", "feature");
+      yield* fs.makeDirectory(worktreeGitDir, { recursive: true });
+      yield* fs.makeDirectory(worktree);
+      yield* fs.writeFileString(path.join(repo, ".git", "config"), "[core]\n");
+      yield* fs.writeFileString(path.join(worktreeGitDir, "commondir"), "../..\n");
+      yield* fs.writeFileString(path.join(worktreeGitDir, "HEAD"), "ref: refs/heads/feature\n");
+      yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDir}\n`);
 
-    const claudeHome = path.join(root, "claude");
-    const codexHome = path.join(root, "codex");
-    const sessions = path.join(codexHome, "sessions", "2026", "09", "01");
-    yield* fs.makeDirectory(sessions, { recursive: true });
-    const nowMs = DateTime.toEpochMillis(now);
-    yield* TestClock.setTime(nowMs);
-    // One more session than the 100-transcript scan budget, all run in the linked worktree.
-    for (let index = 0; index < 101; index++) {
-      const file = path.join(sessions, `rollout-${String(index).padStart(3, "0")}.jsonl`);
-      const records = [
-        { type: "session_meta", payload: { id: `session-${index}`, cwd: worktree } },
-        { type: "event_msg", payload: { type: "user_message", message: `Request ${index}` } },
+      const claudeHome = path.join(root, "claude");
+      const codexHome = path.join(root, "codex");
+      const sessions = path.join(codexHome, "sessions", "2026", "09", "01");
+      yield* fs.makeDirectory(sessions, { recursive: true });
+      const nowMs = DateTime.toEpochMillis(now);
+      yield* TestClock.setTime(nowMs);
+      const codexReplies = Array.from({ length: 204 }, (_, index) => `Codex reply ${index}`);
+      const claudeReplies = Array.from({ length: 205 }, (_, index) => `Claude reply ${index}`);
+      const claudeAccount = ProviderInstanceId.make("claude-second-account");
+      const claudeSession = "019a5f00-0000-7000-8000-0000000000a5";
+      const claudeProjects = path.join(claudeHome, "projects", "-worktree");
+      yield* fs.makeDirectory(claudeProjects, { recursive: true });
+      const claudeTranscript = path.join(claudeProjects, `${claudeSession}.jsonl`);
+      const claudeRecords = [
+        {
+          type: "user",
+          cwd: worktree,
+          sessionId: claudeSession,
+          message: { role: "user", content: "Claude prompt" },
+        },
+        ...claudeReplies.map((text) => ({
+          type: "assistant",
+          cwd: worktree,
+          sessionId: claudeSession,
+          message: { role: "assistant", content: [{ type: "text", text }] },
+        })),
+      ];
+      yield* fs.writeFileString(
+        claudeTranscript,
+        claudeRecords.map((record) => JSON.stringify(record) + "\n").join(""),
+      );
+      const oldSeconds = nowMs / 1000 - 60 * 24 * 60 * 60;
+      yield* fs.utimes(claudeTranscript, oldSeconds, oldSeconds);
+      // One more session than the 100-transcript scan budget, all run in the linked worktree.
+      for (let index = 0; index < 101; index++) {
+        const file = path.join(sessions, `rollout-${String(index).padStart(3, "0")}.jsonl`);
+        const records = [
+          { type: "session_meta", payload: { id: `session-${index}`, cwd: worktree } },
+          { type: "event_msg", payload: { type: "user_message", message: `Request ${index}` } },
+          {
+            type: "response_item",
+            payload: {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "Done" }],
+            },
+          },
+        ];
+        if (index === 0) {
+          records.push(
+            ...codexReplies.map((text) => ({
+              type: "response_item",
+              payload: {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text }],
+              },
+            })),
+          );
+        }
+        yield* fs.writeFileString(
+          file,
+          records.map((record) => JSON.stringify(record) + "\n").join(""),
+        );
+        const modifiedAtSeconds = nowMs / 1000 - (index + 1);
+        yield* fs.utimes(file, modifiedAtSeconds, modifiedAtSeconds);
+      }
+
+      const scannerContext = yield* Layer.build(
+        AgentSessionScanner.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ServerConfig.layerTest(claudeHome, { prefix: "t3-import-budget-config-" }),
+              ServerSettings.layerTest({
+                providerInstances: {
+                  [ProviderInstanceId.make("claudeAgent")]: {
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    enabled: false,
+                    config: {},
+                  },
+                  [claudeAccount]: {
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    config: { homePath: claudeHome },
+                  },
+                  [ProviderInstanceId.make("codex")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: codexHome },
+                  },
+                  // Keeps the default Pi instance off the developer's real ~/.pi.
+                  [ProviderInstanceId.make("pi")]: {
+                    driver: ProviderDriverKind.make("pi"),
+                    enabled: false,
+                    config: {},
+                  },
+                },
+              }),
+              Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
+              Layer.succeed(
+                ProviderSessionRuntime.ProviderSessionRuntimeRepository,
+                yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
+              ),
+            ),
+          ),
+        ),
+      );
+      let writesBeforeInterrupt: number | undefined;
+      const beforeTransaction = Effect.suspend(() => {
+        if (writesBeforeInterrupt === undefined) return Effect.void;
+        if (writesBeforeInterrupt-- > 0) return Effect.void;
+        writesBeforeInterrupt = undefined;
+        return Effect.interrupt;
+      });
+      const importer = yield* makeImporter([], beforeTransaction, undefined, undefined, undefined, {
+        workspaceRoot: repo,
+        scanner: Context.get(scannerContext, AgentSessionScanner.AgentSessionScanner),
+      });
+
+      // The batch limit leaves the oldest session for the next call instead of skipping it.
+      expect(yield* importer.run).toEqual({
+        importedCount: 100,
+        skippedCount: 0,
+        remainingCount: 1,
+        truncated: false,
+      });
+      expect(yield* importer.run).toEqual({
+        importedCount: 1,
+        skippedCount: 0,
+        remainingCount: 0,
+        truncated: false,
+      });
+      const oldest = yield* ProjectionStore.ProjectionStoreV2.pipe(
+        Effect.flatMap((projections) =>
+          projections.getThread(ThreadId.make("import:codex:session-100")),
+        ),
+      );
+      expect(oldest.worktreePath).toBe(worktree);
+
+      const codexThreadId = ThreadId.make("import:codex:session-0");
+      const claudeThreadId = ThreadId.make(`import:${claudeAccount}:${claudeSession}`);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const messages = (threadId: ThreadId) =>
+        projections
+          .getTimelinePage(threadId, { view: "messages", limit: 220 })
+          .pipe(
+            Effect.map((page) =>
+              page.items.flatMap(({ item }) =>
+                item.type === "assistant_message" || item.type === "user_message"
+                  ? [{ id: item.id, text: item.text }]
+                  : [],
+              ),
+            ),
+          );
+      const bounded = yield* messages(codexThreadId);
+      expect(bounded.map(({ text }) => text)).toEqual(["Request 0", ...codexReplies.slice(-199)]);
+      const thread = yield* projections.getThread(codexThreadId);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${codexThreadId}:renamed`),
+            type: "thread.metadata-updated",
+            threadId: codexThreadId,
+            occurredAt: now,
+            payload: { ...thread, title: "Local title" },
+          },
+        ],
+      });
+
+      const runId = RunId.make(`${codexThreadId}:local-run`);
+      const localTurns = (["user", "assistant"] as const).map((role, index) => ({
+        role,
+        text: role === "user" ? "Continue in T3" : "Local reply",
+        messageId: MessageId.make(`${runId}:message:${index}`),
+        itemId: TurnItemId.make(`${runId}:item:${index}`),
+      }));
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(runId),
+            type: "run.created",
+            threadId: codexThreadId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId: codexThreadId,
+              ordinal: 1,
+              providerInstanceId: thread.providerInstanceId,
+              modelSelection: thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: localTurns[0]!.messageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          ...localTurns.flatMap(
+            (
+              { role, text, messageId, itemId },
+              index,
+            ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+              const common = {
+                threadId: codexThreadId,
+                runId,
+                nodeId: null,
+                text,
+              };
+              const item = {
+                ...common,
+                id: itemId,
+                messageId,
+                ordinal: index + 1,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                status: "completed" as const,
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              };
+              return [
+                {
+                  id: EventId.make(messageId),
+                  type: "message.updated",
+                  threadId: codexThreadId,
+                  occurredAt: now,
+                  payload: {
+                    ...common,
+                    id: messageId,
+                    role,
+                    createdBy: role === "user" ? "user" : "agent",
+                    creationSource: role === "user" ? "web" : "provider",
+                    attachments: [],
+                    streaming: false,
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(itemId),
+                  type: "turn-item.updated",
+                  threadId: codexThreadId,
+                  occurredAt: now,
+                  payload:
+                    role === "user"
+                      ? {
+                          ...item,
+                          type: "user_message",
+                          createdBy: "user",
+                          creationSource: "web",
+                          inputIntent: "turn_start",
+                          attachments: [],
+                        }
+                      : { ...item, type: "assistant_message", streaming: false },
+                },
+              ];
+            },
+          ),
+        ],
+      });
+      const localRecords = Effect.all([
+        projections.getMessagesById(
+          codexThreadId,
+          localTurns.map(({ messageId }) => messageId),
+        ),
+        Effect.forEach(localTurns, ({ itemId }) =>
+          projections.getTurnItem({ threadId: codexThreadId, itemId }),
+        ),
+        projections.getThreadRecords(codexThreadId, ["runs"]),
+      ]).pipe(Effect.map(([storedMessages, items, { runs }]) => ({ storedMessages, items, runs })));
+      const continuedRecords = yield* localRecords;
+      const continued = yield* messages(codexThreadId);
+      const fullTranscript = path.join(sessions, "rollout-000.jsonl");
+      const previousTranscript = yield* fs.readFileString(fullTranscript);
+      const echo = [
+        { type: "event_msg", payload: { type: "user_message", message: "Continue in T3" } },
         {
           type: "response_item",
           payload: {
             type: "message",
             role: "assistant",
-            content: [{ type: "output_text", text: "Done" }],
+            content: [{ type: "output_text", text: "Local reply" }],
           },
         },
       ];
       yield* fs.writeFileString(
-        file,
-        records.map((record) => JSON.stringify(record) + "\n").join(""),
+        fullTranscript,
+        previousTranscript + echo.map((record) => JSON.stringify(record) + "\n").join(""),
       );
-      const modifiedAtSeconds = nowMs / 1000 - (index + 1);
-      yield* fs.utimes(file, modifiedAtSeconds, modifiedAtSeconds);
-    }
+      yield* fs.utimes(fullTranscript, nowMs / 1000, nowMs / 1000);
 
-    const scannerContext = yield* Layer.build(
-      AgentSessionScanner.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            ServerConfig.layerTest(claudeHome, { prefix: "t3-import-budget-config-" }),
-            ServerSettings.layerTest({
-              providerInstances: {
-                [ProviderInstanceId.make("claudeAgent")]: {
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  config: { homePath: claudeHome },
-                },
-                [ProviderInstanceId.make("codex")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: codexHome },
-                },
-                // Keeps the default Pi instance off the developer's real ~/.pi.
-                [ProviderInstanceId.make("pi")]: {
-                  driver: ProviderDriverKind.make("pi"),
-                  enabled: false,
-                  config: {},
-                },
-              },
-            }),
-            Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
-            Layer.succeed(
-              ProviderSessionRuntime.ProviderSessionRuntimeRepository,
-              yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository,
-            ),
-          ),
-        ),
-      ),
-    );
-    const importer = yield* makeImporter([], Effect.void, undefined, undefined, undefined, {
-      workspaceRoot: repo,
-      scanner: Context.get(scannerContext, AgentSessionScanner.AgentSessionScanner),
-    });
+      writesBeforeInterrupt = 2;
+      const interrupted = yield* importer.importHistory("all").pipe(Effect.forkChild);
+      expect((yield* Fiber.await(interrupted))._tag).toBe("Failure");
+      expect(yield* messages(codexThreadId)).toEqual(continued);
 
-    expect(yield* importer.run).toEqual({ importedCount: 100, skippedCount: 1 });
-    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
-    const oldest = yield* ProjectionStore.ProjectionStoreV2.pipe(
-      Effect.flatMap((projections) =>
-        projections.getThread(ThreadId.make("import:codex:session-100")),
-      ),
-    );
-    expect(oldest.worktreePath).toBe(worktree);
-  }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, NodeServices.layer))),
+      expect(yield* importer.importHistory("all")).toEqual({
+        importedCount: 1,
+        skippedCount: 0,
+        conflictedCount: 1,
+        remainingCount: 2,
+        truncated: false,
+      });
+      expect(yield* importer.importHistory("all")).toEqual({
+        importedCount: 1,
+        skippedCount: 0,
+        conflictedCount: 1,
+        remainingCount: 0,
+        truncated: false,
+      });
+      const codex = yield* messages(codexThreadId);
+      expect(codex.map(({ text }) => text)).toEqual([
+        "Request 0",
+        "Done",
+        ...codexReplies,
+        ...localTurns.map(({ text }) => text),
+      ]);
+      expect(codex.filter(({ id }) => continued.some((message) => message.id === id))).toEqual(
+        continued,
+      );
+      expect((yield* projections.getThread(codexThreadId)).title).toBe("Local title");
+      const claude = yield* messages(claudeThreadId);
+      expect(claude.map(({ text }) => text)).toEqual(["Claude prompt", ...claudeReplies]);
+
+      expect(yield* importer.importHistory("all")).toEqual({
+        importedCount: 0,
+        skippedCount: 0,
+        conflictedCount: 1,
+        remainingCount: 0,
+        truncated: false,
+      });
+      expect(yield* messages(codexThreadId)).toEqual(codex);
+      expect(yield* messages(claudeThreadId)).toEqual(claude);
+      expect(yield* localRecords).toEqual(continuedRecords);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(persistence, NodeServices.layer))),
 );

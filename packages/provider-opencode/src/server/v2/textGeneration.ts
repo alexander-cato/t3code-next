@@ -152,20 +152,20 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     return yield* Deferred.await(outcome);
   });
   const result = yield* generate.pipe(
+    Effect.onInterrupt(() =>
+      sessionId === undefined
+        ? Effect.void
+        : client.session
+            .interrupt({ sessionID: Session.ID.make(sessionId) })
+            .pipe(Effect.interruptible, Effect.timeout("5 seconds"), Effect.ignore),
+    ),
     Effect.timeoutOrElse({
       duration: GENERATION_TIMEOUT,
       orElse: () =>
-        (sessionId === undefined
-          ? Effect.void
-          : client.session
-              .interrupt({ sessionID: Session.ID.make(sessionId) })
-              .pipe(Effect.timeout("5 seconds"), Effect.ignore)
-        ).pipe(
-          Effect.as<Outcome>({
-            _tag: "failed",
-            detail: "OpenCode did not finish generating in time.",
-          }),
-        ),
+        Effect.succeed<Outcome>({
+          _tag: "failed",
+          detail: "OpenCode did not finish generating in time.",
+        }),
     }),
   );
   if (result._tag === "failed") {

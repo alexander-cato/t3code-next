@@ -94,6 +94,15 @@ test("version increases across old and successor releases, including drafts and 
   );
 });
 
+test("reserves distinct versions for unpublished candidates from separate runs", () => {
+  const now = new Date("2026-11-14T10:00:00Z");
+  const first = nextVersion("0.1.9", [], now, "10");
+  const second = nextVersion("0.1.9", [], now, "11");
+  assert.equal(first, "0.1.10-nightly.20261114.100010");
+  assert.equal(second, "0.1.10-nightly.20261114.100011");
+  assert.throws(() => nextVersion("0.1.9", [{ tag_name: `v${second}` }], now, "10"), /older/);
+});
+
 test("accepts a verified normal GitHub merge commit, pins main, and continues the release history", async () => {
   const input = fixture();
   assert.deepEqual(await resolveRelease(input), {

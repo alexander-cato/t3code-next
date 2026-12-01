@@ -86,7 +86,8 @@ export function FloatingWorkingControl(props: {
   const actions: ReadonlyArray<FloatingStatusAction> =
     props.status?.kind === "goal"
       ? props.status.actions
-      : props.status?.kind === "stop" && props.status.action !== null
+      : (props.status?.kind === "stop" || props.status?.kind === "worker-attention") &&
+          props.status.action !== null
         ? [props.status.action]
         : [];
   const [agentsWidth, setAgentsWidth] = useState(0);
@@ -170,7 +171,8 @@ export function FloatingWorkingControl(props: {
   const statusInteractive =
     props.status?.kind === "connection" ||
     props.status?.kind === "extension" ||
-    props.status?.kind === "child-input";
+    props.status?.kind === "child-input" ||
+    props.status?.kind === "worker-attention";
   const capsuleInteractive =
     statusInteractive ||
     extensionStatus !== null ||
@@ -419,6 +421,28 @@ function FloatingStatusLabel(props: {
         onPress={props.status.onPress}
       >
         <SymbolView name="text.bubble" size={13} tintColorClassName="accent-foreground" />
+        <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
+          {props.status.label}
+        </Text>
+      </StatusLabelRow>
+    );
+  }
+  if (props.status.kind === "worker-attention") {
+    return (
+      <StatusLabelRow
+        key="worker-attention"
+        accessibilityLabel={props.status.accessibilityLabel}
+        accessibilityRole="button"
+        className="gap-2"
+        onLayout={props.onLayout}
+        onPress={props.status.onPress}
+      >
+        <SymbolView
+          name="exclamationmark.triangle"
+          size={13}
+          tintColorClassName="accent-warning-foreground"
+          type="monochrome"
+        />
         <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
           {props.status.label}
         </Text>

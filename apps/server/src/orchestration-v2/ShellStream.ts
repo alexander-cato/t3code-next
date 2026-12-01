@@ -551,12 +551,21 @@ export function shouldPublishShellApplicationEvent(
   if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
     return true;
   }
+  if (
+    event.type === "node.updated" &&
+    event.payload.kind === "root_turn" &&
+    event.payload.runId === null &&
+    event.payload.nativeItemRef?.strength === "strong"
+  ) {
+    return true;
+  }
   return !(
     subagentThreadIds.has(event.threadId) &&
     (event.type === "node.updated" ||
       event.type === "turn-item.updated" ||
       event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
+      event.type === "message.updated" ||
+      event.type === "native-subagent-message.updated")
   );
 }
 

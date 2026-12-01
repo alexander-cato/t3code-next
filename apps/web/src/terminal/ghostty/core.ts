@@ -963,13 +963,33 @@ export class GhosttyTerminalCore {
     };
   }
 
-  selectionText(): string {
+  /**
+   * The whole screen (scrollback included) as plain text, one line per row:
+   * soft wraps stay line breaks so a line index maps to a screen row.
+   * Leaves the active selection as it was.
+   */
+  screenText(): { readonly startRow: number; readonly lines: readonly string[] } | null {
+    const previous = this.selectionRange();
+    const all = this.selectAll();
+    try {
+      if (!all) return null;
+      const lines = this.selectionText({ unwrap: false }).split("\n");
+      // Ghostty starts select-all at the first non-blank cell; pad so indexes are columns.
+      if (lines.length > 0) lines[0] = " ".repeat(all.start.x) + lines[0];
+      return { startRow: all.start.y, lines };
+    } finally {
+      if (previous) this.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+      else this.clearSelection();
+    }
+  }
+
+  selectionText({ unwrap = true }: { readonly unwrap?: boolean } = {}): string {
     this.ensureActive();
     const options = this.runtime.alloc(SELECTION_FORMAT_OPTIONS_SIZE);
     const optionsView = this.runtime.view(options, SELECTION_FORMAT_OPTIONS_SIZE);
     optionsView.setUint32(0, SELECTION_FORMAT_OPTIONS_SIZE, true);
     optionsView.setUint32(4, 0, true);
-    optionsView.setUint8(8, 1);
+    optionsView.setUint8(8, unwrap ? 1 : 0);
     optionsView.setUint8(9, 1);
     optionsView.setUint32(12, 0, true);
     const written = this.runtime.call("ghostty_wasm_alloc_usize");

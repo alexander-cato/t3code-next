@@ -6,13 +6,16 @@ import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Output from "alchemy/Output";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as Tracer from "effect/Tracer";
 
+import { externalHyperdriveIdConfig } from "./dbConfig.ts";
 import { relayResourceNameForStage } from "./deploymentConfig.ts";
 import { MobileMonitoring } from "./mobileTelemetry/monitoring.ts";
 import { RelayMonitoring } from "./monitoring.ts";
@@ -28,10 +31,40 @@ const relayRecentSpansQuery = (dataset: string) =>
     `| limit 200`,
   ].join("\n");
 
+export const relayObservabilityDatasets = Effect.fn("relay.observability.datasets")(function* (
+  stage: string,
+  externalDatabase: boolean,
+) {
+  const prefix = (yield* Config.String("RELAY_OBSERVABILITY_DATASET_PREFIX").pipe(
+    Config.withDefault(""),
+  )).trim();
+  if (!prefix) return undefined;
+  if (!/^[a-z][a-z0-9-]{0,31}$/u.test(prefix) || (externalDatabase && prefix === "t3-code")) {
+    return yield* Effect.fail(
+      new Config.ConfigError(
+        new Schema.SchemaError(
+          new SchemaIssue.InvalidValue({
+            message:
+              "RELAY_OBSERVABILITY_DATASET_PREFIX must be a lowercase dataset prefix owned by this deployment.",
+          }),
+        ),
+      ),
+    );
+  }
+  return {
+    traces: relayResourceNameForStage(`${prefix}-relay-traces`, stage),
+    logs: relayResourceNameForStage(`${prefix}-mobile-logs`, stage),
+    metrics: relayResourceNameForStage(`${prefix}-mobile-metrics`, stage),
+  };
+});
+
 export const RelayObservability = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
+  const externalDatabase = Option.isSome(yield* externalHyperdriveIdConfig);
+  const datasets = yield* relayObservabilityDatasets(stage, externalDatabase);
+  if (!datasets) return undefined;
   const traces = yield* Axiom.Dataset("RelayTracesDataset", {
-    name: relayResourceNameForStage("t3-code-relay-traces", stage),
+    name: datasets.traces,
     kind: "otel:traces:v1",
     description: "T3 Code relay Worker HTTP request spans.",
     // Spans carry user ids; this keeps them inside the 30 days we promise for deleting account data.
@@ -65,14 +98,14 @@ export const RelayObservability = Effect.gen(function* () {
 
   // expo-observe data, forwarded by src/mobileTelemetry. Mobile spans share the traces dataset.
   const mobileLogs = yield* Axiom.Dataset("MobileLogsDataset", {
-    name: relayResourceNameForStage("t3-code-mobile-logs", stage),
+    name: datasets.logs,
     kind: "otel:logs:v1",
     description: "T3 Code mobile app errors, crashes, and log events from expo-observe.",
     retentionDays: 30,
     useRetentionPeriod: true,
   });
   const mobileMetrics = yield* Axiom.Dataset("MobileMetricsDataset", {
-    name: relayResourceNameForStage("t3-code-mobile-metrics", stage),
+    name: datasets.metrics,
     kind: "otel:metrics:v1",
     description: "T3 Code mobile app startup and update metrics from expo-observe.",
     retentionDays: 30,

@@ -49,6 +49,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
+import * as ManagedConnectTls from "../cloud/managedConnectTls.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -139,6 +140,7 @@ function shouldPublishAgentAwarenessEvent(
         (turnItemUpdateCanEndBackgroundWork(event.payload) ||
           turnItemCanChangeUserWait(event.payload))
       );
+    case "native-subagent-message.updated":
     case "message.updated":
     case "plan.updated":
     case "checkpoint-scope.created":
@@ -461,9 +463,12 @@ export const make = Effect.gen(function* () {
       : null;
   });
 
-  const readPublishAgentActivityEnabled = readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET).pipe(
-    Effect.map(isAgentActivityPublishingEnabledValue),
-  );
+  const pinnedTls = yield* ManagedConnectTls.configured.pipe(Effect.orElseSucceed(() => true));
+  const readPublishAgentActivityEnabled = pinnedTls
+    ? Effect.succeed(false)
+    : readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET).pipe(
+        Effect.map(isAgentActivityPublishingEnabledValue),
+      );
 
   const makeRelayClient = (relayConfig: {
     readonly url: string;

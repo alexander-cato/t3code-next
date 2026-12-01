@@ -118,8 +118,12 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast(m(msg("Failed to copy thread ID")), error),
   });
 
-  /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
-  const readMenu = () => {
+  /**
+   * The thread's menu as of now, and a runner for its actions. Null until the thread loads.
+   * `target` reads another thread's menu, such as the split pane the keyboard is in.
+   */
+  const readMenu = (target?: ScopedThreadRef | null) => {
+    const threadRef = target === undefined ? input.threadRef : target;
     if (threadRef === null) return null;
     const thread = readThreadShell(threadRef);
     if (!thread) return null;

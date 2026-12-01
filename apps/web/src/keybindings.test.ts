@@ -302,6 +302,31 @@ describe("split/new/close terminal shortcuts", () => {
   });
 });
 
+describe("terminal find shortcut", () => {
+  const resolve = (input: Partial<ShortcutEventLike>, platform: string, terminalFocus: boolean) =>
+    resolveShortcutCommand(event(input), DEFAULT_RESOLVED_KEYBINDINGS, {
+      platform,
+      context: { terminalFocus, terminalOpen: true },
+    });
+
+  it("finds in a focused terminal with Cmd+F on macOS", () => {
+    assert.strictEqual(resolve({ key: "f", metaKey: true }, "MacIntel", true), "terminal.find");
+    assert.strictEqual(resolve({ key: "f", metaKey: true }, "MacIntel", false), "chat.find");
+  });
+
+  it("leaves Ctrl+F to the shell elsewhere and finds with Ctrl+Shift+F", () => {
+    assert.isNull(resolve({ key: "f", ctrlKey: true }, "Linux", true));
+    assert.strictEqual(
+      resolve({ key: "f", ctrlKey: true, shiftKey: true }, "Linux", true),
+      "terminal.find",
+    );
+    assert.strictEqual(
+      resolve({ key: "f", ctrlKey: true, shiftKey: true }, "Win32", false),
+      "projectSearch.toggle",
+    );
+  });
+});
+
 describe("shortcutLabelForCommand", () => {
   it("returns null for commands shadowed by a later conflicting shortcut", () => {
     const bindings = compile([

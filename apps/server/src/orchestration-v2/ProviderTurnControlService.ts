@@ -1,5 +1,6 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
+  EventId,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -10,7 +11,7 @@ import {
   ThreadId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +52,20 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
 
+interface NativeSubagentRelayRequest {
+  readonly threadId: ThreadId;
+  readonly parentThreadId: ThreadId;
+  readonly providerSessionId: ProviderSessionId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly nativeTaskId: string;
+  readonly startedAt: string;
+  readonly messageId: MessageId;
+}
+
 export interface ProviderTurnControlServiceV2Shape {
+  readonly relayNativeSubagentMessage?: (
+    input: NativeSubagentRelayRequest,
+  ) => Effect.Effect<void, EventSink.EventSinkV2Error | ProjectionStore.ProjectionStoreV2Error>;
   readonly interrupt: (input: {
     readonly subagent?: {
       readonly id: NodeId;
@@ -242,7 +256,74 @@ export const layer: Layer.Layer<
       );
     });
 
+    const relayNativeSubagentMessage = Effect.fn(
+      "ProviderTurnControlService.relayNativeSubagentMessage",
+    )(function* (input: NativeSubagentRelayRequest) {
+      const child = yield* projections
+        .getThreadRecords(input.threadId, ["nativeSubagentMessages"])
+        .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
+      const pending = child?.nativeSubagentMessages?.find(
+        (message) => message.id === input.messageId,
+      );
+      if (pending?.status !== "pending") return;
+      const unavailable = "The selected Claude worker's parent session is no longer available.";
+      const relay = Effect.gen(function* () {
+        if (child?.thread.archivedAt != null || child?.thread.deletedAt != null) return unavailable;
+        const parent = yield* projections.getThreadRecords(input.parentThreadId, [
+          "providerThreads",
+        ]);
+        const providerThread = parent.providerThreads.find(
+          (thread) => thread.id === input.providerThreadId,
+        );
+        const session = yield* sessions.get(input.providerSessionId);
+        if (
+          parent.thread.archivedAt !== null ||
+          parent.thread.deletedAt !== null ||
+          (providerThread?.status !== "active" && providerThread?.status !== "idle") ||
+          parent.thread.activeProviderThreadId !== providerThread.id ||
+          providerThread.providerSessionId !== input.providerSessionId ||
+          Option.isNone(session) ||
+          session.value.instanceId !== providerThread.providerInstanceId ||
+          session.value.driver !== providerThread.driver ||
+          session.value.sendNativeSubagentMessage === undefined
+        )
+          return unavailable;
+        yield* session.value.sendNativeSubagentMessage({
+          providerThread,
+          nativeTaskId: input.nativeTaskId,
+          childThreadId: input.threadId,
+          startedAt: DateTime.makeUnsafe(input.startedAt),
+          messageId: pending.id,
+          text: pending.text,
+        });
+        return null;
+      });
+      const error = yield* relay.pipe(
+        Effect.orElseSucceed(
+          () => "Claude did not confirm that it queued the message for this worker.",
+        ),
+      );
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            type: "native-subagent-message.updated",
+            id: EventId.make(`native-subagent-message:${input.threadId}:${pending.id}:settled`),
+            threadId: input.threadId,
+            occurredAt: now,
+            payload: {
+              ...pending,
+              updatedAt: now,
+              status: error === null ? "queued" : "failed",
+              error,
+            },
+          },
+        ],
+      });
+    });
+
     return ProviderTurnControlServiceV2.of({
+      relayNativeSubagentMessage,
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
         function* (input) {
           const { providerThread, providerTurn } = yield* projections.getRunningTurnContext(

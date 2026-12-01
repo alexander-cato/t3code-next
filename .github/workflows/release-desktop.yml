@@ -885,11 +885,41 @@ jobs:
           name: cli-${{ inputs.platform }}-${{ inputs.arch }}
           path: release-cli
 
+      - name: Download the Windows release payload
+        if: inputs.platform == 'win' && !inputs.untrusted_bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-win-${{ inputs.arch }}
+          path: release-desktop
+
+      - name: Extract the packaged app for native verification
+        shell: bash
+        run: tar -C verify -xf verify/unpacked.tar
+
+      - name: Scan the Windows release payload with Microsoft Defender
+        if: inputs.platform == 'win' && !inputs.untrusted_bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          platform="$(cygpath -u "${ProgramData:-${PROGRAMDATA:-C:/ProgramData}}")/Microsoft/Windows Defender/Platform"
+          scanners=("$platform"/*/MpCmdRun.exe)
+          scanner="$(cygpath -u "${ProgramFiles:-${PROGRAMFILES:-C:/Program Files}}")/Windows Defender/MpCmdRun.exe"
+          if (( ${#scanners[@]} > 0 )); then
+            scanner="$(printf '%s\n' "${scanners[@]}" | sort -V | tail -n 1)"
+          fi
+          installers=(release-desktop/*.exe)
+          [[ -f "$scanner" && ${#installers[@]} -gt 0 ]]
+          targets=("${installers[@]}" "verify/$UNPACKED_DIR")
+          if [[ -d release-cli ]]; then targets+=(release-cli); fi
+          for target in "${targets[@]}"; do
+            "$scanner" -Scan -ScanType 3 -File "$(cygpath -aw "$target")" -DisableRemediation
+          done
+
       - name: Verify packaged natives
         shell: bash
         run: |
           set -euo pipefail
-          tar -C verify -xf verify/unpacked.tar
           node verify/verify-windows-desktop-artifact.mjs \
             --app-dir "$(cygpath -w "$PWD/verify/$UNPACKED_DIR")" \
             --arch "${{ inputs.arch }}" --build-version "${{ inputs.version }}" --verbose

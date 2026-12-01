@@ -45,12 +45,14 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { findPinnedTlsEnrollment } from "./pinnedTls.ts";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  readonly transport?: "pinned_tls";
 }
 
 export interface SshConnectionInput {
@@ -70,6 +72,7 @@ export class ConnectionOnboarding extends Context.Service<
   {
     readonly registerPairing: (
       input: PairingConnectionInput,
+      onCommit?: Effect.Effect<void>,
     ) => Effect.Effect<
       EnvironmentId,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
@@ -127,15 +130,22 @@ export const preparePairingRegistration = Effect.fn(
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
   const presentation = yield* ClientCapabilities.ClientPresentation;
+  const enrollment = yield* findPinnedTlsEnrollment({
+    ...target,
+    environmentId: input.expectedEnvironmentId,
+    required: input.transport === "pinned_tls",
+  });
+  const transport = enrollment === undefined ? undefined : ("pinned_tls" as const);
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   // Checked before redeeming the one-time code, so a wrong link is not spent.
-  if (
-    input.expectedEnvironmentId !== undefined &&
-    descriptor.environmentId !== input.expectedEnvironmentId
-  ) {
+  const expectedEnvironmentId = input.expectedEnvironmentId ?? enrollment?.environmentId;
+  if (expectedEnvironmentId !== undefined && descriptor.environmentId !== expectedEnvironmentId) {
     return yield* differentMachineError(descriptor.label);
+  }
+  if (expectedEnvironmentId === undefined) {
+    yield* findPinnedTlsEnrollment({ ...target, environmentId: descriptor.environmentId });
   }
   const connectionId = bearerConnectionId(descriptor.environmentId, target.httpBaseUrl);
   const route = {
@@ -150,6 +160,7 @@ export const preparePairingRegistration = Effect.fn(
       label: descriptor.label,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
+      ...(transport === undefined ? {} : { transport }),
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
@@ -166,7 +177,9 @@ export const preparePairingRegistration = Effect.fn(
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
+    transport === undefined &&
+    descriptor.capabilities.accessTokenRenewal === true &&
+    Option.isSome(signer)
       ? yield* signer.value
           .createProof({
             method: "POST",
@@ -212,11 +225,16 @@ export const preparePairingRegistration = Effect.fn(
 
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
-)(function* (input: PairingConnectionInput) {
+)(function* (input: PairingConnectionInput, onCommit?: Effect.Effect<void>) {
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
-  if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+  if (
+    !(yield* registry.register(registration, {
+      knownAddressOnly,
+      ...(onCommit === undefined ? {} : { onCommit }),
+    }))
+  ) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);
@@ -321,6 +339,13 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       }),
   });
   const connectionId = entry.target.connectionId;
+  const transport = entry.profile.value.transport;
+  if (transport === "pinned_tls" && httpBaseUrl !== entry.profile.value.httpBaseUrl) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Change the address for this environment by enrolling it again.")),
+    });
+  }
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: options.input.environmentId,
@@ -333,6 +358,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       label,
       httpBaseUrl,
       wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
+      ...(transport === undefined ? {} : { transport }),
     }),
     credential: credential.value,
   });
@@ -390,8 +416,8 @@ export const make = Effect.gen(function* () {
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
     registerPairing: Effect.fnUntraced(
-      function* (input) {
-        return yield* registerPairingConnection(input);
+      function* (input, onCommit) {
+        return yield* registerPairingConnection(input, onCommit);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),

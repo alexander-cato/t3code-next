@@ -1,0 +1,134 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+} from "@t3tools/client-runtime/state/thread-settled";
+import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
+import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { isLatestRunSettled } from "./session-logic";
+
+/** Why a thread waits on the user, most urgent first. */
+const NEEDS_YOU_REASONS = ["approval", "input", "request", "worker", "plan", "failed"] as const;
+type NeedsYouReason = (typeof NEEDS_YOU_REASONS)[number];
+const rankOf = (reason: NeedsYouReason) => NEEDS_YOU_REASONS.indexOf(reason);
+
+export const NEEDS_YOU_REASON_LABELS: Record<NeedsYouReason, string> = {
+  approval: msg("Approval", { $context: "a thread waits for the user to approve an action" }),
+  input: msg("Question", { $context: "a thread waits for the user to answer a question" }),
+  request: msg("Guest request"),
+  worker: msg("Worker stuck", { $context: "a thread's delegated worker stopped making progress" }),
+  plan: msg("Plan ready"),
+  failed: msg("Failed", { $context: "a thread's last run failed" }),
+};
+
+export interface NeedsYouEntry {
+  readonly key: string;
+  readonly ref: ScopedThreadRef;
+  readonly title: string;
+  readonly reason: NeedsYouReason;
+  /** When it started waiting, as near as the shell tells; older waits rank first. */
+  readonly since: string;
+  /** The longest-stuck delegated worker under this thread, which opening the entry shows. */
+  readonly worker?: DelegatedWorkerAttention;
+}
+
+type NeedsYouShell = Pick<
+  EnvironmentThreadShell,
+  | "environmentId"
+  | "id"
+  | "title"
+  | "archivedAt"
+  | "deletedAt"
+  | "lineage"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingUserInputAt"
+  | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
+  | "hasActionableProposedPlan"
+  | "interactionMode"
+  | "latestRun"
+  | "runtime"
+  | "snoozedUntil"
+  | "snoozedAt"
+  | "lastVisitedAt"
+  | "updatedAt"
+> &
+  Partial<Pick<EnvironmentThreadShell, "source">>;
+
+function needsYouReason(thread: NeedsYouShell): NeedsYouReason | null {
+  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") return "approval";
+  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") return "input";
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return "request";
+  if (
+    thread.interactionMode === "plan" &&
+    thread.hasActionableProposedPlan &&
+    isLatestRunSettled(thread.latestRun, thread.runtime)
+  ) {
+    return "plan";
+  }
+  if (hasUnseenRunFailure(thread)) return "failed";
+  return null;
+}
+
+/**
+ * Threads waiting on the user, ranked by reason and then by how long they have waited. A snoozed
+ * thread stays parked until it raises its hand, and a subagent's ask is listed once, on the
+ * parent that shows it.
+ */
+export function rankNeedsYou(
+  threads: ReadonlyArray<NeedsYouShell>,
+  options: {
+    readonly now: string;
+    readonly delegatedUnderParent: ReadonlySet<string>;
+    /** From `delegatedWorkerAttentionByParent`: workers are listed under their parent. */
+    readonly workerAttention?: ReadonlyMap<string, ReadonlyArray<DelegatedWorkerAttention>>;
+  },
+): NeedsYouEntry[] {
+  const entries: NeedsYouEntry[] = [];
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
+    const ref = scopeThreadRef(thread.environmentId, thread.id);
+    if (isShownUnderParent(ref, thread.lineage, options.delegatedUnderParent)) continue;
+    if (effectiveSnoozed(thread, { now: options.now })) continue;
+    const key = scopedThreadKey(ref);
+    const worker = options.workerAttention?.get(key)?.[0];
+    const own = needsYouReason(thread);
+    // A stuck worker outranks the parent's own plan or failure, not its own questions.
+    const reason = worker && (own === null || rankOf(own) > rankOf("worker")) ? "worker" : own;
+    if (reason === null) continue;
+    const since =
+      (reason === "input" ? thread.pendingUserInputAt : null) ??
+      (reason === "worker" ? worker?.since : null) ??
+      (reason === "failed" ? thread.latestRun?.completedAt : null) ??
+      thread.updatedAt;
+    entries.push({
+      key,
+      ref,
+      title: thread.title,
+      reason,
+      since,
+      ...(worker ? { worker } : {}),
+    });
+  }
+  return entries.toSorted(
+    (left, right) =>
+      rankOf(left.reason) - rankOf(right.reason) ||
+      left.since.localeCompare(right.since) ||
+      left.key.localeCompare(right.key),
+  );
+}
+
+/** The entry after the current thread's, wrapping; the first one when the current thread waits on nothing. */
+export function nextNeedsYou(
+  queue: ReadonlyArray<NeedsYouEntry>,
+  currentKey: string | null,
+): NeedsYouEntry | null {
+  const index = currentKey === null ? -1 : queue.findIndex((entry) => entry.key === currentKey);
+  const next = queue[(index + 1) % Math.max(queue.length, 1)] ?? null;
+  return next?.key === currentKey ? null : next;
+}

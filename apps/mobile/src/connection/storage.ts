@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
+import { reconcilePendingPinnedTlsEnrollments } from "../native/pinnedTls";
 import * as CatalogStore from "./catalog-store";
 
 function targetPersistenceError(
@@ -44,6 +45,16 @@ function targetPersistenceError(
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const catalog = yield* CatalogStore.make();
+    const context = yield* Effect.context<never>();
+    yield* Effect.tryPromise({
+      try: () =>
+        reconcilePendingPinnedTlsEnrollments(() =>
+          Effect.runPromiseWith(context)(catalog.readDurableTargets),
+        ),
+      catch: () => "pinned-tls-recovery" as const,
+    }).pipe(
+      Effect.catch(() => Effect.logWarning("Could not recover pending pinned TLS enrollments.")),
+    );
     const githubRoutingPermissions = yield* makePullRequestRoutingPermissions({
       read: catalog.read.pipe(Effect.map((document) => document.githubRoutingPermissions ?? [])),
       write: (githubRoutingPermissions) =>

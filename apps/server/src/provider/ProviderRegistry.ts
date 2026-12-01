@@ -466,13 +466,24 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
 };
 
 // Rebuilt instances have new PubSubs; capture their fresh closures instead of a closed source.
-const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
-  instanceId: instance.instanceId,
-  driverKind: instance.driverKind,
-  getSnapshot: instance.snapshot.getSnapshot,
-  refresh: instance.snapshot.refresh,
-  streamChanges: instance.snapshot.streamChanges,
-});
+const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => {
+  const { getSnapshot, refresh, streamChanges } = instance.snapshot;
+  const decorate = (snapshot: ServerProvider): ServerProvider =>
+    instance.auth?.canAuthenticate?.(snapshot)
+      ? {
+          ...snapshot,
+          setup: { canInstall: false, ...snapshot.setup, canAuthenticate: true },
+          auth: { ...snapshot.auth, canLogout: instance.auth.supportsLogout ?? false },
+        }
+      : snapshot;
+  return {
+    instanceId: instance.instanceId,
+    driverKind: instance.driverKind,
+    getSnapshot: getSnapshot.pipe(Effect.map(decorate)),
+    refresh: refresh.pipe(Effect.map(decorate)),
+    streamChanges: streamChanges.pipe(Stream.map(decorate)),
+  };
+};
 
 export const layer = Layer.effect(
   ProviderRegistry,

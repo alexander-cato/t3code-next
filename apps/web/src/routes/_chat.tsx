@@ -8,6 +8,8 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { WorkspaceNavigation } from "../components/workspace/WorkspaceNavigation";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
@@ -26,6 +28,12 @@ function ChatRouteLayout() {
       )}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <WorkspaceNavigation
+        routeThreadKey={
+          shownTarget?.kind === "server" ? scopedThreadKey(shownTarget.threadRef) : null
+        }
+        active={!modalOpen}
+      />
     </>
   );
 }

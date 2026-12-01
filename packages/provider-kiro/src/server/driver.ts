@@ -1,3 +1,4 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
 import { KiroSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -152,6 +153,16 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
         ),
       );
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled: enabled && !processEnv.KIRO_API_KEY?.trim(),
+      credentialKey: "kiro:native",
+      command: effectiveConfig.binaryPath,
+      cwd: yield* HostProcess.HomeDirectory,
+      env: processEnv,
+      methods: [{ id: "device", name: "Sign in with Kiro", args: ["login", "--use-device-flow"] }],
+      refresh: snapshot.refresh,
+    });
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -160,6 +171,7 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
       accentColor,
       enabled,
       snapshot,
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
     } satisfies ProviderInstance;

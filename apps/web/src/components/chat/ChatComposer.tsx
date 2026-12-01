@@ -269,6 +269,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
+import { steppedModelSlug } from "./ProviderModelPicker.logic";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
@@ -354,6 +355,7 @@ export interface ChatComposerHandle {
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
+  stepModel: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
@@ -435,6 +437,8 @@ export interface ChatComposerProps {
   sideChatDisabledReason?: string | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** Offers `/export`, which downloads the thread. */
+  onExportThread?: (() => void) | undefined;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -1274,6 +1278,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    exportAvailable: props.onExportThread !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
     selectedProviderSkills,
@@ -2163,17 +2168,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
-      if (item.command === "side" || item.command === "btw") {
-        if (props.sideChatDisabledReason) return;
-        const applied = applyPromptReplacement(
-          trigger.rangeStart,
-          trigger.rangeEnd,
-          `/${item.command} `,
-          { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
-        );
-        if (applied) setComposerHighlightedItemId(null);
+      if (item.command === "export") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          props.onExportThread?.();
+        }
         return;
       }
+      if ((item.command === "side" || item.command === "btw") && props.sideChatDisabledReason) {
+        return;
+      }
+      const applied = applyPromptReplacement(
+        trigger.rangeStart,
+        trigger.rangeEnd,
+        `/${item.command} `,
+        { expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd) },
+      );
+      if (applied) setComposerHighlightedItemId(null);
       return;
     }
     if (item.type === "provider-slash-command") {
@@ -3431,6 +3446,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerModelPickerOpen(true);
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
+  const stepModelStable = useStableCallback((direction: 1 | -1) => {
+    if (
+      noProviderAvailable ||
+      providerCatalogPending ||
+      isSendBusy ||
+      multipleModelSelections !== null ||
+      pendingUserInputs.length > 0 ||
+      isEditingQueuedMessage
+    ) {
+      return;
+    }
+    const model = steppedModelSlug({
+      options: modelOptionsByInstance.get(selectedInstanceId) ?? [],
+      currentSlug: selectedModelForPickerWithCustomFallback,
+      direction,
+      isDisabled: (slug) => getModelDisabledReason(selectedInstanceId, slug) !== null,
+    });
+    if (model !== null) onProviderModelSelect(selectedInstanceId, model, { focusComposer: false });
+  });
 
   useImperativeHandle(
     composerRef,
@@ -3519,6 +3553,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
         }
       },
+      stepModel: stepModelStable,
       toggleModelPicker: () => {
         if (isComposerModelPickerOpen) {
           setIsComposerModelPickerOpen(false);
@@ -3701,6 +3736,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      stepModelStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,

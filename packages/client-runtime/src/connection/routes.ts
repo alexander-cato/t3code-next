@@ -286,6 +286,12 @@ export function mergeLearnedRoutes(input: {
     return null;
   }
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
+  if (
+    activeProfile?._tag === "BearerConnectionProfile" &&
+    activeProfile.transport === "pinned_tls"
+  ) {
+    return null;
+  }
   const authorization =
     active._tag === "RelayConnectionTarget" ||
     (activeProfile?._tag === "BearerConnectionProfile" &&
@@ -422,6 +428,11 @@ export function sendsTokenInClear(
 /** Routes a connect may use: none sends a paired token over plain HTTP it wasn't paired over. */
 export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
   const routes = connectionRoutes(entry);
+  const pinned = routes.filter((route) => {
+    const profile = Option.getOrNull(route.profile);
+    return profile?._tag === "BearerConnectionProfile" && profile.transport === "pinned_tls";
+  });
+  if (pinned.length > 0) return pinned;
   return routes.filter((route) => !sendsTokenInClear(routes, route));
 }
 
@@ -485,6 +496,10 @@ export function routesAfterRemoving(
 ): ReadonlyArray<ConnectionRoute> {
   const removed = routes.find((route) => connectionRouteId(route.target) === removedId);
   if (removed === undefined) return routes;
+  const profile = Option.getOrNull(removed.profile);
+  if (profile?._tag === "BearerConnectionProfile" && profile.transport === "pinned_tls") {
+    return [];
+  }
   return routes.filter((route) => {
     if (route === removed) return false;
     if (!isLearned(route)) return true;

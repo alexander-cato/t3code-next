@@ -156,16 +156,34 @@ const runScan = (input: ScannerTestInput) =>
     return yield* scanner.scan;
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreadOutcomes = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreadOutcomes = (
+  input: ScannerTestInput & {
+    readonly workspaceRoot: string;
+    readonly history?: "recent" | "all";
+  },
+) =>
   Effect.gen(function* () {
     const scanner = yield* AgentSessionScanner.AgentSessionScanner;
-    return yield* scanner.recentThreads(input.workspaceRoot).pipe(
+    return yield* scanner.recentThreads(input.workspaceRoot, [], input.history).pipe(
+      Stream.mapEffect((outcome) =>
+        outcome._tag === "Importable" && outcome.fullMessages !== undefined
+          ? outcome.fullMessages.pipe(
+              Stream.runCollect,
+              Effect.map((messages) => ({
+                ...outcome,
+                thread: { ...outcome.thread, messages: Array.from(messages) },
+              })),
+            )
+          : Effect.succeed(outcome),
+      ),
       Stream.runCollect,
       Effect.map((outcomes) => Array.from(outcomes)),
     );
   }).pipe(Effect.provide(layerScannerTest(input)));
 
-const runRecentThreads = (input: ScannerTestInput & { readonly workspaceRoot: string }) =>
+const runRecentThreads = (
+  input: ScannerTestInput & { readonly workspaceRoot: string; readonly history?: "recent" | "all" },
+) =>
   runRecentThreadOutcomes(input).pipe(
     Effect.map((outcomes) =>
       outcomes.flatMap((outcome) => (outcome._tag === "Importable" ? [outcome.thread] : [])),
@@ -1727,6 +1745,86 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("imports archived and older Codex sessions only with the complete history", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const rollout = (id: string, prompt: string) =>
+          [
+            encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd: workspace } }),
+            encodeTranscriptRecord({
+              type: "event_msg",
+              timestamp: "2026-05-01T10:00:00.000Z",
+              payload: { type: "user_message", message: prompt },
+            }),
+            encodeTranscriptRecord({
+              type: "response_item",
+              timestamp: "2026-05-01T10:01:00.000Z",
+              payload: {
+                type: "message",
+                role: "assistant",
+                content: [{ type: "output_text", text: "Done" }],
+              },
+            }),
+            ...Array.from({ length: 204 }, (_, index) =>
+              encodeTranscriptRecord({
+                type: "response_item",
+                payload: {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: `Message ${index}` }],
+                },
+              }),
+            ),
+          ].join("\n") + "\n";
+        const active = "019a5f00-0000-7000-8000-0000000000a1";
+        const archived = "019a5f00-0000-7000-8000-0000000000a2";
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "sessions",
+            "2026",
+            "08",
+            "20",
+            `rollout-2026-08-20T10-00-00-${active}.jsonl`,
+          ),
+          contents: rollout(active, "Active prompt"),
+          mtimeMs: nowMs - 4 * 24 * 60 * 60 * 1000,
+        });
+        yield* writeTranscript({
+          filePath: path.join(
+            codexHomePath,
+            "archived_sessions",
+            `rollout-2026-05-01T10-00-00-${archived}.jsonl`,
+          ),
+          contents: rollout(archived, "Archived prompt"),
+          mtimeMs: nowMs - 90 * 24 * 60 * 60 * 1000,
+        });
+        const sessions = (history: "recent" | "all") =>
+          runRecentThreads({
+            claudeHomePath,
+            codexHomePath,
+            workspaceRoot: workspace,
+            history,
+          });
+
+        const recent = yield* sessions("recent");
+        expect(recent.map((thread) => thread.providerSessionId)).toEqual([active]);
+        expect(recent[0]?.messages).toHaveLength(200);
+        const all = yield* sessions("all");
+        expect(all.map((thread) => thread.providerSessionId)).toEqual([active, archived]);
+        expect(all[1]?.messages.map((message) => message.text)).toEqual([
+          "Archived prompt",
+          "Done",
+          ...Array.from({ length: 204 }, (_, index) => `Message ${index}`),
+        ]);
+      }),
+    );
+
     it.effect("imports recent Claude, Codex, and Pi sessions for the selected project only", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -2382,25 +2480,28 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           mtimeMs: nowMs,
         });
 
-        const threads = yield* runRecentThreads({
-          claudeHomePath,
-          codexHomePath,
-          workspaceRoot: workspace,
-        });
+        for (const history of ["recent", "all"] as const) {
+          const threads = yield* runRecentThreads({
+            claudeHomePath,
+            codexHomePath,
+            workspaceRoot: workspace,
+            history,
+          });
 
-        expect(
-          threads.map((thread) => ({
-            id: thread.providerSessionId,
-            title: thread.title,
-            messages: thread.messages.map((message) => message.text),
-          })),
-        ).toEqual([
-          {
-            id: threadId,
-            title: "Keep the first request",
-            messages: ["Keep the first request", "First reply", "Ask again", "Final reply"],
-          },
-        ]);
+          expect(
+            threads.map((thread) => ({
+              id: thread.providerSessionId,
+              title: thread.title,
+              messages: thread.messages.map((message) => message.text),
+            })),
+          ).toEqual([
+            {
+              id: threadId,
+              title: "Keep the first request",
+              messages: ["Keep the first request", "First reply", "Ask again", "Final reply"],
+            },
+          ]);
+        }
       }),
     );
 

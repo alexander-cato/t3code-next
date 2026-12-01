@@ -29,6 +29,7 @@ import {
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
+  sendNativeSubagentMessage,
   cancelQueuedRun,
   createThread,
   deleteThread,
@@ -262,6 +263,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     resolveGuestMessage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:resolve-guest-message",
       execute: resolveGuestMessage,
+      scheduler,
+      concurrency,
+    }),
+    sendNativeSubagentMessage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:send-native-subagent-message",
+      execute: sendNativeSubagentMessage,
       scheduler,
       concurrency,
     }),

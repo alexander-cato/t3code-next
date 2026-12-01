@@ -307,7 +307,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
       yield* fs.writeFileString(path.join(cwd, "z-gate"), "gate\n");
       const sharedPack = path.join(cwd, ".git/objects/pack/tmp_pack_other_operation");
       yield* fs.writeFileString(sharedPack, "owned by another Git operation");
-      let objectDirectory = path.join(cwd, ".git/objects");
+      let objectDirectory: string | undefined;
       const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
@@ -331,14 +331,16 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
           ),
         ),
       );
-      const packs = (yield* fs.readDirectory(path.join(objectDirectory, "pack"))).filter(
-        (name) => name.startsWith("tmp_pack_") && name !== "tmp_pack_other_operation",
+      assert.isDefined(objectDirectory);
+      // Batch fsync can put the in-flight pack in a nested temporary object directory.
+      const packs = (yield* fs.readDirectory(objectDirectory!, { recursive: true })).filter(
+        (entry) =>
+          path.basename(path.dirname(entry)) === "pack" &&
+          path.basename(entry).startsWith("tmp_pack_"),
       );
       assert.strictEqual(packs.length, 1);
-      assert.isAbove(
-        Number((yield* fs.stat(path.join(objectDirectory, "pack", packs[0]!))).size),
-        1024 * 1024,
-      );
+      const pendingPack = path.join(objectDirectory!, packs[0]!);
+      assert.isAbove(Number((yield* fs.stat(pendingPack)).size), 1024 * 1024);
       // An overlapping capture publishes the same large blob while the first
       // still owns an unfinished pack. Its objects/ref must survive either exit.
       const concurrentRef = CheckpointRef.make("refs/t3/checkpoints/concurrent");
@@ -380,8 +382,8 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
         sharedPackBytes,
       );
       assert.strictEqual((yield* git(["rev-parse", concurrentRef])).stdout, concurrentOid);
-      assert.isFalse(yield* fs.exists(path.join(objectDirectory, "pack", packs[0]!)));
-      assert.isFalse(yield* fs.exists(objectDirectory));
+      assert.isFalse(yield* fs.exists(pendingPack));
+      assert.isFalse(yield* fs.exists(objectDirectory!));
       assert.strictEqual(yield* fs.readFileString(sharedPack), "owned by another Git operation");
       if (stop !== "success")
         assert.strictEqual((yield* git(["rev-parse", checkpointRef])).stdout, originalCheckpoint);
@@ -391,7 +393,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
 
       yield* git(["config", "filter.barrier.clean", "cat"]);
       yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-      assert.isFalse(yield* fs.exists(objectDirectory));
+      assert.isFalse(yield* fs.exists(objectDirectory!));
       const blob = (yield* git(["hash-object", "a-media.bin"])).stdout.trim();
       assert.strictEqual(
         (yield* git(["rev-parse", `${checkpointRef}:a-media.bin`])).stdout.trim(),

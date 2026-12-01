@@ -361,7 +361,10 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       : statusAuth;
   const probe =
     auth.status === "unauthenticated"
-      ? { status: "error" as const, message: "Run `fx login` to sign in." }
+      ? {
+          status: "error" as const,
+          message: "Sign in from this provider's Account settings or run `fx login`.",
+        }
       : auth.status === "unknown"
         ? {
             status: "warning" as const,

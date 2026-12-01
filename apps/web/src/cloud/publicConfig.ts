@@ -2,7 +2,9 @@ import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
 } from "@t3tools/shared/relayAuth";
+import { normalizeOidcIssuer } from "@t3tools/shared/oidc";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { resolveForkTracingConfig } from "@t3tools/shared/forkTelemetry";
 import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
@@ -74,7 +76,8 @@ export function relayTelemetryEnabled(): boolean | null {
   if (typeof window === "undefined") return true;
   if (window.desktopBridge) {
     desktopRelayTelemetry ??= window.desktopBridge.getRelayTelemetryEnabled();
-    return desktopRelayTelemetry;
+    // The desktop knows its policy; the bundled server knows the user's usage data opt-out.
+    return serverRelayTelemetry === false ? false : desktopRelayTelemetry;
   }
   return serverRelayTelemetry ?? (isHostedStaticApp() ? true : null);
 }
@@ -85,18 +88,46 @@ export function resolveRelayTracingConfig() {
     return null;
   }
   const { relayTracing } = resolveCloudPublicConfig();
-  return relayTracing.tracesUrl && relayTracing.tracesDataset && relayTracing.tracesToken
-    ? {
-        tracesUrl: relayTracing.tracesUrl,
-        tracesDataset: relayTracing.tracesDataset,
-        tracesToken: relayTracing.tracesToken,
-      }
-    : null;
+  return resolveForkTracingConfig(relayTracing);
+}
+
+function oidcEnv() {
+  return {
+    issuer: trimNonEmpty(import.meta.env.VITE_T3CODE_OIDC_ISSUER as string | undefined),
+    webClientId: trimNonEmpty(import.meta.env.VITE_T3CODE_OIDC_WEB_CLIENT_ID as string | undefined),
+    desktopClientId: trimNonEmpty(
+      import.meta.env.VITE_T3CODE_OIDC_DESKTOP_CLIENT_ID as string | undefined,
+    ),
+  };
+}
+
+/** A build with any OIDC setting uses OIDC accounts only, matching the server and relay. */
+export function cloudAuthProvider(): "clerk" | "oidc" {
+  const env = oidcEnv();
+  return env.issuer || env.webClientId || env.desktopClientId ? "oidc" : "clerk";
+}
+
+export function resolveOidcClientConfig(): { issuer: string; clientId: string } | null {
+  const env = oidcEnv();
+  const issuer = normalizeOidcIssuer(env.issuer);
+  const isDesktop = typeof window !== "undefined" && window.desktopBridge !== undefined;
+  const clientId = isDesktop ? env.desktopClientId : env.webClientId;
+  return issuer && clientId ? { issuer, clientId } : null;
+}
+
+function hasOidcCloudPublicConfig(): boolean {
+  if (!resolveOidcClientConfig()) return false;
+  // PKCE needs WebCrypto, and the callback must return to a registered secure origin.
+  return (
+    typeof window === "undefined" || window.desktopBridge !== undefined || window.isSecureContext
+  );
 }
 
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
-  if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
+  if (!config.relayUrl) return false;
+  if (cloudAuthProvider() === "oidc") return hasOidcCloudPublicConfig();
+  if (!config.clerkPublishableKey || !config.clerkJwtTemplate) {
     return false;
   }
 

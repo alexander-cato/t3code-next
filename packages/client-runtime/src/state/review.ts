@@ -116,7 +116,17 @@ export function createReviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.reviewGetBranchCommits,
       staleTimeMs: 5_000,
     }),
+    /** Resolves a typed compare target against the repository before a client keeps it. */
+    validateBaseRef: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:review:validate-base-ref",
+      tag: WS_METHODS.reviewGetBranchCommits,
+    }),
     diffPreview,
+    blame: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:review:blame",
+      tag: WS_METHODS.reviewGetBlame,
+      staleTimeMs: 5_000,
+    }),
     diffFilePatch: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:review:diff-file-patch",
       staleTimeMs: 5 * 60_000,

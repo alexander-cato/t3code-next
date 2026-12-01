@@ -48,6 +48,7 @@ jobs:
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
+      test_web_scenarios: ${{ steps.detect.outputs.test_web_scenarios }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
@@ -62,12 +63,19 @@ jobs:
           sparse-checkout: |
             /pnpm-workspace.yaml
             /.github/scripts/ci-changes.cjs
+            /.github/scripts/check-migration-collisions.cjs
             /.github/scripts/validate-nightly-dispatch.cjs
             /.github/actions/ci-changes/
             /*/package.json
             /*/*/package.json
             !/.repos/
           sparse-checkout-cone-mode: false
+
+      - name: Check SQLite migration IDs against upstream nightly
+        if: github.repository == 'alexander-cato/t3code-next'
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/upstream/nightly
+          node .github/scripts/check-migration-collisions.cjs
 
       - name: Validate explicit nightly CI dispatch
         if: github.event_name == 'workflow_dispatch'
@@ -148,6 +156,9 @@ jobs:
 
       - name: Check i18n catalogs
         run: vp run i18n:check
+
+      - name: Verify the server filesystem lint rule
+        run: vp test run --project root oxlint-plugin-t3code/rules/no-sync-filesystem.test.ts
 
       - name: Check
         run: vp check
@@ -373,7 +384,7 @@ jobs:
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
       - name: Test fork release and nightly sync
-        run: node --test .github/scripts/catalog-merge.test.cjs .github/scripts/codeql-gate.test.cjs .github/scripts/fork-pr-workflow.test.cjs .github/scripts/fork-release-plan.test.cjs .github/scripts/fork-sync-review.test.cjs .github/scripts/fork-release-notes.test.cjs .github/scripts/sync-upstream-nightly.test.cjs .github/scripts/validate-nightly-dispatch.test.cjs .github/scripts/verify-fork-artifacts.test.cjs
+        run: node --test .github/scripts/catalog-merge.test.cjs .github/scripts/check-migration-collisions.test.cjs .github/scripts/codeql-gate.test.cjs .github/scripts/fork-pr-workflow.test.cjs .github/scripts/fork-release-plan.test.cjs .github/scripts/fork-sync-review.test.cjs .github/scripts/fork-release-notes.test.cjs .github/scripts/sync-upstream-nightly.test.cjs .github/scripts/validate-nightly-dispatch.test.cjs .github/scripts/verify-fork-artifacts.test.cjs
 
       - name: Test release checks
         run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/mobile-preview-comment.test.cjs .github/scripts/mobile-ios-preview-record.test.cjs .github/scripts/test-delta.test.cjs .github/scripts/workflow-credentials.test.cjs
@@ -463,6 +474,11 @@ jobs:
 
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  test_web_scenarios:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_web_scenarios != 'false' }}
+    uses: ./.github/workflows/web-replay-scenarios.yml
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
@@ -709,6 +725,7 @@ jobs:
         build,
         test,
         test_web,
+        test_web_scenarios,
         test_server,
         rust,
         mobile_native_static_analysis,

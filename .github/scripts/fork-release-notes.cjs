@@ -33,7 +33,8 @@ function commitHighlights(commit) {
   if (trailers.length > 0) {
     return trailers
       .map((match) => cleanHighlight(match[1]))
-      .filter((text) => text && !/^(?:none|no|n\/a)\.?$/i.test(text));
+      .filter((text) => text && !/^(?:none|no|n\/a)\.?$/i.test(text))
+      .map((text) => ({ text, curated: true }));
   }
   const conventional = /^(feat|fix|perf|revert)(?:\(([^)]*)\))?!?:\s*(.+)$/i.exec(subject);
   if (!conventional) return [];
@@ -50,7 +51,7 @@ function commitHighlights(commit) {
   )
     return [];
   const text = cleanHighlight(conventional[3]);
-  return text ? [text[0].toUpperCase() + text.slice(1)] : [];
+  return text ? [{ text: text[0].toUpperCase() + text.slice(1), curated: false }] : [];
 }
 
 function upstreamHighlights(body) {
@@ -215,7 +216,9 @@ async function generateForkReleaseNotes({
       forkCommits
         .filter((commit) => !newShas || newShas.has(commit.sha))
         .reverse()
-        .flatMap(commitHighlights),
+        .flatMap(commitHighlights)
+        .sort((a, b) => Number(b.curated) - Number(a.curated))
+        .map(({ text }) => text),
     );
   }
   const upstreamNotes = uniqueHighlights(

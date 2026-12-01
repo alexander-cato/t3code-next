@@ -394,6 +394,11 @@ export function applyOrchestrationV2ProjectionEvent(
     }
     case "node.updated":
       return { ...base, nodes: upsertEntity(base.nodes, event.payload) };
+    case "native-subagent-message.updated":
+      return {
+        ...base,
+        nativeSubagentMessages: upsertEntity(base.nativeSubagentMessages ?? [], event.payload),
+      };
     case "subagent.updated":
       return {
         ...base,

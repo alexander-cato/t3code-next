@@ -24,6 +24,12 @@ export function composerShortcutCommands(
     "composer.decreaseEffort": ({ event }) => {
       if (!event.repeat) composerRef.current?.stepReasoningEffort(-1);
     },
+    "composer.previousModel": ({ event }) => {
+      if (!event.repeat) composerRef.current?.stepModel(-1);
+    },
+    "composer.nextModel": ({ event }) => {
+      if (!event.repeat) composerRef.current?.stepModel(1);
+    },
     "composer.host": openControl(composerRef, "composer.host"),
     "composer.effort": openControl(composerRef, "composer.effort"),
     "composer.mode": openControl(composerRef, "composer.mode"),

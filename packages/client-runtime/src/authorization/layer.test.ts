@@ -308,6 +308,30 @@ const prepareDirectBearer = Effect.fn("TestRemoteAuthorization.prepareDirectBear
 });
 
 describe("RemoteEnvironmentAuthorization", () => {
+  it.effect("does not ask the relay to authorize a locally enrolled TLS environment", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ responses: [] });
+      const authorization =
+        yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.pipe(
+          Effect.provide(harness.layer),
+        );
+      const error = yield* authorization
+        .authorizeDpop({ expectedEnvironmentId: ENVIRONMENT_ID })
+        .pipe(
+          Effect.provideService(
+            ClientCapabilities.PinnedTlsEnrollments,
+            Effect.succeed([
+              { environmentId: ENVIRONMENT_ID, origin: new URL(ENDPOINT.httpBaseUrl).origin },
+            ]),
+          ),
+          Effect.flip,
+        );
+      expect(error).toMatchObject({ reason: "configuration" });
+      expect(yield* Ref.get(harness.bootstrapCalls)).toBe(0);
+      expect(harness.fetch.calls).toHaveLength(0);
+    }),
+  );
+
   it.effect("prepares a cold direct bearer connection with one descriptor request", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

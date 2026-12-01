@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "deploy": "alchemy deploy",
+    "migrate:postgres": "node scripts/migrate-postgres.ts",
     "push:android:smoke": "node scripts/android-push-smoke.ts",
     "push:android:watch": "node scripts/android-push-watch.ts",
     "tunnels:census": "node scripts/tunnel-census.ts",
@@ -27,7 +28,8 @@
     "@t3tools/shared": "workspace:*",
     "alchemy": "catalog:",
     "drizzle-orm": "1.0.0-rc.5",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jose": "catalog:"
   },
   "devDependencies": {
     "@alchemy.run/test": "catalog:",

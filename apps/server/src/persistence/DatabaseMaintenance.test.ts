@@ -131,6 +131,7 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         const path = yield* Path.Path;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-requested-reclaim-" });
         const dbPath = path.join(baseDir, "userdata", "statev2.sqlite");
+        const runtimePath = path.join(path.dirname(dbPath), "server-runtime.json");
         const files = DatabaseMaintenance.reclaimFiles(path, dbPath);
         yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
         const autoVacuum = Effect.flatMap(
@@ -149,12 +150,12 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
         // Every server exit runs this; without a request it must leave the database alone.
-        yield* DatabaseMaintenance.runRequestedReclaim(dbPath);
+        yield* DatabaseMaintenance.runRequestedReclaim(dbPath, runtimePath);
         assert.equal(yield* autoVacuum, 0);
 
         yield* fs.writeFileString(files.request, "");
         yield* fs.writeFileString(files.failure, "an earlier failure");
-        yield* DatabaseMaintenance.runRequestedReclaim(dbPath);
+        yield* DatabaseMaintenance.runRequestedReclaim(dbPath, runtimePath);
         assert.isFalse(yield* fs.exists(files.request));
         assert.isFalse(yield* fs.exists(files.failure));
         assert.equal(yield* autoVacuum, 2);
@@ -168,7 +169,11 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         yield* fs.makeDirectory(path.dirname(brokenPath));
         yield* fs.writeFileString(brokenPath, "not a database");
         yield* fs.writeFileString(broken.request, "");
-        yield* DatabaseMaintenance.runRequestedReclaim(brokenPath);
+        yield* DatabaseMaintenance.runRequestedReclaim(
+          brokenPath,
+          path.join(path.dirname(brokenPath), "server-runtime.json"),
+        );
+        assert.equal(yield* fs.readFileString(brokenPath), "not a database");
         assert.isFalse(
           yield* fs.exists(broken.request),
           "a failed repair must not rerun on every exit",
@@ -247,6 +252,48 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
         assert.equal(refused._tag, "DatabaseInUseError");
         assert.equal((yield* fs.stat(dbPath)).size, sizeBefore);
+        const beforeFailure = yield* fs.readFile(dbPath);
+        const failedBeforeInstall = yield* maintenance
+          .compact(dbPath, (step) =>
+            step === "install" ? Effect.die("interrupted before installation") : Effect.void,
+          )
+          .pipe(Effect.exit);
+        assert.equal(failedBeforeInstall._tag, "Failure");
+        assert.deepEqual(yield* fs.readFile(dbPath), beforeFailure);
+        const corruptCopy = yield* maintenance
+          .compact(dbPath, (step) =>
+            step === "verify"
+              ? Effect.gen(function* () {
+                  const directory = path.dirname(dbPath);
+                  const staged = (yield* fs.readDirectory(directory)).find((name) =>
+                    name.startsWith(".compact-"),
+                  );
+                  assert.isDefined(staged);
+                  yield* fs.writeFileString(
+                    path.join(directory, staged ?? "", "compacted.sqlite"),
+                    "corrupted copy",
+                  );
+                }).pipe(Effect.orDie)
+              : Effect.void,
+          )
+          .pipe(Effect.flip);
+        assert.equal(corruptCopy._tag, "DatabaseCompactError");
+        assert.deepEqual(yield* fs.readFile(dbPath), beforeFailure);
+        const wroteBeforeInstall = yield* maintenance
+          .compact(dbPath, (step) =>
+            step === "install"
+              ? Effect.flatMap(
+                  SqlClient.SqlClient,
+                  (sql) => sql`INSERT INTO retained_data VALUES ('committed during compaction')`,
+                ).pipe(
+                  Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+                  Effect.asVoid,
+                  Effect.orDie,
+                )
+              : Effect.void,
+          )
+          .pipe(Effect.flip);
+        assert.equal(wroteBeforeInstall._tag, "DatabaseCompactError");
 
         const clock = yield* Clock.Clock;
         const pauses: number[] = [];
@@ -266,13 +313,16 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             }),
           );
         assert.deepEqual(pauses, [], "offline doctor must not throttle compaction");
-        assert.deepEqual(steps, ["prune-events", "vacuum", "rebuild-search", "checkpoint"]);
+        assert.deepEqual(steps, ["vacuum", "prune-events", "rebuild-search", "verify", "install"]);
         assert.equal(result.deletedReceiptCount, 51);
         assert.isBelow(result.afterBytes, result.beforeBytes - 3 * 1024 * 1024);
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
-          assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [{ value: "keep" }]);
+          assert.deepEqual(yield* sql`SELECT value FROM retained_data ORDER BY rowid`, [
+            { value: "keep" },
+            { value: "committed during compaction" },
+          ]);
           assert.deepEqual(
             yield* sql`
               SELECT messages.message_id AS "messageId"

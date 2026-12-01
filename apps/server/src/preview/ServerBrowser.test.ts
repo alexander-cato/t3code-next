@@ -17,6 +17,8 @@ import {
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
+  type PreviewEvent,
+  type PreviewWebMcpDocument,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -217,6 +219,10 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
       url = next;
     },
     title: vi.fn(async () => "test page"),
+    evaluateHandle: vi.fn(async () => ({
+      evaluate: vi.fn(async () => false),
+      dispose: vi.fn(async () => {}),
+    })),
     viewportSize: vi.fn(() => viewport),
     setViewportSize: vi.fn(async (size: typeof viewport) => {
       viewport = size;
@@ -568,6 +574,110 @@ const viewerInput = (tabId: string, canOperate: boolean) => ({
   maxHeight: 800,
   quality: 70,
 });
+
+const nextWebMcp = (
+  events: PubSub.Subscription<PreviewEvent>,
+  tabId: string,
+  matches: (document: PreviewWebMcpDocument | undefined) => boolean,
+) =>
+  Effect.gen(function* () {
+    for (;;) {
+      const event = yield* PubSub.take(events);
+      if (event.type === "navigated" && event.tabId === tabId && matches(event.snapshot.webMcp))
+        return event.snapshot.webMcp;
+    }
+  });
+
+it.effect.each([
+  { name: "same-URL reload", next: "https://tools.example/one" },
+  { name: "same-origin navigation", next: "https://tools.example/two" },
+])("publishes WebMCP grant, ${name} and revoke with document identity", ({ next }) =>
+  Effect.gen(function* () {
+    const { browser, tabId } = yield* ready;
+    const manager = yield* Manager.PreviewManager;
+    const events = yield* manager.subscribeEvents;
+    const { page, sessions } = contexts[0]!;
+    const key = { threadId: scope.thread.threadId, tabId };
+    const first = "https://tools.example/one";
+    const access = (input: Omit<Parameters<typeof browser.webMcpAccess>[0], keyof typeof key>) =>
+      browser.webMcpAccess({ ...key, ...input });
+    const load = (url: string) => {
+      page.commit(url);
+      sessions[0]!.emit("Page.frameNavigated", { frame: { url } });
+      page.emit("load");
+    };
+
+    expect(yield* access({ action: "status" })).toEqual({ origin: null, approved: false });
+    const handle = { evaluate: vi.fn(async () => true), dispose: vi.fn(async () => {}) };
+    page.evaluateHandle.mockResolvedValue(handle);
+    load(first);
+    const initial = (yield* nextWebMcp(events, tabId, (document) => document !== undefined))!;
+    expect(initial).toMatchObject({ origin: "https://tools.example", approved: false });
+    expect(yield* access({ action: "status" })).toEqual(initial);
+
+    expect(
+      yield* access({ action: "grant", origin: initial.origin }).pipe(Effect.flip),
+    ).toMatchObject({ code: "denied" });
+    const approval = { origin: initial.origin, documentId: initial.documentId };
+    expect(yield* access({ action: "grant", ...approval })).toEqual({ ...initial, approved: true });
+    expect(yield* nextWebMcp(events, tabId, (document) => document?.approved === true)).toEqual({
+      ...initial,
+      approved: true,
+    });
+
+    handle.evaluate.mockResolvedValueOnce(false);
+    expect(yield* access({ action: "grant", ...approval }).pipe(Effect.flip)).toMatchObject({
+      code: "denied",
+    });
+    load(next);
+    const fresh = (yield* nextWebMcp(
+      events,
+      tabId,
+      (document) => document !== undefined && document.documentId !== initial.documentId,
+    ))!;
+    expect(fresh).toMatchObject({ origin: initial.origin, approved: false });
+    expect(yield* access({ action: "grant", ...approval }).pipe(Effect.flip)).toMatchObject({
+      code: "denied",
+    });
+    expect(yield* access({ action: "status" })).toEqual(fresh);
+
+    const current = { origin: fresh.origin, documentId: fresh.documentId };
+    const validating = yield* Deferred.make<void>();
+    const validation = Promise.withResolvers<boolean>();
+    handle.evaluate.mockImplementationOnce(() => {
+      Deferred.doneUnsafe(validating, Effect.void);
+      return validation.promise;
+    });
+    const pendingGrant = yield* access({ action: "grant", ...current }).pipe(
+      Effect.flip,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(validating);
+    yield* access({ action: "revoke", documentId: fresh.documentId });
+    validation.resolve(true);
+    expect(yield* Fiber.join(pendingGrant)).toMatchObject({ code: "denied" });
+
+    yield* access({ action: "grant", ...current });
+    yield* nextWebMcp(events, tabId, (document) => document?.approved === true);
+    expect(
+      yield* access({ action: "revoke", documentId: initial.documentId }).pipe(Effect.flip),
+    ).toMatchObject({ code: "denied" });
+    expect(yield* access({ action: "revoke", documentId: fresh.documentId })).toEqual(fresh);
+    expect(yield* nextWebMcp(events, tabId, (document) => document?.approved === false)).toEqual(
+      fresh,
+    );
+    expect((yield* manager.list(key)).sessions[0]?.webMcp).toEqual(fresh);
+
+    page.evaluateHandle.mockResolvedValue({
+      evaluate: vi.fn(async () => false),
+      dispose: vi.fn(async () => {}),
+    });
+    load("https://tools.example/unsupported");
+    yield* nextWebMcp(events, tabId, (document) => document === undefined);
+    expect(yield* access({ action: "status" })).toEqual({ origin: null, approved: false });
+    expect((yield* manager.list(key)).sessions[0]?.webMcp).toBeUndefined();
+  }).pipe(Effect.provide(layer)),
+);
 /** Fills a viewer's output with frames; resolves once every one of them is acknowledged. */
 const stallViewer = (viewer: ServerBrowser.ServerBrowserViewer) => {
   const output = viewer.output as unknown as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;

@@ -36,14 +36,14 @@ function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpC
   );
 }
 
-export function layerForCurrentOrigin() {
+export function layerForCurrentOrigin(options?: Pick<RequestInit, "redirect">) {
   return Layer.unwrap(
     Effect.sync(() => {
       const layerBase = layerRemoteHttpClient(globalThis.fetch);
       if (isSameOriginBrowserPrimary()) {
         return Layer.merge(
           layerBase,
-          Layer.succeed(FetchHttpClient.RequestInit, { credentials: "include" }),
+          Layer.succeed(FetchHttpClient.RequestInit, { ...options, credentials: "include" }),
         );
       }
 
@@ -54,7 +54,7 @@ export function layerForCurrentOrigin() {
 
       return Layer.merge(
         layerBearerClient,
-        Layer.succeed(FetchHttpClient.RequestInit, { credentials: "omit" }),
+        Layer.succeed(FetchHttpClient.RequestInit, { ...options, credentials: "omit" }),
       );
     }),
   );

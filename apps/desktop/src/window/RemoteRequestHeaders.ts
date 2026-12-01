@@ -11,6 +11,11 @@ export interface MainWindowRequestHeaderPolicy {
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
+  readonly connectTls?: {
+    readonly origins: ReadonlySet<string>;
+    readonly gateways: ReadonlyMap<string, { readonly name: string; readonly value: string }>;
+    readonly enrollmentUnavailable: boolean;
+  };
 }
 
 export interface MainWindowRequestHeaderDetails {
@@ -46,6 +51,25 @@ function toHttpOrigin(url: URL): string {
     return `https://${url.host}`;
   }
   return url.origin;
+}
+
+export function shouldBlockDirectConnectTlsRequest(
+  policy: MainWindowRequestHeaderPolicy,
+  details: Pick<MainWindowRequestHeaderDetails, "url" | "webContentsId">,
+): boolean {
+  const transport = policy.connectTls;
+  if (transport === undefined) return false;
+  const url = URL.parse(details.url);
+  if (url === null) return false;
+  const secure = URL.parse(`https://${url.host}`);
+  return (
+    (secure !== null && transport.origins.has(secure.origin)) ||
+    (transport.enrollmentUnavailable &&
+      details.webContentsId === policy.mainWebContentsId &&
+      (url.protocol === "https:" ||
+        url.protocol === "wss:" ||
+        !isLoopbackHostname(normalizeHostname(url.hostname))))
+  );
 }
 
 function isSubframe(details: MainWindowRequestHeaderDetails): boolean {
@@ -116,14 +140,48 @@ export function installMainWindowRemoteRequestHeaderPolicy(
   session: Pick<Electron.Session, "webRequest">,
   policy: MainWindowRequestHeaderPolicy,
 ): () => void {
+  const transport = policy.connectTls;
+  const protect =
+    transport !== undefined && (transport.enrollmentUnavailable || transport.origins.size > 0);
+  if (protect) {
+    session.webRequest.onBeforeRequest(
+      { urls: REMOTE_REQUEST_URL_PATTERNS },
+      (details, callback) => {
+        const cancel = shouldBlockDirectConnectTlsRequest(policy, details);
+        callback(cancel ? { cancel: true } : {});
+      },
+    );
+  }
   session.webRequest.onBeforeSendHeaders(
     { urls: REMOTE_REQUEST_URL_PATTERNS },
     (details, callback) => {
       const requestHeaders = stripDesktopOriginHeaders(policy, details);
+      const url = URL.parse(details.url);
+      const proof = url === null ? undefined : transport?.gateways.get(toHttpOrigin(url));
+      // Sandboxed asset documents can load their own signed resources. RPC and
+      // authenticated API traffic can only originate in the app's main frame.
+      const signedAsset =
+        url?.protocol === "http:" &&
+        url.pathname.startsWith("/api/assets/") &&
+        (details.method === "GET" || details.method === "HEAD");
+      if (
+        proof !== undefined &&
+        details.webContentsId === policy.mainWebContentsId &&
+        (!isSubframe(details) || signedAsset)
+      ) {
+        callback({
+          requestHeaders: {
+            ...(requestHeaders ?? details.requestHeaders),
+            [proof.name]: proof.value,
+          },
+        });
+        return;
+      }
       callback(requestHeaders === undefined ? {} : { requestHeaders });
     },
   );
   return () => {
+    if (protect) session.webRequest.onBeforeRequest(null);
     session.webRequest.onBeforeSendHeaders(null);
   };
 }

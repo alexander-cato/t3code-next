@@ -13,10 +13,15 @@ import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import {
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
 import { upsertServiceEnv } from "./service.ts";
 import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
 
@@ -164,6 +169,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     readonly restartFails?: boolean;
     readonly fails?: boolean;
     readonly reportStatus?: boolean;
+    readonly running?: boolean;
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
     /** Lines the run prints, with `<baseDir>` standing for the test's home. */
@@ -300,6 +306,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       envAfter: "",
     },
     {
+      label: "status reports live event-loop health in JSON",
+      reportStatus: true,
+      running: true,
+      installed: false,
+      env: "",
+      args: ["--json"],
+      installs: 0,
+      restarts: 0,
+      envAfter: "",
+      json: { eventLoop: { delayP99Ms: 7, utilization: 0.125, stallsTotal: 3 } },
+    },
+    {
+      label: "status prints live event-loop health",
+      reportStatus: true,
+      running: true,
+      installed: true,
+      env: "",
+      args: [],
+      installs: 0,
+      restarts: 0,
+      envAfter: "",
+      prints: ["Event loop: p99 7 ms, utilization 12.5%, stalls 3"],
+    },
+    {
       label: "a host override gets no --no-lan hint it would ignore",
       installed: true,
       reportStatus: true,
@@ -335,6 +365,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      if (input.running === true) {
+        const stateDir = `${baseDir}/userdata`;
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* persistServerRuntimeState({
+          path: `${stateDir}/server-runtime.json`,
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: 3773,
+          }),
+        });
+      }
+      const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({
+          status: "ok",
+          eventLoop: { delayP99Ms: 7, utilization: 0.125, stallsTotal: 3 },
+        }),
+      );
       let installs = 0;
       let restarts = 0;
       const status = {
@@ -388,6 +435,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         : Command.runWith(upCommand, { version: packageJson.version });
       const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
         Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
         input.answer === undefined
           ? (effect) => effect
           : Effect.provideService(Terminal.Terminal, answering(input.answer)),
@@ -397,11 +445,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         ),
         Effect.provide(
           Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
             Layer.fresh(TestConsole.layer),
           ),
         ),
       );
+      if (input.running === true) {
+        expect(fetch).toHaveBeenCalledExactlyOnceWith(
+          expect.any(URL),
+          expect.objectContaining({ method: "GET", redirect: "error" }),
+        );
+        expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:3773/health");
+      } else {
+        expect(fetch).not.toHaveBeenCalled();
+      }
       for (const line of input.prints ?? []) {
         expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
       }

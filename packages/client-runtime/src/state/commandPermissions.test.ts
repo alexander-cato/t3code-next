@@ -159,6 +159,10 @@ describe("command permissions", () => {
     { method: WS_METHODS.workspaceAddTaskFolderRepository, scope: AuthSourceControlWriteScope },
     { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
     { method: WS_METHODS.providerMcpSignInComplete, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpConnectorsSave, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpConnectorsSignInComplete, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.mcpConnectorsRevoke, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.previewWebMcpAccess, scope: AuthPreviewOperateScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>
     Effect.gen(function* () {
       const registry = yield* setup;

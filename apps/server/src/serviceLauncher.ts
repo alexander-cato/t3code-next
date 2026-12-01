@@ -661,7 +661,33 @@ async function restoreTarget(path: string): Promise<string> {
   throw new Error(`Too many symbolic links resolving ${path}.`);
 }
 
-async function restoreDatabaseBackup(
+async function invalidateLegacyMigrationBackup(dbPath: string): Promise<void> {
+  const migrationBackups = `${dbPath}.backups`;
+  try {
+    if (!(await NodeFSP.stat(migrationBackups)).isDirectory()) return;
+    // Older runtimes selected a migration archive using this file alone.
+    await NodeFSP.rm(NodePath.join(migrationBackups, "pending"), { force: true });
+    await syncDirectory(migrationBackups);
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return;
+    if (code !== "EACCES" && code !== "EPERM") throw cause;
+
+    // The parent can rename a directory even when its contents cannot be searched.
+    const parent = NodePath.dirname(migrationBackups);
+    const displaced = NodePath.join(
+      parent,
+      `.migration-backups-rollback-${NodeCrypto.randomUUID()}`,
+    );
+    await NodeFSP.rename(migrationBackups, displaced);
+    await syncDirectory(parent);
+    process.stderr.write(
+      `[service-launcher] Moved migration backups to ${displaced} during rollback because their legacy marker was inaccessible.\n`,
+    );
+  }
+}
+
+export async function restoreDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
 ): Promise<void> {
@@ -689,6 +715,7 @@ async function restoreDatabaseBackup(
     }
   }
   for (const directory of directories) await syncDirectory(directory);
+  await invalidateLegacyMigrationBackup(pending.dbPath);
 }
 
 async function discardDatabaseBackup(baseDir: string, updateId: string): Promise<void> {

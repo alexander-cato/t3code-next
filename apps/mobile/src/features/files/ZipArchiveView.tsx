@@ -17,7 +17,7 @@ import {
 } from "@t3tools/shared/filePreview";
 import { LegendList } from "@legendapp/list/react-native";
 import * as Schema from "effect/Schema";
-import { fetch } from "expo/fetch";
+import { readBoundedAssetBytes, withAssetBody } from "../../lib/assetBody";
 import { File } from "expo-file-system";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
@@ -112,34 +112,6 @@ function errorMessage(cause: unknown, fallback: string) {
   return cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : fallback;
 }
 
-async function readArchiveBody(
-  body: ReadableStream<Uint8Array>,
-  onProgress: (receivedBytes: number) => void,
-) {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > ARCHIVE_MAX_BYTES) throw new ZipFailureError({ failure: TOO_LARGE });
-      chunks.push(value);
-      onProgress(size);
-    }
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes.buffer;
-}
-
 async function openArchive(bytes: ArrayBuffer, signal: AbortSignal, password?: string) {
   let files: Awaited<ReturnType<typeof boundedZip>>;
   try {
@@ -221,21 +193,36 @@ function useZipArchive(input: {
         return openArchive(await file.arrayBuffer(), abort.signal);
       }
       const url = (await refresh()) ?? uri;
-      const response = await fetch(url, { signal: abort.signal });
-      if (!response.ok || !response.body) throw new ZipFailureError({ failure: NETWORK });
-      const bytes = await readArchiveBody(response.body, (receivedBytes) =>
-        setState({
-          status: "loading",
-          receivedBytes,
-          timeLeft: zipDownloadTimeLeft({
-            receivedBytes,
-            totalBytes: sizeBytes,
-            elapsedMs: Date.now() - startedAt,
-          }),
-        }),
+      const bytes = await withAssetBody(
+        url,
+        {
+          signal: abort.signal,
+          pinnedPrefixBytes: ARCHIVE_MAX_BYTES + 1,
+        },
+        async (response) => {
+          const body = response.body;
+          if (!response.ok || !body) throw new ZipFailureError({ failure: NETWORK });
+          const bytes = await readBoundedAssetBytes(
+            body,
+            ARCHIVE_MAX_BYTES,
+            abort.signal,
+            (receivedBytes) => {
+              setState({
+                status: "loading",
+                receivedBytes,
+                timeLeft: zipDownloadTimeLeft({
+                  receivedBytes,
+                  totalBytes: sizeBytes,
+                  elapsedMs: Date.now() - startedAt,
+                }),
+              });
+            },
+          );
+          if (bytes === null) throw new ZipFailureError({ failure: TOO_LARGE });
+          return bytes;
+        },
       );
-      abort.signal.throwIfAborted();
-      return openArchive(bytes, abort.signal);
+      return openArchive(bytes.buffer, abort.signal);
     })()
       .then((result) => {
         if (!abort.signal.aborted) setState(result);

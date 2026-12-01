@@ -62,6 +62,20 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
+  it("saves now on flush instead of waiting for the debounce", async () => {
+    using h = setup();
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "saved by shortcut");
+    h.sessions.flush(target);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.writes()).toEqual([[target, "saved by shortcut"]]);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+
+    h.sessions.flush({ ...target, relativePath: "not-open.txt" });
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toHaveLength(1);
+  });
+
   it("flushes on the last release and drops edits from retired editors", async () => {
     using h = setup();
     const releaseFirst = h.sessions.acquire(target, h.onPendingChange);

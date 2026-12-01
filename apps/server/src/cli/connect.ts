@@ -2,11 +2,16 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentConnectReachability,
+  ExecutionEnvironmentDescriptor,
   formatConnectReachable,
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
-import { RelayOkResponse } from "@t3tools/contracts/relay";
+import { RelayListEnvironmentsResponse, RelayOkResponse } from "@t3tools/contracts/relay";
+import {
+  parseConnectTlsOrigin,
+  readConnectTlsEnrollment,
+} from "@t3tools/shared/connectTlsEnrollment";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
@@ -34,6 +39,7 @@ import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
+import * as ConnectTls from "../cloud/ConnectTls.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -666,6 +672,155 @@ const connectLinkCommand = Command.make("link", {
   ),
 );
 
+class ConnectForwardError extends Schema.TaggedError<
+  ConnectForwardError,
+  { readonly brand: unique symbol }
+>()("ConnectForwardError", { message: Schema.String, cause: Schema.optional(Schema.Defect()) }) {}
+
+const discoverManagedEnvironments = Effect.fn("cloud.cli.discoverManagedEnvironments")(
+  function* () {
+    yield* requireConnectAllowed;
+    const tokens = yield* CliTokenManager.CloudCliTokenManager;
+    const token = yield* tokens.getExisting;
+    if (Option.isNone(token)) {
+      return yield* new ConnectForwardError({ message: "Sign in with `t3 connect login` first." });
+    }
+    const relayUrl = yield* relayUrlConfig;
+    const client = yield* HttpClient.HttpClient;
+    const { environments } = yield* client
+      .execute(
+        HttpClientRequest.get(`${relayUrl}/v1/environments`).pipe(
+          HttpClientRequest.bearerToken(token.value.accessToken),
+        ),
+      )
+      .pipe(
+        Effect.flatMap(filterRelayResponse),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayListEnvironmentsResponse)),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.timeout("10 seconds"),
+      );
+    return environments;
+  },
+);
+
+const encodeManagedDiscovery = Schema.encodeEffect(
+  Schema.fromJsonString(RelayListEnvironmentsResponse),
+);
+
+const connectDiscoverCommand = Command.make("discover", projectLocationFlags).pipe(
+  Command.withDescription("List managed pinned TLS environments linked to this account."),
+  Command.withHandler((flags) =>
+    runCloudCommand(
+      flags,
+      Effect.gen(function* () {
+        const environments = (yield* discoverManagedEnvironments()).filter(
+          (entry) => entry.transport === "pinned_tls",
+        );
+        yield* Console.log(yield* encodeManagedDiscovery({ environments }));
+      }),
+      { quietLogs: true },
+    ),
+  ),
+);
+
+const connectForwardCommand = Command.make("forward", {
+  ...projectLocationFlags,
+  environment: Flag.String("environment").pipe(Flag.withDescription("Enrolled environment ID.")),
+  port: Flag.Int("port").pipe(Flag.withDefault(0), Flag.withDescription("Local forwarding port.")),
+}).pipe(
+  Command.withDescription("Open an enrolled managed TLS connection on loopback."),
+  Command.withHandler((flags) =>
+    runCloudCommand(
+      flags,
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* requireConnectAllowed;
+          const { baseDir } = yield* ServerConfig.ServerConfig;
+          const enrollment = yield* Effect.tryPromise({
+            try: () => readConnectTlsEnrollment(baseDir, flags.environment),
+            catch: (cause) =>
+              new ConnectForwardError({
+                message: "Could not read the local TLS enrollment.",
+                cause,
+              }),
+          });
+          if (enrollment === null) {
+            return yield* new ConnectForwardError({
+              message: "This environment has no local TLS enrollment.",
+            });
+          }
+
+          const environments = yield* discoverManagedEnvironments();
+          const matches = environments.filter((entry) => entry.environmentId === flags.environment);
+          const entry = matches[0];
+          if (
+            matches.length !== 1 ||
+            entry?.transport !== "pinned_tls" ||
+            entry.endpoint.providerKind !== "cloudflare_tunnel"
+          ) {
+            return yield* new ConnectForwardError({
+              message: "Managed discovery does not match this environment's local TLS enrollment.",
+            });
+          }
+          const endpoint = yield* Effect.try({
+            try: () => parseConnectTlsOrigin(entry.endpoint.httpBaseUrl).origin,
+            catch: (cause) =>
+              new ConnectForwardError({
+                message: "Managed discovery returned an invalid TLS origin.",
+                cause,
+              }),
+          });
+          if (endpoint !== enrollment.origin) {
+            return yield* new ConnectForwardError({
+              message: "Managed discovery changed the enrolled TLS origin.",
+            });
+          }
+          const fs = yield* FileSystem.FileSystem;
+          const [cert, key, pin] = yield* Effect.all([
+            fs.readFile(enrollment.clientCert),
+            fs.readFile(enrollment.clientKey),
+            fs.readFile(enrollment.environmentCert),
+          ]);
+          const listener = yield* Effect.acquireRelease(
+            Effect.tryPromise({
+              try: () =>
+                ConnectTls.openTunnel({
+                  port: flags.port,
+                  endpoint,
+                  identity: { cert: Buffer.from(cert), key: Buffer.from(key) },
+                  environmentCertificate: Buffer.from(pin),
+                }),
+              catch: (cause) =>
+                new ConnectForwardError({
+                  message: "Could not start the local TLS forwarder.",
+                  cause,
+                }),
+            }),
+            (listener) => Effect.sync(listener.close),
+          );
+          const localOrigin = `http://127.0.0.1:${listener.port}`;
+          const client = yield* HttpClient.HttpClient;
+          const descriptor = yield* client
+            .execute(HttpClientRequest.get(`${localOrigin}/.well-known/t3/environment`))
+            .pipe(
+              Effect.flatMap(HttpClientResponse.filterStatusOk),
+              Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
+              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+              Effect.timeout("25 seconds"),
+            );
+          if (descriptor.environmentId !== flags.environment) {
+            return yield* new ConnectForwardError({
+              message: "The pinned TLS peer has a different environment ID.",
+            });
+          }
+          yield* Console.log(`Verified ${descriptor.label}. Connect at ${localOrigin}.`);
+          return yield* Effect.never;
+        }),
+      ),
+    ),
+  ),
+);
+
 const connectStatusCommand = Command.make("status", {
   ...projectLocationFlags,
   json: jsonFlag,
@@ -825,6 +980,8 @@ const connectLogoutCommand = Command.make("logout", {
 export const connectSubcommands = [
   connectLoginCommand,
   connectLinkCommand,
+  connectDiscoverCommand,
+  connectForwardCommand,
   connectPublishCommand,
   connectStatusCommand,
   connectUnlinkCommand,

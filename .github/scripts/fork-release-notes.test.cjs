@@ -232,6 +232,9 @@ test("deduplicates and bounds highlights while leaving room for a new upstream h
   const commits = Array.from({ length: 10 }, (_, index) =>
     commit(10 + index, `fix: repair action ${index}`),
   );
+  commits.unshift(
+    commit(31, "refactor: internal\n\nRelease-Note: Reopen closed threads after restart."),
+  );
   commits.push(commit(30, "fix(web): repair action 9 (#55)"));
   const { options } = fixture({
     ranges: { [`${previous}...${current}`]: [commits], [`${upstream}...${current}`]: [commits] },
@@ -239,6 +242,10 @@ test("deduplicates and bounds highlights while leaving room for a new upstream h
   const notes = summary(await generateForkReleaseNotes(options));
   assert.equal((notes.match(/^- /gm) ?? []).length, 7);
   assert.equal((notes.match(/Repair action 9/g) ?? []).length, 1);
+  assert.match(
+    notes,
+    /^## Our changes\n\n- \*\*Our fork:\*\* Reopen closed threads after restart\./,
+  );
   assert.match(notes, /Upstream improvement/);
   assert.equal((notes.match(/^- \*\*Our fork:/gm) ?? []).length, 6);
   assert.equal((notes.match(/^- \*\*Upstream:/gm) ?? []).length, 1);

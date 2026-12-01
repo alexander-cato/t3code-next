@@ -9,6 +9,7 @@ import {
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { desktopConnectTlsResourceUrl } from "../environments/desktopConnectTls";
 import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
@@ -273,7 +274,8 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     resolveUploadUrl: (relativeUrl) => {
       if (!canOperate(job.environmentId)) return null;
       const connection = readPreparedConnection(job.environmentId);
-      return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+      const url = connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+      return url === null ? null : desktopConnectTlsResourceUrl(url);
     },
     transport: (url) =>
       Effect.tryPromise({

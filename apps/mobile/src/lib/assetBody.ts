@@ -1,0 +1,102 @@
+import { downloadPinnedAssetFile } from "./pinnedAssetFile";
+import { isPinnedTlsAddress } from "../native/pinnedTlsAddress";
+
+interface AssetBody {
+  readonly body: Response["body"];
+  readonly ok: boolean;
+  readonly status: number;
+  readonly text: () => Promise<string>;
+}
+
+export async function withAssetBody<A>(
+  uri: string,
+  options: {
+    readonly signal: AbortSignal;
+    readonly headers?: Record<string, string>;
+    readonly pinnedPrefixBytes: number;
+    readonly pinnedRange?: false;
+  },
+  consume: (response: AssetBody) => Promise<A>,
+): Promise<A> {
+  if (!isPinnedTlsAddress(uri)) {
+    const { fetch } = await import("expo/fetch");
+    return consume(
+      await fetch(uri, {
+        signal: options.signal,
+        ...(options.headers ? { headers: options.headers } : {}),
+      }),
+    );
+  }
+
+  const url = new URL(uri);
+  url.hash = "";
+  const headers =
+    options.pinnedRange === false
+      ? options.headers
+      : { ...options.headers, Range: `bytes=0-${options.pinnedPrefixBytes - 1}` };
+  const copy = await downloadPinnedAssetFile(
+    url,
+    options.signal,
+    headers,
+    options.pinnedPrefixBytes,
+  );
+  if (copy === null) throw new Error("Asset read cancelled.");
+  const readerState: { stream: Response["body"] } = { stream: null };
+  try {
+    const { File } = await import("expo-file-system");
+    const local = new File(copy.uri);
+    if (options.signal.aborted) throw new Error("Asset read cancelled.");
+    return await consume({
+      get body() {
+        return (readerState.stream ??= local.readableStream());
+      },
+      ok: true,
+      status: 200,
+      text: () => local.text(),
+    });
+  } finally {
+    const { stream } = readerState;
+    if (stream && !stream.locked) await stream.cancel().catch(() => undefined);
+    copy.dispose();
+  }
+}
+
+export async function readBoundedAssetBytes(
+  body: ReadableStream<Uint8Array> | null,
+  maxBytes: number,
+  signal: AbortSignal,
+  onProgress?: (bytes: number) => void,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (body === null) throw new Error("Asset stream unavailable.");
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) return null;
+      chunks.push(value);
+      onProgress?.(size);
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+  signal.throwIfAborted();
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}

@@ -87,6 +87,16 @@ export const serverEventLoopDelayMax = Metric.gauge("t3_server_event_loop_delay_
   attributes: { unit: "ms" },
 });
 
+export const serverEventLoopDelayP99 = Metric.gauge("t3_server_event_loop_delay_p99", {
+  description: "99th percentile event loop delay over the last sample.",
+  attributes: { unit: "ms" },
+});
+
+export const serverEventLoopStallsTotal = Metric.counter("t3_server_event_loop_stalls_total", {
+  description: "Sample windows in which the server detected an event loop stall.",
+  incremental: true,
+});
+
 export const runsTotal = Metric.counter("t3_runs_total", {
   description: "Runs that finished, by outcome. A later rollback does not count again.",
   incremental: true,

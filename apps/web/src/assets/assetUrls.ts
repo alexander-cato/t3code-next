@@ -6,7 +6,7 @@ import {
   blockedAssetUrlState,
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
-  resolveAssetUrl,
+  resolveAssetUrl as resolvePublicAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AssetResource, EnvironmentId } from "@t3tools/contracts";
@@ -16,8 +16,18 @@ import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { desktopConnectTlsResourceUrl } from "../environments/desktopConnectTls";
 
-export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
+  const url = resolvePublicAssetUrl(httpBaseUrl, relativeUrl);
+  return url === null ? null : desktopConnectTlsResourceUrl(url);
+}
+
+export function desktopAssetUrlState(state: RuntimeAssetUrlState): RuntimeAssetUrlState {
+  return state._tag === "Success"
+    ? { ...state, url: desktopConnectTlsResourceUrl(state.url) }
+    : state;
+}
 
 export type AssetUrlState = RuntimeAssetUrlState & { readonly waiting?: boolean };
 
@@ -46,9 +56,11 @@ export function useAssetUrlState(
   );
   if (blocked !== null) return blocked;
   return {
-    ...assetUrlStateFromResult(
-      result,
-      preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+    ...desktopAssetUrlState(
+      assetUrlStateFromResult(
+        result,
+        preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
+      ),
     ),
     ...(result.waiting ? { waiting: true } : {}),
   };

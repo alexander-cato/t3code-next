@@ -199,12 +199,17 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 policy settings",
   "t3 triage",
   "t3 connect",
+  "t3 connect discover",
+  "t3 connect forward",
   "t3 connect link",
   "t3 connect login",
   "t3 connect logout",
   "t3 connect publish",
   "t3 connect status",
   "t3 connect unlink",
+  "t3 tls-tunnel",
+  "t3 tls-tunnel forward",
+  "t3 tls-tunnel ingress",
 ];
 
 export type FeedbackInput = typeof FeedbackInput.Type;

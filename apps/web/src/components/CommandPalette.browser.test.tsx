@@ -39,7 +39,8 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     ...actual,
     useHandleNewThread: () => ({
       ...actual.useHandleNewThread(),
-      activeThread: entities.activeThread,
+      // The real hook reads the route's shell, which is null, never undefined, without a thread.
+      activeThread: entities.activeThread ?? null,
       handleNewThread: entities.handleNewThread,
     }),
   };

@@ -1,7 +1,8 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId, type KeybindingRule, ServerConfig } from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveShortcutCommand } from "../keybindings";
@@ -21,12 +22,42 @@ const B = EnvironmentId.make("b");
 const SWAPPED: KeybindingRule[] = [{ key: "mod+n", command: "chat.newLocal" }];
 const STALE: KeybindingRule[] = [{ key: "mod+n", command: "chat.newWithoutProject" }];
 
-function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean) {
-  return {
+const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
+
+function config(
+  rules: readonly KeybindingRule[],
+  relayTracingAllowed?: boolean,
+  telemetryEnabled?: boolean,
+) {
+  return decodeServerConfig({
+    environment: {
+      environmentId: PRIMARY,
+      label: "Primary",
+      platform: { os: "linux", arch: "x64" },
+      serverVersion: "0.0.1",
+      capabilities: { repositoryIdentity: true },
+    },
+    auth: {
+      policy: "loopback-browser",
+      bootstrapMethods: [],
+      sessionMethods: [],
+      sessionCookieName: "test",
+    },
+    cwd: "/test",
+    keybindingsConfigPath: "/test/keybindings.json",
     keybindings: compileResolvedKeybindingsConfig(rules),
+    issues: [],
     providers: [],
-    observability: { relayTracingAllowed },
-  } as unknown as ServerConfig;
+    availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/test/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+      ...(relayTracingAllowed === undefined ? {} : { relayTracingAllowed }),
+    },
+    settings: telemetryEnabled === undefined ? {} : { telemetryEnabled },
+  });
 }
 
 function environment(phase: EnvironmentConnectionPhase, serverConfig: ServerConfig | null) {
@@ -132,26 +163,17 @@ describe("createShortcutKeybindingsAtom", () => {
   });
 });
 
-it("clears relay tracing permission when the primary session ends", () => {
+it("follows live usage data opt-outs and clears relay tracing permission when the primary session ends", () => {
   const allowed = config([], true);
   const sessionConfig = Atom.make<ServerConfig | null>(allowed);
   using _session = vi
     .spyOn(environmentSession, "initialConfigValueAtom")
     .mockReturnValue(sessionConfig);
   // The previous session's config stream can retain its last live value across disconnect.
-  const lastProjection = serverEnvironment.configProjection({ environmentId: PRIMARY, input: {} });
+  const liveConfig = Atom.make<ServerConfig | null>(allowed);
+  using _live = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(liveConfig);
   const registry = AtomRegistry.make({
-    initialValues: [
-      [primaryEnvironmentIdAtom, PRIMARY],
-      [
-        lastProjection,
-        AsyncResult.success({
-          config: allowed,
-          latestEvent: { type: "snapshot", config: allowed },
-          source: "live",
-        }),
-      ],
-    ],
+    initialValues: [[primaryEnvironmentIdAtom, PRIMARY]],
   });
   registries.push(registry);
   const answers: Array<boolean | null> = [];
@@ -159,8 +181,10 @@ it("clears relay tracing permission when the primary session ends", () => {
     immediate: true,
   });
 
+  registry.set(liveConfig, config([], true, false));
+  registry.set(liveConfig, allowed);
   registry.set(sessionConfig, null);
   registry.set(sessionConfig, config([], false));
 
-  expect(answers).toEqual([true, null, false]);
+  expect(answers).toEqual([true, false, true, null, false]);
 });

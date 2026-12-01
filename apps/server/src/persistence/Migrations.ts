@@ -131,6 +131,11 @@ import Migration0117 from "./Migrations/117_WorkflowMailSender.ts";
 import Migration0118 from "./Migrations/118_WorkflowPools.ts";
 import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
 import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
+import Migration0121 from "./Migrations/121_AgentFeedbackErrorCode.ts";
+import Migration0122 from "./Migrations/122_CoordinatorHubs.ts";
+import Migration0123 from "./Migrations/123_ThreadNotes.ts";
+import Migration0124 from "./Migrations/124_NativeSubagentMessages.ts";
+import Migration0125 from "./Migrations/125_HubTaskPages.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -254,6 +259,11 @@ const migrationEntries = [
   [118, "WorkflowPools", Migration0118],
   [119, "WorkflowRunSubject", Migration0119],
   [120, "PeerLinkReachabilityErrors", Migration0120],
+  [121, "AgentFeedbackErrorCode", Migration0121],
+  [122, "CoordinatorHubs", Migration0122],
+  [123, "ThreadNotes", Migration0123],
+  [124, "NativeSubagentMessages", Migration0124],
+  [125, "HubTaskPages", Migration0125],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -337,13 +347,17 @@ export interface RunMigrationsOptions {
   readonly toMigrationInclusive?: number | undefined;
 }
 
-export const runMigrations = Effect.fn("runMigrations")(function* ({
-  toMigrationInclusive,
-}: RunMigrationsOptions = {}) {
+export const runMigrations = Effect.fn("runMigrations")(function* <E = never, R = never>(
+  { toMigrationInclusive }: RunMigrationsOptions = {},
+  beforeMigrations?: Effect.Effect<void, E, R>,
+) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
   // The desktop waits past its readiness budget until the finished line follows this one.
   const hasPending = yield* hasPendingMigrations();
-  if (hasPending) yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  if (hasPending) {
+    yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+    if (beforeMigrations) yield* beforeMigrations;
+  }
   const includesV2 =
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.

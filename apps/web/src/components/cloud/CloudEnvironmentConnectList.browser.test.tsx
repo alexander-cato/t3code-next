@@ -92,6 +92,33 @@ describe("CloudEnvironmentConnectRows", () => {
     await expect.element(screen.getByRole("button", { name: "Add route" })).toBeInTheDocument();
   });
 
+  it("offers no relay route for a pinned TLS environment", async () => {
+    const pinnedEnvironmentId = EnvironmentId.make("pinned");
+    const savedPinnedEnvironmentId = EnvironmentId.make("pinned-saved");
+    const pinned = (environmentId: EnvironmentId, label: string) => {
+      const entry = discovered(environmentId, label);
+      return { ...entry, environment: { ...entry.environment, transport: "pinned_tls" as const } };
+    };
+    setup([
+      pinned(pinnedEnvironmentId, "Pinned host"),
+      pinned(savedPinnedEnvironmentId, "Enrolled host"),
+    ]);
+    await using screen = await render(
+      <CloudEnvironmentConnectRows
+        primaryEnvironmentId={primaryEnvironmentId}
+        savedEnvironments={[saved(savedPinnedEnvironmentId, "Enrolled host", "pinned-tls")]}
+      />,
+    );
+
+    await expect.element(screen.getByText("Pinned host")).toBeInTheDocument();
+    await expect
+      .element(screen.getByText("T3 Connect · Not added · Pinned TLS enrollment required"))
+      .toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    await expect.element(screen.getByText("Enrolled host")).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Add route" })).not.toBeInTheDocument();
+  });
+
   it("shows the empty state when the desktop's own WSL backend is the only saved environment", async () => {
     setup([
       discovered(primaryEnvironmentId, "This PC"),

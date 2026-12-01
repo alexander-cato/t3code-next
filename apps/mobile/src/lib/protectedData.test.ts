@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   appState: "background" as string | null,
+  nativeControlsAvailable: true,
   nativeCheckSupported: true,
   platform: "ios",
   subscribed: Promise.withResolvers<void>(),
@@ -12,12 +13,18 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({
-    ...(mocks.nativeCheckSupported && {
-      isProtectedDataAvailable: mocks.isProtectedDataAvailable,
-    }),
-  }),
+  requireNativeModule: (name: string) => {
+    if (name === "ExpoSecureStore") return { AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1 };
+    throw new Error(`Unexpected required native module: ${name}`);
+  },
+  requireOptionalNativeModule: (name: string) => {
+    if (name !== "T3NativeControls" || !mocks.nativeControlsAvailable) return null;
+    return mocks.nativeCheckSupported
+      ? { isProtectedDataAvailable: mocks.isProtectedDataAvailable }
+      : {};
+  },
 }));
+vi.mock("expo-crypto", () => ({}));
 vi.mock("react-native", () => ({
   Platform: {
     get OS() {
@@ -64,6 +71,7 @@ let runtime: typeof import("./runtime").runtime | undefined;
 beforeEach(() => {
   vi.resetModules();
   mocks.appState = "background";
+  mocks.nativeControlsAvailable = true;
   mocks.nativeCheckSupported = true;
   mocks.platform = "ios";
   mocks.subscribed = Promise.withResolvers<void>();
@@ -82,10 +90,16 @@ describe("protected storage startup", () => {
     { launch: "background", state: "background", checkRejects: false },
     { launch: "background with a failed native check", state: "background", checkRejects: true },
     { launch: "unset without a native check", state: null, nativeCheckSupported: false },
+    {
+      launch: "background without native controls",
+      state: "background",
+      nativeControlsAvailable: false,
+    },
   ])(
     "keeps a locked $launch launch usable after activation without rebuilding its runtime",
     async (scenario) => {
       mocks.appState = scenario.state;
+      mocks.nativeControlsAvailable = scenario.nativeControlsAvailable ?? true;
       mocks.nativeCheckSupported = scenario.nativeCheckSupported ?? true;
       mocks.isProtectedDataAvailable.mockImplementation(async () => {
         if (scenario.checkRejects) throw new Error("Protected data check unavailable.");
@@ -114,7 +128,7 @@ describe("protected storage startup", () => {
       mocks.appState = "background";
       await (await import("./protectedData")).whenProtectedDataAvailable();
       expect(mocks.isProtectedDataAvailable).toHaveBeenCalledTimes(
-        mocks.nativeCheckSupported ? 1 : 0,
+        mocks.nativeControlsAvailable && mocks.nativeCheckSupported ? 1 : 0,
       );
     },
   );

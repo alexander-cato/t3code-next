@@ -1,9 +1,14 @@
+import { normalizeOidcIssuer } from "@t3tools/shared/oidc";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+
+import { makeOidcAccessTokenVerifier } from "./auth/OidcAccessTokens.ts";
 
 export const ApnsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type ApnsEnvironment = typeof ApnsEnvironment.Type;
@@ -54,15 +59,54 @@ export interface T3ChatSettings {
   readonly linkSecret: Redacted.Redacted<string>;
 }
 
+export interface ClerkIdentitySettings {
+  readonly oidc?: never;
+  readonly clerkSecretKey: Redacted.Redacted<string>;
+  readonly clerkPublishableKey: string;
+  readonly clerkJwtAudience: string;
+}
+
+export type RelayIdentitySettings =
+  | ClerkIdentitySettings
+  | {
+      readonly oidc: { readonly verifyAccessToken: (token: string) => Promise<string> };
+    };
+
+export const relayIdentitySettingsConfig = Effect.gen(function* () {
+  const issuerSetting = yield* Config.option(Config.String("OIDC_ISSUER"));
+  const audienceSetting = yield* Config.option(Config.String("OIDC_AUDIENCE"));
+  if (Option.isNone(issuerSetting) && Option.isNone(audienceSetting)) {
+    return {
+      clerkSecretKey: yield* Config.Redacted("CLERK_SECRET_KEY"),
+      clerkPublishableKey: yield* Config.NonEmptyString("CLERK_PUBLISHABLE_KEY"),
+      clerkJwtAudience: yield* Config.NonEmptyString("CLERK_JWT_AUDIENCE"),
+    } satisfies RelayIdentitySettings;
+  }
+  const issuer = normalizeOidcIssuer(Option.getOrUndefined(issuerSetting));
+  const audience = Option.getOrUndefined(audienceSetting)?.trim();
+  if (!issuer || !audience) {
+    return yield* Effect.fail(
+      new Config.ConfigError(
+        new Schema.SchemaError(
+          new SchemaIssue.InvalidValue({
+            message:
+              "Set OIDC_ISSUER and OIDC_AUDIENCE together to enable relay OIDC authentication.",
+          }),
+        ),
+      ),
+    );
+  }
+  return {
+    oidc: { verifyAccessToken: makeOidcAccessTokenVerifier(issuer, audience) },
+  } satisfies RelayIdentitySettings;
+});
+
 export class RelayConfiguration extends Context.Service<
   RelayConfiguration,
   {
     readonly relayIssuer: string;
     readonly apns: ApnsCredentials | null;
     readonly fcmServiceAccount?: Redacted.Redacted<string>;
-    readonly clerkSecretKey: Redacted.Redacted<string>;
-    readonly clerkPublishableKey: string;
-    readonly clerkJwtAudience: string;
     /** Verifies Clerk `user.deleted` webhooks; unset leaves the webhook route disabled. */
     readonly clerkWebhookSigningSecret?: Redacted.Redacted<string>;
     readonly apnsDeliveryJobSigningSecret: Redacted.Redacted<string>;
@@ -74,7 +118,7 @@ export class RelayConfiguration extends Context.Service<
     readonly legacyManagedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyTunnelGraceMinutes?: number;
     readonly t3Chat?: T3ChatSettings;
-  }
+  } & RelayIdentitySettings
 >()("t3code-relay/Config/RelayConfiguration") {}
 
 export const layer = (configuration: RelayConfiguration["Service"]) =>

@@ -1,3 +1,4 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { TextGenerationError } from "@t3tools/contracts";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -193,6 +194,20 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         ),
       );
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled: enabled,
+      credentialKey: `fx:${processEnv.FX_HOME?.trim() || path.join(processEnv.HOME || processEnv.USERPROFILE || "", ".fx")}`,
+      command: effectiveConfig.binaryPath,
+      cwd: host.paths.cwd,
+      env: processEnv,
+      methods: [
+        { id: "gateway", name: "Sign in with Vercel AI Gateway", args: ["login"] },
+        { id: "codex", name: "Sign in with Codex", args: ["login", "codex"] },
+        { id: "grok", name: "Sign in with Grok", args: ["login", "grok"] },
+      ],
+      refresh: snapshot.refresh,
+    });
     return {
       instanceId,
       driverKind: FX_DRIVER_KIND,
@@ -211,6 +226,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
                 Effect.provideService(Path.Path, path),
               ),
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration: unsupportedTextGeneration,
     } satisfies ProviderInstance;

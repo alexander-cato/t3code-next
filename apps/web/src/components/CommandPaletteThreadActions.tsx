@@ -56,6 +56,9 @@ const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
+  unsnooze: "thread.snooze",
+  "mark-unread": "thread.markUnread",
+  archive: "thread.archive",
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */

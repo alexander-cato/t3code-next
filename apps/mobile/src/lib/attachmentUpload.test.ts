@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   readAtom: vi.fn(),
   upload: vi.fn(),
+  pinnedTransfer: vi.fn(),
   writeFile: vi.fn(),
   deleteFile: vi.fn(),
   readBase64: vi.fn(),
@@ -43,6 +44,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
     squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
   };
 });
+
+vi.mock("../native/pinnedTls", () => ({ transferPinnedTlsFile: mocks.pinnedTransfer }));
 
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: { get: mocks.readAtom },
@@ -206,6 +209,7 @@ describe("prepareTurnAttachments", () => {
     mocks.runAtomCommand.mockReset();
     mocks.readAtom.mockReset();
     mocks.upload.mockReset();
+    mocks.pinnedTransfer.mockReset().mockResolvedValue(204);
     mocks.writeFile.mockReset();
     mocks.deleteFile.mockReset();
     mocks.readBase64.mockReset();
@@ -225,6 +229,38 @@ describe("prepareTurnAttachments", () => {
     );
     mocks.upload.mockResolvedValue({ status: 204, body: "", headers: {} });
   });
+
+  it.effect("streams a pinned upload from the owned file without invoking Expo networking", () =>
+    Effect.gen(function* () {
+      const origin = `https://${"a".repeat(48)}.t3-connect.invalid`;
+      mocks.readAtom.mockReturnValue(Option.some({ httpBaseUrl: origin }));
+      expect(yield* uploadComposerAttachment(environmentId, fileBackedImage)).toBe(MINTED_ID);
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(mocks.pinnedTransfer).toHaveBeenCalledWith({
+        url: `${origin}/api/attachments/upload/signed`,
+        uri: fileBackedImage.fileUri,
+        signal: expect.any(AbortSignal),
+        upload: { contentType: "image/png", maxBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES },
+      });
+    }),
+  );
+
+  it.effect("rejects an upload URL that escapes a pinned environment", () =>
+    Effect.gen(function* () {
+      mocks.readAtom.mockReturnValue(
+        Option.some({
+          httpBaseUrl: `https://${"a".repeat(48)}.t3-connect.invalid`,
+        }),
+      );
+      mocks.runAtomCommand.mockResolvedValueOnce({
+        _tag: "Success",
+        value: { attachmentId: MINTED_ID, relativeUrl: "//carrier.example/signed", expiresAt: 1 },
+      });
+      yield* uploadComposerAttachment(environmentId, fileBackedImage).pipe(Effect.flip);
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(mocks.pinnedTransfer).not.toHaveBeenCalled();
+    }),
+  );
 
   it.effect("does not mint or transfer attachments without task operation access", () =>
     Effect.gen(function* () {

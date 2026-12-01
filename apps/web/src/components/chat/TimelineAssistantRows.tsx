@@ -1,5 +1,6 @@
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type RunId, type TurnItemId } from "@t3tools/contracts";
+import { formatTokens } from "@t3tools/shared/usageFormat";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
@@ -15,6 +16,7 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { MessagePinButton } from "./MessagePinButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -237,6 +239,15 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming && ctx.threadRef && message.text.trim() ? (
+        <MessagePinButton
+          threadRef={ctx.threadRef}
+          messageId={message.id}
+          role="assistant"
+          text={message.text}
+        />
+      ) : null}
+      {!message.streaming && <AssistantPromptCacheReadout runId={message.runId} />}
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
@@ -246,6 +257,30 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
+  );
+}
+
+/** How much of the turn's input the provider served from its prompt cache. */
+function AssistantPromptCacheReadout({ runId }: { runId: RunId | null }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const readout = runId === null ? undefined : ctx.promptCacheByRunId.get(runId);
+  if (!readout) return null;
+  const percent = Math.min(
+    100,
+    Math.round((readout.cachedInputTokens / readout.inputTokens) * 100),
+  );
+  return (
+    <SharedTooltipTrigger
+      render={<p className="text-muted-foreground text-xs tabular-nums" />}
+      label={gt("Prompt cache: {read} read, {written} written, of {input} input tokens", {
+        read: formatTokens(readout.cachedInputTokens),
+        written: formatTokens(readout.cacheCreationTokens),
+        input: formatTokens(readout.inputTokens),
+      })}
+    >
+      {gt("{percent}% cached", { percent })}
+    </SharedTooltipTrigger>
   );
 }
 

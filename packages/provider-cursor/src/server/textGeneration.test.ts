@@ -88,6 +88,54 @@ beforeEach(() => {
 });
 
 describe("CursorTextGeneration", () => {
+  it.effect("predicts a prompt with the selected account and isolated small model", () =>
+    Effect.gen(function* () {
+      const generation = yield* makeCursorTextGeneration(
+        cursorSettings,
+        { CURSOR_API_KEY: "unused-environment-key" },
+        Effect.succeed("selected-fixture-account"),
+      );
+      const input = {
+        cwd: "/private-project",
+        modelSelection: createModelSelection(ProviderInstanceId.make("cursor-work"), "gpt-5-mini"),
+        userText: "Fix the login flow.",
+        assistantText: "Implemented the requested change.",
+      };
+      expect(yield* generation.predictNextPrompt!({ ...input, userText: " " })).toBe("");
+      expect(cursorSdkMock.create).not.toHaveBeenCalled();
+      cursorSdkMock.prompt.mockResolvedValueOnce({
+        id: "prediction",
+        status: "finished",
+        result: '{"suggestion":"Run the tests."}',
+      });
+      expect(yield* generation.predictNextPrompt!(input)).toBe("Run the tests.");
+      expect(cursorSdkMock.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          apiKey: "selected-fixture-account",
+          tools: [],
+          model: { id: "gpt-5-mini" },
+          local: expect.objectContaining({
+            cwd: "/isolated-text-generation",
+            enableAgentRetries: false,
+            settingSources: [],
+          }),
+        }),
+      );
+      expect(cursorSdkMock.send).toHaveBeenLastCalledWith(
+        expect.stringContaining('JSON object with one string key, "suggestion"'),
+      );
+      cursorSdkMock.prompt.mockResolvedValueOnce({
+        id: "invalid-prediction",
+        status: "finished",
+        result: "Invalid JSON",
+      });
+      expect(yield* generation.predictNextPrompt!(input).pipe(Effect.flip)).toMatchObject({
+        operation: "predictNextPrompt",
+      });
+      expect(cursorSdkMock.send).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("resolves the browser credential for every request after an account change", () =>
     Effect.gen(function* () {
       let apiKey = "first-browser-key";

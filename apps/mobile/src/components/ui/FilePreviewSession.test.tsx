@@ -161,6 +161,31 @@ async function openGallery(
   };
 }
 
+it("gives the native viewer an owned copy of a pinned image", async () => {
+  const uri = `https://${"a".repeat(48)}.t3-connect.invalid/api/assets/renewed/image.png`;
+  const file = { uri: "file:///cache/image.png", dispose: vi.fn(), share: vi.fn() };
+  const started = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<AttachmentPreviewFile>();
+  const item = image("https://source.example/image.png");
+  harness.refreshAssetUrl.mockResolvedValueOnce(uri);
+  harness.download.mockReset().mockImplementationOnce(() => {
+    started.resolve();
+    return pending.promise;
+  });
+  {
+    await using preview = await openGallery(item, [item], true);
+    await started.promise;
+    expect(harness.previews.at(-1)).toMatchObject({
+      images: [expect.not.objectContaining({ uri })],
+    });
+    await act(async () => pending.resolve(file));
+    expect(harness.previews.at(-1)).toMatchObject({ images: [{ uri: file.uri }] });
+    expect(file.dispose).not.toHaveBeenCalled();
+    expect(preview.onRequestClose).not.toHaveBeenCalled();
+  }
+  expect(file.dispose).toHaveBeenCalledOnce();
+});
+
 it.each(["completes", "fails"] as const)(
   "isolates Android gallery shares when the previous download %s after a swipe",
   async (outcome) => {

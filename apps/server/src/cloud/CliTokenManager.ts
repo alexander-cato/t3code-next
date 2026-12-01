@@ -18,6 +18,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Terminal from "effect/Terminal";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -26,12 +27,17 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { buildConnectAuthorizeRequestUrl } from "@t3tools/shared/connectAuth";
+import {
+  buildConnectAuthorizeRequestUrl,
+  buildConnectOAuthAuthorizeUrl,
+} from "@t3tools/shared/connectAuth";
+import { oidcSubjectAccountId } from "@t3tools/shared/oidc";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cloudCliOAuthConfig,
+  cloudCliOidcProfile,
   hostedAppUrlConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
@@ -125,6 +131,7 @@ const PersistedToken = Schema.Struct({
   accessToken: Schema.String,
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
+  refreshAtEpochMs: Schema.optional(Schema.Number),
   identity: Schema.optional(Schema.String),
 });
 export type PersistedToken = typeof PersistedToken.Type;
@@ -301,11 +308,13 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
   const body = yield* HttpClientResponse.schemaBodyJson(OAuthTokenResponse)(response);
   const now = yield* Clock.currentTimeMillis;
   const identity = idTokenIdentity(body.id_token);
+  const ttl = body.expires_in * 1_000;
   return {
     token: {
       accessToken: body.access_token,
       refreshToken: body.refresh_token ?? params.refresh_token ?? "",
-      expiresAtEpochMs: now + body.expires_in * 1_000,
+      expiresAtEpochMs: now + ttl,
+      refreshAtEpochMs: now + ttl - Math.min(CLOUD_CLI_OAUTH_REFRESH_EARLY_MS, ttl / 5),
       ...(identity === null ? {} : { identity }),
     } satisfies PersistedToken,
     identity,
@@ -321,6 +330,7 @@ const exchangeToken = Effect.fn("cloud.cli_token.exchange")(function* (
   return yield* HttpClientRequest.post(metadata.tokenEndpoint).pipe(
     HttpClientRequest.bodyUrlParams(params),
     httpClient.execute,
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
     Effect.flatMap((response) => readTokenResponse(response, params)),
     Effect.timeout(OAUTH_REQUEST_TIMEOUT),
     Effect.catchTags({
@@ -404,6 +414,7 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
     const response = yield* HttpClientRequest.post(metadata.tokenEndpoint).pipe(
       HttpClientRequest.bodyUrlParams(params),
       httpClient.execute,
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.timeoutOption(OAUTH_REQUEST_TIMEOUT),
       Effect.catchIf(isTransportError, () => Effect.succeedNone),
     );
@@ -438,6 +449,11 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
     const metadata = yield* cloudCliOAuthConfig;
+    if (!metadata.deviceAuthorizationEndpoint) {
+      return yield* new CloudCliAuthorizationError({
+        cause: "The configured OIDC provider does not advertise device authorization.",
+      });
+    }
     const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
       HttpClientRequest.bodyUrlParams({
@@ -445,6 +461,7 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
         scope: metadata.scopes.join(" "),
       }),
       httpClient.execute,
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(DeviceAuthorizationResponse)),
       Effect.timeout(OAUTH_REQUEST_TIMEOUT),
     );
@@ -481,18 +498,28 @@ export const make = Effect.gen(function* () {
   const terminal = yield* Terminal.Terminal;
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
   const semaphore = yield* Semaphore.make(1);
+  const credentialKey = cloudCliOidcProfile.pipe(
+    Effect.map((oidc) =>
+      oidc
+        ? `${CLOUD_CLI_OAUTH_TOKEN_SECRET}-${oidcSubjectAccountId(oidc.issuer, oidc.clientId).slice("oidc:".length)}`
+        : CLOUD_CLI_OAUTH_TOKEN_SECRET,
+    ),
+  );
   const persist = Effect.fn("cloud.cli_token.persist")(function* (token: PersistedToken) {
     const encoded = yield* encodePersistedToken(token);
-    yield* secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, stringToBytes(encoded));
+    const key = yield* credentialKey;
+    yield* secrets.set(key, stringToBytes(encoded));
     return token;
   });
 
-  const clear = secrets
-    .remove(CLOUD_CLI_OAUTH_TOKEN_SECRET)
-    .pipe(Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })));
+  const clear = credentialKey.pipe(
+    Effect.flatMap(secrets.remove),
+    Effect.mapError((cause) => new CloudCliCredentialRemovalError({ cause })),
+  );
 
   const read = Effect.fn("cloud.cli_token.read")(function* () {
-    const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
+    const key = yield* credentialKey;
+    const encoded = yield* secrets.get(key);
     if (Option.isNone(encoded)) return Option.none<PersistedToken>();
     return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));
   });
@@ -511,7 +538,6 @@ export const make = Effect.gen(function* () {
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
     const metadata = yield* cloudCliOAuthConfig;
-    const hostedAppUrl = yield* hostedAppUrlConfig;
     const { verifier, challenge, state } = yield* makePkceRequest;
     const callback = yield* Deferred.make<string>();
     const layerCallbackRoute = HttpRouter.add(
@@ -544,12 +570,19 @@ export const make = Effect.gen(function* () {
       Layer.build,
     );
     // /connect establishes a Clerk session first; /oauth/authorize loses parameters across sign-in.
-    const authorizationUrl = buildConnectAuthorizeRequestUrl({
-      hostedAppUrl,
-      state,
-      challenge,
-      loopbackPort: metadata.loopbackPort,
-    });
+    const authorizationUrl = metadata.authorizationEndpoint
+      ? buildConnectOAuthAuthorizeUrl({
+          ...metadata,
+          authorizationEndpoint: metadata.authorizationEndpoint,
+          state,
+          challenge,
+        })
+      : buildConnectAuthorizeRequestUrl({
+          hostedAppUrl: yield* hostedAppUrlConfig,
+          state,
+          challenge,
+          loopbackPort: metadata.loopbackPort,
+        });
     yield* Console.log(formatLoopbackAuthorizationPrompt(authorizationUrl));
     const authorization = yield* waitForLoopbackAuthorization({
       authorizationUrl,
@@ -579,7 +612,13 @@ export const make = Effect.gen(function* () {
     const token = yield* read();
     if (Option.isNone(token)) return token;
     const now = yield* Clock.currentTimeMillis;
-    if (token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now) {
+    if (!token.value.refreshToken) {
+      return token.value.expiresAtEpochMs > now ? token : Option.none<PersistedToken>();
+    }
+    if (
+      (token.value.refreshAtEpochMs ??
+        token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS) > now
+    ) {
       return token;
     }
     return Option.some(

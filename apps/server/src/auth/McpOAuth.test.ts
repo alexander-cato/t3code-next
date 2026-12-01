@@ -71,7 +71,10 @@ const makeLayerRoutes = (
           Layer.provide(McpOAuth.layer),
           Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
           Layer.provide(
-            Layer.mock(CloudLink.CloudLink)({ linkState: () => Effect.succeed(linkState) }),
+            Layer.mock(CloudLink.CloudLink)({
+              pinnedTlsOrigin: null,
+              linkState: () => Effect.succeed(linkState),
+            }),
           ),
         ),
       ),

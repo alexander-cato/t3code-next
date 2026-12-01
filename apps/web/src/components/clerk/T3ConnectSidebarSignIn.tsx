@@ -1,8 +1,10 @@
 import { UserButton, useAuth } from "@clerk/react";
 import { T, useMessages } from "gt-react";
-import { LogInIcon, RotateCwIcon } from "lucide-react";
+import { LogInIcon, LogOutIcon, RotateCwIcon } from "lucide-react";
 
-import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { useCloudAuth } from "../../cloud/cloudAuth";
+import { signOutOidc, useOidcSnapshot } from "../../cloud/oidcAuth";
+import { cloudAuthProvider, hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
 import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
@@ -17,7 +19,33 @@ export function T3ConnectSidebarSignIn() {
 export function T3ConnectSidebarAvatar() {
   if (!hasCloudPublicConfig()) return null;
 
-  return <ConfiguredT3ConnectSidebarAvatar />;
+  return cloudAuthProvider() === "oidc" ? (
+    <OidcT3ConnectSidebarAccount />
+  ) : (
+    <ConfiguredT3ConnectSidebarAvatar />
+  );
+}
+
+/** OIDC accounts have no hosted profile UI, so the footer only offers sign-out. */
+function OidcT3ConnectSidebarAccount() {
+  const snapshot = useOidcSnapshot();
+  if (snapshot._tag !== "SignedIn") return null;
+
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          onClick={() => void signOutOidc()}
+          title={snapshot.email ?? snapshot.name ?? undefined}
+        >
+          <LogOutIcon />
+          <span>
+            <T>Sign out of T3 Connect</T>
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
 }
 
 function ConfiguredT3ConnectSidebarAvatar() {
@@ -51,7 +79,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
 }
 
 function ConfiguredT3ConnectSidebarSignIn() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn } = useCloudAuth();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
 

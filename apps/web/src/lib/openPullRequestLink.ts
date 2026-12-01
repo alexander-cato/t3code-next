@@ -20,6 +20,7 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
 import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import {
+  diffBaseRefRepositoryKey,
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
   useDiffPanelStore,
@@ -188,7 +189,14 @@ export function useOpenChangeRequestLink(
       event.preventDefault();
       event.stopPropagation();
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
-      const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
+      const baseRef = selectThreadBranchBaseRef(
+        useDiffPanelStore.getState(),
+        resolvedThreadRef,
+        diffBaseRefRepositoryKey(resolvedThreadRef.environmentId, {
+          identityKey: identity.canonicalKey,
+          rootPath: identity.rootPath ?? null,
+        }),
+      );
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState().byThreadKey,
         resolvedThreadRef,

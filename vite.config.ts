@@ -334,6 +334,22 @@ export default defineConfig({
         rules: { "t3code/prefer-effect-fn": "off" },
       },
       {
+        files: ["apps/server/src/**"],
+        excludeFiles: [
+          "**/*.{test,spec,testkit,fixture}.{ts,tsx,js,mjs,cjs}",
+          "**/{test,tests,testkit,testing,fixtures,testFixtures}/**",
+        ],
+        rules: { "t3code/no-sync-filesystem": "error" },
+      },
+      {
+        // The CLI-only commands and launchers run outside the long-lived server process.
+        files: [
+          "apps/server/src/cli/{consoleStdin,sshHelper,theme}.ts",
+          "apps/server/src/serviceLauncher.ts",
+        ],
+        rules: { "t3code/no-sync-filesystem": "off" },
+      },
+      {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
         // Users still pick their own project icon from the full Lucide set.
         excludeFiles: ["apps/web/src/projectIconOptions.ts"],

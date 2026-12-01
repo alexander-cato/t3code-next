@@ -11,7 +11,8 @@ import { SymbolView } from "./ui/AppSymbol";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
-import { loadVideoThumbnail } from "../lib/videoThumbnails";
+import { acquireAssetFile, type AssetFileLease } from "../lib/pinnedAssetFile";
+import { loadVideoThumbnail, videoThumbnailCacheKey } from "../lib/videoThumbnails";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
@@ -69,16 +70,21 @@ function LoadedMediaVideo(props: {
     };
   }, [active, fullscreen, player, playback]);
   const { status } = useEvent(player, "statusChange", { status: player.status });
-  const loadSource = useEffectEvent(async (signal: AbortSignal) => {
-    const playIfUninterrupted = createPlayRequest();
-    const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
-    if (signal.aborted) return;
-    if (uri === null) throw new Error("Video unavailable");
-    playback.pause();
-    previousPlaybackRequested.current = false;
-    await player.replaceAsync({ uri, contentType: "progressive" });
-    if (!signal.aborted && props.playRequested) await playIfUninterrupted();
-  });
+  const loadSource = useEffectEvent(
+    async (signal: AbortSignal, retain: (asset: AssetFileLease) => void) => {
+      const playIfUninterrupted = createPlayRequest();
+      const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
+      if (signal.aborted) return;
+      if (uri === null) throw new Error("Video unavailable");
+      const asset = await acquireAssetFile(uri, signal);
+      if (asset === null || signal.aborted) return asset?.dispose();
+      retain(asset);
+      playback.pause();
+      previousPlaybackRequested.current = false;
+      await player.replaceAsync({ uri: asset.uri, contentType: "progressive" });
+      if (!signal.aborted && props.playRequested) await playIfUninterrupted();
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the video source into the native player and aborts the load on cleanup
   useEffect(() => {
@@ -86,7 +92,10 @@ function LoadedMediaVideo(props: {
     // oxlint-disable-next-line react/set-state-in-effect -- Starting a native media load publishes pending before its async result.
     setLoadState("pending");
     // A renewed signature is used on Retry, not as a reason to reset the native player.
-    void loadSource(controller.signal).then(
+    let asset: AssetFileLease | undefined;
+    void loadSource(controller.signal, (file) => {
+      asset = file;
+    }).then(
       () => {
         if (!controller.signal.aborted) setLoadState("complete");
       },
@@ -94,7 +103,10 @@ function LoadedMediaVideo(props: {
         if (!controller.signal.aborted) setLoadState("error");
       },
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      asset?.dispose();
+    };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A play request or Retry (attempt) reloads the source into the same player.
   }, [player, props.playRequested, attempt]);
 
@@ -175,7 +187,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     // Thumbnails are oriented like the displayed frame, unlike VideoTrack.size.
     const controller = new AbortController();
     void loadVideoThumbnail(
-      props.thumbnailKey,
+      videoThumbnailCacheKey(props.thumbnailKey, sizeSource),
       async () => ({ uri: sizeSource, dispose: () => undefined }),
       controller.signal,
     ).then((thumbnail) => {
@@ -233,7 +245,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             {!props.unavailable ? (
               <VideoThumbnailImage
                 cacheKey={props.thumbnailKey}
-                source={props.thumbnailVisible === false ? null : props.uri}
+                source={props.uri}
+                loadEnabled={props.thumbnailVisible !== false}
                 contentFit="contain"
               />
             ) : null}

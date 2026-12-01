@@ -166,7 +166,11 @@ export const RelayManagedEndpoint = Schema.Struct({
 });
 export type RelayManagedEndpoint = typeof RelayManagedEndpoint.Type;
 
+export const RelayPinnedTlsTransport = Schema.Literal("pinned_tls");
+export const RELAY_PINNED_TLS_PATH = "/api/t3-connect/tls";
+
 export const RelayManagedEndpointOrigin = Schema.Struct({
+  transport: Schema.optionalKey(RelayPinnedTlsTransport),
   localHttpHost: TrimmedNonEmptyString,
   localHttpPort: Schema.Int.check(
     Schema.isGreaterThanOrEqualTo(1),
@@ -176,6 +180,7 @@ export const RelayManagedEndpointOrigin = Schema.Struct({
 export type RelayManagedEndpointOrigin = typeof RelayManagedEndpointOrigin.Type;
 
 export const RelayManagedEndpointRuntimeConfig = Schema.Struct({
+  transport: Schema.optionalKey(RelayPinnedTlsTransport),
   providerKind: RelayManagedEndpointProviderKind,
   connectorToken: TrimmedNonEmptyString,
   tunnelId: Schema.optional(TrimmedNonEmptyString),
@@ -671,7 +676,7 @@ export class RelayEnvironmentPrincipal extends Context.Service<
 const RelayClientBearerAuthorization = HttpApiSecurity.http({ scheme: "bearer" }).pipe(
   HttpApiSecurity.annotate(
     OpenApi.Description,
-    "Clerk session or OAuth bearer token for the signed-in T3 Connect user.",
+    "Clerk or OIDC bearer token for the signed-in T3 Connect user.",
   ),
 );
 
@@ -714,6 +719,7 @@ export class RelayDpopClientAuth extends HttpApiMiddleware.Service<
 }) {}
 
 export const RelayClientEnvironmentRecord = Schema.Struct({
+  transport: Schema.optionalKey(RelayPinnedTlsTransport),
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,
   endpoint: RelayManagedEndpoint,
@@ -767,7 +773,7 @@ export const RelayWebClientId = "t3-web" as const;
 export const RelayDpopAccessTokenRequest = Schema.Struct({
   grant_type: Schema.Literal(RelayDpopTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString.annotate({
-    description: "Clerk bearer token for the signed-in cloud user.",
+    description: "Clerk session JWT or OIDC JWT access token for the signed-in cloud user.",
   }),
   subject_token_type: Schema.Literal(RelayJwtSubjectTokenType),
   requested_token_type: Schema.Literal(RelayAccessTokenType),
@@ -1165,10 +1171,10 @@ export const RelayExchangeDpopAccessTokenEndpoint = HttpApiEndpoint.post(
     error: RelayAuthAndInternalErrors,
   },
 )
-  .annotate(OpenApi.Summary, "Exchange a Clerk token for a DPoP access token")
+  .annotate(OpenApi.Summary, "Exchange a cloud identity token for a DPoP access token")
   .annotate(
     OpenApi.Description,
-    "Bootstrap endpoint. Send the DPoP proof JWT in the dpop header and the Clerk token in subject_token. The returned access token is bound to the proof key.",
+    "Send the DPoP proof JWT in the dpop header and the Clerk session JWT or OIDC access JWT in subject_token. The returned access token is bound to the proof key.",
   );
 
 const RelayTokenGroup = HttpApiGroup.make("token")

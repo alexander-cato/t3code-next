@@ -111,6 +111,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
+import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
 import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -1620,10 +1621,12 @@ function NativeAppToolActivityIcon(props: {
   readonly color: ColorValue;
   readonly themeAppearance: "light" | "dark";
 }) {
-  const source = useAssetUrl(props.environmentId, {
-    _tag: "native-app-icon",
-    app: props.app,
-  });
+  const { uri: source } = usePinnedAssetUri(
+    useAssetUrl(props.environmentId, {
+      _tag: "native-app-icon",
+      app: props.app,
+    }),
+  );
   return source ? (
     <ToolActivityImage
       key={source}

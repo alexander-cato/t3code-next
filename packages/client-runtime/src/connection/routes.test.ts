@@ -66,6 +66,30 @@ function learned(id: string, httpBaseUrl: string): ConnectionRoute {
 }
 
 describe("connection routes", () => {
+  it("keeps enrolled traffic on the pinned route even with older relay and local routes", () => {
+    const directRoute = direct("enrolled", "https://enrolled.t3-connect.invalid/");
+    const profile = Option.getOrThrow(directRoute.profile) as BearerConnectionProfile;
+    const enrolled = {
+      ...directRoute,
+      profile: Option.some(new BearerConnectionProfile({ ...profile, transport: "pinned_tls" })),
+    };
+    const entry: ConnectionCatalogEntry = {
+      ...RELAY,
+      enabled: true,
+      alternateRoutes: [LAN, enrolled],
+    };
+    expect(usableRoutes(entry)).toEqual([enrolled]);
+    expect(
+      mergeLearnedRoutes({
+        entry,
+        activeRoute: enrolled,
+        reported: [{ httpBaseUrl: "https://desk.example.com/" }],
+        allowInsecure: true,
+      }),
+    ).toBeNull();
+    expect(routesAfterRemoving([RELAY, LAN, enrolled], "enrolled")).toEqual([]);
+  });
+
   it("classifies direct routes by address", () => {
     expect(connectionRouteKind(LAN)).toBe("lan");
     // Tailscale, Cloudflare WARP and Mesh, and other VPNs share 100.64.0.0/10.

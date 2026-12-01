@@ -6,7 +6,9 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState } from "react";
-import { fetch } from "expo/fetch";
+import { readPinnedSvg } from "../../lib/pinnedSvgAsset";
+import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
+import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { parse, SvgAst, type JsxAST } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
@@ -50,10 +52,12 @@ async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
         )
       : content;
   }
-  // expo/fetch, not the runtime HttpClient: it is the one that reads file:// URIs.
+  if (isPinnedTlsAddress(uri)) return readPinnedSvg(uri, signal);
+  const { fetch } = await import("expo/fetch");
   const response = await fetch(uri, { signal });
-  if (!response.ok && !(response.status === 0 && uri.startsWith("file://")))
+  if (!response.ok && !(response.status === 0 && uri.startsWith("file://"))) {
     throw new Error(`SVG request failed: ${response.status}`);
+  }
   return response.text();
 }
 
@@ -113,6 +117,8 @@ export function ThreadMarkdownImageView(props: {
     measuredWidth > 0 && contextWidth > 0
       ? Math.min(contextWidth, measuredWidth)
       : contextWidth || measuredWidth;
+  const raster = usePinnedAssetUri(props.format === "svg" ? null : props.uri);
+  const imageUri = props.format === "svg" ? props.uri : raster.uri;
   const svg = useAtomValue(
     props.format === "svg" && props.uri !== null ? svgDocumentAtom(props.uri) : noSvgDocumentAtom,
   );
@@ -136,6 +142,7 @@ export function ThreadMarkdownImageView(props: {
         });
   const failed =
     props.unavailable ||
+    raster.failed ||
     (props.uri !== null && failure.uri === props.uri && failure.failed) ||
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =
@@ -147,7 +154,7 @@ export function ThreadMarkdownImageView(props: {
       onLayout={(event) => setMeasuredWidth(event.nativeEvent.layout.width)}
       style={{ alignSelf: "stretch", gap: 6 }}
     >
-      {props.uri === null || failed ? (
+      {imageUri === null || failed ? (
         <MediaActionsMenu media={mediaActions}>
           <Pressable
             accessibilityRole="imagebutton"
@@ -197,7 +204,7 @@ export function ThreadMarkdownImageView(props: {
                 <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
               ) : (
                 <ThreadMarkdownImageRequest
-                  uri={props.uri}
+                  uri={imageUri}
                   cacheKey={props.cacheKey}
                   onLoad={(size) =>
                     // Only the first decode counts: later loads report the bitmap

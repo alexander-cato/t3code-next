@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  shouldBlockDirectConnectTlsRequest,
   stripDesktopOriginHeaders,
   type MainWindowRequestHeaderPolicy,
 } from "./RemoteRequestHeaders.ts";
@@ -21,6 +22,28 @@ const devPolicy: MainWindowRequestHeaderPolicy = {
 };
 
 describe("RemoteRequestHeaders", () => {
+  it("blocks native Chromium access to enrolled origins, including downgraded URLs and worker requests", () => {
+    const policy = {
+      ...packagedPolicy,
+      connectTls: {
+        origins: new Set(["https://enrolled.example.test"]),
+        gateways: new Map(),
+        enrollmentUnavailable: false,
+      },
+    };
+    for (const url of [
+      "https://enrolled.example.test/api/auth/session",
+      "wss://enrolled.example.test/ws",
+      "http://enrolled.example.test:443/api/auth/session",
+      "ws://enrolled.example.test/ws",
+    ]) {
+      assert.isTrue(shouldBlockDirectConnectTlsRequest(policy, { url }));
+    }
+    assert.isFalse(
+      shouldBlockDirectConnectTlsRequest(policy, { url: "https://other.example.test" }),
+    );
+    assert.isFalse(shouldBlockDirectConnectTlsRequest(policy, { url: "http://127.0.0.1:12345" }));
+  });
   it.each([
     "https://remote.example.com/.well-known/t3/environment",
     "http://127.0.0.1:8080/api/auth/bootstrap",

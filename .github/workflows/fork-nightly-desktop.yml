@@ -3,10 +3,17 @@ name: Fork nightly desktop
 on:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish the signed and verified macOS update
-        type: boolean
-        default: false
+      operation:
+        description: Build, promote a soaked candidate, or withdraw the current nightly
+        type: choice
+        options: [candidate, promote, rollback]
+        default: candidate
+      run_id:
+        description: Successful candidate run ID (promote)
+        type: string
+      tag:
+        description: Exact nightly tag to withdraw (rollback)
+        type: string
       force:
         description: Build a new version of an already released source
         type: boolean
@@ -15,6 +22,8 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  schedule:
+    - cron: "17,47 * * * *"
 
 permissions:
   contents: read
@@ -22,13 +31,15 @@ permissions:
 concurrency:
   group: fork-nightly-desktop
   cancel-in-progress: false
+  queue: max
 
 jobs:
   resolve:
     if: >-
       github.repository == 'alexander-cato/t3code-next' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (vars.FORK_RELEASE_ENABLED == 'true' && github.event.workflow_run.event == 'push' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.operation == 'candidate') ||
+      (github.event_name == 'workflow_run' && vars.FORK_RELEASE_ENABLED == 'true' &&
+      github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-24.04
@@ -40,9 +51,8 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       ref: ${{ steps.plan.outputs.ref }}
       version: ${{ steps.plan.outputs.version }}
-      tag: ${{ steps.plan.outputs.tag }}
       previous_ref: ${{ steps.plan.outputs.previous_ref }}
-      publish: ${{ github.event_name == 'workflow_run' || inputs.publish }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
     steps:
       - name: Check out pinned public source without credentials
         env:
@@ -64,8 +74,11 @@ jobs:
         with:
           script: |
             const { resolveRelease } = require('./.github/scripts/fork-release-plan.cjs');
-            const plan = await resolveRelease({ github, context, force: process.env.FORCE_BUILD === 'true' });
-            for (const [key, value] of Object.entries(plan)) core.setOutput(key === 'previousRef' ? 'previous_ref' : key, value ?? '');
+            const plan = await resolveRelease({ github, context, force: process.env.FORCE_BUILD === 'true',
+              runNumber: process.env.GITHUB_RUN_NUMBER });
+            for (const key of ['build', 'ref', 'version']) core.setOutput(key, plan[key] ?? '');
+            core.setOutput('previous_ref', plan.previousRef ?? '');
+            core.setOutput('previous_tag', plan.previousTag ?? '');
             if (plan.reason) core.info(plan.reason);
 
   macos:
@@ -74,11 +87,17 @@ jobs:
     runs-on: macos-26
     environment: fork-release
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       T3CODE_DESKTOP_FORK: "true"
       T3CODE_TELEMETRY_CHANNEL: dev
       VERSION: ${{ needs.resolve.outputs.version }}
       SOURCE_SHA: ${{ needs.resolve.outputs.ref }}
+      PREVIOUS_REF: ${{ needs.resolve.outputs.previous_ref }}
+      PREVIOUS_TAG: ${{ needs.resolve.outputs.previous_tag }}
     steps:
       - name: Check out pinned public source without credentials
         env:
@@ -111,16 +130,26 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-darwin
       - name: Configure the fork build
+        env:
+          T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
+          T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
+          T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.CLERK_CLI_OAUTH_CLIENT_ID }}
+          T3CODE_OIDC_ISSUER: ${{ vars.OIDC_ISSUER }}
+          T3CODE_OIDC_WEB_CLIENT_ID: ${{ vars.OIDC_WEB_CLIENT_ID }}
+          T3CODE_OIDC_DESKTOP_CLIENT_ID: ${{ vars.OIDC_DESKTOP_CLIENT_ID }}
+          T3CODE_OIDC_CLI_CLIENT_ID: ${{ vars.OIDC_CLI_CLIENT_ID }}
+          T3CODE_RELAY_URL: ${{ vars.RELAY_URL }}
+          T3CODE_HOSTED_APP_URL: ${{ vars.HOSTED_APP_URL }}
         run: |
           set -euo pipefail
           node scripts/update-release-package-versions.ts "$VERSION"
-          cp .env.example .env
-          node <<'NODE'
-          const fs = require('node:fs');
-          const config = fs.readFileSync('.env.example', 'utf8');
-          for (const name of ['T3CODE_CLERK_PUBLISHABLE_KEY', 'T3CODE_CLERK_JWT_TEMPLATE', 'T3CODE_CLERK_CLI_OAUTH_CLIENT_ID', 'T3CODE_RELAY_URL']) {
-            const value = config.split('\n').find((line) => line.startsWith(`${name}=`))?.slice(name.length + 1).trim();
-            if (!value || !/^[A-Za-z0-9._:/-]+$/.test(value)) throw new Error(`Missing or malformed ${name}.`);
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { parseEnv } from 'node:util';
+          import { resolveForkConnectBuildEnv } from './scripts/lib/public-config.ts';
+
+          const legacy = parseEnv(fs.readFileSync('.env.example', 'utf8'));
+          for (const [name, value] of Object.entries(resolveForkConnectBuildEnv(process.env, legacy))) {
             fs.appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
           }
           NODE
@@ -149,37 +178,92 @@ jobs:
           export T3CODE_APPLE_TEAM_ID="$APPLE_TEAM_ID"
           export T3CODE_MACOS_PROVISIONING_PROFILE="$profile_path"
           vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --build-version "$VERSION" --skip-build --signed
-      - name: Verify the updater hashes and collect only release assets
+      - name: Boot the signed apps shipped in the DMG and updater ZIP
         run: |
           set -euo pipefail
-          node .github/scripts/verify-fork-artifacts.cjs release "$VERSION" "$SOURCE_SHA" > "$RUNNER_TEMP/fork-assets.txt"
+          prefix="$GITHUB_WORKSPACE/release/T3-Code-Fork-$VERSION-arm64"
+          mount="$RUNNER_TEMP/fork-release-dmg"
+          zip="$RUNNER_TEMP/fork-release-zip"
+          requirement='=anchor apple generic and identifier "com.alexandercato.t3code.fork" and certificate leaf[subject.OU] = "5Y33T3HS8S" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$prefix.dmg"
+          trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
+          ditto -x -k "$prefix.zip" "$zip"
+          for kind in dmg zip; do
+            root="$mount"
+            if [[ "$kind" == zip ]]; then root="$zip"; fi
+            apps=("$root"/*.app)
+            [[ ${#apps[@]} -eq 1 && -d "${apps[0]}" ]]
+            app="${apps[0]}"
+            codesign --verify --deep --strict --test-requirement "$requirement" "$app"
+            executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
+            node scripts/smoke-desktop-app.ts --executable "$app/Contents/MacOS/$executable" \
+              --artifacts-dir "$RUNNER_TEMP/fork-launch-check/$kind"
+          done
+      - name: Upload launch diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: fork-launch-check-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fork-launch-check
+          if-no-files-found: ignore
+      - name: Curate the release highlights against the pinned sources
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { generateForkReleaseNotes } = require('./.github/scripts/fork-release-notes.cjs');
+            const notes = await generateForkReleaseNotes({ github, repository: context.repo,
+              ref: process.env.SOURCE_SHA, previousRef: process.env.PREVIOUS_REF || undefined });
+            fs.writeFileSync('release/release-notes.md', notes);
+      - name: Verify the updater hashes and record build provenance
+        run: |
+          set -euo pipefail
+          node .github/scripts/verify-fork-artifacts.cjs release > "$RUNNER_TEMP/fork-assets.txt"
           mkdir release-publish
           while IFS= read -r asset; do cp "release/$asset" release-publish/; done < "$RUNNER_TEMP/fork-assets.txt"
+      - name: Attest the verified build inventory
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-publish/source.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: fork-desktop-mac-arm64
+          name: fork-desktop-mac-arm64-${{ github.run_attempt }}_v${{ env.VERSION }}_${{ env.PREVIOUS_TAG || 'first' }}_${{ env.SOURCE_SHA }}
           path: release-publish/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+          compression-level: 0
+      - name: Record the candidate for soak
+        run: |
+          {
+            echo "### Candidate $VERSION"
+            echo "Source: \`$SOURCE_SHA\`"
+            echo "Review the signed DMG and release-notes.md in the run artifact. Promotion opens six hours after upload."
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              echo "A scheduled run can promote this candidate when automatic releases are enabled."
+            fi
+            echo "To promote: \`gh workflow run fork-nightly-desktop.yml --repo $GITHUB_REPOSITORY --ref main -f operation=promote -f run_id=$GITHUB_RUN_ID\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    needs: [resolve, macos]
-    if: needs.resolve.outputs.publish == 'true'
+    if: >-
+      github.repository == 'alexander-cato/t3code-next' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && contains(fromJSON('["promote","rollback"]'), inputs.operation)) ||
+      (github.event_name == 'schedule' && vars.FORK_RELEASE_ENABLED == 'true'))
     runs-on: ubuntu-24.04
     environment: fork-release
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
+      actions: read
+      attestations: read
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.resolve.outputs.version }}
-      SOURCE_SHA: ${{ needs.resolve.outputs.ref }}
-      TAG: ${{ needs.resolve.outputs.tag }}
-      PREVIOUS_REF: ${{ needs.resolve.outputs.previous_ref }}
+      OPERATION: ${{ github.event_name == 'schedule' && 'promote' || inputs.operation }}
+      MANUAL_RUN: ${{ inputs.run_id }}
+      WITHDRAW_TAG: ${{ inputs.tag }}
     steps:
-      - name: Check out pinned public source without credentials
+      - name: Check out pinned workflow scripts without credentials
         env:
-          SOURCE_SHA: ${{ needs.resolve.outputs.ref }}
+          SOURCE_SHA: ${{ github.sha }}
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
@@ -189,30 +273,65 @@ jobs:
           git sparse-checkout set .github/scripts
           git -c submodule.recurse=false checkout --detach "$SOURCE_SHA"
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: fork-desktop-mac-arm64
-          path: assets
-      - name: Recheck artifacts before publishing
-        run: |
-          set -euo pipefail
-          (cd assets && sha256sum --check SHA256SUMS.txt)
-          node .github/scripts/verify-fork-artifacts.cjs assets "$VERSION" "$SOURCE_SHA" > "$RUNNER_TEMP/fork-assets.txt"
-      - name: Write our changes and upstream changes
+      - name: Resolve a pending verification or a soaked candidate
+        if: env.OPERATION == 'promote'
+        id: candidate
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
-            const fs = require('node:fs');
-            const { generateForkReleaseNotes } = require('./.github/scripts/fork-release-notes.cjs');
-            const notes = await generateForkReleaseNotes({ github, repository: context.repo,
-              ref: process.env.SOURCE_SHA, previousRef: process.env.PREVIOUS_REF || undefined });
-            if (!notes.trim()) throw new Error('Release notes are empty.');
-            fs.writeFileSync(`${process.env.RUNNER_TEMP}/notes.md`, notes);
-      - name: Publish the verified update
+            const { getCandidateRun, selectScheduledCandidate } = require('./.github/scripts/fork-release-promotion.cjs');
+            const candidate = context.eventName === 'schedule'
+              ? await selectScheduledCandidate({ github, context })
+              : { ...await getCandidateRun({ github, context, runId: process.env.MANUAL_RUN }),
+                  runId: process.env.MANUAL_RUN };
+            if (!candidate) {
+              core.info('No eligible candidate. The current nightly stays in the feed.');
+              return;
+            }
+            if (candidate.recovery) {
+              core.info(`Resuming public verification for release ${candidate.recovery.releaseId}.`);
+            } else {
+              if (candidate.routing) core.info(`Selected ${candidate.routing.tag} from run ${candidate.runId}.`);
+              core.setOutput('run_id', candidate.runId);
+              core.setOutput('artifact_id', candidate.artifactId);
+            }
+            core.setOutput('candidate', JSON.stringify(candidate));
+      - name: Download the verified run's candidate artifact
+        if: steps.candidate.outputs.artifact_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ steps.candidate.outputs.artifact_id }}
+          run-id: ${{ steps.candidate.outputs.run_id }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: assets
+      - name: Verify the candidate's signed build provenance
+        if: steps.candidate.outputs.artifact_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          assets=()
-          while IFS= read -r asset; do assets+=("assets/$asset"); done < "$RUNNER_TEMP/fork-assets.txt"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --draft --prerelease --title "T3 Code Fork $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-          gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh attestation verify assets/source.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/fork-nightly-desktop.yml" \
+            --source-ref refs/heads/main --deny-self-hosted-runners
+      - name: Apply the release operation and verify public updater downloads
+        if: env.OPERATION == 'rollback' || steps.candidate.outputs.candidate != ''
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          GH_TOKEN: ${{ secrets.FORK_RELEASE_TOKEN || github.token }}
+          CANDIDATE: ${{ steps.candidate.outputs.candidate }}
+        with:
+          github-token: ${{ secrets.FORK_RELEASE_TOKEN || github.token }}
+          script: |
+            const { promoteCandidate, resumePublishedRelease, rollbackNightly } = require('./.github/scripts/fork-release-promotion.cjs');
+            let tag;
+            if (process.env.OPERATION === 'rollback') {
+              tag = await rollbackNightly({ github, context, tag: process.env.WITHDRAW_TAG });
+            } else {
+              const { recovery, runId, attempt, routing } = JSON.parse(process.env.CANDIDATE);
+              tag = recovery
+                ? await resumePublishedRelease({ github, context, recovery })
+                : await promoteCandidate({ github, context, directory: 'assets', runId, runAttempt: attempt, routing,
+                    upload: (tag, paths) => exec.exec('gh', ['release', 'upload', tag, ...paths,
+                      '--repo', process.env.GITHUB_REPOSITORY]) });
+            }
+            await core.summary.addRaw(`Public nightly feed verified at ${tag}.`).write();

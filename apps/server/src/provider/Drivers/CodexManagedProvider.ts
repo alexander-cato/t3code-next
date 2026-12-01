@@ -275,7 +275,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           }),
       ),
     );
-  const textGeneration: ProviderInstance["textGeneration"] = {
+  const textGeneration = {
+    predictNextPrompt: (value) =>
+      protect("predictNextPrompt", nativeGeneration.predictNextPrompt(value)),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>
@@ -291,7 +293,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         "generateTranscriptionPostProcessing",
         nativeGeneration.generateTranscriptionPostProcessing(value),
       ),
-  };
+  } satisfies Required<ProviderInstance["textGeneration"]>;
   return {
     instanceId,
     driverKind: DRIVER,

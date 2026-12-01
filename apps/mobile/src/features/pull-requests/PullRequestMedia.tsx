@@ -15,6 +15,8 @@ import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
+import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
 import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
@@ -31,7 +33,11 @@ export const PullRequestMediaVisibleContext = createContext(true);
 
 export const PullRequestMediaContext = createContext<PullRequestMediaLocation | null>(null);
 
-const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
+const pullRequestMediaKind = makePullRequestMediaKindAtom(async (url, options) => {
+  if (!isPinnedTlsAddress(url)) return fetch(url, options);
+  const { probePinnedTlsAsset } = await import("../../native/pinnedTls");
+  return probePinnedTlsAsset(url, options);
+});
 
 export function usePullRequestMediaUrl(url: string) {
   const context = useContext(PullRequestMediaContext);
@@ -119,7 +125,8 @@ export function PullRequestMedia(props: {
         <VideoAttachmentTile
           name={name}
           sourceIdentifier={props.url}
-          thumbnailSource={visible ? media.uri : null}
+          thumbnailSource={media.uri}
+          thumbnailVisible={visible}
           style={{ width: 176, height: 112, borderRadius: 16 }}
           onPress={() =>
             setVideo({
@@ -157,6 +164,7 @@ export function PullRequestImageAttachment(props: {
   const media = usePullRequestMediaUrl(props.url);
   const gt = useGT();
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
+  const image = usePinnedAssetUri(media.uri);
   return (
     <>
       <Pressable
@@ -168,7 +176,7 @@ export function PullRequestImageAttachment(props: {
       >
         <View className="overflow-hidden rounded-2xl border border-border-subtle bg-grouped-card">
           <Image
-            source={media.uri ? { uri: media.uri, cacheKey: media.cacheKey } : null}
+            source={image.uri ? { uri: image.uri, cacheKey: media.cacheKey } : null}
             style={{ width: 174, height: 112 }}
             contentFit="contain"
             cachePolicy="memory-disk"

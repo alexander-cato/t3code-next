@@ -3,8 +3,24 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+export function parseForkCacheUrl(value: string): URL | undefined {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/\.+$/, "");
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      !["t3.codes", "pinglabs.workers.dev"].some(
+        (domain) => host === domain || host.endsWith(`.${domain}`),
+      )
+    )
+      return url;
+  } catch {
+    // Optional cache configuration is ignored when invalid.
+  }
+}
+
 export function remoteCacheUrl(root: string, env = process.env, home = NodeOS.homedir()) {
-  if (env.VP_REMOTE_CACHE_URL) return env.VP_REMOTE_CACHE_URL;
+  if (env.VP_REMOTE_CACHE_URL) return parseForkCacheUrl(env.VP_REMOTE_CACHE_URL)?.href;
   try {
     const { endpoint } = JSON.parse(
       NodeFS.readFileSync(NodePath.join(root, ".task-cache.json"), "utf8"),
@@ -19,7 +35,8 @@ export function remoteCacheUrl(root: string, env = process.env, home = NodeOS.ho
       typeof credential.token !== "string"
     )
       return;
-    const url = new URL(endpoint);
+    const url = parseForkCacheUrl(endpoint);
+    if (!url) return;
     url.username = credential.name;
     url.password = credential.token;
     return url.href;

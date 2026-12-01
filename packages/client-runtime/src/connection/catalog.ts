@@ -24,6 +24,7 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
     wsBaseUrl: Schema.String,
     learned: Schema.optionalKey(Schema.Literal(true)),
     authorization: Schema.optionalKey(Schema.Literal("t3-connect")),
+    transport: Schema.optionalKey(Schema.Literal("pinned_tls")),
     /**
      * "tailscale" on a learned route the server found on its Tailscale
      * interface. A bare 100.64.0.0/10 address could belong to any VPN.

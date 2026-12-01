@@ -4,16 +4,26 @@ import { useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
+import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { ProtectedDocumentPreview } from "./ProtectedDocumentPreview";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 
 export function EpubFilePreview(props: { readonly uri: string | null; readonly name: string }) {
   const gt = useGT();
   const header = useContentTopInset();
   const bottom = useContentBottomInset();
-  const url = props.uri ? epubPreviewUrl(props.uri, props.name) : null;
+  const pinned = props.uri !== null && isPinnedTlsAddress(props.uri);
+  const url = props.uri && !pinned ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
   if (!props.uri) return <FilePreviewLoading message={gt("Loading file...")} />;
+  if (pinned) {
+    return (
+      <View className="flex-1 bg-sheet" style={{ paddingTop: header, paddingBottom: bottom }}>
+        <ProtectedDocumentPreview key={props.uri} uri={props.uri} kind="epub" title={props.name} />
+      </View>
+    );
+  }
   if (!url || failed) {
     return (
       <View className="flex-1 bg-sheet" style={{ paddingTop: header }}>

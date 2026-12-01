@@ -330,6 +330,17 @@ export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
 const selectReportedModelSelection = (thread: EnvironmentThread | null) =>
   thread === null ? null : deriveReportedModelSelection(thread.projection);
 
+const selectNativeSubagentMessages = (thread: EnvironmentThread | null) =>
+  thread?.projection.nativeSubagentMessages;
+
+/** Messages sent to a provider-native subagent, with what the server knows of each. */
+export function useThreadNativeSubagentMessages(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_ATOM : environmentThreadDetails.threadAtom(ref),
+    selectNativeSubagentMessages,
+  );
+}
+
 export function useThreadReportedModelSelection(ref: ScopedThreadRef | null) {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_ATOM : environmentThreadDetails.threadAtom(ref),

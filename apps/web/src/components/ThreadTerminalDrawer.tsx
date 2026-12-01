@@ -67,6 +67,7 @@ import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
+  isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalCycleShortcut,
   isTerminalSplitShortcut,
@@ -97,6 +98,7 @@ import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
+import { TerminalFindBar } from "./terminal/TerminalFindBar";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -617,6 +619,13 @@ function TerminalSessionViewport({
   });
   const hasHandledExitRef = useRef(false);
   const selectionActionRequestIdRef = useRef(0);
+  // null while closed; each find shortcut bumps it so an open bar refocuses.
+  const [findRequestId, setFindRequestId] = useState<number | null>(null);
+  const openFind = useEffectEvent(() => setFindRequestId((id) => (id ?? 0) + 1));
+  const closeFind = () => {
+    setFindRequestId(null);
+    terminalRef.current?.focus();
+  };
   const readKeybindings = useEffectEvent(() => keybindings);
   const readThreadShortcutContext = useEffectEvent(() => threadShortcutContext(threadRef));
   const handleSessionExited = useEffectEvent(() => {
@@ -1105,6 +1114,12 @@ function TerminalSessionViewport({
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
+        if (isTerminalFindShortcut(event, currentKeybindings, options)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openFind();
+          return false;
+        }
         if (
           isTerminalToggleShortcut(event, currentKeybindings, options) ||
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
@@ -1297,11 +1312,25 @@ function TerminalSessionViewport({
     };
   };
   return (
-    <div
-      ref={attachContainer}
-      tabIndex={-1}
-      className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
-    />
+    <div className="relative h-full w-full">
+      <div
+        ref={attachContainer}
+        tabIndex={-1}
+        className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
+      />
+      {findRequestId !== null ? (
+        <TerminalFindBar
+          focusRequestId={findRequestId}
+          readSurface={() => terminalRef.current}
+          isFindShortcut={(event) =>
+            isTerminalFindShortcut(event, keybindings, {
+              context: { terminalFocus: true, terminalOpen: true },
+            })
+          }
+          onClose={closeFind}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -1935,13 +1964,15 @@ export default function ThreadTerminalDrawer({
       className={cn(
         "relative flex min-w-0 flex-col overflow-hidden bg-background",
         isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/80",
+        // The pane actions own the top-right corner; a pane's find bar drops below them.
+        !hasTerminalSidebar && "[--terminal-find-top:2.25rem]",
       )}
       style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
     >
       {resizeHandle}
 
       {!hasTerminalSidebar && (
-        <div className="pointer-events-none absolute right-2 top-2 z-20">
+        <div data-terminal-pane-actions className="pointer-events-none absolute right-2 top-2 z-20">
           <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
             <TerminalActionButton
               disabled={!canOperateTerminal}

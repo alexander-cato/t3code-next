@@ -1,6 +1,6 @@
 # T3 Connect
 
-T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
+T3 Connect uses Clerk or an operator-configured OpenID Connect issuer for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 
@@ -11,7 +11,7 @@ traces. Opt-in offline holding stores raw webhook requests in a per-link Durable
 ([`HookInboxObject.ts`](../../infra/relay/src/hooks/HookInboxObject.ts)) rather than Queues or
 Postgres because held requests need per-link ordering, retry timing, and larger payload limits.
 
-Deployment and Clerk configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
+Deployment and identity configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
 
 ## The relay is a trusted broker
 
@@ -52,6 +52,31 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - Idle tunnel reclamation deletes only tunnels whose host has registered recovery (and never
   unallocated orphans) so hosts that cannot self-heal are left alone.
 
+## Pinned TLS transport
+
+The `tls-tunnel` CLI uses a WebSocket as a byte carrier through an operator-managed Cloudflare
+ingress. The client authenticates a pinned environment certificate in a TLS 1.3 handshake inside
+the WebSocket. The ingress requires a client certificate before dialing the environment. Pairing,
+HTTP requests, and application WebSockets travel inside that inner TLS connection. The carrier sees
+the public endpoint, connection timing, and encrypted record sizes.
+
+Trust starts with the environment certificate and client CA provisioned outside the carrier. The
+client must never learn its pin from a response on the public endpoint. The ingress offers only
+the TLS carrier, and a failed upgrade or handshake closes the socket. This mode uses local pairing
+and has no dependency on the T3 Connect broker.
+
+For managed pinned TLS, the host includes the transport in its signed loopback origin. The
+allocation advertises the mode in discovery and configures only the carrier route. Clients
+require the mode and hostname to match local enrollment before dialing, then authenticate the
+environment certificate from that enrollment. The relay holds account, link, and routing
+metadata and can deny access or change routing. Application pairing and HTTP and WebSocket
+credentials stay inside the authenticated TLS stream. This transport assumes trusted host and
+client loopback networks. Brokered minting, webhook forwarding, and agent activity delivery
+are disabled for pinned TLS.
+
+See the setup instructions for [managed](../user/remote-access.md#managed-t3-connect-with-pinned-tls)
+and [self-managed](../user/remote-access.md#self-managed-cloudflare-tunnel-with-pinned-tls) tunnels.
+
 ## T3 Chat plan cap link
 
 T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat
@@ -61,6 +86,9 @@ slots.
 
 ## OAuth traps
 
+- An OIDC relay uses one configured issuer and an access-token audience dedicated to that relay.
+  It maps the verified issuer and subject to a relay account ID. Email, username, and other
+  mutable claims do not participate in account identity. Changing the issuer requires relinking.
 - Interactive clients use Clerk session-template JWTs; the headless CLI uses a public PKCE OAuth
   client with no secret. The relay must accept both.
 - Loopback CLI login starts on the hosted `/connect` page so sign-in finishes before Clerk's

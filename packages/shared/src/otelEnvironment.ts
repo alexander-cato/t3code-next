@@ -8,6 +8,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import type { OtlpEndpointSource } from "@t3tools/contracts";
 
+import { isForkOtlpEndpoint } from "./forkTelemetry.ts";
 import { OtlpHeadersFromString, OtlpProtocol, type SignalExport } from "./observability.ts";
 
 type OtlpSignalName = "TRACES" | "METRICS" | "LOGS";
@@ -383,6 +384,7 @@ export const resolveSignalEndpoint = (
   }
   const t3Url = blankAsUnset(t3.url);
   if (t3Url !== undefined) {
+    if (!isForkOtlpEndpoint(t3Url, t3.export.headers)) return undefined;
     return {
       url: t3Url,
       export: t3.export,
@@ -391,19 +393,22 @@ export const resolveSignalEndpoint = (
     };
   }
   return OtelSignal.$match(otel[signal], {
-    Export: ({ url, variable, protocol, headers }): SignalEndpoint => ({
-      url,
-      export: { protocol, headers, exportIntervalMs: t3.export.exportIntervalMs },
-      source: "environment",
-      variable,
-    }),
+    Export: ({ url, variable, protocol, headers }): SignalEndpoint | undefined =>
+      isForkOtlpEndpoint(url, headers)
+        ? {
+            url,
+            export: { protocol, headers, exportIntervalMs: t3.export.exportIntervalMs },
+            source: "environment",
+            variable,
+          }
+        : undefined,
     Off: () => undefined,
     Unset: (): SignalEndpoint | undefined => {
       const settingsUrl = blankAsUnset(fallback.settingsUrl);
       // The desktop forwards the saved setting as its bootstrap URL, so only a differing one is
       // the desktop's own.
       const url = blankAsUnset(fallback.bootstrapUrl) ?? settingsUrl;
-      if (url === undefined) return undefined;
+      if (url === undefined || !isForkOtlpEndpoint(url, t3.export.headers)) return undefined;
       return { url, export: t3.export, source: url === settingsUrl ? "settings" : "bootstrap" };
     },
   });

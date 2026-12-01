@@ -11,6 +11,8 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ArchivedShellSnapshot,
   ThreadId,
+  ThreadNotesError,
+  type ThreadNotesSnapshot,
   ProjectId,
   type ReviewDiffPreviewInput,
   type PreviewEvent,
@@ -60,6 +62,7 @@ import type { QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2Project, v2ThreadId, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
+import { createThreadNotesEnvironmentAtoms } from "./threadNotes.ts";
 import {
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
@@ -1645,6 +1648,86 @@ describe("executeAtomQuery", () => {
     }
     registry.dispose();
   });
+});
+
+describe("thread notes snapshot reads", () => {
+  const target = {
+    environmentId: QUERY_ENVIRONMENT.environmentId,
+    input: { threadId: v2ThreadId },
+  };
+
+  const setup = (subscribe: () => Stream.Stream<ThreadNotesSnapshot, ThreadNotesError>) =>
+    makeEnvironmentQueryHarness(Effect.void, {
+      rpcSession: {
+        client: { [WS_METHODS.threadNotesSubscribe]: subscribe },
+      } as unknown as RpcSession.RpcSession,
+    }).pipe(Effect.map(({ runtime }) => createThreadNotesEnvironmentAtoms(runtime)));
+
+  it.effect("exports the first snapshot while the notes subscription stays live", () =>
+    Effect.gen(function* () {
+      const snapshot = {
+        threadId: v2ThreadId,
+        body: "Keep this note in the export.",
+        updatedAt: null,
+        pins: [],
+        backlinks: [],
+      } satisfies ThreadNotesSnapshot;
+      const subscriptions = yield* Queue.unbounded<Deferred.Deferred<void>>();
+      const notes = yield* setup(() =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const closed = yield* Deferred.make<void>();
+            yield* Queue.offer(subscriptions, closed);
+            return Stream.succeed(snapshot).pipe(
+              Stream.concat(Stream.never),
+              Stream.ensuring(Deferred.succeed(closed, undefined)),
+            );
+          }),
+        ),
+      );
+      const atom = notes.notes(target);
+      const registry = yield* mountEnvironmentQuery(atom);
+      const liveClosed = yield* Queue.take(subscriptions);
+      expect(yield* AtomRegistry.getResult(registry, atom)).toEqual(snapshot);
+      expect(registry.get(atom).waiting).toBe(true);
+
+      expect(yield* notes.readNotes.run(registry, target)).toEqual(snapshot);
+      yield* Deferred.await(yield* Queue.take(subscriptions));
+      expect(yield* Deferred.isDone(liveClosed)).toBe(false);
+    }),
+  );
+
+  it.effect("returns the RPC failure when the server cannot read the notes", () =>
+    Effect.gen(function* () {
+      const failure = new ThreadNotesError({ message: "Thread does not exist." });
+      const notes = yield* setup(() => Stream.fail(failure));
+      const registry = yield* mountEnvironmentQuery(notes.notes(target));
+
+      expect(yield* notes.readNotes.run(registry, target).pipe(Effect.flip)).toBe(failure);
+    }),
+  );
+
+  it.effect("times out and closes a read when the stream never sends a snapshot", () =>
+    Effect.gen(function* () {
+      const opened = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+      const notes = yield* setup(() =>
+        Stream.never.pipe(
+          Stream.onStart(Deferred.succeed(opened, undefined)),
+          Stream.ensuring(Deferred.succeed(closed, undefined)),
+        ),
+      );
+      const registry = yield* mountEnvironmentQuery(Atom.make(null));
+      const read = yield* notes.readNotes
+        .run(registry, target)
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+
+      yield* Deferred.await(opened);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* Fiber.join(read)).toMatchObject({ _tag: "TimeoutError" });
+      yield* Deferred.await(closed);
+    }),
+  );
 });
 
 describe("runtime command runner", () => {

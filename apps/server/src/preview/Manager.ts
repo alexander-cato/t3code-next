@@ -12,6 +12,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
+  type PreviewWebMcpDocument,
 } from "@t3tools/contracts";
 import {
   isPreviewUrlNormalizationError,
@@ -40,7 +41,14 @@ export class PreviewManager extends Context.Service<
       },
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly reportStatus: (
-      input: PreviewReportStatusInput & { readonly serverControlled?: boolean },
+      input: PreviewReportStatusInput & {
+        readonly serverControlled?: boolean;
+        readonly readWebMcp?: ReadWebMcp;
+      },
+    ) => Effect.Effect<void, PreviewError>;
+    readonly updateWebMcp: (
+      key: Pick<PreviewSessionSnapshot, "threadId" | "tabId">,
+      read: ReadWebMcp,
     ) => Effect.Effect<void, PreviewError>;
     /** Records that a server tab runs headless. It stays headless until it closes. */
     readonly markHeadless: (
@@ -69,6 +77,17 @@ export class PreviewManager extends Context.Service<
     readonly subscribeEvents: Effect.Effect<PubSub.Subscription<PreviewEvent>, never, Scope.Scope>;
   }
 >()("t3/preview/Manager/PreviewManager") {}
+
+type ReadWebMcp = (snapshot: PreviewSessionSnapshot) => PreviewWebMcpDocument | undefined;
+
+const withWebMcp = (
+  snapshot: PreviewSessionSnapshot,
+  read: ReadWebMcp | undefined,
+): PreviewSessionSnapshot => {
+  const { webMcp: _previous, ...rest } = snapshot;
+  const webMcp = snapshot.runtime === "server" ? read?.(snapshot) : undefined;
+  return webMcp === undefined ? rest : { ...rest, webMcp };
+};
 
 interface PreviewSessionState {
   readonly threadId: string;
@@ -249,14 +268,17 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         if (session.snapshot.runtime === "server" && !input.serverControlled)
           return yield* new PreviewControlRequiredError({ tabId: input.tabId });
         const updatedAt = yield* currentIsoTimestamp;
-        const snapshot: PreviewSessionSnapshot = {
-          ...session.snapshot,
-          navStatus: input.navStatus,
-          canGoBack: input.canGoBack,
-          canGoForward: input.canGoForward,
-          viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
-          updatedAt,
-        };
+        const snapshot = withWebMcp(
+          {
+            ...session.snapshot,
+            navStatus: input.navStatus,
+            canGoBack: input.canGoBack,
+            canGoForward: input.canGoForward,
+            viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+            updatedAt,
+          },
+          input.readWebMcp,
+        );
         const emit: PreviewEventDraft =
           input.navStatus._tag === "LoadFailed"
             ? {
@@ -286,6 +308,32 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         };
       }),
     );
+  });
+
+  const updateWebMcp: PreviewManager["Service"]["updateWebMcp"] = Effect.fn(
+    "PreviewManager.updateWebMcp",
+  )(function* (key, read) {
+    yield* mutateExistingSession(key.threadId, key.tabId, (session) => {
+      const snapshot = withWebMcp(session.snapshot, read);
+      const previous = session.snapshot.webMcp;
+      const next = snapshot.webMcp;
+      if (previous?.documentId === next?.documentId && previous?.approved === next?.approved) {
+        return Effect.succeed({ next: session, emit: null, result: undefined });
+      }
+      return currentIsoTimestamp.pipe(
+        Effect.map((createdAt) => ({
+          next: { ...session, snapshot },
+          emit: {
+            type: "navigated" as const,
+            threadId: key.threadId,
+            tabId: key.tabId,
+            createdAt,
+            snapshot,
+          },
+          result: undefined,
+        })),
+      );
+    });
   });
 
   const markHeadless: PreviewManager["Service"]["markHeadless"] = Effect.fn(
@@ -498,6 +546,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     open,
     requestReveal,
     reportStatus,
+    updateWebMcp,
     markHeadless,
     announce,
     resize,

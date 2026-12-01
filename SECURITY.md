@@ -100,6 +100,12 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   that mode is in scope (see 3).
 - A compromised relay signing key can mint for linked environments. That is
   the stated trust assumption; device approval is the mitigation.
+- An exclusive self-managed `tls-tunnel` ingress treats the Cloudflare edge as a
+  byte carrier. Clients pin a separately provisioned environment certificate and
+  the ingress authenticates a TLS client certificate before allowing traffic to
+  reach the environment. The forwarding listeners and app use loopback on their
+  respective machines, so both endpoint machines and their local listeners must be
+  trusted. [Self-managed TLS tunnel](docs/internals/06_t3-connect.md#self-managed-tls-tunnel)
 - `T3CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
   ignored outside development servers.
 - A webhook URL is a credential for one task. Unless the task requires a

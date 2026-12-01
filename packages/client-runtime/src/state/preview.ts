@@ -63,6 +63,12 @@ export function createPreviewEnvironmentAtoms<R, E>(
       scheduler: lifecycleScheduler,
       concurrency: lifecycleConcurrency,
     }),
+    webMcpAccess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:web-mcp-access",
+      tag: WS_METHODS.previewWebMcpAccess,
+      scheduler: lifecycleScheduler,
+      concurrency: lifecycleConcurrency,
+    }),
     clearProfile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:clear-profile",
       tag: WS_METHODS.previewClearProfile,

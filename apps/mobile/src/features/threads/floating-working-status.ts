@@ -18,6 +18,15 @@ export type FloatingWorkingStatus =
       readonly onPress: () => void;
     }
   | {
+      /** A delegated worker the server's health check flagged; the label opens it. */
+      readonly kind: "worker-attention";
+      readonly label: string;
+      readonly accessibilityLabel: string;
+      readonly onPress: () => void;
+      /** Stop for the flagged run, when this connection may operate threads. */
+      readonly action: FloatingStatusAction | null;
+    }
+  | {
       readonly kind: "stop";
       readonly label: string;
       readonly unresponsive: boolean;

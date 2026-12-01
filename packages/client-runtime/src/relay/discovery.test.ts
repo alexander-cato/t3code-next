@@ -20,6 +20,7 @@ import * as Connectivity from "../connection/connectivity.ts";
 import { ConnectionBlockedError, type NetworkStatus } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as RelayEnvironmentDiscovery from "./discovery.ts";
+import { managedRelayAccountWakeups, setManagedRelaySession } from "./managedRelayState.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import { createRelayEnvironmentDiscoveryAtoms } from "../state/relayDiscovery.ts";
 
@@ -58,7 +59,9 @@ function status(
   };
 }
 
-const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
+const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
+  accountWakeups?: Stream.Stream<ConnectionWakeups.ConnectionWakeup>,
+) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
   const listCalls = yield* Ref.make(0);
   const statusCalls = yield* Ref.make(0);
@@ -158,10 +161,12 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
         Layer.succeed(
           ConnectionWakeups.ConnectionWakeups,
           ConnectionWakeups.ConnectionWakeups.of({
-            changes: SubscriptionRef.changes(wakeups).pipe(
-              Stream.drop(1),
-              Stream.map((event) => event.reason),
-            ),
+            changes:
+              accountWakeups ??
+              SubscriptionRef.changes(wakeups).pipe(
+                Stream.drop(1),
+                Stream.map((event) => event.reason),
+              ),
           }),
         ),
       ),
@@ -446,6 +451,28 @@ describe("RelayEnvironmentDiscovery", () => {
             environments[0]!.environmentId,
           ),
         ).toBe("unknown");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("lists environments when the account was restored before discovery subscribed", () =>
+    Effect.gen(function* () {
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      setManagedRelaySession(registry, {
+        accountId: "oidc:test-account",
+        readClerkToken: async () => "test-token",
+      });
+      const harness = yield* makeHarness(managedRelayAccountWakeups(registry));
+      yield* Ref.set(harness.listedEnvironments, []);
+
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        yield* SubscriptionRef.changes(discovery.state).pipe(
+          Stream.filter((state) => state.listed && !state.refreshing),
+          Stream.runHead,
+        );
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

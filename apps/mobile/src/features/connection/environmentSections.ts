@@ -13,22 +13,25 @@ export interface EnvironmentSections {
   readonly availableCloudEnvironments: ReadonlyArray<RelayClientEnvironmentRecord>;
 }
 
-export function relayManagedEnvironmentIds(
-  environments: ReadonlyArray<{
+/**
+ * A relay-listed environment this device can still add. A pinned TLS environment is enrolled
+ * through its own route, not a relay one, so saving it by any route takes it off the list.
+ */
+export function isAvailableRelayEnvironment(
+  environment: Pick<RelayClientEnvironmentRecord, "environmentId" | "transport">,
+  connectedEnvironments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly isRelayManaged: boolean;
   }>,
-): ReadonlySet<EnvironmentId> {
-  return new Set(
-    environments
-      .filter((environment) => environment.isRelayManaged)
-      .map((environment) => environment.environmentId),
+): boolean {
+  return !connectedEnvironments.some(
+    (saved) =>
+      saved.environmentId === environment.environmentId &&
+      (saved.isRelayManaged || environment.transport === "pinned_tls"),
   );
 }
 
 export function splitEnvironmentSections(input: EnvironmentSectionsInput): EnvironmentSections {
-  const savedEnvironmentIds = relayManagedEnvironmentIds(input.connectedEnvironments);
-
   return {
     localEnvironments: input.connectedEnvironments.filter(
       (environment) => !environment.isRelayManaged,
@@ -36,8 +39,8 @@ export function splitEnvironmentSections(input: EnvironmentSectionsInput): Envir
     connectedCloudEnvironments: input.connectedEnvironments.filter(
       (environment) => environment.isRelayManaged,
     ),
-    availableCloudEnvironments: (input.cloudEnvironments ?? []).filter(
-      (environment) => !savedEnvironmentIds.has(environment.environmentId),
+    availableCloudEnvironments: (input.cloudEnvironments ?? []).filter((environment) =>
+      isAvailableRelayEnvironment(environment, input.connectedEnvironments),
     ),
   };
 }

@@ -114,10 +114,11 @@ export function blockedAssetUrlState(
 export function assetUrlStateFromResult(
   result: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>,
   httpBaseUrl: string | null,
+  resolveUrl = resolveAssetUrl,
 ): AssetUrlState {
   if (result._tag === "Failure") return { _tag: "Failure" };
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
-  const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+  const url = resolveUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };
   return {
     _tag: "Success",
@@ -333,6 +334,7 @@ export function projectFaviconResource(cwd: string, path: string | null | undefi
 
 export function createProjectFaviconUrlAtomFamily(input: {
   readonly imageCache?: ProjectFaviconCache;
+  readonly resolveUrl?: typeof resolveAssetUrl;
   readonly createUrl: (target: {
     readonly environmentId: EnvironmentId;
     readonly input: { readonly resource: AssetResource };
@@ -374,6 +376,7 @@ export function createProjectFaviconUrlAtomFamily(input: {
       const state = assetUrlStateFromResult(
         result,
         Option.isSome(connection) ? connection.value.httpBaseUrl : null,
+        input.resolveUrl,
       );
       return state._tag === "Success" ? state.url : Option.getOrNull(get.self<string | null>());
     }).pipe(Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS));

@@ -7,8 +7,10 @@ import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { OtlpSerialization, OtlpTracer } from "effect/observability";
+
+import { resolveForkTracingConfig } from "./forkTelemetry.ts";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -164,10 +166,11 @@ function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.
 }
 
 export function layer(
-  config: RelayClientTracingConfig | null,
+  configured: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
   options?: { readonly isEnabled?: () => boolean },
 ): Layer.Layer<never, never, HttpClient.HttpClient> {
+  const config = configured === null ? null : resolveForkTracingConfig(configured);
   if (config === null) {
     return Layer.succeed(RelayClientTracer, Option.none());
   }
@@ -192,6 +195,7 @@ export function layer(
     },
   }).pipe(
     Layer.provide(OtlpSerialization.layerJson),
+    Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" })),
     // An operator's OTEL_RESOURCE_ATTRIBUTES describe their machines for their own receiver.
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({}))),
     options?.isEnabled ? Layer.provide(layerSendWhile(options.isEnabled)) : identity,

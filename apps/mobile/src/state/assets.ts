@@ -2,7 +2,7 @@ import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
-  assetUrlStateFromResult,
+  assetUrlStateFromResult as sharedAssetUrlStateFromResult,
   blockedAssetUrlState,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
@@ -20,6 +20,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { resolveEnvironmentAssetUrl } from "../lib/environmentAssetUrl";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
@@ -35,10 +36,18 @@ export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntim
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   imageCache: projectFaviconDatabaseCache,
+  resolveUrl: resolveEnvironmentAssetUrl,
   createUrl: assetEnvironment.createUrl,
   preparedConnection: environmentSession.preparedConnectionValueAtom,
   projectClones: environmentProjectCloneListAtom,
 });
+
+function assetUrlStateFromResult(
+  result: Parameters<typeof sharedAssetUrlStateFromResult>[0],
+  base: string | null,
+) {
+  return sharedAssetUrlStateFromResult(result, base, resolveEnvironmentAssetUrl);
+}
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
 

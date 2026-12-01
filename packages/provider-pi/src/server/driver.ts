@@ -1,3 +1,6 @@
+import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
+import { compareSemverVersions } from "@t3tools/shared/semver";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
 // User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { PiSettings } from "../settings.ts";
@@ -50,6 +53,7 @@ const UPDATE = makePackageManagedProviderMaintenanceResolver({
 });
 
 export type PiDriverEnv =
+  | SecureRandom.SecureRandom
   | PiAdapterV2DriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
@@ -192,6 +196,36 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
+    const auth = yield* NativeTerminalAuth.make({
+      instanceId,
+      enabled,
+      credentialKey: `pi:${processEnv.PI_CODING_AGENT_DIR?.trim() || pathService.join(processEnv.HOME || processEnv.USERPROFILE || "", ".pi", "agent")}`,
+      command: effectiveConfig.binaryPath,
+      cwd: host.paths.cwd,
+      env: processEnv,
+      methods: [
+        { id: "anthropic", name: "Sign in with Claude", args: ["auth", "login", "anthropic"] },
+        {
+          id: "openai-codex",
+          name: "Sign in with ChatGPT",
+          args: ["auth", "login", "openai-codex"],
+        },
+        {
+          id: "github-copilot",
+          name: "Sign in with GitHub Copilot",
+          args: ["auth", "login", "github-copilot", "--no-browser"],
+        },
+      ],
+      refresh: snapshot.refresh,
+      availability: {
+        snapshot: snapshot.getSnapshot,
+        accepts: (provider) =>
+          typeof provider.version === "string" &&
+          /^v?\d+\.\d+\.\d+(?:[-+]|$)/.test(provider.version) &&
+          compareSemverVersions(provider.version, "1.5.1") >= 0,
+      },
+    });
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -224,6 +258,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
                 slashCommandsPending: false,
               })),
             ),
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

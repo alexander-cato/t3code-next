@@ -25,7 +25,11 @@ restarts never depend on npm cache eviction or a moving tag.
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
 4. Only after the launcher commits the new version durably and replies `committed` may the child
    release activation gates and accept work. A failed or timed-out trial stops and restores the
-   snapshot before booting the old version.
+   snapshot before booting the old version. A trial's pending migration backup pointer lives in
+   SQLite and rolls back with those files even under older launchers. A later trial then takes a
+   fresh snapshot of the old runtime's latest writes. Runtimes that used a separate pointer
+   file could reuse it after rollback. The launcher removes that pointer or moves the archive
+   directory aside if permissions prevent removing it.
 
 ## Client acknowledgement
 

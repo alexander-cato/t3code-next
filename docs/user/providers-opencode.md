@@ -1,6 +1,8 @@
 # OpenCode
 
-Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. Install and authenticate OpenCode on the server machine, then enable it in **Settings → Providers** (see [provider setup](./install.md#providers)).
+Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. Install OpenCode on the server machine, enable it in **Settings → Providers** (see [provider setup](./install.md#providers)), then connect a model provider from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. T3 Code runs `opencode auth login` on the server and shows its terminal in the app. With an external **Server URL**, authenticate on that server instead; **Sign in** is hidden.
+
+OpenCode instances share one set of connected providers unless an instance sets its own `XDG_DATA_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
 
 ## OpenCode 1.x vs. 2.x
 

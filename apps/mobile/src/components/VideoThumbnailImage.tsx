@@ -9,7 +9,11 @@ import { StyleSheet } from "react-native";
 
 import type { DraftComposerFileAttachment } from "../lib/composerImages";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
-import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
+import {
+  cachedVideoThumbnail,
+  loadVideoThumbnail,
+  videoThumbnailCacheKey,
+} from "../lib/videoThumbnails";
 
 interface VideoThumbnailTarget {
   readonly cacheKey: string;
@@ -39,13 +43,20 @@ const noVideoThumbnail = Atom.make(AsyncResult.initial<VideoThumbnail | null>())
 export function VideoThumbnailImage(props: {
   readonly cacheKey: string;
   readonly source: string | DraftComposerFileAttachment | null;
+  readonly loadEnabled?: boolean;
   readonly contentFit?: "cover" | "contain";
 }) {
-  const { cacheKey, source } = props;
+  const { source } = props;
+  const cacheKey = videoThumbnailCacheKey(
+    props.cacheKey,
+    typeof source === "string" ? source : null,
+  );
   // Extraction starts only while the screen is focused; leaving it skips queued loads.
   const isFocused = useIsFocused();
   const loaded = useAtomValue(
-    source && isFocused ? videoThumbnailAtom({ cacheKey, source }) : noVideoThumbnail,
+    source && isFocused && props.loadEnabled !== false
+      ? videoThumbnailAtom({ cacheKey, source })
+      : noVideoThumbnail,
   );
   const thumbnail =
     (loaded._tag === "Success" ? loaded.value : null) ?? cachedVideoThumbnail(cacheKey);

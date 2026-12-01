@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks } from "../persistence/schema.ts";
+import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -300,9 +300,17 @@ const make = Effect.gen(function* () {
           endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+          origin: relayManagedEndpointAllocations.origin,
           createdAt: relayEnvironmentLinks.createdAt,
         })
         .from(relayEnvironmentLinks)
+        .leftJoin(
+          relayManagedEndpointAllocations,
+          and(
+            eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+            eq(relayManagedEndpointAllocations.environmentId, relayEnvironmentLinks.environmentId),
+          ),
+        )
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
@@ -315,6 +323,10 @@ const make = Effect.gen(function* () {
               environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
               label:
                 row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
+              ...(row.endpointProviderKind === "cloudflare_tunnel" &&
+              row.origin?.transport === "pinned_tls"
+                ? { transport: row.origin.transport }
+                : {}),
               endpoint: {
                 httpBaseUrl: row.endpointHttpBaseUrl,
                 wsBaseUrl: row.endpointWsBaseUrl,

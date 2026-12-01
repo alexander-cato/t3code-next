@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
@@ -48,9 +49,14 @@ export const AgentSessionScanResult = Schema.Struct({
 });
 export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 
+/** `recent` is the last 30 days; `all` also reads older and archived sessions. */
+export const AgentSessionImportHistory = Schema.Literals(["recent", "all"]);
+export type AgentSessionImportHistory = typeof AgentSessionImportHistory.Type;
+
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  history: Schema.optional(AgentSessionImportHistory),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 
@@ -74,7 +80,14 @@ export class AgentSessionImportProjectChangedError extends Schema.TaggedError<Ag
 
 export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
+  /** Sessions that cannot be imported, such as unreadable or oversized transcripts. */
   skippedCount: NonNegativeInt,
+  /** Threads with provider history that could not be safely matched to their existing history. */
+  conflictedCount: Schema.optionalKey(NonNegativeInt),
+  /** Sessions left for the next call because this one hit its batch limit. */
+  remainingCount: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  /** Discovery stopped at its file limits, so even every page together may miss older sessions. */
+  truncated: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 });
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;
 

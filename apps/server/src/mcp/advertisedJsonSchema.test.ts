@@ -1,8 +1,9 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { ConnectorToolkit } from "./toolkits/connectors/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
@@ -103,4 +104,14 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).not.toHaveProperty("anyOf");
     expect(options, tool.name).not.toHaveProperty("items");
   }
+});
+
+it("validates the advertised input for WebMCP discovery without arguments", () => {
+  const name = "preview_webmcp_tools";
+  const inputSchema = advertisedJsonSchema(ConnectorToolkit.tools[name]);
+
+  expect(new McpSchema.Tool({ name, inputSchema }).inputSchema).toEqual({
+    type: "object",
+    additionalProperties: false,
+  });
 });

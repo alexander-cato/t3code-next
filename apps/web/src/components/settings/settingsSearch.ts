@@ -32,6 +32,8 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
+  | "/settings/computer-use"
+  | "/settings/connectors"
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
@@ -111,6 +113,8 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
+  "/settings/computer-use": msg("Computer use"),
+  "/settings/connectors": msg("MCP connectors"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -159,9 +163,11 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/skills",
+      "/settings/connectors",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
+      "/settings/computer-use",
       "/settings/scheduled-tasks",
     ],
   },
@@ -375,6 +381,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
   },
   {
+    id: "window-translucency",
+    title: msg("Window translucency"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    searchTerms: [msg("vibrancy blur acrylic mica transparent window desktop sidebar")],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",
@@ -470,6 +483,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Word wrap"),
     to: "/settings/appearance",
     searchTerms: [msg("long lines code blocks diffs file previews")],
+  },
+  {
+    id: "ide-editor",
+    title: msg("IDE editor"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("monaco code editor problems quick fix rename go to definition debugger breakpoints"),
+    ],
   },
   {
     id: "composer-context",
@@ -588,13 +609,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "workflows-beta",
     scope: "environment",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
-  },
-  {
-    id: "prompt-suggestions-beta",
-    title: msg("Suggest next prompt"),
-    to: "/settings/labs",
-    scope: "environment",
-    searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
     id: "simlock-hosts",
@@ -835,6 +849,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("command menu dollar $ slash /")],
   },
   {
+    id: "prompt-suggestions",
+    title: msg("Suggest next prompt"),
+    to: "/settings/chat",
+    scope: "environment",
+    searchTerms: [
+      msg(
+        "tab autocomplete predict prediction next message claude codex cursor opencode antigravity ghost text",
+      ),
+    ],
+  },
+  {
     id: "composer-rich-text",
     title: msg("Rich text composer"),
     to: "/settings/chat",
@@ -861,6 +886,20 @@ export const SETTINGS_SEARCH_ITEMS = [
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
     ],
+  },
+  {
+    id: "side-chat-model",
+    title: msg("Side chat model"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    searchTerms: [msg("side chat btw provider model agent default quick question")],
+  },
+  {
+    id: "side-chat-idle-expiry",
+    title: msg("Archive idle side chats after"),
+    to: "/settings/chat",
+    scope: "environment-defaults",
+    searchTerms: [msg("side chat expire expiry idle archive cleanup timeout")],
   },
   {
     id: "provider-update-checks",
@@ -1014,6 +1053,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("onboarding setup first run getting started agents import projects")],
   },
   {
+    id: "usage-and-diagnostics",
+    title: msg("Share usage and diagnostics"),
+    to: "/settings/maintenance",
+    searchTerms: [msg("privacy telemetry analytics usage data tracking opt out do not track")],
+    scope: "environment-defaults",
+  },
+  {
     id: "privacy-policy",
     title: msg("Privacy policy"),
     to: "/settings/about",
@@ -1101,6 +1147,46 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Capture animations"),
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
+  },
+  {
+    id: "mcp-connectors",
+    title: msg("MCP connectors"),
+    to: "/settings/connectors",
+    searchTerms: [
+      msg("mcp server connector oauth sign in tools grant account provider revoke disconnect"),
+    ],
+  },
+  {
+    id: "computer-use-enabled",
+    title: msg("Computer use"),
+    to: "/settings/computer-use",
+    searchTerms: [
+      msg("control mac apps click type menus paste agent native window approve automation"),
+    ],
+  },
+  {
+    id: "computer-use-accessibility",
+    title: msg("Computer use accessibility permission"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("macOS privacy security system settings")],
+  },
+  {
+    id: "computer-use-screen-recording",
+    title: msg("Computer use screen recording permission"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("macOS privacy security system settings capture")],
+  },
+  {
+    id: "computer-use-session",
+    title: msg("Computer use session"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("live preview emergency stop window approval")],
+  },
+  {
+    id: "computer-use-activity",
+    title: msg("Computer use activity"),
+    to: "/settings/computer-use",
+    searchTerms: [msg("audit log history actions")],
   },
   {
     id: "providers",
@@ -1597,6 +1683,8 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
+  "/settings/computer-use": null,
+  "/settings/connectors": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",

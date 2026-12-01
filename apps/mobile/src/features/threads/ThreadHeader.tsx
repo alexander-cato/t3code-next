@@ -24,6 +24,8 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** Present when the thread coordinates a Hub. */
+  readonly onOpenHub?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -33,18 +35,30 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
-          icon: "folder",
-          selected: filesVisible,
-          disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
-          onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
+  const actions: AppBarAction[] = [
+    ...(props.onOpenHub
+      ? [
+          {
+            accessibilityLabel: gt("Open Hub"),
+            icon: "point.3.connected.trianglepath.dotted",
+            separateBackground: false,
+            onPress: props.onOpenHub,
+          } satisfies AppBarAction,
+        ]
+      : []),
+    ...(props.hasThreadCwd
+      ? [
+          {
+            accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
+            icon: "folder",
+            selected: filesVisible,
+            disabled: !props.gitControls.canOpenFiles,
+            separateBackground: false,
+            onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+          } satisfies AppBarAction,
+        ]
+      : []),
+  ];
   const devicesMenu = props.gitControls.devicesMenu
     ? threadDevicesAppBarMenu(props.gitControls.devicesMenu, m)
     : null;

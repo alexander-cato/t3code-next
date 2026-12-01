@@ -28,6 +28,7 @@ import {
   type BackupSpaceProbe,
   readServiceState,
   registerServiceTask,
+  restoreDatabaseBackup,
   serviceLauncherIsRunning,
   serviceLauncherIsServing,
   serviceLauncherLockPath,
@@ -1655,6 +1656,65 @@ if (context.update?.status === "pending") {
       }),
   );
 
+  it.effect.each(["absent", "present"] as const)(
+    "restores SQLite files when the legacy migration marker is %s in an inaccessible directory",
+    (markerState) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-legacy-" });
+        const data = path.join(root, "userdata");
+        const dbPath = path.join(data, "statev2.sqlite");
+        const archives = `${dbPath}.backups`;
+        const marker = path.join(archives, "pending");
+        const backupDir = path.join(root, "runtime", "db-backup", "update-1");
+        yield* fs.makeDirectory(backupDir, { recursive: true });
+        yield* fs.makeDirectory(archives, { recursive: true });
+        yield* fs.writeFileString(path.join(archives, "original.sqlite.gz"), "archive");
+        if (markerState === "present") yield* fs.writeFileString(marker, "stale trial pointer");
+        for (const suffix of ["", "-wal", "-shm"]) {
+          yield* fs.writeFileString(path.join(backupDir, `database${suffix}`), `old${suffix}`);
+          yield* fs.writeFileString(`${dbPath}${suffix}`, `trial${suffix}`);
+        }
+
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            failRm.path = marker;
+          }),
+          () =>
+            Effect.sync(() => {
+              failRm.path = undefined;
+            }),
+        );
+        const rollback = () =>
+          restoreDatabaseBackup(root, {
+            id: "update-1",
+            fromVersion: "1.0.0",
+            targetVersion: "1.1.0",
+            status: "pending",
+            dbPath,
+          });
+        yield* Effect.promise(rollback);
+        yield* Effect.promise(rollback);
+
+        for (const suffix of ["", "-wal", "-shm"]) {
+          assert.equal(yield* fs.readFileString(`${dbPath}${suffix}`), `old${suffix}`);
+        }
+        assert.isTrue(yield* fs.exists(path.join(backupDir, ".restore-pending")));
+        assert.isFalse(yield* fs.exists(archives));
+        const moved = (yield* fs.readDirectory(data)).filter((entry) =>
+          entry.startsWith(".migration-backups-rollback-"),
+        );
+        assert.lengthOf(moved, 1);
+        const displaced = path.join(data, moved[0] ?? "");
+        assert.equal(
+          yield* fs.readFileString(path.join(displaced, "original.sqlite.gz")),
+          "archive",
+        );
+        assert.equal(yield* fs.exists(path.join(displaced, "pending")), markerState === "present");
+      }),
+  );
+
   it.effect.each(["wal", "delete"] as const)(
     "backs up a %s-mode database (online when WAL) and restores its final state",
     (journalMode) =>
@@ -1679,11 +1739,14 @@ if (context.update?.status === "pending") {
 
         const encoded = JSON.stringify({ root, databasePath, observationsPath, journalMode });
         const childSource = `
-import { readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 const paths = ${encoded};
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
+  const migrationBackups = paths.databasePath + ".backups";
+  mkdirSync(migrationBackups);
+  writeFileSync(migrationBackups + "/pending", "trial migration archive");
   writeFileSync(paths.observationsPath + ".trial", JSON.stringify(
     readdirSync(paths.root + "/runtime/db-backup/" + context.update.id).sort(),
   ));
@@ -1710,6 +1773,9 @@ if (context.update?.status === "pending") {
   });
   process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.databasePath });
 } else {
+  const old = new DatabaseSync(paths.databasePath);
+  old.exec("INSERT INTO events (payload) VALUES ('old runtime write after rollback');");
+  old.close();
   process.exit(0);
 }
 `;
@@ -1744,6 +1810,7 @@ if (context.update?.status === "pending") {
 
         const state = yield* Effect.promise(() => readServiceState(statePath));
         assert.equal(state.update?.status, "rolled-back");
+        assert.isFalse(yield* fs.exists(path.join(`${databasePath}.backups`, "pending")));
         const observed = JSON.parse(yield* fs.readFileString(observationsPath));
         // A WAL database's main file is copied before the server is asked to stop; others fall back offline.
         assert.deepEqual(observed.backupsAtStop, journalMode === "wal" ? [["database"]] : []);
@@ -1758,7 +1825,7 @@ if (context.update?.status === "pending") {
           assert.equal(restored.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
           assert.equal(
             restored.prepare("SELECT count(*) AS n FROM events").get()?.n,
-            observed.rows,
+            observed.rows + 1,
           );
           assert.equal(
             restored
@@ -1767,6 +1834,11 @@ if (context.update?.status === "pending") {
               )
               .get()?.n,
             1,
+          );
+          assert.isDefined(
+            restored
+              .prepare("SELECT id FROM events WHERE payload = 'old runtime write after rollback'")
+              .get(),
           );
         } finally {
           restored.close();

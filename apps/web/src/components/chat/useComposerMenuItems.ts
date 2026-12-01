@@ -32,6 +32,8 @@ import { basenameOfPath } from "../../pierre-icons";
 import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
+  PORTABLE_SLASH_COMMANDS,
+  type PortableSlashCommand,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useVisibleThreadShells } from "~/state/entities";
@@ -75,6 +77,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  exportAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -95,6 +98,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly exportAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -254,6 +258,11 @@ export function useComposerMenuItems({
       ];
     }
     if (composerTrigger.kind === "slash-command") {
+      const portableSlashCommands = PORTABLE_SLASH_COMMANDS;
+      const portableSlashCommandDescriptions = {
+        goal: gt("Set an objective the agent keeps working toward"),
+        debug: gt("Reproduce a problem, find its cause, and verify a fix"),
+      } satisfies Record<PortableSlashCommand, string>;
       const builtInSlashCommandItems = [
         {
           id: "slash:model",
@@ -291,6 +300,24 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(exportAvailable
+          ? ([
+              {
+                id: "slash:export",
+                type: "slash-command",
+                command: "export",
+                label: "/export",
+                description: gt("Download this thread as a ZIP of JSON and Markdown"),
+              },
+            ] as const)
+          : []),
+        ...portableSlashCommands.map((command) => ({
+          id: `slash:${command}`,
+          type: "slash-command" as const,
+          command,
+          label: `/${command}`,
+          description: portableSlashCommandDescriptions[command],
+        })),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
         selectedProviderSkills,
@@ -323,7 +350,8 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          (item.command.name !== "clear" || !freshSessionAvailable),
+          (item.command.name !== "clear" || !freshSessionAvailable) &&
+          !portableSlashCommands.some((command) => command === item.command.name),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],

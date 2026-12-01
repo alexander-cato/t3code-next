@@ -179,13 +179,13 @@ export function setManagedRelaySession(
   registry.set(managedRelaySessionAtom, createManagedRelaySession(input));
 }
 
-export function managedRelayAccountChanges(
-  registry: AtomRegistry.AtomRegistry,
-): Stream.Stream<string | null> {
+export function managedRelayAccountWakeups(registry: AtomRegistry.AtomRegistry) {
   return AtomRegistry.toStream(registry, managedRelaySessionAtom).pipe(
     Stream.map((session) => session?.accountId ?? null),
     Stream.changes,
-    Stream.drop(1),
+    Stream.zipWithIndex,
+    Stream.filter(([accountId, index]) => index !== 0 || accountId !== null),
+    Stream.map(([, index]) => (index === 0 ? "credentials-available" : "credentials-changed")),
   );
 }
 

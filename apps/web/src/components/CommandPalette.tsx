@@ -63,15 +63,18 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BellDotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
+  Columns2Icon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  HistoryIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -79,6 +82,10 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
+  NetworkIcon,
+  NotebookPenIcon,
+  DownloadIcon,
+  InboxIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -132,6 +139,8 @@ import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
+import { useThreadExport } from "../hooks/useThreadExport";
+import { useAgentHistoryImport } from "./CommandPaletteHistoryImport";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
@@ -283,6 +292,7 @@ import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
+import { jumpToNextNeedsYou, splitWithNextThread } from "../workspaceActions";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -664,6 +674,8 @@ function OpenCommandPaletteDialog(props: {
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const agentHistoryImport = useAgentHistoryImport();
+  const exportThread = useThreadExport();
   const contextualProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
     activeThread: activeThread ?? undefined,
@@ -1530,6 +1542,27 @@ function OpenCommandPaletteDialog(props: {
 
   if (portForwardItem) actionItems.push(portForwardItem);
 
+  if (paletteRouteTarget?.kind === "server") {
+    actionItems.push({
+      kind: "action",
+      value: "action:split-thread",
+      title: gt("Open another thread beside this one"),
+      searchTerms: ["split", "split view", "side by side", "pane", "beside"],
+      icon: <Columns2Icon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "thread.split",
+      run: async () => splitWithNextThread(router),
+    });
+  }
+  actionItems.push({
+    kind: "action",
+    value: "action:next-needs-you",
+    title: gt("Jump to the next thread that needs you"),
+    searchTerms: ["needs you", "attention", "approval", "question", "waiting", "next"],
+    icon: <BellDotIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "thread.nextNeedsYou",
+    run: async () => jumpToNextNeedsYou(router),
+  });
+
   const promptLinkTarget = paletteRouteTarget
     ? paletteRouteTarget.kind === "server"
       ? paletteRouteTarget.threadRef
@@ -1625,6 +1658,60 @@ function OpenCommandPaletteDialog(props: {
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "pull-requests");
+      },
+    });
+  }
+
+  if (
+    activeThread !== null &&
+    activeThread.lineage.relationshipToParent !== "subagent" &&
+    activeThread.lineage.sideChat !== true &&
+    activeThreadServerConfig?.environment.capabilities.hubs === true
+  ) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-hub",
+      searchTerms: [
+        "hub",
+        "workers",
+        "coordinator",
+        "parallel",
+        "queue",
+        "todo",
+        "memory",
+        "library",
+      ],
+      title: gt("Open Hub"),
+      icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "hub");
+      },
+    });
+  }
+
+  if (activeThread !== null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    if (activeThreadServerConfig?.environment.capabilities.threadNotes === true) {
+      actionItems.push({
+        kind: "action",
+        value: "action:open-thread-notes",
+        searchTerms: ["notes", "note", "pinned", "pins", "wiki", "links", "backlinks"],
+        title: gt("Open thread notes"),
+        icon: <NotebookPenIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useRightPanelStore.getState().open(threadRef, "notes");
+        },
+      });
+    }
+    actionItems.push({
+      kind: "action",
+      value: "action:export-thread",
+      searchTerms: ["export", "download", "zip", "json", "markdown", "backup", "save"],
+      title: gt("Export thread as ZIP"),
+      icon: <DownloadIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await exportThread(threadRef);
       },
     });
   }
@@ -1820,6 +1907,17 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:inbox",
+    searchTerms: ["inbox", "running", "waiting", "review", "recap", "daily", "summary"],
+    title: gt("Open inbox"),
+    icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/inbox" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:use-in-another-app",
     searchTerms: [
       "mcp",
@@ -1925,6 +2023,29 @@ function OpenCommandPaletteDialog(props: {
     });
   }
   const contextualProjectGroup = currentProjectGroup ?? projectGroups[0] ?? null;
+  if (contextualProjectGroup && agentHistoryImport.canImport(contextualProjectGroup)) {
+    actionItems.push({
+      kind: "action",
+      value: "action:import-agent-history",
+      searchTerms: [
+        "import",
+        "history",
+        "codex",
+        "claude",
+        "pi",
+        "sessions",
+        "threads",
+        "archived",
+        "accounts",
+      ],
+      title: gt("Import Codex and Claude history"),
+      description: contextualProjectGroup.displayName,
+      icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        void agentHistoryImport.importHistory(contextualProjectGroup);
+      },
+    });
+  }
   if (contextualProjectGroup) {
     actionItems.push({
       kind: "action",
@@ -1941,6 +2062,10 @@ function OpenCommandPaletteDialog(props: {
         "checkout",
         "remove",
         "t3.json",
+        "folder",
+        "move",
+        "relocate",
+        "path",
       ],
       title: gt("Project settings"),
       description: contextualProjectGroup.displayName,

@@ -1,0 +1,24 @@
+/* Monaco decorations for the JavaScript debugger; Monaco styles its own widgets. */
+.t3-monaco-breakpoint::before {
+  content: "";
+  display: block;
+  width: 9px;
+  height: 9px;
+  margin: 5px auto 0;
+  border-radius: 9999px;
+  background: var(--destructive);
+}
+
+.t3-monaco-paused-line {
+  background: color-mix(in srgb, var(--warning) 22%, transparent);
+}
+
+.t3-monaco-paused-glyph::after {
+  content: "";
+  display: block;
+  width: 0;
+  height: 0;
+  margin: 4px 0 0 4px;
+  border-block: 5px solid transparent;
+  border-inline-start: 7px solid var(--warning);
+}

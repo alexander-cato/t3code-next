@@ -8,6 +8,8 @@ import * as Path from "effect/Path";
 import {
   VcsRepositoryDetectionError,
   VcsUnsupportedOperationError,
+  type ReviewBlameInput,
+  type ReviewBlameResult,
   type ReviewBranchCommitsInput,
   type ReviewBranchCommitsResult,
   type ReviewDiffFileContentsInput,
@@ -26,6 +28,7 @@ const WORKSPACE_BOUND_SUBJECTS = {
   "ReviewService.getBranchCommits": "commit list",
   "ReviewService.getDiffPreview": "diff preview",
   "ReviewService.getDiffFileContents": "diff file contents",
+  "ReviewService.getBlame": "blame",
 } as const;
 
 export class ReviewService extends Context.Service<
@@ -40,6 +43,9 @@ export class ReviewService extends Context.Service<
     readonly getDiffFileContents: (
       input: ReviewDiffFileContentsInput,
     ) => Effect.Effect<ReviewDiffFileContentsResult, ReviewDiffPreviewError>;
+    readonly getBlame: (
+      input: ReviewBlameInput,
+    ) => Effect.Effect<ReviewBlameResult, ReviewDiffPreviewError>;
   }
 >()("t3/review/ReviewService") {}
 
@@ -144,10 +150,28 @@ export const make = Effect.gen(function* () {
     return yield* git.getReviewDiffFileContents(input);
   });
 
+  const getBlame: ReviewService["Service"]["getBlame"] = Effect.fn("ReviewService.getBlame")(
+    function* (input) {
+      yield* assertWorkspaceBoundCwd("ReviewService.getBlame", input.cwd);
+
+      const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
+      if (handle?.kind !== "git") {
+        return yield* new VcsUnsupportedOperationError({
+          operation: "ReviewService.getBlame",
+          kind: handle?.kind ?? "unknown",
+          detail: "Blame requires a Git repository.",
+        });
+      }
+
+      return yield* git.getReviewBlame(input);
+    },
+  );
+
   return ReviewService.of({
     getBranchCommits,
     getDiffPreview,
     getDiffFileContents,
+    getBlame,
   });
 });
 

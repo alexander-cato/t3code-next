@@ -4,11 +4,15 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { resolveForkTracingConfig } from "@t3tools/shared/forkTelemetry";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+
 export interface T3CodePublicConfig {
   readonly clerkPublishableKey: string | undefined;
   readonly clerkJwtTemplate: string | undefined;
   readonly clerkCliOAuthClientId: string | undefined;
   readonly relayUrl: string | undefined;
+  readonly hostedAppUrl: string | undefined;
   readonly mobileOtlpTracesUrl: string | undefined;
   readonly mobileOtlpTracesDataset: string | undefined;
   readonly mobileOtlpTracesToken: string | undefined;
@@ -21,6 +25,50 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
 
+export function resolveForkConnectBuildEnv(overrides: Environment, legacy: Environment) {
+  const clerk = [
+    "T3CODE_CLERK_PUBLISHABLE_KEY",
+    "T3CODE_CLERK_JWT_TEMPLATE",
+    "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+  ] as const;
+  const oidc = [
+    "T3CODE_OIDC_ISSUER",
+    "T3CODE_OIDC_WEB_CLIENT_ID",
+    "T3CODE_OIDC_DESKTOP_CLIENT_ID",
+    "T3CODE_OIDC_CLI_CLIENT_ID",
+  ] as const;
+  const endpointNames = ["T3CODE_RELAY_URL", "T3CODE_HOSTED_APP_URL"] as const;
+  const hasOidc = oidc.some((name) => overrides[name]?.trim());
+  if (hasOidc && clerk.some((name) => overrides[name]?.trim())) {
+    throw new Error("Configure one Connect identity provider for the fork release.");
+  }
+  const hasOverrides =
+    hasOidc || [...clerk, ...endpointNames].some((name) => overrides[name]?.trim());
+  const source = hasOverrides ? overrides : legacy;
+  const requiredNames = hasOverrides
+    ? [...(hasOidc ? oidc : clerk), ...endpointNames]
+    : ([...clerk, "T3CODE_RELAY_URL"] as const);
+
+  return Object.fromEntries(
+    requiredNames.map((name) => {
+      const value = source[name]?.trim();
+      if (!value || /[\r\n]/u.test(value)) throw new Error(`Missing or malformed ${name}.`);
+      if (name === "T3CODE_RELAY_URL" || name === "T3CODE_HOSTED_APP_URL") {
+        const url = normalizeSecureRelayUrl(value);
+        if (!url) throw new Error(`${name} must be an HTTPS origin.`);
+        return [name, url];
+      }
+      if (name === "T3CODE_OIDC_ISSUER") {
+        const url = new URL(value);
+        if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+          throw new Error("T3CODE_OIDC_ISSUER must be an HTTPS issuer URL.");
+        }
+      }
+      return [name, value];
+    }),
+  );
+}
+
 export function loadRepoEnv({
   baseEnv = process.env,
   repoRoot = REPO_ROOT,
@@ -31,6 +79,16 @@ export function loadRepoEnv({
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
   const config = resolvePublicConfig(baseEnv, localEnv, rootEnv);
+  const mobileTracing = resolveForkTracingConfig({
+    tracesUrl: config.mobileOtlpTracesUrl,
+    tracesDataset: config.mobileOtlpTracesDataset,
+    tracesToken: config.mobileOtlpTracesToken,
+  });
+  const relayTracing = resolveForkTracingConfig({
+    tracesUrl: config.relayClientOtlpTracesUrl,
+    tracesDataset: config.relayClientOtlpTracesDataset,
+    tracesToken: config.relayClientOtlpTracesToken,
+  });
 
   return {
     ...rootEnv,
@@ -62,42 +120,25 @@ export function loadRepoEnv({
           VITE_T3CODE_RELAY_URL: config.relayUrl,
         }
       : {}),
-    ...(config.mobileOtlpTracesUrl
+    ...(config.hostedAppUrl
       ? {
-          T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
-          EXPO_PUBLIC_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
+          T3CODE_HOSTED_APP_URL: config.hostedAppUrl,
+          VITE_HOSTED_APP_URL: config.hostedAppUrl,
         }
       : {}),
-    ...(config.mobileOtlpTracesDataset
-      ? {
-          T3CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileOtlpTracesDataset,
-          EXPO_PUBLIC_OTLP_TRACES_DATASET: config.mobileOtlpTracesDataset,
-        }
-      : {}),
-    ...(config.mobileOtlpTracesToken
-      ? {
-          T3CODE_MOBILE_OTLP_TRACES_TOKEN: config.mobileOtlpTracesToken,
-          EXPO_PUBLIC_OTLP_TRACES_TOKEN: config.mobileOtlpTracesToken,
-        }
-      : {}),
-    ...(config.relayClientOtlpTracesUrl
-      ? {
-          T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: config.relayClientOtlpTracesUrl,
-          VITE_RELAY_OTLP_TRACES_URL: config.relayClientOtlpTracesUrl,
-        }
-      : {}),
-    ...(config.relayClientOtlpTracesDataset
-      ? {
-          T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.relayClientOtlpTracesDataset,
-          VITE_RELAY_OTLP_TRACES_DATASET: config.relayClientOtlpTracesDataset,
-        }
-      : {}),
-    ...(config.relayClientOtlpTracesToken
-      ? {
-          T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: config.relayClientOtlpTracesToken,
-          VITE_RELAY_OTLP_TRACES_TOKEN: config.relayClientOtlpTracesToken,
-        }
-      : {}),
+    // Override every alias so Vite and Expo cannot inline an inherited upstream value.
+    T3CODE_MOBILE_OTLP_TRACES_URL: mobileTracing?.tracesUrl ?? "",
+    EXPO_PUBLIC_OTLP_TRACES_URL: mobileTracing?.tracesUrl ?? "",
+    T3CODE_MOBILE_OTLP_TRACES_DATASET: mobileTracing?.tracesDataset ?? "",
+    EXPO_PUBLIC_OTLP_TRACES_DATASET: mobileTracing?.tracesDataset ?? "",
+    T3CODE_MOBILE_OTLP_TRACES_TOKEN: mobileTracing?.tracesToken ?? "",
+    EXPO_PUBLIC_OTLP_TRACES_TOKEN: mobileTracing?.tracesToken ?? "",
+    T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: relayTracing?.tracesUrl ?? "",
+    VITE_RELAY_OTLP_TRACES_URL: relayTracing?.tracesUrl ?? "",
+    T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: relayTracing?.tracesDataset ?? "",
+    VITE_RELAY_OTLP_TRACES_DATASET: relayTracing?.tracesDataset ?? "",
+    T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: relayTracing?.tracesToken ?? "",
+    VITE_RELAY_OTLP_TRACES_TOKEN: relayTracing?.tracesToken ?? "",
   };
 }
 
@@ -121,6 +162,7 @@ function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicCo
       "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
     ),
     relayUrl: firstNonEmpty(sources, "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL"),
+    hostedAppUrl: firstNonEmpty(sources, "T3CODE_HOSTED_APP_URL", "VITE_HOSTED_APP_URL"),
     mobileOtlpTracesUrl: firstNonEmpty(
       sources,
       "T3CODE_MOBILE_OTLP_TRACES_URL",

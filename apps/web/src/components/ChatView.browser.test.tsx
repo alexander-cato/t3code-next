@@ -765,6 +765,42 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await expect.element(chip).toBeVisible();
 });
 
+it("Mod+S in a file editor saves the file instead of stashing the prompt", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-file-editor-save");
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+    threadId: ThreadId.make("thread-file-editor-save"),
+  });
+  drafts.setPrompt(draftId, "Keep this prompt");
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await vi.waitFor(() => expect(editor.element().textContent).toContain("Keep this prompt"));
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+
+  const fileEditor = document.createElement("div");
+  fileEditor.setAttribute("data-file-editor", "");
+  const fileInput = document.createElement("textarea");
+  fileEditor.append(fileInput);
+  document.body.append(fileEditor);
+  try {
+    fileInput.focus();
+    await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+    expect(editor.element().textContent).toContain("Keep this prompt");
+  } finally {
+    fileEditor.remove();
+  }
+});
+
 it.each(["Failed prompt", ""])(
   "a rejected send preserves attachments alongside a newer draft (%s)",
   async (prompt) => {

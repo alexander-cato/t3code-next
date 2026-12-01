@@ -89,7 +89,7 @@ export const signLinkToken = (
 export const make = Effect.gen(function* () {
   const config = yield* RelayConfiguration.RelayConfiguration;
   const client = yield* HttpClient.HttpClient;
-  const settings = config.t3Chat;
+  const settings = config.oidc ? undefined : config.t3Chat;
 
   const requireSettings = settings
     ? Effect.succeed(settings)
@@ -116,6 +116,7 @@ export const make = Effect.gen(function* () {
   const lookupClerkPrimaryEmail = Effect.fn("relay.t3chat.lookup_clerk_primary_email")(function* (
     userId: string,
   ) {
+    if (config.oidc) return yield* new ClerkUserLookupFailed({ cause: "Clerk is disabled" });
     return yield* Effect.tryPromise({
       try: async () => {
         const user = await createClerkClient({

@@ -192,15 +192,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
         concurrency: "unbounded",
       },
     ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
+    assert.deepStrictEqual(yield* Queue.takeBetween(starts, 2, 12), ["background", "background"]);
+
     const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
       concurrency: "unbounded",
     }).pipe(Effect.forkChild);
 
-    yield* TestClock.adjust("2 seconds");
-    const started = yield* Queue.takeAll(starts);
-    assert.deepStrictEqual([...started].toSorted(), [
-      "background",
-      "background",
+    assert.deepStrictEqual(yield* Queue.takeBetween(starts, 4, 16), [
       "foreground",
       "foreground",
       "foreground",
@@ -405,10 +403,10 @@ const commitInitialRepo = (cwd: string, initArgs: ReadonlyArray<string> = []) =>
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     yield* git(cwd, ["init", ...initArgs]);
-    // Newer Git detaches auto-maintenance after commit; its lock file would race the template copy.
+    // A template copy needs to exclude background Git state such as maintenance locks and fsmonitor sockets.
     yield* fileSystem.writeFileString(
       pathService.join(cwd, ".git", "config"),
-      "[user]\n\temail = test@test.com\n\tname = Test\n[maintenance]\n\tauto = false\n",
+      "[user]\n\temail = test@test.com\n\tname = Test\n[maintenance]\n\tauto = false\n[core]\n\tfsmonitor = false\n",
       { flag: "a" },
     );
     yield* writeTextFile(cwd, "README.md", "# test\n");
@@ -3126,6 +3124,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       const path = yield* Path.Path;
       const driver = yield* GitVcsDriver.GitVcsDriver;
       yield* git(cwd, ["init"]);
+      yield* git(cwd, ["config", "core.fsmonitor", "false"]);
       yield* git(cwd, ["config", "user.email", "test@test.com"]);
       yield* git(cwd, ["config", "user.name", "Test"]);
       // Selected paths add up to more than Linux's default 2 MiB argument limit.
@@ -3686,6 +3685,63 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect("blames repository-relative files in the working tree and at a revision", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const file = "docs/my notes.txt";
+        yield* writeTextFile(cwd, file, "one\ntwo\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add notes"]);
+        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* writeTextFile(cwd, file, "one\nTWO\nthree\n");
+        yield* git(cwd, ["commit", "-am", "edit notes"]);
+        const second = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* writeTextFile(cwd, file, "zero\none\nTWO\nthree\n");
+        yield* writeTextFile(cwd, "docs/untracked file.txt", "new\n");
+
+        // A subdirectory cwd still names files from the repository root.
+        const working = yield* driver.getReviewBlame({ cwd: `${cwd}/docs`, path: file });
+        assert.deepStrictEqual(
+          working.commits.map((commit) => [commit.sha, commit.author, commit.summary]),
+          [
+            [first, "Test", "add notes"],
+            [second, "Test", "edit notes"],
+          ],
+        );
+        assert.deepStrictEqual(working.ranges, [
+          { start: 1, count: 1, commit: null },
+          { start: 2, count: 1, commit: 0 },
+          { start: 3, count: 2, commit: 1 },
+        ]);
+        assert.strictEqual(working.truncated, false);
+        assert.match(
+          working.commits[0]?.authoredAt ?? "",
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+        );
+
+        const atFirst = yield* driver.getReviewBlame({ cwd, path: file, rev: "HEAD~1" });
+        assert.deepStrictEqual(atFirst.ranges, [{ start: 1, count: 2, commit: 0 }]);
+        assert.strictEqual(atFirst.commits[0]?.sha, first);
+
+        assert.deepStrictEqual(
+          yield* driver.getReviewBlame({ cwd, path: "docs/untracked file.txt" }),
+          { commits: [], ranges: [], truncated: false },
+        );
+        for (const input of [
+          { cwd, path: "docs/missing.txt" },
+          { cwd, path: "docs/untracked file.txt", rev: "HEAD" },
+          { cwd, path: file, rev: "no-such-branch" },
+          { cwd, path: file, rev: "--output=blame-escape.txt" },
+        ]) {
+          const error = yield* driver.getReviewBlame(input).pipe(Effect.flip);
+          assert.strictEqual(error._tag, "GitCommandError");
+        }
+        assert.isFalse(NodeFS.existsSync(NodePath.join(cwd, "blame-escape.txt")));
+      }),
+    );
+
     it.effect("diffs a root commit against the empty tree but rejects a shallow boundary", () =>
       Effect.gen(function* () {
         const upstream = yield* makeTmpDir();
@@ -10425,7 +10481,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "upstream.txt"]);
         yield* git(cwd, ["commit", "-m", "source advance"]);
         const remoteHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(source, ["--git-dir=.", "fetch", cwd, "stable:refs/heads/release"]);
+        yield* git(source, [
+          "--git-dir=.",
+          "fetch",
+          "--no-prune",
+          cwd,
+          "stable:refs/heads/release",
+        ]);
+        assert.equal(yield* git(cwd, ["rev-parse", "refs/remotes/upstream/release"]), localHead);
         yield* git(cwd, ["reset", "--hard", localHead]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
