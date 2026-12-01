@@ -2658,9 +2658,9 @@ export function AboutSettingsPanel() {
           description={
             telemetryOff === undefined
               ? gt(
-                  "The upstream CCode privacy policy. This build sends usage data only to receivers its maintainer set up, if any.",
+                  "The upstream T3 Code privacy policy. This build sends usage data only to receivers its maintainer set up, if any.",
                 )
-              : gt("The upstream CCode privacy policy. {telemetryOff}", { telemetryOff })
+              : gt("The upstream T3 Code privacy policy. {telemetryOff}", { telemetryOff })
           }
           control={
             <Button
