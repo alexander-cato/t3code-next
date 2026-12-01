@@ -98,6 +98,20 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           .status,
       ).toBe("ready");
 
+      // The fork shipped four coordinator-era migrations before nightly claimed 122.
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id >= 122");
+      for (const [id, name] of [
+        [122, "CoordinatorHubs"],
+        [123, "ThreadNotes"],
+        [124, "NativeSubagentMessages"],
+        [125, "HubTaskPages"],
+      ] as const) {
+        insert.run(id, name);
+        expect(preflight().status).toBe("ready");
+      }
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 123");
+      expect(preflight().status).toBe("blocked");
+
       const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       insert.run(newerId, "FromNightly");
       db.close();
