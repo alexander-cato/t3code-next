@@ -163,7 +163,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt("Pull requests unavailable")}
-            error={gt("Update this environment's T3 Code server to browse pull requests.")}
+            error={gt("Update this environment's CCode server to browse pull requests.")}
           />
         );
       }
@@ -221,7 +221,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
         return (
           <PullRequestsUnavailableState
             title={gt("Issues unavailable")}
-            error={gt("Update this environment's T3 Code server to browse issues.")}
+            error={gt("Update this environment's CCode server to browse issues.")}
           />
         );
       }

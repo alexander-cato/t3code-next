@@ -2658,9 +2658,9 @@ export function AboutSettingsPanel() {
           description={
             telemetryOff === undefined
               ? gt(
-                  "The upstream T3 Code privacy policy. This build sends usage data only to receivers its maintainer set up, if any.",
+                  "The upstream CCode privacy policy. This build sends usage data only to receivers its maintainer set up, if any.",
                 )
-              : gt("The upstream T3 Code privacy policy. {telemetryOff}", { telemetryOff })
+              : gt("The upstream CCode privacy policy. {telemetryOff}", { telemetryOff })
           }
           control={
             <Button
@@ -2674,7 +2674,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt("Notices for dependencies, assets, and optional tools used by T3 Code.")}
+          description={gt("Notices for dependencies, assets, and optional tools used by CCode.")}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

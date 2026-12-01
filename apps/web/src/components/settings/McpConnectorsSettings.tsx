@@ -92,7 +92,7 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
             type: "warning",
             title: gt("Disconnected {name} here", { name }),
             description: gt(
-              "Agents can no longer use it, but the service didn't confirm it revoked access. Revoke T3 Code from the service's own settings too.",
+              "Agents can no longer use it, but the service didn't confirm it revoked access. Revoke CCode from the service's own settings too.",
             ),
           },
     );
@@ -355,7 +355,7 @@ function McpConnectorDialog({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Use a public OAuth client with PKCE and a redirect address registered for it. T3 Code
+              Use a public OAuth client with PKCE and a redirect address registered for it. CCode
               keeps the tokens on this environment; agents never see them.
             </T>
           </DialogDescription>
