@@ -603,6 +603,34 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("installs the v2 fork beside the released fork and never gives it an update feed", () =>
+    Effect.gen(function* () {
+      const signed = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.7-nightly.20261104.1",
+        true,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(signed.appId, "com.alexandercato.t3code.fork.v2");
+      assert.equal(signed.productName, "T3 Code Fork (v2)");
+      assert.isNull(signed.publish);
+      expect(signed.mac).toMatchObject({
+        protocols: [{ name: "T3 Code Fork", schemes: ["t3code-fork-v2"] }],
+      });
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: { T3CODE_DESKTOP_FORK: "true", T3CODE_DESKTOP_FORK_VARIANT: "v2" },
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("names the Electron window class in the Linux desktop entry", () =>
     Effect.gen(function* () {
       const linux = yield* createBuildConfig(

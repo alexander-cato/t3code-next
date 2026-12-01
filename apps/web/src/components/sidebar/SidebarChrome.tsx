@@ -5,9 +5,10 @@ import {
   InboxIcon,
   SettingsIcon,
 } from "lucide-react";
+import type { DesktopAppStageLabel } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -29,6 +30,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Button } from "../ui/button";
 import {
   SidebarFooter,
@@ -94,15 +96,63 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         </div>
         {pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
-            <Badge data-environment-identification="pill" size="sm" variant="secondary">
-              {pillLabel}
-            </Badge>
+            <EnvironmentStagePill label={pillLabel} />
           </div>
         ) : null}
       </div>
     </div>
   );
 });
+
+/** On a macOS fork build, the pill switches to the other fork build installed beside it. */
+function EnvironmentStagePill({ label }: { label: string }) {
+  const gt = useGT();
+  // undefined while the desktop host looks for the other build.
+  const [target, setTarget] = useState<DesktopAppStageLabel | null | undefined>(undefined);
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const pill = (
+    <Badge data-environment-identification="pill" size="sm" variant="secondary">
+      {label}
+    </Badge>
+  );
+  if (!bridge?.getForkBuildSwitchTarget || !bridge.switchForkBuild) return pill;
+  const { getForkBuildSwitchTarget, switchForkBuild } = bridge;
+  return (
+    <Menu
+      onOpenChange={(open) => {
+        if (!open) return;
+        setTarget(undefined);
+        void getForkBuildSwitchTarget().then(setTarget, () => setTarget(null));
+      }}
+    >
+      <MenuTrigger
+        render={
+          <Badge
+            render={<button type="button" />}
+            data-environment-identification="pill"
+            size="sm"
+            variant="secondary"
+          />
+        }
+      >
+        {label}
+      </MenuTrigger>
+      <MenuPopup side="bottom" align="start">
+        {target ? (
+          <MenuItem onClick={() => void switchForkBuild()}>
+            {gt("Switch to {build}", { build: target })}
+          </MenuItem>
+        ) : (
+          <MenuItem disabled>
+            {target === undefined
+              ? gt("Looking for other builds…")
+              : gt("No other T3 Code Fork build in this app's folder")}
+          </MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
+  );
+}
 
 export function SidebarBrandWidthProbe({
   isElectron,

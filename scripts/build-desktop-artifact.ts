@@ -63,11 +63,19 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
+import {
+  DESKTOP_FORK_VARIANT,
+  desktopForkIdentity,
+  desktopForkIdentityFor,
+} from "@t3tools/shared/desktopForkIdentity";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
 const DesktopForkConfig = Config.Boolean("T3CODE_DESKTOP_FORK").pipe(Config.withDefault(false));
+const DesktopForkVariantConfig = Config.String("T3CODE_DESKTOP_FORK_VARIANT").pipe(
+  Config.withDefault(""),
+  Config.map((variant) => variant.trim() === DESKTOP_FORK_VARIANT),
+);
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -1303,7 +1311,10 @@ export function resolveMacPasskeySigningConfiguration(
   }
 
   return {
-    appId: env.T3CODE_DESKTOP_FORK === "true" ? desktopForkIdentity.appId : DESKTOP_APP_ID,
+    appId:
+      env.T3CODE_DESKTOP_FORK === "true"
+        ? desktopForkIdentityFor(env.T3CODE_DESKTOP_FORK_VARIANT?.trim()).appId
+        : DESKTOP_APP_ID,
     teamId,
     rpDomains: uniqueRpDomains,
     provisioningProfilePath,
@@ -2832,7 +2843,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(version: string, fork = false): string {
+export function resolveDesktopProductName(version: string, fork = false, variant = false): string {
+  if (fork && variant) return `${desktopForkIdentity.baseName} (${DESKTOP_FORK_VARIANT})`;
   if (fork)
     return `${desktopForkIdentity.baseName} (${resolveDesktopUpdateChannel(version) === "nightly" ? "Nightly" : "Beta"})`;
   return resolveDesktopUpdateChannel(version) === "nightly"
@@ -2857,11 +2869,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const fork = yield* DesktopForkConfig;
+  const variant = fork && (yield* DesktopForkVariantConfig);
+  const forkIdentity = desktopForkIdentityFor(variant ? DESKTOP_FORK_VARIANT : undefined);
   const buildConfig: Record<string, unknown> = {
     forceCodeSigning: signed,
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: fork ? desktopForkIdentity.appId : DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version, fork),
+    appId: fork ? forkIdentity.appId : DESKTOP_APP_ID,
+    productName: resolveDesktopProductName(version, fork, variant),
     artifactName: fork
       ? "T3-Code-Fork-${version}-${arch}.${ext}"
       : "T3-Code-${version}-${arch}.${ext}",
@@ -2900,7 +2914,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version) && (!fork || signed)) {
+  // The v2 build is local and must never update itself to a released fork.
+  if (!isDesktopPreviewVersion(version) && !variant && (!fork || signed)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -2954,7 +2969,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ],
       },
       protocols: fork
-        ? [{ name: desktopForkIdentity.baseName, schemes: [desktopForkIdentity.scheme] }]
+        ? [{ name: forkIdentity.baseName, schemes: [forkIdentity.scheme] }]
         : [
             {
               name: "T3 Code",
@@ -2979,7 +2994,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
       // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${resolveDesktopProductName(version, fork)} ${version} Installer`,
+      title: `${resolveDesktopProductName(version, fork, variant)} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
       window: {
         width: 640,
@@ -4072,7 +4087,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: (yield* DesktopForkConfig) ? desktopForkIdentity.profileName : "t3code",
+    name: (yield* DesktopForkConfig)
+      ? desktopForkIdentityFor((yield* DesktopForkVariantConfig) ? DESKTOP_FORK_VARIANT : undefined)
+          .profileName
+      : "t3code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,

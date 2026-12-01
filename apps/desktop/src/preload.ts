@@ -137,6 +137,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         permission,
       }),
   },
+  getForkBuildSwitchTarget: () =>
+    ipcRenderer.invoke(IpcChannels.GET_FORK_BUILD_SWITCH_TARGET_CHANNEL),
+  switchForkBuild: () => ipcRenderer.invoke(IpcChannels.SWITCH_FORK_BUILD_CHANNEL),
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {

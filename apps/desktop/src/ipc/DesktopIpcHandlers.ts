@@ -11,6 +11,7 @@ import * as DesktopIpc from "./DesktopIpc.ts";
 import * as HostComputerUseIpc from "./methods/hostComputerUse.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
+import { getForkBuildSwitchTarget, switchForkBuild } from "./methods/forkBuildSwitch.ts";
 import {
   getInstallationDataState,
   importInstallationData,
@@ -130,6 +131,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
+  yield* ipc.handle(getForkBuildSwitchTarget);
+  yield* ipc.handle(switchForkBuild);
   yield* ipc.handle(getInstallationDataState);
   yield* ipc.handle(importInstallationData);
   yield* ipc.handle(restoreInstallationData);

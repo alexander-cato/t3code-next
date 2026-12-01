@@ -51,6 +51,8 @@ export const GET_HOST_ENVIRONMENT_ID_CHANNEL = "desktop:get-host-environment-id"
 export const GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL =
   "desktop:get-local-environment-bearer-token";
 export const GET_CLIENT_SETTINGS_CHANNEL = "desktop:get-client-settings";
+export const GET_FORK_BUILD_SWITCH_TARGET_CHANNEL = "desktop:get-fork-build-switch-target";
+export const SWITCH_FORK_BUILD_CHANNEL = "desktop:switch-fork-build";
 export const SET_CLIENT_SETTINGS_CHANNEL = "desktop:set-client-settings";
 export const GET_INSTALLATION_DATA_STATE_CHANNEL = "desktop:get-installation-data-state";
 export const IMPORT_INSTALLATION_DATA_CHANNEL = "desktop:import-installation-data";
