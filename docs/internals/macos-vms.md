@@ -53,10 +53,27 @@ way Cua's image is:
    `com.trycua.spacesd` LaunchAgent.
 3. `com.trycua.cua-env-driver` has Accessibility, Screen Recording, and PostEvent
    in the system TCC.db, and Cua's `ScreenCaptureApprovals.plist` keeps macOS
-   from asking about the private window picker.
+   from asking about the private window picker. Its entry needs
+   `kScreenCapturePrivacyHintPolicy` 3153600000 and a
+   `kScreenCapturePrivacyHintDate` a century out, as macOS writes for its own
+   screen-sharing agent; the 30-day default lapses, and the prompt then stalls
+   Cua's guest service until someone answers it.
 4. No token is baked in, and `~/.cua/spacesd` is empty, so each clone gets its
    own token and machine key.
 5. Setup Assistant has been finished once, so a boot reaches the desktop.
+
+To move a base to a newer macOS 27 release, upgrade a clone in place rather
+than install a fresh restore image, which would undo all five steps. Software
+Update in the guest offers only public releases, and `seedutil` no longer
+enrolls a Mac in betas, so a beta comes from its full installer
+(`InstallAssistant.pkg`) and `startosinstall`. Take the installer's URL from the
+`DeveloperSeed` catalog named in the guest's
+`Seeding.framework/Resources/SeedCatalogs.plist`; Apple pulls a beta's
+installer once the next beta ships, so links copied from elsewhere go stale.
+SIP, the guest service, and the TCC rows survive the upgrade, but the first boot
+after it shows a short Setup Assistant that must be finished. Then delete the
+installer, empty `~/.cua/spacesd` inside the guest as the last step before
+shutting it down, and `lume clone` the result as the new base.
 
 `vm_create` with `from` naming such a VM runs `lume clone` and then writes the
 files that make the clone a Cua sandbox, the same files Cua writes for its own:
