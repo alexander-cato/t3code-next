@@ -313,7 +313,7 @@ function HubConfigForm({
         >
           {nameValid
             ? gt(
-                "Memory is saved to .t3-hubs/{name}/MEMORY.md in this chat's workspace. T3 Code keeps library notes and their history on this environment.",
+                "Memory is saved to .t3-hubs/{name}/MEMORY.md in this chat's workspace. CCode keeps library notes and their history on this environment.",
                 { name: draft.libraryName },
               )
             : gt("Use lowercase letters, numbers, - and _, starting with a letter or number.")}

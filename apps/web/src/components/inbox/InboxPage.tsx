@@ -180,7 +180,7 @@ function InboxRecaps() {
   if (supported.length === 0) {
     return (
       <p className="py-12 text-center text-sm text-muted-foreground">
-        <T>Update this environment's T3 Code server to save daily recaps.</T>
+        <T>Update this environment's CCode server to save daily recaps.</T>
       </p>
     );
   }

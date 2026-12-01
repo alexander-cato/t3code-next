@@ -152,7 +152,7 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
           safeLabel(target.title),
           m(
             msg(
-              "T3 Code can see and interact with this app window and use the app’s menus for 5 minutes. Press Command+Shift+Escape at any time to stop.",
+              "CCode can see and interact with this app window and use the app’s menus for 5 minutes. Press Command+Shift+Escape at any time to stop.",
             ),
           ),
         ].join("\n"),
