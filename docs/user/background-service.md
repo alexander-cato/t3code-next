@@ -20,6 +20,12 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 - Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
 - `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
+## Keep desktop agents running after you quit
+
+Quit the desktop app, then run `t3 service install` using the same T3 home. Reopen the desktop app and choose **Open as client** when prompted. Use `t3 pair` to connect the service from the environment picker the first time. The desktop reconnects using the saved connection when it reopens. You can quit the desktop while the service and its agent sessions keep running.
+
+To switch back, stop the service with `t3 service uninstall`, then turn on **Local environment** in the desktop settings.
+
 ## Local network access
 
 New services bind to localhost only. Run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `t3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`. Hosted `app.t3.codes` always uses T3 Connect.
