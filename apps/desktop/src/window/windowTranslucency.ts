@@ -7,19 +7,21 @@ function supportsWindowTranslucency(platform: NodeJS.Platform): boolean {
   return platform === "darwin" || platform === "win32";
 }
 
-/** Creation options for a main window; empty when translucency is off or unsupported. */
+/** Creation options for a main window. */
 export function windowTranslucencyOptions(
   platform: NodeJS.Platform,
   enabled: boolean,
 ): Partial<Electron.BrowserWindowConstructorOptions> {
+  if (platform === "darwin") {
+    // Electron reads the state only at creation, and setVibrancy reuses it when the setting
+    // turns on later. followWindow swaps the material for flat gray while another app has focus.
+    const state = { visualEffectState: "active" } as const;
+    return enabled
+      ? { ...state, vibrancy: "under-window", backgroundColor: TRANSPARENT_BACKGROUND }
+      : state;
+  }
   if (!enabled || !supportsWindowTranslucency(platform)) return {};
-  return platform === "darwin"
-    ? {
-        vibrancy: "under-window",
-        visualEffectState: "followWindow",
-        backgroundColor: TRANSPARENT_BACKGROUND,
-      }
-    : { backgroundMaterial: "acrylic", backgroundColor: TRANSPARENT_BACKGROUND };
+  return { backgroundMaterial: "acrylic", backgroundColor: TRANSPARENT_BACKGROUND };
 }
 
 /** Turns the system material on or off for a live window, restoring the opaque startup color. */
