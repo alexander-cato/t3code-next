@@ -26,6 +26,8 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
+import { APP_BASE_NAME } from "../../branding";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -154,7 +156,7 @@ function EnvironmentStagePill({ label }: { label: string }) {
           <MenuItem disabled>
             {target === undefined
               ? gt("Looking for other builds…")
-              : gt("No other T3 Code Fork build in this app's folder")}
+              : gt("No other {app} build in this app's folder", { app: APP_BASE_NAME })}
           </MenuItem>
         )}
       </MenuPopup>
@@ -269,7 +271,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("T3 Code home")}
+      aria-label={gt("{app} home", { app: APP_BASE_NAME })}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -282,6 +284,9 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+  if (APP_BASE_NAME === desktopForkIdentity.baseName) {
+    return <span className="truncate text-sm font-medium tracking-tight">{APP_BASE_NAME}</span>;
+  }
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
       <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />

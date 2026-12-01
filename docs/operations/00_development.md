@@ -175,14 +175,14 @@ Installed clients update from this repository's releases; the earlier `alexander
 is retired.
 
 To try a branch beside the released fork on macOS, build it as the `v2` variant and copy the app
-into the same folder as `T3 Code Fork (Nightly).app`:
+into the same folder as `CCode (Nightly).app`:
 
 ```sh
 T3CODE_DESKTOP_FORK=true T3CODE_DESKTOP_FORK_VARIANT=v2 \
   node scripts/build-desktop-artifact.ts --platform mac --target dir --arch arm64 --output-dir .t3/v2-build
 ```
 
-`T3 Code Fork (v2)` keeps its own data in `~/.t3-fork-v2` and never updates itself. Clicking the
+`CCode (v2)` keeps its own data in `~/.t3-fork-v2` and never updates itself. Clicking the
 sidebar's stage pill (identification mode Pill) switches between the two apps. The build needs
 `pnpm` on `PATH`. This repository's inherited deployment workflows remain disabled until their
 successors are reviewed and configured. Upstream workflow changes need their own review.

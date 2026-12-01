@@ -389,7 +389,7 @@ async function promoteCandidate({
     throw new Error("The candidate tag or source was withdrawn.");
   }
   const tagSha = await readTag(github, repository, tag);
-  const name = `T3 Code Fork ${receipt.version}`;
+  const name = `CCode ${receipt.version}`;
   const identity = { source: receipt.source, runId, runAttempt };
   const record = release && readFeedRecord(release);
   if (

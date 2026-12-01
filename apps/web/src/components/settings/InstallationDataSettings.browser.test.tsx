@@ -12,7 +12,7 @@ it("allows importing after returning from closing the source app", async () => {
   };
   const getState = vi.fn(async () => state);
   using _bridge = stubGlobal("desktopBridge", {
-    getAppBranding: () => ({ baseName: "T3 Code Fork" }),
+    getAppBranding: () => ({ baseName: "CCode" }),
     getLocalEnvironmentEnabled: () => false,
     getLocalEnvironmentBootstraps: () => [],
     getInstallationDataState: getState,

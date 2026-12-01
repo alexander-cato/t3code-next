@@ -11,7 +11,9 @@ import { isDesktopForkBuild, isDesktopForkVariantBuild } from "../../forkIdentit
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
-// The released fork and the local v2 build are named "T3 Code Fork (<stage>).app" in one folder.
+// The released fork and the local v2 build are named "<baseName> (<stage>).app" in one folder.
+// A local v2 build never updates, so one made before the CCode rename keeps its old name.
+const LEGACY_BUNDLE_BASE_NAMES = ["T3 Code Fork"];
 const SWITCH_TARGET_STAGES: readonly DesktopAppStageLabel[] = isDesktopForkVariantBuild
   ? ["Nightly", "Beta"]
   : ["v2"];
@@ -27,9 +29,11 @@ const findSwitchTarget = Effect.fn("desktop.forkBuildSwitch.findTarget")(functio
   if (bundleEnd < 0) return null;
   const folder = path.dirname(environment.appPath.slice(0, bundleEnd + ".app".length));
   for (const stageLabel of SWITCH_TARGET_STAGES) {
-    const bundle = path.join(folder, `${environment.branding.baseName} (${stageLabel}).app`);
-    if (yield* fs.exists(bundle).pipe(Effect.orElseSucceed(() => false))) {
-      return { stageLabel, bundle };
+    for (const baseName of [environment.branding.baseName, ...LEGACY_BUNDLE_BASE_NAMES]) {
+      const bundle = path.join(folder, `${baseName} (${stageLabel}).app`);
+      if (yield* fs.exists(bundle).pipe(Effect.orElseSucceed(() => false))) {
+        return { stageLabel, bundle };
+      }
     }
   }
   return null;
