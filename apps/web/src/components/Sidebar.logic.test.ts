@@ -16,6 +16,7 @@ import {
   hasUnseenCompletion,
   orderItemsByPreferredIds,
   pinOrderKeyBetween,
+  resolveSettledDateGroup,
   resolveSidebarSweepKeys,
   resolveSidebarRowStatus,
   resolveSidebarThreadStatus,
@@ -1897,5 +1898,17 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("resolveSettledDateGroup", () => {
+  it("splits settled threads into today, yesterday and earlier by local day", () => {
+    const now = new Date(2026, 10, 30, 9, 0);
+    const at = (day: number, hour: number) => new Date(2026, 10, day, hour).toISOString();
+    expect(resolveSettledDateGroup(at(30, 0), now)).toBe("today");
+    expect(resolveSettledDateGroup(at(29, 23), now)).toBe("yesterday");
+    expect(resolveSettledDateGroup(at(29, 0), now)).toBe("yesterday");
+    expect(resolveSettledDateGroup(at(28, 23), now)).toBe("earlier");
+    expect(resolveSettledDateGroup(null, now)).toBe("earlier");
   });
 });

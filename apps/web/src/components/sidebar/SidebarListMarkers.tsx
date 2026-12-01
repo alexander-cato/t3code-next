@@ -110,6 +110,17 @@ export function SidebarDragBoundary(props: {
   );
 }
 
+export function SidebarDateGroupLabel(props: { label: string }) {
+  return (
+    <li
+      data-thread-selection-safe
+      className="list-none px-2.5 pt-2.5 pb-1 text-xs text-secondary-label select-none"
+    >
+      {props.label}
+    </li>
+  );
+}
+
 export function SidebarSectionHeader(props: {
   marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;

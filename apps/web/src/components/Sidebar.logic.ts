@@ -203,6 +203,17 @@ export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
 
 export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "settled";
 
+export type SettledDateGroup = "today" | "yesterday" | "earlier";
+
+export function resolveSettledDateGroup(timestamp: string | null, now: Date): SettledDateGroup {
+  const at = timestamp === null ? Number.NaN : Date.parse(timestamp);
+  if (Number.isNaN(at)) return "earlier";
+  const day = (offset: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset).getTime();
+  if (at >= day(0)) return "today";
+  return at >= day(1) ? "yesterday" : "earlier";
+}
+
 export function resolveSidebarThreadSection(input: {
   readonly snoozed: boolean;
   readonly settled: boolean;
