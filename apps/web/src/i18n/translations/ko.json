@@ -13262,6 +13262,7 @@
   "ca41eff603c19088": "T3에서 {name} 열기",
   "7b9b298133f0f035": "가상 머신 만들기",
   "b12fd02a48731150": "앱 테스트와 에이전트 제어를 위한 별도의 Mac입니다.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "macOS VM 지원 확인",
   "ef473b3c8dfdbeda": "macOS 가상 머신",
   "b9cafcf919500099": "VM 검색 다시 시도",
@@ -13288,9 +13289,28 @@
   "643324664fb14f81": "T3에서 열기",
   "f341b53e2f8d158c": "가상 머신 이름",
   "152a237db32d71f4": "영문자나 숫자로 시작하세요. 영문자, 숫자, 하이픈, 밑줄을 최대 64자까지 사용할 수 있습니다.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · CPU 4개 · 메모리 8GB",
   "219276a9e53bd45b": "첫 다운로드: 약 24GB. 디스크 여유 공간을 60GB 이상 확보하세요.",
   "245f82694022d0fa": "macOS VM은 동시에 최대 2개까지 실행할 수 있습니다.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     "T3에서 ",
     {

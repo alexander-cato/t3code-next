@@ -13316,6 +13316,7 @@
   "ca41eff603c19088": "{name} in T3 öffnen",
   "7b9b298133f0f035": "Virtuelle Maschine erstellen",
   "b12fd02a48731150": "Ein separater Mac zum Testen von Apps und zur Steuerung durch Agenten.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "Unterstützung für macOS-VMs prüfen",
   "ef473b3c8dfdbeda": "Virtuelle macOS-Maschinen",
   "b9cafcf919500099": "VM-Suche wiederholen",
@@ -13341,9 +13342,28 @@
   "643324664fb14f81": "In T3 öffnen",
   "f341b53e2f8d158c": "Name der virtuellen Maschine",
   "152a237db32d71f4": "Beginne mit einem Buchstaben oder einer Ziffer. Verwende bis zu 64 Buchstaben, Ziffern, Bindestriche oder Unterstriche.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPUs · 8 GB Arbeitsspeicher",
   "219276a9e53bd45b": "Erster Download: etwa 24 GB. Halte mindestens 60 GB Speicherplatz frei.",
   "245f82694022d0fa": "Es können bis zu zwei macOS-VMs gleichzeitig laufen.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     {
       "i": 1,

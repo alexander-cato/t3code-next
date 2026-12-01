@@ -13339,6 +13339,7 @@
   "ca41eff603c19088": "在 T3 中打开 {name}",
   "7b9b298133f0f035": "创建虚拟机",
   "b12fd02a48731150": "一台用于测试应用和智能体控制的独立 Mac。",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "检查 macOS 虚拟机支持",
   "ef473b3c8dfdbeda": "macOS 虚拟机",
   "b9cafcf919500099": "重试发现虚拟机",
@@ -13365,9 +13366,28 @@
   "643324664fb14f81": "在 T3 中打开",
   "f341b53e2f8d158c": "虚拟机名称",
   "152a237db32d71f4": "以字母或数字开头。最多可使用 64 个字母、数字、连字符或下划线。",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 个 CPU · 8 GB 内存",
   "219276a9e53bd45b": "首次下载：约 24 GB。请保留至少 60 GB 的可用磁盘空间。",
   "245f82694022d0fa": "最多可同时运行两台 macOS 虚拟机。",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     "要从 T3 移除 ",
     {

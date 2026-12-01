@@ -13322,6 +13322,7 @@
   "ca41eff603c19088": "Öppna {name} i T3",
   "7b9b298133f0f035": "Skapa en virtuell maskin",
   "b12fd02a48731150": "En separat Mac för att testa appar och låta agenter styra.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "Kontrollera stöd för macOS-VM:ar",
   "ef473b3c8dfdbeda": "Virtuella macOS-maskiner",
   "b9cafcf919500099": "Sök efter VM:ar igen",
@@ -13348,9 +13349,28 @@
   "643324664fb14f81": "Öppna i T3",
   "f341b53e2f8d158c": "Namn på virtuell maskin",
   "152a237db32d71f4": "Börja med en bokstav eller siffra. Använd upp till 64 bokstäver, siffror, bindestreck eller understreck.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPU:er · 8 GB minne",
   "219276a9e53bd45b": "Första nedladdningen: ungefär 24 GB. Håll minst 60 GB diskutrymme ledigt.",
   "245f82694022d0fa": "Upp till två macOS-VM:ar kan köras samtidigt.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     "Ta bort ",
     {
