@@ -88,7 +88,7 @@ async function readCandidateArtifact({ github, repository, run, now, allowLegacy
   };
 }
 
-async function getCandidateRun({ github, context, runId, now = Date.now() }) {
+async function getCandidateRun({ github, context, runId, now = Date.now(), skipSoak = false }) {
   assertRepository(context);
   if (!/^[1-9]\d*$/.test(runId) || !Number.isSafeInteger(Number(runId))) {
     throw new Error("Provide the candidate's Actions run ID.");
@@ -109,7 +109,7 @@ async function getCandidateRun({ github, context, runId, now = Date.now() }) {
   });
   if (!candidate.artifactId)
     throw new Error("The candidate's build artifact is missing or expired.");
-  if (now < promoteAfter) {
+  if (!skipSoak && now < promoteAfter) {
     throw new Error(`Candidate soak ends at ${new Date(promoteAfter).toISOString()}.`);
   }
   return routing ? { ...candidate, routing } : candidate;
