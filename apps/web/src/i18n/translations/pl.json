@@ -5570,9 +5570,9 @@
   "5baf8d3c07dc272e": "Rozmiar tekstu na urządzeniu",
   "9d3f0671145613a4": "Przechwytywanie zrzutu ekranu",
   "1d850045fd3402df": "Zapisz zrzut ekranu",
-  "5fe055936de3e41a": "Więcej akcji urządzenia",
   "eef612e277a12aef": "Oddaj urządzenie do puli",
   "cc5b6cf4203d7a7b": "Wyłącz urządzenie",
+  "5fe055936de3e41a": "Więcej akcji urządzenia",
   "214a9bfe872966ea": "Widok 3D",
   "251447c6c1883a57": "Widok płaski",
   "17e4e4d6883057a2": "Odłącz Magic Keyboard",
@@ -13291,11 +13291,11 @@
   "53493056306708cf": "30 dni",
   "c719359d18d37ad3": "90 dni",
   "84f0eabdd4cac9de": "Sterowanie maszyną wirtualną",
+  "79d303024474c1b4": "Uśpij maszynę wirtualną",
   "634da9f77135bc0b": "Więcej działań maszyny wirtualnej",
   "c4e62ee189421fe0": "Pokaż maszynę wirtualną nad czatem",
   "63952cf9379a9eca": "Połącz ponownie podgląd maszyny wirtualnej",
   "ea16ed0e1c13e6a8": "Zamknij widok maszyny wirtualnej",
-  "79d303024474c1b4": "Uśpij maszynę wirtualną",
   "565e053aaec26668": "Sprawdzanie Lume i Cua…",
   "cd59c946958511d0": "Lume i Cua są dostępne. Każda maszyna wirtualna to osobny Mac, który nie współdzieli folderów hosta ani schowka.",
   "e17992fe29f0d006": "Obsługa maszyn wirtualnych macOS wymaga uwagi.",
@@ -13317,12 +13317,14 @@
   "4e6092953e71aa55": "Lume · macOS · Zatrzymana",
   "b69292163aa7f86f": "To środowisko · macOS · Uruchomiona",
   "ff9f0b1e1668adeb": "To środowisko · macOS · Zatrzymana",
+  "45b3986926c99ba2": "Uśpij {name}",
   "a23f6a80bc8334c5": "Działania dla {name}",
   "13a5708b808897b6": "Lume · macOS · Uśpiona",
   "a8d28ccda1fb3047": "Lume · macOS · Uruchomiona poza T3. Wyłącz ją w Lume, aby otworzyć ją tutaj.",
   "ca41eff603c19088": "Otwórz {name} w T3",
   "7b9b298133f0f035": "Utwórz maszynę wirtualną",
   "b12fd02a48731150": "Osobny Mac do testowania aplikacji i sterowania przez agenta.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "Sprawdź obsługę maszyn wirtualnych macOS",
   "ef473b3c8dfdbeda": "Maszyny wirtualne macOS",
   "b9cafcf919500099": "Ponów wykrywanie maszyn wirtualnych",
@@ -13349,9 +13351,28 @@
   "643324664fb14f81": "Otwórz w T3",
   "f341b53e2f8d158c": "Nazwa maszyny wirtualnej",
   "152a237db32d71f4": "Zacznij od litery lub cyfry. Użyj maksymalnie 64 liter, cyfr, łączników lub podkreśleń.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 procesory · 8 GB pamięci",
   "219276a9e53bd45b": "Pierwsze pobranie: około 24 GB. Zachowaj co najmniej 60 GB wolnego miejsca na dysku.",
   "245f82694022d0fa": "Jednocześnie mogą działać maksymalnie dwie maszyny wirtualne macOS.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     "Usunąć ",
     {
@@ -13381,7 +13402,6 @@
   "cb23dc9ea10726ad": "Nie udało się zapisać zrzutu ekranu",
   "75c424f053802fcb": "Maszyna wirtualna macOS",
   "bf92f4eae71d6303": "Nie udało się połączyć z pulpitem. Spróbuj połączyć ponownie lub zamknij ten widok.",
-  "45b3986926c99ba2": "Uśpij {name}",
   "d35cc14872c2ffeb": "Uruchamianie macOS może potrwać kilka minut. Zamknięcie tego widoku nie zatrzymuje maszyny wirtualnej.",
   "6a2f6bbd4798e8c8": "Zamknij widok",
   "6bc82694ee1b3f7b": "Ponów połączenie",

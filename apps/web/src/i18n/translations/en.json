@@ -5570,9 +5570,9 @@
   "5baf8d3c07dc272e": "Device text size",
   "9d3f0671145613a4": "Capturing screenshot",
   "1d850045fd3402df": "Save screenshot",
-  "5fe055936de3e41a": "More device actions",
   "eef612e277a12aef": "Return device to the pool",
   "cc5b6cf4203d7a7b": "Power off device",
+  "5fe055936de3e41a": "More device actions",
   "214a9bfe872966ea": "3D view",
   "251447c6c1883a57": "Flat view",
   "17e4e4d6883057a2": "Detach Magic Keyboard",
@@ -13291,11 +13291,11 @@
   "53493056306708cf": "30 days",
   "c719359d18d37ad3": "90 days",
   "84f0eabdd4cac9de": "Virtual machine controls",
+  "79d303024474c1b4": "Suspend VM",
   "634da9f77135bc0b": "More VM actions",
   "c4e62ee189421fe0": "Float VM over chat",
   "63952cf9379a9eca": "Reconnect VM viewer",
   "ea16ed0e1c13e6a8": "Close VM view",
-  "79d303024474c1b4": "Suspend VM",
   "565e053aaec26668": "Checking Lume and Cua…",
   "cd59c946958511d0": "Lume and Cua are available. Each VM is a separate Mac that does not share host folders or your clipboard.",
   "e17992fe29f0d006": "macOS VM support needs attention.",
@@ -13317,12 +13317,14 @@
   "4e6092953e71aa55": "Lume · macOS · Stopped",
   "b69292163aa7f86f": "This environment · macOS · Running",
   "ff9f0b1e1668adeb": "This environment · macOS · Stopped",
+  "45b3986926c99ba2": "Suspend {name}",
   "a23f6a80bc8334c5": "Actions for {name}",
   "13a5708b808897b6": "Lume · macOS · Suspended",
   "a8d28ccda1fb3047": "Lume · macOS · Running outside T3. Shut it down in Lume to open it here.",
   "ca41eff603c19088": "Open {name} in T3",
   "7b9b298133f0f035": "Create a virtual machine",
   "b12fd02a48731150": "A separate Mac for testing apps and agent control.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "Check macOS VM support",
   "ef473b3c8dfdbeda": "macOS virtual machines",
   "b9cafcf919500099": "Retry VM discovery",
@@ -13349,9 +13351,28 @@
   "643324664fb14f81": "Open in T3",
   "f341b53e2f8d158c": "Virtual machine name",
   "152a237db32d71f4": "Start with a letter or number. Use up to 64 letters, numbers, hyphens, or underscores.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPUs · 8 GB memory",
   "219276a9e53bd45b": "First download: about 24 GB. Keep at least 60 GB of disk space free.",
   "245f82694022d0fa": "Up to two macOS VMs can run at once.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     "Remove ",
     {
@@ -13381,7 +13402,6 @@
   "cb23dc9ea10726ad": "Could not save screenshot",
   "75c424f053802fcb": "macOS virtual machine",
   "bf92f4eae71d6303": "The desktop could not connect. Try reconnecting or close this view.",
-  "45b3986926c99ba2": "Suspend {name}",
   "d35cc14872c2ffeb": "macOS startup can take a few minutes. Closing this view keeps the VM running.",
   "6a2f6bbd4798e8c8": "Close view",
   "6bc82694ee1b3f7b": "Retry connection",

@@ -5570,9 +5570,9 @@
   "5baf8d3c07dc272e": "Textgröße des Geräts",
   "9d3f0671145613a4": "Screenshot wird erstellt",
   "1d850045fd3402df": "Screenshot speichern",
-  "5fe055936de3e41a": "Weitere Geräteaktionen",
   "eef612e277a12aef": "Gerät an den Pool zurückgeben",
   "cc5b6cf4203d7a7b": "Gerät ausschalten",
+  "5fe055936de3e41a": "Weitere Geräteaktionen",
   "214a9bfe872966ea": "3D-Ansicht",
   "251447c6c1883a57": "Flache Ansicht",
   "17e4e4d6883057a2": "Magic Keyboard abnehmen",
@@ -13284,11 +13284,11 @@
   "53493056306708cf": "30 Tage",
   "c719359d18d37ad3": "90 Tage",
   "84f0eabdd4cac9de": "Steuerung der virtuellen Maschine",
+  "79d303024474c1b4": "VM pausieren",
   "634da9f77135bc0b": "Weitere VM-Aktionen",
   "c4e62ee189421fe0": "VM über dem Chat schweben lassen",
   "63952cf9379a9eca": "VM-Ansicht neu verbinden",
   "ea16ed0e1c13e6a8": "VM-Ansicht schließen",
-  "79d303024474c1b4": "VM pausieren",
   "565e053aaec26668": "Lume und Cua werden geprüft…",
   "cd59c946958511d0": "Lume und Cua sind verfügbar. Jede VM ist ein separater Mac, der weder Ordner des Hosts noch deine Zwischenablage teilt.",
   "e17992fe29f0d006": "Die Unterstützung für macOS-VMs erfordert deine Aufmerksamkeit.",
@@ -13310,12 +13310,14 @@
   "4e6092953e71aa55": "Lume · macOS · Gestoppt",
   "b69292163aa7f86f": "Diese Umgebung · macOS · Läuft",
   "ff9f0b1e1668adeb": "Diese Umgebung · macOS · Gestoppt",
+  "45b3986926c99ba2": "{name} pausieren",
   "a23f6a80bc8334c5": "Aktionen für {name}",
   "13a5708b808897b6": "Lume · macOS · Pausiert",
   "a8d28ccda1fb3047": "Lume · macOS · Läuft außerhalb von T3. Fahre sie in Lume herunter, um sie hier zu öffnen.",
   "ca41eff603c19088": "{name} in T3 öffnen",
   "7b9b298133f0f035": "Virtuelle Maschine erstellen",
   "b12fd02a48731150": "Ein separater Mac zum Testen von Apps und zur Steuerung durch Agenten.",
+  "684fad4eea174edc": "Start the virtual machine from",
   "51ed41a848d5ad87": "Unterstützung für macOS-VMs prüfen",
   "ef473b3c8dfdbeda": "Virtuelle macOS-Maschinen",
   "b9cafcf919500099": "VM-Suche wiederholen",
@@ -13341,9 +13343,28 @@
   "643324664fb14f81": "In T3 öffnen",
   "f341b53e2f8d158c": "Name der virtuellen Maschine",
   "152a237db32d71f4": "Beginne mit einem Buchstaben oder einer Ziffer. Verwende bis zu 64 Buchstaben, Ziffern, Bindestriche oder Unterstriche.",
+  "ac23831df21547f7": "macOS Tahoe, new download",
+  "4dc17bf95f515def": "Copy of Lume VM",
+  "4a089060ad84b6f1": [
+    "Copy of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPUs · 8 GB Arbeitsspeicher",
   "219276a9e53bd45b": "Erster Download: etwa 24 GB. Halte mindestens 60 GB Speicherplatz frei.",
   "245f82694022d0fa": "Es können bis zu zwei macOS-VMs gleichzeitig laufen.",
+  "ac200686fb3b4f65": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
+  ],
   "24ae82c9c0a4fbf3": [
     {
       "i": 1,
@@ -13371,7 +13392,6 @@
   "cb23dc9ea10726ad": "Bildschirmfoto konnte nicht gespeichert werden",
   "75c424f053802fcb": "Virtuelle macOS-Maschine",
   "bf92f4eae71d6303": "Der Desktop konnte keine Verbindung herstellen. Versuche, die Verbindung neu herzustellen, oder schließe diese Ansicht.",
-  "45b3986926c99ba2": "{name} pausieren",
   "d35cc14872c2ffeb": "Der Start von macOS kann einige Minuten dauern. Wenn du diese Ansicht schließt, läuft die VM weiter.",
   "6a2f6bbd4798e8c8": "Ansicht schließen",
   "6bc82694ee1b3f7b": "Verbindung erneut versuchen",
