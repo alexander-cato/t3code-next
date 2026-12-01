@@ -577,7 +577,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
       assert.equal(signed.appId, "com.alexandercato.t3code.fork");
-      assert.equal(signed.productName, "T3 Code Fork (Nightly)");
+      assert.equal(signed.productName, "CCode (Nightly)");
       assert.equal(signed.artifactName, "T3-Code-Fork-${version}-${arch}.${ext}");
       assert.deepStrictEqual(signed.publish, [
         {
@@ -590,7 +590,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ]);
       assert.isNull(unsigned.publish);
       expect(signed.mac).toMatchObject({
-        protocols: [{ name: "T3 Code Fork", schemes: ["t3code-fork"] }],
+        protocols: [{ name: "CCode", schemes: ["t3code-fork"] }],
       });
     }).pipe(
       Effect.provide(
@@ -615,10 +615,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
       assert.equal(signed.appId, "com.alexandercato.t3code.fork.v2");
-      assert.equal(signed.productName, "T3 Code Fork (v2)");
+      assert.equal(signed.productName, "CCode (v2)");
       assert.isNull(signed.publish);
       expect(signed.mac).toMatchObject({
-        protocols: [{ name: "T3 Code Fork", schemes: ["t3code-fork-v2"] }],
+        protocols: [{ name: "CCode", schemes: ["t3code-fork-v2"] }],
       });
     }).pipe(
       Effect.provide(

@@ -42,7 +42,7 @@ export class DesktopInstallationDataUnavailable extends Schema.TaggedError<Deskt
   override get message() {
     switch (this.reason) {
       case "fork-only":
-        return "Installation import is available only in T3 Code Fork.";
+        return `Installation import is available only in ${desktopForkIdentity.baseName}.`;
       case "source-running":
         return "Close the source T3 Code app before importing. Use Keep connected to share its live data instead.";
       case "target-running":

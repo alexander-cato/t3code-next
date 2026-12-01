@@ -1,6 +1,8 @@
+// Only baseName carries the CCode name. The other identifiers predate it and locate existing
+// installs, data and update feeds, so renaming them would orphan users' data.
 export const desktopForkIdentity = {
   appId: "com.alexandercato.t3code.fork",
-  baseName: "T3 Code Fork",
+  baseName: "CCode",
   homeDirectoryName: ".t3-fork",
   profileName: "t3code-fork",
   scheme: "t3code-fork",

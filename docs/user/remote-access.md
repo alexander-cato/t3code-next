@@ -4,7 +4,7 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## Existing T3 installations in the fork
 
-In T3 Code Fork, open **Settings → Environments → Existing T3 installations**, or choose
+In CCode, open **Settings → Environments → Existing T3 installations**, or choose
 **Import or connect an existing T3 installation** during setup.
 
 - **Import once** makes an independent copy of projects, conversations, attachments, themes,

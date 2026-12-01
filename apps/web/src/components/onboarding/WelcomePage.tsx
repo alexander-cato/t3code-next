@@ -50,6 +50,7 @@ import {
 } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -308,7 +309,7 @@ export function WelcomePage({
               </T>
             </p>
             {window.desktopBridge?.getInstallationDataState &&
-            window.desktopBridge.getAppBranding()?.baseName === "T3 Code Fork" ? (
+            window.desktopBridge.getAppBranding()?.baseName === desktopForkIdentity.baseName ? (
               <div className="mt-3">
                 <Button variant="link" render={<Link to="/settings/connections" />}>
                   <T>Import or connect an existing T3 installation</T>
