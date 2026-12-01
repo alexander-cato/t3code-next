@@ -18,6 +18,10 @@ on:
         description: Build a new version of an already released source
         type: boolean
         default: false
+      skip_soak:
+        description: Promote before the six-hour soak ends (promote)
+        type: boolean
+        default: false
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -259,6 +263,7 @@ jobs:
     env:
       OPERATION: ${{ github.event_name == 'schedule' && 'promote' || inputs.operation }}
       MANUAL_RUN: ${{ inputs.run_id }}
+      SKIP_SOAK: ${{ inputs.skip_soak }}
       WITHDRAW_TAG: ${{ inputs.tag }}
     steps:
       - name: Check out pinned workflow scripts without credentials
@@ -282,7 +287,8 @@ jobs:
             const { getCandidateRun, selectScheduledCandidate } = require('./.github/scripts/fork-release-promotion.cjs');
             const candidate = context.eventName === 'schedule'
               ? await selectScheduledCandidate({ github, context })
-              : { ...await getCandidateRun({ github, context, runId: process.env.MANUAL_RUN }),
+              : { ...await getCandidateRun({ github, context, runId: process.env.MANUAL_RUN,
+                  skipSoak: process.env.SKIP_SOAK === 'true' }),
                   runId: process.env.MANUAL_RUN };
             if (!candidate) {
               core.info('No eligible candidate. The current nightly stays in the feed.');
