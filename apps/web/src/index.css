@@ -408,7 +408,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent),
       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent)
     ),
-    color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
+    color-mix(
+      in srgb,
+      var(--background) var(--alert-glass-opacity, var(--glass-opacity)),
+      transparent
+    ) !important;
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
 
@@ -1791,23 +1795,15 @@ body {
   --desktop-window-right-resize-inset: 6px;
 }
 
-/* App-chrome grain. Baked into each surface's own background (behind
-   content) rather than a fixed overlay on top: a full-viewport overlay
-   forces the compositor to re-blend every frame any animation produces,
-   which multiplied idle GPU cost. The overlay's 0.035 opacity lives in the
-   SVG rect instead. Surfaces that float over the body (e.g. the inset main
-   card) must opt in via the surface-grain utility, or they lose the
-   grain's subtle brightening and stand out against the body. */
+/* Keep grain in each surface's background. Raster tiles bake in the low alpha so
+   glass popups sample ordinary pixels when Chromium composites the backdrop. */
 :root {
-  --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  --surface-grain: url("./assets/surface-grain-256.png");
   --surface-grain-size: 256px 256px;
 }
 
-/* The live T3 Chat texture is a 128px grayscale tile with a constant 7/255
-   alpha. Keep our procedural texture cheap while matching that scale and
-   strength for the branded preset. */
 html[data-theme-id="t3-chat"] {
-  --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 128 128' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.02745'/%3E%3C/svg%3E");
+  --surface-grain: url("./assets/surface-grain-128.png");
   --surface-grain-size: 128px 128px;
 }
 
@@ -2753,4 +2749,24 @@ html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
     var(--sidebar) calc((var(--glass-opacity) - 40%) * 5 / 3),
     transparent
   );
+}
+
+/* A CSS backdrop filter over the transparent Electron canvas samples the native
+   material incorrectly. Give floating surfaces their own backing in this mode. */
+html[data-window-translucency="true"]
+  :is(.dropdown-glass, .dialog-glass, .surface-glass, .alert-glass, .dialog-backdrop) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-window-translucency="true"] :is(.dropdown-glass, .dialog-glass) {
+  background-color: var(--popover);
+}
+
+html[data-window-translucency="true"] .surface-glass {
+  background-color: var(--background);
+}
+
+html[data-window-translucency="true"] .alert-glass {
+  --alert-glass-opacity: 100%;
 }
