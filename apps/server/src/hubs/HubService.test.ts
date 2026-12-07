@@ -289,7 +289,7 @@ const setup = Effect.fnUntraced(function* (
 
 it.effect("keeps FIFO capacity and redelivers only the same durable launch for a task key", () =>
   Effect.gen(function* () {
-    const { layer, launches } = yield* setup();
+    const { layer, launches, reports } = yield* setup();
     yield* Effect.gen(function* () {
       const hubs = yield* Hubs.HubService;
       const config = {
@@ -311,11 +311,11 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
           modelSelection: edited.modelSelection,
         },
       ]);
-      yield* hubs.task(coordinator, {
-        action: "add",
-        task: { ...draft, key: "second" },
-        enqueue: true,
-      });
+      yield* hubs.task(
+        coordinator,
+        { action: "add", task: { ...draft, key: "second" }, enqueue: true },
+        broadModes,
+      );
       yield* hubs.configure(coordinator, { ...config, paused: false });
 
       const first = yield* Queue.take(launches);
@@ -342,6 +342,12 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
       });
       const stopped = yield* hubs.task(coordinator, { action: "stop", key: "first" });
       expect(stopped.tasks[0]?.state).toBe("cancelled");
+
+      // Its worker chat was never created, so there is nothing to link to.
+      yield* TestClock.adjust("10 minutes");
+      expect(yield* Queue.takeAll(reports)).toMatchObject([
+        { text: expect.stringMatching(/^Task "First" \(key second\) is now waiting_on_user\./) },
+      ]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
 );

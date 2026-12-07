@@ -783,11 +783,11 @@ const make = Effect.gen(function* () {
       task: StoredHubTask,
       state: HubTask["state"],
       detail: string | null,
+      started: boolean,
     ) {
-      const worker = formatThreadLink(
-        { environmentId: null, threadId: task.workerThreadId },
-        task.title,
-      );
+      const worker = started
+        ? formatThreadLink({ environmentId: null, threadId: task.workerThreadId }, task.title)
+        : `"${task.title}"`;
       const id = `orchestrator-report:${task.workerThreadId}:${task.updatedAt}:${state}`;
       yield* threads.sendToThread({
         projectId: thread.projectId,
@@ -797,7 +797,9 @@ const make = Effect.gen(function* () {
         text: [
           `Task ${worker} (key ${task.key}) is now ${state}.`,
           detail,
-          "Read its thread for the result, then continue or report to the user.",
+          started
+            ? "Read its thread for the result, then continue or report to the user."
+            : "Its worker never started. Tell the user what it needs.",
         ]
           .filter(Boolean)
           .join(" "),
@@ -836,7 +838,7 @@ const make = Effect.gen(function* () {
         (operation?.kind === "recover" || worker?.latestRunStopRequested !== true) &&
         worker?.latestUserAuthoredMessageAt == null
       )
-        yield* report(thread, task, state, patch.statusDetail ?? null);
+        yield* report(thread, task, state, patch.statusDetail ?? null, worker !== null);
       return yield* save(thread.id, {
         ...row,
         task: { ...task, ...patch, updatedAt: date(now) },
@@ -1242,7 +1244,7 @@ const make = Effect.gen(function* () {
       if (row.launchPrompt === null && Option.isNone(memory)) {
         const statusDetail = "The worker needs the project's MEMORY.md before it can start.";
         if (row.task.modeCeiling != null)
-          yield* report(thread, row.task, "waiting_on_user", statusDetail);
+          yield* report(thread, row.task, "waiting_on_user", statusDetail, false);
         yield* save(id, {
           ...row,
           task: {
