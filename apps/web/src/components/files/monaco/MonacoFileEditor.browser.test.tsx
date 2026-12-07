@@ -35,6 +35,18 @@ const environmentId = EnvironmentId.make("monaco-editor-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 const MAIN_SOURCE = 'import { helper } from "./util";\nconst value: string = helper();\n';
 
+// Vite transforms Monaco and its 9 MB TypeScript worker on first use, which can outlast a test on
+// a busy CI runner. Load both while this file imports; the editor's workers then start from cache.
+const warmMonaco = await loadMonaco("en");
+const warmModel = warmMonaco.editor.createModel("", "typescript");
+// Rejects until the model above has registered TypeScript.
+const warmWorkerFor = await vi.waitFor(() => warmMonaco.typescript.getTypeScriptWorker(), {
+  timeout: 10_000,
+});
+const warmWorker = await warmWorkerFor(warmModel.uri);
+await warmWorker.getSemanticDiagnostics(warmModel.uri.toString());
+warmModel.dispose();
+
 async function renderEditor(cwd: string) {
   const openFile = vi.fn();
   useRightPanelStore.setState({ openFile });
