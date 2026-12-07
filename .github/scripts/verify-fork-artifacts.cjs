@@ -97,11 +97,9 @@ function verifyNotes(notes, { source, previousRef }) {
   const base = `https://github.com/${REPOSITORY}`;
   if (
     !notes.includes(`[Source](${base}/tree/${source})\n`) ||
-    (previousRef &&
-      !notes.includes(
-        `[Full comparison with the previous fork release](${base}/compare/${previousRef}...${source})\n`,
-      )) ||
-    !/^(?:- \*\*(?:Our fork|Upstream):|No user-facing )/m.test(notes)
+    (previousRef && !notes.includes(`](${base}/compare/${previousRef}...${source})\n`)) ||
+    // Promotion checks candidates built by earlier commits, so label wording is not matched.
+    !/^(?:- \*\*|No user-facing )/m.test(notes)
   ) {
     throw new Error(
       "Release notes must include highlights or an explicit empty summary and link the pinned source and baseline.",
