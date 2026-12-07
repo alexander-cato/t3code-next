@@ -37,6 +37,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -530,25 +531,38 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     turn: ProviderAdapter.ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
+  nextClaudeAccount?: ProviderInstanceId,
 ) {
-  const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
+  const driver = ProviderDriverKind.make(
+    nextClaudeAccount !== undefined
+      ? "claudeAgent"
+      : nativeGoals === undefined
+        ? "codex"
+        : "opencode",
+  );
+  const initialSelection = nextClaudeAccount === undefined ? runSelection : claudeSelection;
   const cwd = yield* checkpointWorkspace(name);
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
   const steered: string[] = [];
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
-  const capabilities = {
-    ...CodexProviderCapabilitiesV2,
-    turns: {
-      ...CodexProviderCapabilitiesV2.turns,
-      supportsActiveSteering: canSteer,
-      supportsSteeringByInterruptRestart: canRestart,
-      activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
-      ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
-    },
-  };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const capabilities =
+    nextClaudeAccount !== undefined
+      ? ClaudeProviderCapabilitiesV2
+      : {
+          ...CodexProviderCapabilitiesV2,
+          turns: {
+            ...CodexProviderCapabilitiesV2.turns,
+            supportsActiveSteering: canSteer,
+            supportsSteeringByInterruptRestart: canRestart,
+            activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
+            ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
+          },
+        };
+  const makeAdapter = (
+    instanceId: ProviderInstanceId,
+  ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
@@ -556,11 +570,15 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
+        const sessionEvents =
+          instanceId === initialSelection.instanceId
+            ? events
+            : yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const turnUpdated = (
           turn: ProviderAdapter.ProviderAdapterV2TurnInput,
           status: "running" | "interrupted",
         ) =>
-          Queue.offer(events, {
+          Queue.offer(sessionEvents, {
             type: "provider_turn.updated",
             driver,
             providerTurn: {
@@ -594,16 +612,20 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             providerInstanceId: instanceId,
             status: "ready",
             cwd,
-            model: runSelection.model,
+            model: input.modelSelection.model,
             capabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
           },
-          events: Stream.fromQueue(events),
+          events: Stream.fromQueue(sessionEvents),
           ensureThread: ({ threadId }) =>
             Effect.succeed({
-              id: ProviderThreadId.make(`provider-thread:${threadId}`),
+              id: ProviderThreadId.make(
+                nextClaudeAccount === undefined
+                  ? `provider-thread:${threadId}`
+                  : `provider-thread:${threadId}:${instanceId}`,
+              ),
               driver,
               providerInstanceId: instanceId,
               providerSessionId: input.providerSessionId,
@@ -641,7 +663,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
                   (turn) =>
                     turnUpdated(turn, "interrupted").pipe(
                       Effect.andThen(
-                        Queue.offer(events, {
+                        Queue.offer(sessionEvents, {
                           type: "turn.terminal",
                           driver,
                           providerThreadId: turn.providerThread.id,
@@ -663,10 +685,14 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
           forkThread: () => Effect.die("unused"),
         };
       }),
-  };
+  });
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
-    ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
+    ProviderAdapterRegistry.layerFromAdapters([
+      makeAdapter(initialSelection.instanceId),
+      ...(nextClaudeAccount === undefined ? [] : [makeAdapter(nextClaudeAccount)]),
+      ...extraAdapters,
+    ]),
     { runEffectWorker: false },
   );
   const startFirstTurn = Effect.gen(function* () {
@@ -679,7 +705,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       threadId,
       projectId: ProjectId.make(`project:${name}`),
       title: "Steer with changed options",
-      modelSelection: runSelection,
+      modelSelection: initialSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -702,7 +728,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       messageId: MessageId.make("message:first"),
       text: "first",
       attachments: [],
-      modelSelection: runSelection,
+      modelSelection: initialSelection,
       dispatchMode: { type: "start_immediately" },
       createdBy: "user",
       creationSource: "web",
@@ -3995,6 +4021,57 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
         started: ["first", "do this instead"],
         stopRequested: true,
       });
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("stops a live Claude turn and continues it on the selected account", () =>
+  Effect.gen(function* () {
+    const nextAccount = ProviderInstanceId.make("claude-work");
+    const { started, interrupted, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "restart-with-claude-account-switch",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      nextAccount,
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const first = started[0]!;
+      const nextSelection = { ...claudeSelection, instanceId: nextAccount };
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("switch-account"),
+        threadId,
+        messageId: MessageId.make("continue-on-work"),
+        text: "Continue the current task.",
+        attachments: [],
+        modelSelection: nextSelection,
+        dispatchMode: {
+          type: "restart_active",
+          targetRunId: first.runId,
+          onStale: "set_model_selection",
+        },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+
+      assert.deepEqual(interrupted, [ProviderTurnId.make(`provider-turn:${first.attemptId}`)]);
+      assert.deepEqual(
+        started.map((turn) => turn.modelSelection),
+        [claudeSelection, nextSelection],
+      );
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
+        nextSelection,
+      );
     }).pipe(Effect.provide(layer));
   }),
 );

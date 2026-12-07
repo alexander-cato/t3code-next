@@ -7995,22 +7995,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.providerTurns.filter((candidate) => candidate.nodeId === target?.rootNodeId),
         target?.activeAttemptId,
       );
-      // The client may still show a running turn while its completion is being
-      // projected. Preserve the submission as a new turn when steering is too late.
+      const targetEnded =
+        target !== undefined &&
+        (target.status === "completed" ||
+          (dispatchMode.type === "restart_active" && !isActiveRun(target)) ||
+          ((target.status === "running" || target.status === "waiting") &&
+            turn !== undefined &&
+            (turn.status === "completed" ||
+              (dispatchMode.type === "restart_active" &&
+                turn.status !== "pending" &&
+                turn.status !== "running"))));
       if (
-        (target === undefined &&
-          dispatchMode.type === "restart_active" &&
-          dispatchMode.onStale === "set_model_selection") ||
-        (target !== undefined &&
-          (target.status === "completed" ||
-            (dispatchMode.type === "restart_active" && !isActiveRun(target)) ||
-            ((target.status === "running" || target.status === "waiting") &&
-              turn !== undefined &&
-              (turn.status === "completed" ||
-                (dispatchMode.type === "restart_active" &&
-                  turn.status !== "pending" &&
-                  turn.status !== "running")))))
+        dispatchMode.type === "restart_active" &&
+        dispatchMode.onStale === "set_model_selection" &&
+        command.modelSelection !== undefined &&
+        (target === undefined ||
+          targetEnded ||
+          (yield* stopReachedRun(command, command.threadId, targetRunId)))
       ) {
+        yield* dispatchThreadMutation(
+          {
+            type: "thread.model-selection.set",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            modelSelection: command.modelSelection,
+          },
+          events,
+          effects,
+        );
+        return;
+      }
+      // Preserve the user's message when a steer arrives after its target ended.
+      if (targetEnded) {
         dispatchMode = { type: "start_immediately" };
       }
     }
@@ -8384,24 +8400,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "queue_after_active" };
         }
       }
-    }
-    if (
-      command.dispatchMode.type === "restart_active" &&
-      command.dispatchMode.onStale === "set_model_selection" &&
-      dispatchMode.type !== "restart_active" &&
-      command.modelSelection !== undefined
-    ) {
-      yield* dispatchThreadMutation(
-        {
-          type: "thread.model-selection.set",
-          commandId: command.commandId,
-          threadId: command.threadId,
-          modelSelection: command.modelSelection,
-        },
-        events,
-        effects,
-      );
-      return;
     }
     if (isDelegatedWorkerRestart(command) && dispatchMode.type !== "restart_active") {
       return yield* new OrchestratorDispatchError({

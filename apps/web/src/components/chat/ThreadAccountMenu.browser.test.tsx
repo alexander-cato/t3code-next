@@ -9,7 +9,7 @@ import { ThreadAccountMenu } from "./ThreadAccountMenu";
 function account(name: string, usedPercent: number): ServerProvider {
   return {
     instanceId: ProviderInstanceId.make(name.toLowerCase()),
-    driver: ProviderDriverKind.make("claude"),
+    driver: ProviderDriverKind.make("claudeAgent"),
     displayName: name,
     enabled: true,
     installed: true,

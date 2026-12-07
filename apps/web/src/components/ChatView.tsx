@@ -3215,6 +3215,14 @@ export default function ChatView(props: ChatViewProps) {
   const setAccountSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "switch account",
   });
+  const isClaudeAccount = selectedProvider === "claudeAgent";
+  const restartAccountRunId =
+    phase === "running" &&
+    isClaudeAccount &&
+    conversationProviderStatus?.driver === "claudeAgent" &&
+    supportsProviderSwitchingViaHandoff
+      ? activeRuntime?.activeRunId
+      : undefined;
   const onAccountSelect = useStableCallback(
     async (instanceId: ProviderInstanceId, model: string) => {
       if (!activeThread || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
@@ -3222,7 +3230,7 @@ export default function ChatView(props: ChatViewProps) {
       if (
         !isServerThread ||
         !supportsProviderSwitchingViaHandoff ||
-        ((phase === "running" || phase === "connecting") && selectedProvider !== "claude")
+        ((phase === "running" || phase === "connecting") && restartAccountRunId == null)
       ) {
         onProviderModelSelectStable(instanceId, model);
         return;
@@ -3234,9 +3242,8 @@ export default function ChatView(props: ChatViewProps) {
           ? draft.modelSelectionByProvider[draft.activeProvider]
           : undefined;
       const modelSelection = { instanceId, model };
-      const restartRunId = phase === "running" ? activeRuntime?.activeRunId : null;
       const result =
-        restartRunId != null
+        restartAccountRunId != null
           ? await startThreadTurn({
               environmentId,
               input: {
@@ -3251,7 +3258,7 @@ export default function ChatView(props: ChatViewProps) {
                 runtimeMode,
                 interactionMode: DEFAULT_INTERACTION_MODE,
                 dispatchMode: "restart",
-                restartRunId,
+                restartRunId: restartAccountRunId,
               },
             })
           : await setAccountSelection({
@@ -3780,16 +3787,12 @@ export default function ChatView(props: ChatViewProps) {
                     disabled={
                       !canOperateThread ||
                       queuedRunEdit.isEditing ||
-                      (selectedProvider === "claude" &&
+                      (isClaudeAccount &&
                         (activePendingApproval !== null ||
                           activePendingUserInput !== null ||
                           phase === "connecting"))
                     }
-                    restartsRun={
-                      selectedProvider === "claude" &&
-                      phase === "running" &&
-                      supportsProviderSwitchingViaHandoff
-                    }
+                    restartsRun={restartAccountRunId != null}
                     onSelect={onAccountSelect}
                   />
                 ) : null
