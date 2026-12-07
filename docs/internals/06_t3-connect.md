@@ -2,9 +2,15 @@
 
 T3 Connect uses Clerk or an operator-configured OpenID Connect issuer for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
-clients to the environment's tunnel hostname—the relay Worker is not in the data path.
+clients to the environment's tunnel hostname when using the relay Worker.
 
-The one forwarded exception is automation webhooks
+The [self-hosted Node relay](../operations/02_connect-setup.md#self-hosted-all-in-one-server-infraconnect)
+carries HTTP and WebSocket traffic over an authenticated outbound WebSocket from each environment.
+The relay operator can see ordinary tunnel traffic, including environment session credentials.
+For pinned TLS the relay carries encrypted bytes and the client authenticates the environment
+using its enrolled certificate.
+
+The Worker also forwards automation webhooks
 ([`HookForwarder.ts`](../../infra/relay/src/hooks/HookForwarder.ts)), which give senders a stable
 URL while leaving token/signature verification to the environment and keeping bodies/tokens out of
 traces. Opt-in offline holding stores raw webhook requests in a per-link Durable Object
@@ -17,8 +23,8 @@ Deployment and identity configuration live in the [Connect setup runbook](../ope
 
 - **DPoP-bound bootstrap minting.** For a linked user, the relay asks the environment to mint a
   one-time bootstrap credential bound to the client's DPoP key. The client redeems it directly with
-  the environment for an [environment session](./04_environment-auth.md). The relay never sees session
-  tokens, and a bootstrap credential is useless without the client's proof key.
+  the environment for an [environment session](./04_environment-auth.md). The bootstrap
+  credential requires the client's proof key.
 - **Mutual authentication.** The environment accepts only bounded, replay-guarded relay proofs for
   its own identity, linked user, and operation; the relay verifies signed environment responses
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the

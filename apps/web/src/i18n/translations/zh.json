@@ -5413,7 +5413,10 @@
     },
     " 上确认，然后选择“刷新”。"
   ],
-  "3f8a0350d8ef4fae": "退出 T3 Connect 登录",
+  "0a78815f5e06df1d": "T3 Connect Account",
+  "9c25cb074d8f049f": "Mobile clients",
+  "78a1a02732fc74e8": "退出登录",
+  "685dbb084305a2ee": "T3 Connect account",
   "cf09d31e268af127": "重试 T3 Connect",
   "6fa695d3a822bb9e": "登录 T3 Connect",
   "b28a147f66b0e088": "关联日期不可用",
@@ -10032,7 +10035,6 @@
   "366e370da9d8b04c": "打开浏览器",
   "50c877d9fa8db3ec": "复制登录链接",
   "663df6ba60de573b": "打开文档",
-  "78a1a02732fc74e8": "退出登录",
   "e53ca6f665197e44": [
     "在浏览器中输入代码",
     " ",
