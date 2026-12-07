@@ -13,9 +13,9 @@ export function windowTranslucencyOptions(
   enabled: boolean,
 ): Partial<Electron.BrowserWindowConstructorOptions> {
   if (platform === "darwin") {
-    // Electron reads the state only at creation, and setVibrancy reuses it when the setting
-    // turns on later. followWindow swaps the material for flat gray while another app has focus.
-    const state = { visualEffectState: "active" } as const;
+    // Electron chooses the compositor at creation. An opaque window can retain old frames
+    // after vibrancy is enabled. Keep the material active when another app has focus.
+    const state = { transparent: true, visualEffectState: "active" } as const;
     return enabled
       ? { ...state, vibrancy: "under-window", backgroundColor: TRANSPARENT_BACKGROUND }
       : state;

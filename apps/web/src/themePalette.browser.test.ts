@@ -50,17 +50,28 @@ describe("standard painted theme colors", () => {
   });
 });
 
-it("lets the native material show through one sidebar tint after theme sync", () => {
+it("paints one native material tint behind the sidebar and nested workspace panes", () => {
   const root = document.documentElement;
   const body = document.body;
   const previousRootStyle = root.style.cssText;
   const previousBodyStyle = body.style.cssText;
   const previousSetting = root.dataset.windowTranslucency;
+  const previousTheme = root.dataset.themeId;
   const sidebar = document.createElement("div");
   sidebar.dataset.slot = "sidebar-inner";
   sidebar.className = "bg-sidebar";
   const content = document.createElement("main");
   content.className = "bg-background";
+  content.dataset.slot = "sidebar-inset";
+  const pane = document.createElement("section");
+  pane.className = "bg-workspace";
+  const header = document.createElement("header");
+  header.dataset.chatHeader = "";
+  header.className = "bg-workspace";
+  const control = document.createElement("button");
+  control.className = "bg-background";
+  pane.append(control);
+  content.append(header, pane);
   body.append(sidebar, content);
   const alpha = (element: HTMLElement) =>
     toRgb(getComputedStyle(element).backgroundColor)!.alpha ?? 1;
@@ -68,6 +79,10 @@ it("lets the native material show through one sidebar tint after theme sync", ()
     // Theme boot and browser chrome sync paint inline colors on both ancestors.
     root.style.backgroundColor = "white";
     body.style.backgroundColor = "white";
+    root.dataset.themeId = "test";
+    root.style.setProperty("--app-theme-canvas", "white");
+    root.style.setProperty("--app-theme-sidebar", "gray");
+    root.style.setProperty("--app-theme-toolbar", "navy");
     root.dataset.windowTranslucency = "true";
     for (const [opacity, tint] of [
       [40, 0],
@@ -75,11 +90,20 @@ it("lets the native material show through one sidebar tint after theme sync", ()
       [100, 1],
     ]) {
       root.style.setProperty("--glass-opacity", `${opacity}%`);
-      expect([alpha(root), alpha(body), alpha(sidebar), alpha(content)]).toEqual([0, 0, tint, 1]);
+      expect([alpha(root), alpha(body), alpha(sidebar), alpha(content)]).toEqual([
+        0,
+        0,
+        tint,
+        tint,
+      ]);
+      expect([alpha(header), alpha(pane), alpha(control)]).toEqual([0, 0, 1]);
     }
     root.dataset.windowTranslucency = "false";
-    expect([alpha(root), alpha(body), alpha(sidebar)]).toEqual([1, 1, 1]);
+    expect(getComputedStyle(header).backgroundColor).toBe("rgb(0, 0, 128)");
+    expect([root, body, sidebar, content, pane].map(alpha)).toEqual([1, 1, 1, 1, 1]);
   } finally {
+    if (previousTheme === undefined) delete root.dataset.themeId;
+    else root.dataset.themeId = previousTheme;
     root.style.cssText = previousRootStyle;
     body.style.cssText = previousBodyStyle;
     if (previousSetting === undefined) delete root.dataset.windowTranslucency;

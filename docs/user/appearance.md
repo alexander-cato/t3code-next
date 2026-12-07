@@ -28,7 +28,7 @@ Turn on **Settings → Appearance → Render math** (per device) to render LaTeX
 
 ## Window translucency
 
-On the desktop app for macOS and Windows 11, turn on **Settings → Appearance → Window translucency** to let the desktop show through the sidebar with the system blur. **Glass opacity** sets how solid it stays.
+On the desktop app for macOS and Windows 11, turn on **Settings → Appearance → Window translucency** to let the desktop show through the sidebar, chat, and workspace panels with the system blur. Adjust **Glass opacity** to change the tint across the window.
 
 ## Motion
 
