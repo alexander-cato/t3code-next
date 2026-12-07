@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 
 import * as ServerConfig from "../config.ts";
@@ -47,7 +48,7 @@ const writeSkill = Effect.fn("writeSkill")(function* (directory: string, body = 
  * A home where Claude, Codex, Cursor, and Devin (through the ACP Registry) are set up; `refreshed`
  * receives each provider rescan.
  */
-const setup = Effect.fn("setup")(function* () {
+const setup = Effect.fn("setup")(function* (fileSystemService?: FileSystem.FileSystem) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-skill-library-" });
@@ -74,7 +75,9 @@ const setup = Effect.fn("setup")(function* () {
     },
   });
   const library = Context.get(
-    yield* Layer.build(SkillLibrary.layer.pipe(Layer.provide([registry, settings]))),
+    yield* Layer.build(SkillLibrary.layer.pipe(Layer.provide([registry, settings]))).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystemService ?? fileSystem),
+    ),
     SkillLibrary.SkillLibrary,
   );
   const inHome = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -391,6 +394,176 @@ it.layer(layerTest)("SkillLibrary", (it) => {
           [],
         );
       }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)("links, deletes, and updates several skills at once", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const shouldFail = { current: (_target: string) => false };
+      const { home, mutate, dirs } = yield* setup({
+        ...fileSystem,
+        remove: (target: string, options?: Parameters<typeof fileSystem.remove>[1]) =>
+          shouldFail.current(target)
+            ? Effect.fail(
+                new PlatformError.PlatformError(
+                  new PlatformError.SystemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "remove",
+                    pathOrDescriptor: target,
+                    description: "blocked for the test",
+                  }),
+                ) as never,
+              )
+            : fileSystem.remove(target, options),
+      });
+      yield* writeSkill(path.join(dirs.catalog, "alpha"));
+      yield* writeSkill(path.join(dirs.catalog, "beta"));
+      yield* writeSkill(path.join(dirs.claude, "notes"));
+
+      // One call links several skills for a tool; a tool's own copy and a typo are skipped.
+      const linked = yield* mutate({
+        _tag: "setTargets",
+        names: [name("alpha"), name("beta"), name("notes"), name("gone")],
+        target: "codex",
+        enabled: true,
+      });
+      assert.deepEqual(states(linked), {
+        alpha: { claude_code: "off", codex: "linked", cursor: "off", devin: "off" },
+        beta: { claude_code: "off", codex: "linked", cursor: "off", devin: "off" },
+        notes: { claude_code: "external", codex: "off", cursor: "off", devin: "off" },
+      });
+      assert.strictEqual(
+        yield* fileSystem.readLink(path.join(dirs.codex, "alpha")),
+        path.join(dirs.catalog, "alpha"),
+      );
+
+      const unlinked = yield* mutate({
+        _tag: "setTargets",
+        names: [name("alpha"), name("beta")],
+        target: "codex",
+        enabled: false,
+      });
+      assert.deepEqual(
+        [unlinked.skills[0]?.targets.codex, unlinked.skills[1]?.targets.codex],
+        ["off", "off"],
+      );
+
+      // Missing and tool-owned names are skipped instead of failing the batch.
+      const remaining = yield* mutate({
+        _tag: "deleteMany",
+        names: [name("beta"), name("notes"), name("gone")],
+      });
+      assert.deepEqual(
+        remaining.skills.map((skill) => skill.name),
+        ["alpha", "notes"],
+      );
+      assert.isFalse(yield* fileSystem.exists(path.join(dirs.catalog, "beta")));
+      assert.isTrue(yield* fileSystem.exists(path.join(dirs.claude, "notes", "SKILL.md")));
+
+      // Two skills from one repository update from a single clone.
+      const repo = path.join(home, "upstream");
+      const commit = (message: string) =>
+        Effect.forEach(
+          [
+            ["add", "-A"],
+            ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message],
+          ],
+          (args) => git.execute({ operation: "test", cwd: repo, args }),
+          { discard: true },
+        );
+      yield* writeSkill(path.join(repo, "one"), "v1\n");
+      yield* writeSkill(path.join(repo, "two"), "v1\n");
+      yield* git.execute({ operation: "test", cwd: repo, args: ["init", "-q", "-b", "main"] });
+      yield* commit("one");
+      const url = `file://${repo}`;
+      yield* mutate({ _tag: "install", url, names: [name("one"), name("two")] });
+      yield* writeSkill(path.join(repo, "one"), "v2\n");
+      yield* writeSkill(path.join(repo, "two"), "v2\n");
+      yield* commit("two");
+      yield* mutate({ _tag: "checkUpdates" });
+
+      const updated = yield* mutate({
+        _tag: "updateMany",
+        names: [name("one"), name("two"), name("alpha")],
+      });
+      const byName = Object.fromEntries(
+        updated.skills.map((skill) => [skill.name, skill.update?.status]),
+      );
+      assert.deepEqual([byName.one, byName.two], ["current", "current"]);
+      assert.include(
+        yield* fileSystem.readFileString(path.join(dirs.catalog, "one", "SKILL.md")),
+        "v2",
+      );
+      assert.include(
+        yield* fileSystem.readFileString(path.join(dirs.catalog, "two", "SKILL.md")),
+        "v2",
+      );
+      // A skill without a source is skipped, and the catalog never keeps staging folders.
+      assert.isUndefined(byName.alpha);
+      assert.deepEqual(
+        (yield* fileSystem.readDirectory(dirs.catalog)).filter(
+          (entry) => entry.startsWith(".t3-") && entry !== ".t3-skills.json",
+        ),
+        [],
+      );
+
+      // A bulk delete writes the manifest once, so both skills' sources and scenario
+      // entries go together instead of the last delete resurrecting the first.
+      yield* mutate({
+        _tag: "setTargets",
+        names: [name("one"), name("two")],
+        target: "cursor",
+        enabled: true,
+      });
+      yield* mutate({ _tag: "saveScenario", name: "Work" });
+      const cleared = yield* mutate({
+        _tag: "deleteMany",
+        names: [name("one"), name("two")],
+      });
+      assert.deepEqual(
+        cleared.skills.map((skill) => skill.name),
+        ["alpha", "notes"],
+      );
+      const manifest = yield* readManifest(dirs.catalog);
+      assert.deepEqual(
+        manifest.pipe((option) => (option._tag === "Some" ? option.value.sources : null)),
+        {},
+      );
+      assert.deepEqual(
+        manifest.pipe((option) => (option._tag === "Some" ? option.value.scenarios : null)),
+        { Work: {} },
+      );
+
+      // A failed delete still records the copies that already went away, so a retry
+      // cannot leave the first skill's source and scenario entries behind.
+      yield* mutate({ _tag: "install", url, names: [name("one"), name("two")] });
+      yield* mutate({
+        _tag: "setTargets",
+        names: [name("one"), name("two")],
+        target: "cursor",
+        enabled: true,
+      });
+      yield* mutate({ _tag: "saveScenario", name: "Work" });
+      // A blocked removal fails the second copy for any user; a chmod would not stop root.
+      shouldFail.current = (target) => target === path.join(dirs.catalog, "two");
+      const partial = yield* mutate({
+        _tag: "deleteMany",
+        names: [name("one"), name("two")],
+      }).pipe(Effect.flip);
+      assert.strictEqual(partial.reason, "filesystem-error");
+      const partialManifest = yield* readManifest(dirs.catalog);
+      assert.deepEqual(
+        partialManifest.pipe((option) => (option._tag === "Some" ? option.value.sources : null)),
+        { two: { repository: url, path: "two" } },
+      );
+      assert.deepEqual(
+        partialManifest.pipe((option) => (option._tag === "Some" ? option.value.scenarios : null)),
+        { Work: { two: ["cursor"] } },
+      );
+    }),
   );
 
   it.effect("backs up the catalog and catches up with another machine's backup", () =>

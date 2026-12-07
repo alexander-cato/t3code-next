@@ -134,6 +134,20 @@ export const SkillLibraryMutation = Schema.Union([
   Schema.TaggedStruct("checkUpdates", {}),
   /** Replaces the catalog copy with its source's current files. */
   Schema.TaggedStruct("update", { name: SkillName }),
+  /** Links or unlinks several skills for one target, skipping entries T3 does not own. */
+  Schema.TaggedStruct("setTargets", {
+    names: Schema.Array(SkillName).check(Schema.isMinLength(1)),
+    target: SkillTargetId,
+    enabled: Schema.Boolean,
+  }),
+  /** Replaces the catalog copies of several skills, cloning each source once. */
+  Schema.TaggedStruct("updateMany", {
+    names: Schema.Array(SkillName).check(Schema.isMinLength(1)),
+  }),
+  /** Removes several catalog copies with their links, sources, and scenario entries. */
+  Schema.TaggedStruct("deleteMany", {
+    names: Schema.Array(SkillName).check(Schema.isMinLength(1)),
+  }),
   /** Links exactly the scenario's skills, then makes it the one toggles edit. */
   Schema.TaggedStruct("activateScenario", { name: SkillScenarioName }),
   /** Saves the current links as a scenario, replacing one with that name, and activates it. */
