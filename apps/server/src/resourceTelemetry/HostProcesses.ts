@@ -208,7 +208,8 @@ export const makeScan = Effect.gen(function* () {
         }),
       )
       .pipe(
-        Effect.timeout("10 seconds"),
+        // `ps` can stall for over 15 seconds on the overloaded machine it has to describe.
+        Effect.timeout("30 seconds"),
         Effect.orElseSucceed(() => ""),
       );
 

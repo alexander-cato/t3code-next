@@ -1,5 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcesses from "./HostProcesses.ts";
 
@@ -129,4 +134,29 @@ describe("heaviestProcesses", () => {
       ["app", "Safari", 250],
     ]);
   });
+});
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("scanning", () => {
+  it.live("measures this machine's processes and finds the thread that owns one", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const child = yield* spawner.spawn(
+        ChildProcess.make(
+          process.execPath,
+          ["-e", "process.stdout.write('ready'); setInterval(() => {}, 1000)"],
+          { env: { T3CODE_THREAD_ID: "thread-scanned", TERM_PROGRAM: "other" }, extendEnv: true },
+        ),
+      );
+      yield* child.stdout.pipe(Stream.take(1), Stream.runDrain);
+
+      const scanned = yield* (yield* HostProcesses.makeScan)("cpu");
+      const row = scanned?.rows.find((entry) => entry.pid === Number(child.pid));
+      expect(row?.ppid).toBe(process.pid);
+      expect(row?.memoryBytes).toBeGreaterThan(1024 ** 2);
+      expect(scanned?.owners.get(Number(child.pid))).toEqual({
+        threadId: "thread-scanned",
+        kind: "agent",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
