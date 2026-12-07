@@ -156,11 +156,11 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
 
   const saveLabel =
     saveState === "saving"
-      ? gt("Saving…")
+      ? gt`Saving…`
       : saveState === "saved"
-        ? gt("Saved")
+        ? gt`Saved`
         : saveState === "failed"
-          ? gt("Not saved. Edit again to retry.")
+          ? gt`Not saved. Edit again to retry.`
           : null;
 
   if (query.error !== null && snapshot === null) {
@@ -189,7 +189,7 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
             aria-pressed={showPreview}
             onClick={() => setMode(showPreview ? "edit" : "preview")}
           >
-            {showPreview ? gt("Edit", { $context: "verb, edit the note" }) : gt("Preview")}
+            {showPreview ? gt({ context: "verb, edit the note" })`Edit` : gt`Preview`}
           </Button>
         </div>
         {showPreview ? (
@@ -214,8 +214,8 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
               value={body}
               rows={6}
               maxLength={THREAD_NOTE_MAX_LENGTH}
-              placeholder={gt("Write anything worth keeping. Type [[ to link another thread.")}
-              aria-label={gt("Thread note")}
+              placeholder={gt`Write anything worth keeping. Type [[ to link another thread.`}
+              aria-label={gt`Thread note`}
               onChange={(event) =>
                 updateDraft(event.currentTarget.value, event.currentTarget.selectionStart)
               }
@@ -243,7 +243,7 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
             {suggestions.length > 0 ? (
               <ul
                 role="listbox"
-                aria-label={gt("Threads to link")}
+                aria-label={gt`Threads to link`}
                 className="absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-lg border bg-popover p-1 shadow-md"
               >
                 {suggestions.map((thread, index) => (
@@ -299,13 +299,13 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
                     />
                   )}
                   <span className="line-clamp-3 min-w-0">
-                    {pin.excerpt.length > 0 ? pin.excerpt : gt("Message with no text")}
+                    {pin.excerpt.length > 0 ? pin.excerpt : gt`Message with no text`}
                   </span>
                 </button>
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Unpin message")}
+                  aria-label={gt`Unpin message`}
                   onClick={() => removePin(pin)}
                 >
                   <PinOffIcon aria-hidden="true" />

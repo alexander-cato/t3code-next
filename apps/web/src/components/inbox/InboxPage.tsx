@@ -6,7 +6,7 @@ import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-l
 import type { DailyRecap, EnvironmentId } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -44,7 +44,7 @@ export function InboxPage() {
           <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
             <T>Inbox</T>
           </h1>
-          <div role="tablist" aria-label={gt("Inbox views")} className="flex items-center gap-1">
+          <div role="tablist" aria-label={gt`Inbox views`} className="flex items-center gap-1">
             <Button
               role="tab"
               size="xs"
@@ -84,7 +84,7 @@ function useProjectName() {
     projects.find(
       (project) =>
         project.environmentId === thread.environmentId && project.id === thread.projectId,
-    )?.title ?? gt("Unknown project");
+    )?.title ?? gt`Unknown project`;
 }
 
 /** The minute clock as a full UTC time; the tick itself drops seconds and the zone. */
@@ -108,9 +108,9 @@ function InboxWork() {
   }
   return (
     <>
-      <InboxSection title={gt("Waiting on you")} threads={buckets.waiting} />
-      <InboxSection title={gt("Running")} threads={buckets.running} />
-      <InboxSection title={gt("Ready for review")} threads={buckets.review} />
+      <InboxSection title={gt`Waiting on you`} threads={buckets.waiting} />
+      <InboxSection title={gt`Running`} threads={buckets.running} />
+      <InboxSection title={gt`Ready for review`} threads={buckets.review} />
     </>
   );
 }
@@ -224,7 +224,7 @@ function EnvironmentRecaps(props: {
     });
     if (result._tag === "Success") {
       setExpanded(today);
-      toastManager.add({ type: "success", title: gt("Saved today's recap") });
+      toastManager.add({ type: "success", title: gt`Saved today's recap` });
     }
   };
 
@@ -240,12 +240,12 @@ function EnvironmentRecaps(props: {
     <section className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-          {props.label ?? gt("Daily recaps")}
+          {props.label ?? gt`Daily recaps`}
         </h2>
         <Button size="xs" variant="outline" onClick={() => void saveToday()}>
           {list.some((recap) => recap.day === today)
-            ? gt("Update today's recap")
-            : gt("Save today's recap")}
+            ? gt`Update today's recap`
+            : gt`Save today's recap`}
         </Button>
       </div>
       {recaps.error !== null && recaps.data === null ? (
@@ -274,15 +274,13 @@ function EnvironmentRecaps(props: {
                     )}
                     <span className="min-w-0 flex-1 truncate">{recap.title}</span>
                     <span className="shrink-0 text-xs text-muted-foreground">
-                      {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                        count: recap.threadCount,
-                      })}
+                      {gt`${plural({ count: recap.threadCount }, { one: part`${{ count: recap.threadCount }} thread`, other: part`${{ count: recap.threadCount }} threads` })}`}
                     </span>
                   </button>
                   <Button
                     size="icon-xs"
                     variant="ghost-destructive"
-                    aria-label={gt("Delete recap for {day}", { day: recap.day })}
+                    aria-label={gt`Delete recap for ${{ day: recap.day }}`}
                     onClick={() =>
                       void deleteRecap({
                         environmentId: props.environmentId,

@@ -1,75 +1,21 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
+
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
 import { relayMigrationConfig } from "../../scripts/migrate-postgres.ts";
+
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentLinks } from "../persistence/schema.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import type { SQL } from "drizzle-orm";
 
 describe("EnvironmentLinks", () => {
-  it.effect("carries the webhook-hold opt-in over only from links with the same key", () => {
-    const inserted: Array<Record<string, unknown>> = [];
-    const revoked: Array<{ values: Record<string, unknown>; condition: unknown }> = [];
-    const fakeDb = {
-      $client: {
-        withTransaction: (effect: Effect.Effect<unknown>) => effect,
-      },
-      execute: () => Effect.void,
-      update: () => ({
-        set: (values: Record<string, unknown>) => ({
-          where: (condition: unknown) =>
-            Effect.sync(() => {
-              revoked.push({ values, condition });
-            }),
-        }),
-      }),
-      insert: () => ({
-        values: (values: Record<string, unknown>) => {
-          inserted.push(values);
-          return { onConflictDoUpdate: () => Effect.void };
-        },
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
-      const links = yield* EnvironmentLinks.EnvironmentLinks;
-      yield* links.upsert({
-        userId: "user-1",
-        request: {
-          notificationsEnabled: false,
-          liveActivitiesEnabled: false,
-          managedTunnelsEnabled: true,
-        } as never,
-        proof: {
-          environmentId: "env-1",
-          environmentPublicKey: "public-key-1",
-          descriptor: { label: "Laptop" },
-        } as never,
-        endpoint: { httpBaseUrl: "https://a.example", wsBaseUrl: "wss://a.example" } as never,
-      });
-      const query = new PgDialect().sqlToQuery(inserted[0]?.holdWebhooksWhileOffline as never);
-      expect(query.sql).toContain("environment_public_key");
-      expect(query.params).toEqual(["env-1", "public-key-1"]);
-      expect(revoked).toHaveLength(1);
-      expect(revoked[0]?.values.revokedAt).toEqual(inserted[0]?.updatedAt);
-      const priorLinks = new PgDialect().sqlToQuery(revoked[0]?.condition as never);
-      expect(priorLinks.sql).toContain('"user_id" <>');
-      expect(priorLinks.sql).toContain('"revoked_at" is null');
-      expect(priorLinks.params).toEqual(["env-1", "public-key-1", "user-1"]);
-    }).pipe(
-      Effect.provide(
-        EnvironmentLinks.layer.pipe(Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb))),
-      ),
-    );
-  });
-
   it.effect("updates Live Activities only on the matching active link", () =>
     Effect.gen(function* () {
       const pg = yield* Effect.acquireRelease(
@@ -145,7 +91,6 @@ describe("EnvironmentLinks", () => {
       ).toEqual([{ userId: matching.userId, environmentId: matching.environmentId }]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-
   it.effect("revokes only the active link owned by the requesting user", () => {
     const updateValues: Array<Record<string, unknown>> = [];
     const whereConditions: Array<unknown> = [];

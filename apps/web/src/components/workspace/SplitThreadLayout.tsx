@@ -204,7 +204,7 @@ function SplitPaneSlot(props: {
         role="separator"
         tabIndex={0}
         aria-orientation="vertical"
-        aria-label={gt("Resize split view")}
+        aria-label={gt`Resize split view`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round((leftSize / (leftSize + size)) * 100)}
@@ -235,7 +235,7 @@ function SplitThreadPane(props: {
   const threadRef = parseScopedThreadKey(props.threadKey);
   const shell = useQuietThreadShell(threadRef);
   if (threadRef === null || shell === null) return null;
-  const title = shell.title.trim() || gt("Untitled thread");
+  const title = shell.title.trim() || gt`Untitled thread`;
   // The diff panel and terminal belong to the main view, so both make this thread the main one.
   const panel: SideChatParentPanel = {
     hostRef: threadRef,
@@ -269,8 +269,8 @@ function SplitThreadPane(props: {
           variant="ghost"
           size="icon-xs"
           className="[-webkit-app-region:no-drag]"
-          aria-label={gt("Make this the main thread")}
-          title={gt("Make this the main thread")}
+          aria-label={gt`Make this the main thread`}
+          title={gt`Make this the main thread`}
           onClick={promote}
         >
           <Maximize2Icon />
@@ -279,8 +279,8 @@ function SplitThreadPane(props: {
           variant="ghost"
           size="icon-xs"
           className="[-webkit-app-region:no-drag]"
-          aria-label={gt("Close split pane")}
-          title={gt("Close split pane")}
+          aria-label={gt`Close split pane`}
+          title={gt`Close split pane`}
           onClick={close}
         >
           <XIcon />
@@ -363,7 +363,7 @@ function WorkspaceDropTarget({
         <Columns2Icon className="size-5" />
       )}
       <span className="px-3 text-center">
-        {placement === "tab" ? gt("Drop to open in a new tab") : gt("Drop to open beside")}
+        {placement === "tab" ? gt`Drop to open in a new tab` : gt`Drop to open beside`}
       </span>
     </div>
   );

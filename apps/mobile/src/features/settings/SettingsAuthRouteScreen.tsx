@@ -52,10 +52,10 @@ function OidcSettingsAuthRouteScreen() {
     return (
       <View collapsable={false} className="flex-1 gap-4 bg-sheet px-5 pt-6">
         <Text className="text-sm leading-normal text-foreground-muted">
-          {gt("Sign in to your T3 account to set up {product}.", { product: "T3 Connect" })}
+          {gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
         </Text>
         <Button
-          label={gt("Sign in")}
+          label={gt`Sign in`}
           tone="primary"
           disabled={pending}
           onPress={() => run(() => startOidcSignIn())}
@@ -78,7 +78,7 @@ function OidcSettingsAuthRouteScreen() {
           </Text>
         ) : null}
         <Button
-          label={gt("Use another account")}
+          label={gt`Use another account`}
           tone="text"
           disabled={pending}
           onPress={() =>
@@ -89,7 +89,7 @@ function OidcSettingsAuthRouteScreen() {
           }
         />
         <Button
-          label={gt("Sign out")}
+          label={gt`Sign out`}
           tone="text"
           disabled={pending}
           onPress={() => run(signOutOidc)}

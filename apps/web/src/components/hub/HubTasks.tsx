@@ -18,7 +18,7 @@ import {
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -133,7 +133,7 @@ export function HubTasks({
             <h3 className="text-xs font-medium text-muted-foreground">
               {hubTaskGroupLabel(group.id, messages)}
               <span className="ms-1.5 tabular-nums">
-                {nextCursor ? gt("{count}+", { count: group.tasks.length }) : group.tasks.length}
+                {nextCursor ? gt`${{ count: group.tasks.length }}+` : group.tasks.length}
               </span>
             </h3>
             <ul className="divide-y divide-border/50 rounded-lg border border-border/60">
@@ -197,9 +197,7 @@ function HubTaskRow({
           <>
             <span>·</span>
             <span>
-              {gt("{count, plural, one {Retried {count} time} other {Retried {count} times}}", {
-                count: task.recoveryAttempts,
-              })}
+              {gt`${plural({ count: task.recoveryAttempts }, { one: part`Retried ${{ count: task.recoveryAttempts }} time`, other: part`Retried ${{ count: task.recoveryAttempts }} times` })}`}
             </span>
           </>
         ) : null}
@@ -225,7 +223,7 @@ function HubTaskRow({
               onClick={() => void run(task.key, { action: "queue", key: task.key })}
             >
               {pending ? <Spinner className="size-3" /> : <PlayIcon />}
-              {gt("Queue", { $context: "send a hub to-do to its model" })}
+              {gt({ context: "send a hub to-do to its model" })`Queue`}
             </Button>
           ) : null}
           {canChange && actions.retry ? (
@@ -247,7 +245,7 @@ function HubTaskRow({
               onClick={() => void run(task.key, { action: "stop", key: task.key })}
             >
               <XIcon />
-              {gt("Stop", { $context: "stop a stalled hub task" })}
+              {gt({ context: "stop a stalled hub task" })`Stop`}
             </Button>
           ) : null}
           {actions.openWorker ? (
@@ -259,7 +257,7 @@ function HubTaskRow({
           {canChange && actions.edit ? (
             <Button size="xs" variant="ghost" disabled={pending} onClick={() => edit(task)}>
               <PencilIcon />
-              {gt("Edit", { $context: "edit a hub task" })}
+              {gt({ context: "edit a hub task" })`Edit`}
             </Button>
           ) : null}
           {canChange && actions.cancel ? (
@@ -270,7 +268,7 @@ function HubTaskRow({
               onClick={() => void run(task.key, { action: "cancel", key: task.key })}
             >
               <XIcon />
-              {gt("Cancel", { $context: "cancel a hub task" })}
+              {gt({ context: "cancel a hub task" })`Cancel`}
             </Button>
           ) : null}
         </div>
@@ -442,7 +440,7 @@ function HubTaskForm({
         <Textarea
           id={`hub-task-prompt-${key}`}
           className="max-h-64 min-h-20 overflow-y-auto"
-          placeholder={gt("What should the worker do?")}
+          placeholder={gt`What should the worker do?`}
           maxLength={16_384}
           disabled={saving}
           value={prompt}
@@ -472,7 +470,7 @@ function HubTaskForm({
       </div>
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
-          {gt("Cancel", { $context: "close the hub task form" })}
+          {gt({ context: "close the hub task form" })`Cancel`}
         </Button>
         {editing === null ? (
           <Button
@@ -487,7 +485,7 @@ function HubTaskForm({
         ) : null}
         <Button type="submit" size="sm" disabled={!ready || saving}>
           {saving ? <Spinner className="size-3" /> : null}
-          {editing === null ? gt("Add to queue") : gt("Save")}
+          {editing === null ? gt`Add to queue` : gt`Save`}
         </Button>
       </div>
     </form>

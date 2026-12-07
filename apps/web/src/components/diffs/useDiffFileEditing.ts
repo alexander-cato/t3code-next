@@ -100,9 +100,9 @@ export function useDiffFileEditing(input: {
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not save {path}", { path: filePath }),
+        title: gt`Could not save ${{ path: filePath }}`,
         description:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
       });
     }
     return false;

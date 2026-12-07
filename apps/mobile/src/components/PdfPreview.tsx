@@ -13,17 +13,15 @@ export function PdfPreview(props: { readonly uri: string }) {
   const asset = usePinnedAssetUri(props.uri);
   if (asset.failed)
     return (
-      <FilePreviewNotice title={gt("Could not load PDF")}>
-        {gt("The PDF could not be loaded.")}
+      <FilePreviewNotice title={gt`Could not load PDF`}>
+        {gt`The PDF could not be loaded.`}
       </FilePreviewNotice>
     );
   if (asset.uri === null)
-    return <FilePreviewLoading message={gt("Loading PDF...")} background="card" />;
+    return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
   return (
     <View className="flex-1 bg-card">
-      {error ? (
-        <FilePreviewNotice title={gt("Could not load PDF")}>{error}</FilePreviewNotice>
-      ) : null}
+      {error ? <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice> : null}
       <WebView
         source={{ uri: asset.uri }}
         originWhitelist={["*"]}
@@ -32,18 +30,12 @@ export function PdfPreview(props: { readonly uri: string }) {
         contentInsetAdjustmentBehavior="never"
         startInLoadingState
         onError={(event) =>
-          setError(event.nativeEvent.description || gt("The PDF could not be loaded."))
+          setError(event.nativeEvent.description || gt`The PDF could not be loaded.`)
         }
         onHttpError={(event) =>
-          setError(
-            gt("The server returned HTTP {statusCode}.", {
-              statusCode: event.nativeEvent.statusCode,
-            }),
-          )
+          setError(gt`The server returned HTTP ${{ statusCode: event.nativeEvent.statusCode }}.`)
         }
-        renderLoading={() => (
-          <FilePreviewLoading message={gt("Loading PDF...")} background="card" />
-        )}
+        renderLoading={() => <FilePreviewLoading message={gt`Loading PDF...`} background="card" />}
         style={{ flex: 1, backgroundColor: "transparent" }}
       />
     </View>

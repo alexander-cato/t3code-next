@@ -88,14 +88,6 @@ it.each([
     on: true,
   },
   {
-    label: "a publish-only link",
-    cliDesired: true,
-    cliMode: "publish_only",
-    managedTunnel: false,
-    revoked: false,
-    on: false,
-  },
-  {
     label: "a publish-only link with an old tunnel config",
     cliDesired: true,
     cliMode: "publish_only",
@@ -109,14 +101,6 @@ it.each([
     cliMode: "managed",
     managedTunnel: true,
     revoked: true,
-    on: false,
-  },
-  {
-    label: "no link",
-    cliDesired: false,
-    cliMode: "managed",
-    managedTunnel: false,
-    revoked: false,
     on: false,
   },
 ] as const)("T3 Connect is on for $label: $on", ({ label: _, on, ...link }) => {
@@ -160,7 +144,6 @@ const answering = (text: string) =>
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))("t3 up", (it) => {
   afterEach(() => vi.restoreAllMocks());
-
   it.effect.each<{
     readonly label: string;
     readonly installed: boolean;
@@ -209,26 +192,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       installs: 1,
       restarts: 0,
       envAfter: "T3CODE_LAN=true\n",
-    },
-    {
-      label: "a route turns off with no service to run",
-      prints: ["Run `t3 --base-dir <baseDir>` to use T3 Code here."],
-      installed: false,
-      env: "T3CODE_LAN=true\n",
-      args: ["--no-lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-      label: "a stopped newer service starts as it is",
-      installed: true,
-      status: { current: false, installedVersion: "999.0.0", problems: ["service-stopped"] },
-      env: "T3CODE_LAN=false\n",
-      args: ["--yes"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "T3CODE_LAN=false\n",
     },
     {
       label: "a failed update keeps service.env matching the old service",

@@ -34,9 +34,7 @@ export function InstallationDataSettings({
         },
         (cause) => {
           if (!disposed && current === request)
-            setError(
-              cause instanceof Error ? cause.message : gt("Could not inspect installations."),
-            );
+            setError(cause instanceof Error ? cause.message : gt`Could not inspect installations.`);
         },
       );
     };
@@ -64,9 +62,7 @@ export function InstallationDataSettings({
     if (!source) return;
     if (
       !(await requestConfirmDialog(
-        gt(
-          "Import a separate copy of this installation's data? The fork will restart, replace its local data, and save its current data as a backup. Close the source app first. Imported scheduled tasks, PR watches, and automatic thread resumes start off. Browser sign-ins, device permissions, T3 Connect authorization, and connection credentials remain separate.",
-        ),
+        gt`Import a separate copy of this installation's data? The fork will restart, replace its local data, and save its current data as a backup. Close the source app first. Imported scheduled tasks, PR watches, and automatic thread resumes start off. Browser sign-ins, device permissions, T3 Connect authorization, and connection credentials remain separate.`,
       ))
     )
       return;
@@ -75,7 +71,7 @@ export function InstallationDataSettings({
     try {
       await bridge.importInstallationData!(source);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("The import failed."));
+      setError(cause instanceof Error ? cause.message : gt`The import failed.`);
       setBusy(false);
     }
   };
@@ -84,9 +80,7 @@ export function InstallationDataSettings({
     if (
       !latestBackup ||
       !(await requestConfirmDialog(
-        gt(
-          "Restore the fork data saved before the last import? The fork will restart. Its current data will be kept as another backup.",
-        ),
+        gt`Restore the fork data saved before the last import? The fork will restart. Its current data will be kept as another backup.`,
       ))
     )
       return;
@@ -95,12 +89,12 @@ export function InstallationDataSettings({
     try {
       await bridge.restoreInstallationData!(latestBackup.id);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt("The restore failed."));
+      setError(cause instanceof Error ? cause.message : gt`The restore failed.`);
       setBusy(false);
     }
   };
   return (
-    <SettingsSection id="existing-installation-data" title={gt("Existing T3 installations")}>
+    <SettingsSection id="existing-installation-data" title={gt`Existing T3 installations`}>
       <p className="text-sm text-muted-foreground">
         <T>
           Choose an independent import or connect both apps to the same environment. Connected apps
@@ -109,7 +103,7 @@ export function InstallationDataSettings({
         </T>
       </p>
       {state && (state.installations.length > 0 || directory) ? (
-        <SettingsRow title={gt("Source installation")} description={selectedDirectory}>
+        <SettingsRow title={gt`Source installation`} description={selectedDirectory}>
           <Select
             value={selectedDirectory}
             onValueChange={(value) => {
@@ -117,14 +111,14 @@ export function InstallationDataSettings({
             }}
             disabled={busy}
           >
-            <SelectTrigger aria-label={gt("Source installation")}>
-              <SelectValue>{selected?.label ?? gt("Custom folder")}</SelectValue>
+            <SelectTrigger aria-label={gt`Source installation`}>
+              <SelectValue>{selected?.label ?? gt`Custom folder`}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
               {state.installations.map((installation) => (
                 <SelectItem key={installation.directory} value={installation.directory}>
                   {installation.running
-                    ? gt("{label} · running", { label: installation.label })
+                    ? gt`${{ label: installation.label }} · running`
                     : installation.label}
                 </SelectItem>
               ))}
@@ -139,10 +133,8 @@ export function InstallationDataSettings({
         </SettingsRow>
       ) : null}
       <SettingsRow
-        title={gt("Import once")}
-        description={gt(
-          "Copy projects, conversations, attachments, themes, portable saved secrets, provider settings, and app preferences. The fork then has independent data.",
-        )}
+        title={gt`Import once`}
+        description={gt`Copy projects, conversations, attachments, themes, portable saved secrets, provider settings, and app preferences. The fork then has independent data.`}
       >
         <div className="flex gap-2">
           <Button
@@ -160,7 +152,7 @@ export function InstallationDataSettings({
             disabled={busy || selected?.running}
             onClick={() => void importData()}
           >
-            {busy ? gt("Preparing…") : gt("Import and restart")}
+            {busy ? gt`Preparing…` : gt`Import and restart`}
           </Button>
         </div>
       </SettingsRow>
@@ -173,10 +165,8 @@ export function InstallationDataSettings({
         </p>
       ) : null}
       <SettingsRow
-        title={gt("Keep connected")}
-        description={gt(
-          "Pair using the host's Sharing & access settings. Both apps share projects, conversations, provider settings, tasks, and running agents. Disconnect under Environments.",
-        )}
+        title={gt`Keep connected`}
+        description={gt`Pair using the host's Sharing & access settings. Both apps share projects, conversations, provider settings, tasks, and running agents. Disconnect under Environments.`}
       >
         <Button
           variant="outline"
@@ -194,10 +184,8 @@ export function InstallationDataSettings({
       </p>
       {latestBackup ? (
         <SettingsRow
-          title={gt("Restore previous fork data")}
-          description={gt("Backup saved {date}", {
-            date: new Date(latestBackup.createdAt).toLocaleString(),
-          })}
+          title={gt`Restore previous fork data`}
+          description={gt`Backup saved ${{ date: new Date(latestBackup.createdAt).toLocaleString() }}`}
         >
           <Button variant="outline" disabled={busy} onClick={() => void restoreData()}>
             <T>Restore and restart</T>

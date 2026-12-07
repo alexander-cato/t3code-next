@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { HubDocument, HubDocumentResult, ScopedThreadRef } from "@t3tools/contracts";
 import { ChevronLeftIcon, FilePlusIcon, FileTextIcon, RotateCcwIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { hubEnvironment } from "../../state/hubs";
@@ -110,8 +110,8 @@ function HubLibraryList({
         }}
       >
         <Input
-          aria-label={gt("New note name")}
-          placeholder={gt("new-note-name")}
+          aria-label={gt`New note name`}
+          placeholder={gt`new-note-name`}
           autoComplete="off"
           spellCheck={false}
           maxLength={64}
@@ -127,8 +127,8 @@ function HubLibraryList({
       {name.length > 0 && !valid ? (
         <p className="text-xs text-muted-foreground">
           {taken
-            ? gt("A note with this name already exists.")
-            : gt("Use lowercase letters, numbers, - and _, starting with a letter or number.")}
+            ? gt`A note with this name already exists.`
+            : gt`Use lowercase letters, numbers, - and _, starting with a letter or number.`}
         </p>
       ) : null}
     </div>
@@ -186,9 +186,7 @@ function HubDocumentEditor({
     setSaving(false);
     if (result._tag === "Failure") {
       setSaveError(
-        gt("{error} If someone else changed it, reload to see their version.", {
-          error: formatEnvironmentQueryError(result.cause, messages),
-        }),
+        gt`${{ error: formatEnvironmentQueryError(result.cause, messages) }} If someone else changed it, reload to see their version.`,
       );
       return;
     }
@@ -210,12 +208,7 @@ function HubDocumentEditor({
     <div className="grid gap-2 p-3">
       <div className="flex items-center gap-2">
         {onBack ? (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={gt("Back to library")}
-            onClick={onBack}
-          >
+          <Button size="icon-xs" variant="ghost" aria-label={gt`Back to library`} onClick={onBack}>
             <ChevronLeftIcon />
           </Button>
         ) : null}
@@ -234,21 +227,21 @@ function HubDocumentEditor({
             onClick={() => setShowHistory(!showHistory)}
           >
             {showHistory
-              ? gt("Back to current note")
-              : gt("History", { $context: "hub note version history" })}
+              ? gt`Back to current note`
+              : gt({ context: "hub note version history" })`History`}
           </Button>
         ) : null}
         {!showHistory ? (
           <Button size="xs" variant="ghost" disabled={saving} onClick={reload}>
             {dirty
-              ? gt("Discard", { $context: "discard unsaved edits to a hub note" })
-              : gt("Reload", { $context: "reload a hub note from disk" })}
+              ? gt({ context: "discard unsaved edits to a hub note" })`Discard`
+              : gt({ context: "reload a hub note from disk" })`Reload`}
           </Button>
         ) : null}
         {canWrite && !showHistory ? (
           <Button size="xs" disabled={!dirty || saving} onClick={() => void save()}>
             {saving ? <Spinner className="size-3" /> : null}
-            {gt("Save")}
+            {gt`Save`}
           </Button>
         ) : null}
       </div>
@@ -287,7 +280,7 @@ function HubDocumentEditor({
           disabled={loaded === null || saving}
           placeholder={
             entry?.version === null
-              ? gt("This file doesn't exist yet. Saving creates it.")
+              ? gt`This file doesn't exist yet. Saving creates it.`
               : undefined
           }
           value={text}
@@ -349,7 +342,7 @@ function HubDocumentHistory({
   const selectedIndex = versions.indexOf(selected ?? "");
   return (
     <div className="grid gap-2">
-      <ul className="flex flex-wrap gap-1" aria-label={gt("Saved versions")}>
+      <ul className="flex flex-wrap gap-1" aria-label={gt`Saved versions`}>
         {versions.map((version, index) => (
           <li key={version}>
             <Button
@@ -360,10 +353,8 @@ function HubDocumentHistory({
               onClick={() => setChosen(version)}
             >
               {index === 0
-                ? gt("Latest", { $context: "newest saved version of a hub note" })
-                : gt("{count, plural, one {{count} save earlier} other {{count} saves earlier}}", {
-                    count: index,
-                  })}
+                ? gt({ context: "newest saved version of a hub note" })`Latest`
+                : gt`${plural({ count: index }, { one: part`${{ count: index }} save earlier`, other: part`${{ count: index }} saves earlier` })}`}
             </Button>
           </li>
         ))}
@@ -435,9 +426,7 @@ function HubDocumentVersion({
     setRestoring(false);
     if (result._tag === "Failure") {
       setError(
-        gt("{error} If someone else changed it, reload to see their version.", {
-          error: formatEnvironmentQueryError(result.cause, messages),
-        }),
+        gt`${{ error: formatEnvironmentQueryError(result.cause, messages) }} If someone else changed it, reload to see their version.`,
       );
       return;
     }

@@ -37,10 +37,10 @@ export function NotificationSettings() {
     const result = await settlePromise(() => setCustomNotificationSound(kind, file));
     setSavingSound(false);
     if (result._tag === "Failure") {
-      setSoundMessage(gt("Choose a playable audio file under 5 MiB."));
+      setSoundMessage(gt`Choose a playable audio file under 5 MiB.`);
       return;
     }
-    setSoundMessage(file ? gt("Custom sound saved.") : gt("Default sound restored."));
+    setSoundMessage(file ? gt`Custom sound saved.` : gt`Default sound restored.`);
     if (file) void playNotificationSound(kind, () => true, volume);
   };
 
@@ -50,9 +50,7 @@ export function NotificationSettings() {
         {...searchableSetting("thread-notifications")}
         description={
           permissionMessage ??
-          gt(
-            "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while CCode is open.",
-          )
+          gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while CCode is open.`
         }
         control={
           <Select
@@ -71,9 +69,7 @@ export function NotificationSettings() {
               if (hasDesktopNotifications(value)) {
                 if (typeof Notification === "undefined" || !window.isSecureContext) {
                   setPermissionMessage(
-                    gt(
-                      "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
-                    ),
+                    gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
                   );
                   return;
                 }
@@ -82,17 +78,13 @@ export function NotificationSettings() {
                 setRequesting(false);
                 if (permission._tag === "Failure") {
                   setPermissionMessage(
-                    gt(
-                      "Notifications are unavailable in this browser. Sound only is still available.",
-                    ),
+                    gt`Notifications are unavailable in this browser. Sound only is still available.`,
                   );
                   return;
                 }
                 if (permission.value !== "granted") {
                   setPermissionMessage(
-                    gt(
-                      "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
-                    ),
+                    gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
                   );
                   return;
                 }
@@ -103,7 +95,7 @@ export function NotificationSettings() {
             <SelectTrigger
               size="sm"
               className="w-full sm:w-56"
-              aria-label={gt("Thread notifications")}
+              aria-label={gt`Thread notifications`}
             >
               <SelectValue>{m(NOTIFICATION_MODE_LABELS[mode])}</SelectValue>
             </SelectTrigger>
@@ -120,11 +112,11 @@ export function NotificationSettings() {
       {hasNotificationSound(mode) ? (
         <>
           <SettingsRow
-            title={gt("Notification sound volume")}
+            title={gt`Notification sound volume`}
             control={
               <label className="flex items-center gap-2">
                 <input
-                  aria-label={gt("Notification sound volume")}
+                  aria-label={gt`Notification sound volume`}
                   type="range"
                   min={0}
                   max={100}
@@ -138,7 +130,7 @@ export function NotificationSettings() {
             }
           />
           {(["completion", "input"] as const).map((kind) => {
-            const label = kind === "completion" ? gt("Completion sound") : gt("Attention sound");
+            const label = kind === "completion" ? gt`Completion sound` : gt`Attention sound`;
             return (
               <SettingsRow
                 key={kind}
@@ -166,7 +158,7 @@ export function NotificationSettings() {
                           ?.click();
                       }}
                     >
-                      {gt("Choose sound")}
+                      {gt`Choose sound`}
                     </Button>
                     <input
                       type="file"
@@ -184,7 +176,7 @@ export function NotificationSettings() {
                       disabled={savingSound}
                       onClick={() => void changeSound(kind, null)}
                     >
-                      {gt("Use default sound")}
+                      {gt`Use default sound`}
                     </Button>
                   </div>
                 }

@@ -18,25 +18,25 @@ export function VirtualMachineControlsRail(props: {
 }) {
   const gt = useGT();
   return (
-    <PreviewControlsRail label={gt("Virtual machine controls")}>
+    <PreviewControlsRail label={gt`Virtual machine controls`}>
       <PreviewRailButton
         tooltipSide="left"
-        label={props.screenshotPending ? gt("Capturing screenshot") : gt("Save screenshot")}
+        label={props.screenshotPending ? gt`Capturing screenshot` : gt`Save screenshot`}
         disabled={!props.viewer.streaming || props.screenshotPending}
         onClick={props.onScreenshot}
       >
         <Camera />
       </PreviewRailButton>
-      <PreviewRailButton tooltipSide="left" label={gt("Suspend VM")} onClick={props.onSuspend}>
+      <PreviewRailButton tooltipSide="left" label={gt`Suspend VM`} onClick={props.onSuspend}>
         <Power />
       </PreviewRailButton>
       <Menu>
         <SharedTooltipTrigger
           side="left"
-          label={gt("More VM actions")}
+          label={gt`More VM actions`}
           render={
             <MenuTrigger
-              render={<Button size="icon-sm" variant="ghost" aria-label={gt("More VM actions")} />}
+              render={<Button size="icon-sm" variant="ghost" aria-label={gt`More VM actions`} />}
             />
           }
         >

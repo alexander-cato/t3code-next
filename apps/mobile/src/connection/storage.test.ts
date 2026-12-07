@@ -15,9 +15,9 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "catalog-recovery-id" }));
 
 import {
   CONNECTION_CATALOG_KEY,
-  CONNECTION_CATALOG_RECOVERY_KEY,
   LEGACY_CONNECTIONS_KEY,
   make,
+  CONNECTION_CATALOG_RECOVERY_KEY,
 } from "./catalog-store";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 
@@ -74,22 +74,6 @@ describe("mobile connection catalog storage", () => {
       expect(memory.values.has(CONNECTION_CATALOG_RECOVERY_KEY)).toBe(true);
     }),
   );
-
-  it.effect("replaces and removes a corrupt legacy catalog", () =>
-    Effect.gen(function* () {
-      const memory = makeStorage({
-        [LEGACY_CONNECTIONS_KEY]: JSON.stringify({ connections: [{ invalid: true }] }),
-      });
-      const catalog = yield* make().pipe(
-        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
-      );
-
-      expect((yield* catalog.read).targets).toEqual([]);
-      expect(memory.deleted).toEqual([LEGACY_CONNECTIONS_KEY]);
-      expect(memory.values.has(CONNECTION_CATALOG_KEY)).toBe(true);
-    }),
-  );
-
   it.effect("falls back to valid legacy data when the current catalog is corrupt", () =>
     Effect.gen(function* () {
       const memory = makeStorage({

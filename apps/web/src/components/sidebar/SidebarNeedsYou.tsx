@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { useRouter } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import { BellDotIcon, ChevronDownIcon } from "lucide-react";
 
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -69,21 +69,19 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
       >
         <BellDotIcon className="size-4 shrink-0 text-warning" />
         <span className="min-w-0 flex-1 truncate">
-          {gt("{count, plural, one {{count} thread needs you} other {{count} threads need you}}", {
-            count: queue.length,
-          })}
+          {gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} thread needs you`, other: part`${{ count: queue.length }} threads need you` })}`}
         </span>
         <ChevronDownIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
       </MenuTrigger>
       <MenuPopup side="bottom" align="start" className="min-w-64">
         <MenuItem disabled={!canJump} onClick={() => jumpToNextNeedsYou(router)}>
-          {gt("Jump to the next one")}
+          {gt`Jump to the next one`}
           {jumpShortcut ? <MenuShortcut>{jumpShortcut}</MenuShortcut> : null}
         </MenuItem>
         <MenuSeparator />
         <MenuGroup>
           <MenuGroupLabel>
-            {gt("Needs you", { $context: "list of threads waiting on the user" })}
+            {gt({ context: "list of threads waiting on the user" })`Needs you`}
           </MenuGroupLabel>
           {queue.map((entry) => (
             <MenuItem

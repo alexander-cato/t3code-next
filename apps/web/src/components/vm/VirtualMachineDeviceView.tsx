@@ -81,11 +81,8 @@ export function VirtualMachineDeviceView({
       if (result._tag === "Failure")
         toastManager.add({
           type: "error",
-          title: gt("Could not confirm {name} disconnected", { name }),
-          description: gt(
-            "The view is closed, but VM control may still be connected on the server. {error}",
-            { error: formatEnvironmentQueryError(result.cause) },
-          ),
+          title: gt`Could not confirm ${{ name }} disconnected`,
+          description: gt`The view is closed, but VM control may still be connected on the server. ${{ error: formatEnvironmentQueryError(result.cause) }}`,
         });
     });
   const [viewer, setViewer] = useState<HeldViewer | null>(null);
@@ -153,8 +150,8 @@ export function VirtualMachineDeviceView({
       setPending({
         message:
           machine && isRunningVirtualMachine(machine)
-            ? gt("Connecting to desktop…")
-            : gt("Starting macOS and preparing desktop input…"),
+            ? gt`Connecting to desktop…`
+            : gt`Starting macOS and preparing desktop input…`,
         connecting: true,
       });
       setBusy(true);
@@ -180,7 +177,7 @@ export function VirtualMachineDeviceView({
         return false;
       }
       if (result.value.expiresInMs <= 0) {
-        setError(gt("The desktop connection has expired. Try reconnecting."));
+        setError(gt`The desktop connection has expired. Try reconnecting.`);
         return false;
       }
       setViewer({
@@ -315,7 +312,7 @@ export function VirtualMachineDeviceView({
 
   const suspendMachine = async () => {
     invalidateViewer();
-    setPending({ message: gt("Suspending virtual machine…") });
+    setPending({ message: gt`Suspending virtual machine…` });
     setBusy(true);
     setError(null);
     const result = await stop({ environmentId, input: { name } });
@@ -353,7 +350,7 @@ export function VirtualMachineDeviceView({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: gt("Could not save screenshot"),
+        title: gt`Could not save screenshot`,
         description: formatEnvironmentQueryError(result.cause),
       });
       return;
@@ -395,7 +392,7 @@ export function VirtualMachineDeviceView({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Dismiss virtual machine error")}
+              aria-label={gt`Dismiss virtual machine error`}
               onClick={() => setError(null)}
             >
               <X />
@@ -430,14 +427,14 @@ export function VirtualMachineDeviceView({
       ) : (
         <GuestStatusView
           name={name}
-          description={gt("macOS virtual machine")}
+          description={gt`macOS virtual machine`}
           error={!!failure && !busy}
           message={
             (busy
               ? pending?.message
               : failure
-                ? gt("The desktop could not connect. Try reconnecting or close this view.")
-                : gt("Connecting to desktop…")) ?? ""
+                ? gt`The desktop could not connect. Try reconnecting or close this view.`
+                : gt`Connecting to desktop…`) ?? ""
           }
         >
           {pending?.connecting && busy && (
@@ -459,7 +456,7 @@ export function VirtualMachineDeviceView({
                     variant="destructive-outline"
                     size="sm"
                     disabled={!canOperate}
-                    aria-label={gt("Suspend {name}", { name })}
+                    aria-label={gt`Suspend ${{ name }}`}
                     onClick={() => void suspendMachine()}
                   >
                     <Power /> <T context="verb, suspends a virtual machine">Suspend</T>

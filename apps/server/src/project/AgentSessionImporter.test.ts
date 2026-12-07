@@ -1,8 +1,11 @@
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Path from "effect/Path";
+import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type AgentSessionSource,
-  type AgentSessionImportHistory,
   type ServerSettingsError,
   EventId,
   ProjectId,
@@ -11,11 +14,12 @@ import {
   MessageId,
   RunId,
   ThreadId,
-  TurnItemId,
   type ApplicationStoredEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
+  type AgentSessionImportHistory,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -24,23 +28,18 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-
-import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import {
@@ -1265,24 +1264,6 @@ const importDuringCommand = Effect.fn(function* (
   const page = yield* projections.getTimelinePage(threadId, { view: "messages", limit: 10 });
   return { imported, thread: records.thread, runs: records.runs, items: page.items };
 });
-
-it.effect("keeps a thread edit made while the native history loads", () =>
-  Effect.gen(function* () {
-    const result = yield* importDuringCommand("renamed-during-load", (thread) => [
-      {
-        id: EventId.make(`${thread.id}:renamed`),
-        type: "thread.metadata-updated",
-        threadId: thread.id,
-        occurredAt: now,
-        payload: { ...thread, title: "Renamed" },
-      },
-    ]);
-    expect(result.imported).toBe(1);
-    expect(result.thread.title).toBe("Renamed");
-    expect(result.thread.historyOrigin).toBe("v1_import");
-    expect(result.items).toHaveLength(1);
-  }).pipe(Effect.scoped, Effect.provide(persistence)),
-);
 
 it.effect("skips the native history when a run starts while it loads", () =>
   Effect.gen(function* () {

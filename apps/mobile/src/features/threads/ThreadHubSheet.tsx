@@ -22,7 +22,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -98,7 +98,7 @@ export function ThreadHubSheet({ route }: StaticScreenProps<HubTarget>) {
         </Text>
         {canConfigure ? (
           <HubActionButton
-            label={gt("Start Hub")}
+            label={gt`Start Hub`}
             tone="primary"
             loading={configuring}
             onPress={() => void saveConfig(defaultHubConfig(thread?.title ?? ""))}
@@ -125,7 +125,7 @@ export function ThreadHubSheet({ route }: StaticScreenProps<HubTarget>) {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
-        title={gt("Hub", { $context: "right panel tab for a coordinator chat's workers" })}
+        title={gt({ context: "right panel tab for a coordinator chat's workers" })`Hub`}
         onClose={() => navigation.goBack()}
       />
       <ScreenContent>
@@ -144,13 +144,13 @@ export function ThreadHubSheet({ route }: StaticScreenProps<HubTarget>) {
                 <ListActionRow
                   label={
                     config.paused
-                      ? gt("Resume", { $context: "resume a paused hub" })
-                      : gt("Pause", { $context: "pause a hub" })
+                      ? gt({ context: "resume a paused hub" })`Resume`
+                      : gt({ context: "pause a hub" })`Pause`
                   }
                   description={
                     config.paused
-                      ? gt("Queued tasks start as workers free up.")
-                      : gt("Running workers finish. No new ones start until you resume.")
+                      ? gt`Queued tasks start as workers free up.`
+                      : gt`Running workers finish. No new ones start until you resume.`
                   }
                   loading={configuring}
                   onPress={() => void saveConfig({ ...config, paused: !config.paused })}
@@ -202,18 +202,15 @@ function HubTaskList(props: {
       <View className="gap-0.5">
         <Text className="font-t3-medium text-base text-foreground">
           {props.config.paused
-            ? gt("Hub paused")
-            : gt("{busy} of {limit} workers busy", { busy, limit: props.config.concurrency })}
+            ? gt`Hub paused`
+            : gt`${{ busy }} of ${{ limit: props.config.concurrency }} workers busy`}
         </Text>
         <Text className="text-xs text-foreground-muted">
           {props.config.paused
-            ? gt("Running workers finish. No new ones start until you resume.")
+            ? gt`Running workers finish. No new ones start until you resume.`
             : waiting > 0
-              ? gt(
-                  "{count, plural, one {{count} task is waiting on you} other {{count} tasks are waiting on you}}",
-                  { count: waiting },
-                )
-              : gt("Queued tasks start as workers free up.")}
+              ? gt`${plural({ count: waiting }, { one: part`${{ count: waiting }} task is waiting on you`, other: part`${{ count: waiting }} tasks are waiting on you` })}`
+              : gt`Queued tasks start as workers free up.`}
         </Text>
       </View>
       {groups.length === 0 ? (
@@ -229,14 +226,8 @@ function HubTaskList(props: {
           <View key={group.id} className="gap-1">
             <Text className="text-xs font-t3-medium text-foreground-muted">
               {nextCursor
-                ? gt("{group} · {count}+", {
-                    group: hubTaskGroupLabel(group.id, m),
-                    count: group.tasks.length,
-                  })
-                : gt("{group} · {count}", {
-                    group: hubTaskGroupLabel(group.id, m),
-                    count: group.tasks.length,
-                  })}
+                ? gt`${{ group: hubTaskGroupLabel(group.id, m) }} · ${{ count: group.tasks.length }}+`
+                : gt`${{ group: hubTaskGroupLabel(group.id, m) }} · ${{ count: group.tasks.length }}`}
             </Text>
             {group.tasks.map((task) => (
               <HubTaskRow
@@ -297,7 +288,7 @@ function HubTaskRow({
       <View className="flex-row flex-wrap gap-2 pt-1">
         {canChange && actions.queue ? (
           <HubActionButton
-            label={gt("Queue", { $context: "send a hub to-do to its model" })}
+            label={gt({ context: "send a hub to-do to its model" })`Queue`}
             loading={pending}
             onPress={() => void run(task.key, { action: "queue", key: task.key })}
           />
@@ -305,7 +296,7 @@ function HubTaskRow({
         {canChange && actions.retry ? (
           <HubActionButton
             icon="arrow.clockwise"
-            label={gt("Try again")}
+            label={gt`Try again`}
             loading={pending}
             onPress={() => void run(task.key, { action: "retry", key: task.key })}
           />
@@ -313,7 +304,7 @@ function HubTaskRow({
         {canChange && actions.stop ? (
           <HubActionButton
             tone="danger"
-            label={gt("Stop", { $context: "stop a stalled hub task" })}
+            label={gt({ context: "stop a stalled hub task" })`Stop`}
             disabled={pending}
             onPress={() => void run(task.key, { action: "stop", key: task.key })}
           />
@@ -321,7 +312,7 @@ function HubTaskRow({
         {canChange && actions.cancel ? (
           <HubActionButton
             tone="text"
-            label={gt("Cancel", { $context: "cancel a hub task" })}
+            label={gt({ context: "cancel a hub task" })`Cancel`}
             disabled={pending}
             onPress={() => void run(task.key, { action: "cancel", key: task.key })}
           />
@@ -330,7 +321,7 @@ function HubTaskRow({
           <HubActionButton
             tone="text"
             icon="bubble.left"
-            label={gt("Open worker chat")}
+            label={gt`Open worker chat`}
             onPress={() => onOpenWorker(task)}
           />
         ) : null}
@@ -356,7 +347,7 @@ function HubOlderTasks(props: HubTaskPageProps) {
   if (open) return <HubTaskPage {...props} />;
   return (
     <View className="pt-2">
-      <HubActionButton tone="text" label={gt("Show more")} onPress={() => setOpen(true)} />
+      <HubActionButton tone="text" label={gt`Show more`} onPress={() => setOpen(true)} />
     </View>
   );
 }

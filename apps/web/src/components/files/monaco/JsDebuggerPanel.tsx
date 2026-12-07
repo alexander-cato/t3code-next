@@ -91,7 +91,7 @@ function statusLabel(state: JsDebuggerRunState | null, resolve: MessageResolver)
   }
   return state.exitCode === null
     ? resolve(msg("Stopped"))
-    : resolve(msg("Exited with code {code}", { code: state.exitCode }));
+    : resolve(msg`Exited with code ${{ code: state.exitCode }}`);
 }
 
 interface EvaluationEntry {
@@ -104,7 +104,7 @@ interface EvaluationEntry {
 function Variables(props: { readonly scopes: ReadonlyArray<JsDebuggerScope> }) {
   const gt = useGT();
   if (props.scopes.length === 0) {
-    return <p className="px-2 py-1 text-muted-foreground">{gt("No variables")}</p>;
+    return <p className="px-2 py-1 text-muted-foreground">{gt`No variables`}</p>;
   }
   return (
     <>
@@ -220,7 +220,7 @@ export function JsDebuggerPanel(props: {
       {
         id: current.length,
         expression: text,
-        value: result?.value ?? gt("The debugger could not evaluate this."),
+        value: result?.value ?? gt`The debugger could not evaluate this.`,
         isError: result === null || result.isError === true,
       },
     ]);
@@ -231,7 +231,7 @@ export function JsDebuggerPanel(props: {
   const paused = state?.status === "paused";
   return (
     <section
-      aria-label={gt("JavaScript debugger")}
+      aria-label={gt`JavaScript debugger`}
       className="flex h-64 shrink-0 flex-col border-t bg-background text-xs"
       data-js-debugger-panel
     >
@@ -248,21 +248,21 @@ export function JsDebuggerPanel(props: {
         </span>
         <div className="ms-auto flex shrink-0 items-center">
           {exited ? (
-            <FileSurfaceAction label={gt("Run again")} onPress={restart}>
+            <FileSurfaceAction label={gt`Run again`} onPress={restart}>
               <RotateCcwIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : (
             <>
               {paused ? (
                 <FileSurfaceAction
-                  label={gt("Continue (F5)")}
+                  label={gt`Continue (F5)`}
                   onPress={() => send({ _tag: "continue" })}
                 >
                   <PlayIcon className="size-3.5" />
                 </FileSurfaceAction>
               ) : (
                 <FileSurfaceAction
-                  label={gt("Pause")}
+                  label={gt`Pause`}
                   disabled={sessionId === null}
                   onPress={() => send({ _tag: "pause" })}
                 >
@@ -270,31 +270,31 @@ export function JsDebuggerPanel(props: {
                 </FileSurfaceAction>
               )}
               <FileSurfaceAction
-                label={gt("Step over (F10)")}
+                label={gt`Step over (F10)`}
                 disabled={!paused}
                 onPress={() => send({ _tag: "stepOver" })}
               >
                 <Redo2Icon className="size-3.5" />
               </FileSurfaceAction>
               <FileSurfaceAction
-                label={gt("Step into (F11)")}
+                label={gt`Step into (F11)`}
                 disabled={!paused}
                 onPress={() => send({ _tag: "stepInto" })}
               >
                 <ArrowDownToDotIcon className="size-3.5" />
               </FileSurfaceAction>
               <FileSurfaceAction
-                label={gt("Step out (Shift+F11)")}
+                label={gt`Step out (Shift+F11)`}
                 disabled={!paused}
                 onPress={() => send({ _tag: "stepOut" })}
               >
                 <ArrowUpFromDotIcon className="size-3.5" />
               </FileSurfaceAction>
-              <FileSurfaceAction label={gt("Restart")} onPress={restart}>
+              <FileSurfaceAction label={gt`Restart`} onPress={restart}>
                 <RotateCcwIcon className="size-3.5" />
               </FileSurfaceAction>
               <FileSurfaceAction
-                label={gt("Stop (Shift+F5)")}
+                label={gt`Stop (Shift+F5)`}
                 disabled={sessionId === null}
                 onPress={() => send({ _tag: "stop" })}
               >
@@ -302,7 +302,7 @@ export function JsDebuggerPanel(props: {
               </FileSurfaceAction>
             </>
           )}
-          <FileSurfaceAction label={gt("Close debugger")} onPress={() => closeRun(workspace)}>
+          <FileSurfaceAction label={gt`Close debugger`} onPress={() => closeRun(workspace)}>
             <XIcon className="size-3.5" />
           </FileSurfaceAction>
         </div>
@@ -310,7 +310,7 @@ export function JsDebuggerPanel(props: {
       <div className="grid min-h-0 flex-1 grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="min-h-0 overflow-auto border-b sm:border-e sm:border-b-0">
           <h3 className="px-2 pt-1.5 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
-            {gt("Call stack")}
+            {gt`Call stack`}
           </h3>
           {pause ? (
             <ol>
@@ -335,13 +335,13 @@ export function JsDebuggerPanel(props: {
             </ol>
           ) : (
             <p className="px-2 py-1 text-muted-foreground">
-              {exited ? gt("The run has ended.") : gt("Not paused")}
+              {exited ? gt`The run has ended.` : gt`Not paused`}
             </p>
           )}
           {pause ? (
             <>
               <h3 className="px-2 pt-2 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
-                {gt("Variables")}
+                {gt`Variables`}
               </h3>
               {pause.exception ? (
                 <p className="px-2 font-mono text-destructive">{pause.exception}</p>
@@ -355,7 +355,7 @@ export function JsDebuggerPanel(props: {
             ref={consoleRef}
             className="min-h-0 flex-1 overflow-auto px-2 py-1 font-mono whitespace-pre-wrap break-words"
             role="log"
-            aria-label={gt("Debug console")}
+            aria-label={gt`Debug console`}
           >
             {state?.output ?? ""}
             {evaluations.map((entry) => (
@@ -379,10 +379,8 @@ export function JsDebuggerPanel(props: {
               value={expression}
               disabled={exited || sessionId === null}
               onChange={(event) => setExpression(event.target.value)}
-              placeholder={
-                paused ? gt("Evaluate in the selected frame") : gt("Evaluate an expression")
-              }
-              aria-label={gt("Evaluate an expression")}
+              placeholder={paused ? gt`Evaluate in the selected frame` : gt`Evaluate an expression`}
+              aria-label={gt`Evaluate an expression`}
               spellCheck={false}
             />
           </form>

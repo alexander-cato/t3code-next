@@ -26,10 +26,10 @@ import { useOpenLocalPreview } from "./useOpenLocalPreview";
 const APPEARANCES = [
   {
     id: "system",
-    title: msg("System", { $context: "appearance option, follow the system theme" }),
+    title: msg({ context: "appearance option, follow the system theme" })`System`,
   },
-  { id: "light", title: msg("Light", { $context: "appearance option" }) },
-  { id: "dark", title: msg("Dark", { $context: "appearance option" }) },
+  { id: "light", title: msg({ context: "appearance option" })`Light` },
+  { id: "dark", title: msg({ context: "appearance option" })`Dark` },
 ] as const;
 
 const VIEWPORTS = [
@@ -45,10 +45,10 @@ const VIEWPORTS = [
     };
     const title =
       category === "Phone"
-        ? msg("Phone ({device})", { device: preset.label })
+        ? msg`Phone (${{ device: preset.label }})`
         : category === "Tablet"
-          ? msg("Tablet ({device})", { device: preset.label })
-          : msg("Desktop ({device})", { device: preset.label });
+          ? msg`Tablet (${{ device: preset.label }})`
+          : msg`Desktop (${{ device: preset.label }})`;
     return [{ id: `preset:${preset.id}`, title, setting }];
   }),
 ];
@@ -98,45 +98,45 @@ export function BrowserTabMenu({
 
   const closeAction: MenuAction = {
     id: "close",
-    title: gt("Close tab"),
+    title: gt`Close tab`,
     image: "xmark",
     attributes: { destructive: true, disabled: !canClose },
   };
   const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
   // The device preview has its own webview and tunnel, so it doesn't wait for the stream.
   const openOnDevice: MenuAction[] = deviceUrl
-    ? [{ id: "open-on-device", title: gt("Open on this device"), image: "iphone" }]
+    ? [{ id: "open-on-device", title: gt`Open on this device`, image: "iphone" }]
     : [];
   const actions: MenuAction[] = [
     ...openOnDevice,
     ...(onPaste
-      ? [{ id: "paste", title: gt("Paste", { $context: "verb" }), image: "doc.on.clipboard" }]
+      ? [{ id: "paste", title: gt({ context: "verb" })`Paste`, image: "doc.on.clipboard" }]
       : []),
     ...(onReleaseControl
-      ? [{ id: "release-control", title: gt("Release control"), image: "hand.raised" }]
+      ? [{ id: "release-control", title: gt`Release control`, image: "hand.raised" }]
       : []),
     ...(webMcp
       ? [
           webMcp.approved
             ? {
                 id: "web-mcp:revoke",
-                title: gt("Turn off page tools"),
+                title: gt`Turn off page tools`,
                 subtitle: webMcp.origin,
                 image: "puzzlepiece.extension",
                 state: "on" as const,
               }
             : {
                 id: "web-mcp:grant",
-                title: gt("Allow page tools"),
+                title: gt`Allow page tools`,
                 subtitle: webMcp.origin,
                 image: "puzzlepiece.extension",
               },
         ]
       : []),
-    { id: "hard-reload", title: gt("Hard reload"), image: "arrow.clockwise.circle" },
+    { id: "hard-reload", title: gt`Hard reload`, image: "arrow.clockwise.circle" },
     {
       id: "appearance",
-      title: gt("Appearance"),
+      title: gt`Appearance`,
       image: "circle.lefthalf.filled",
       subactions: APPEARANCES.map((option) => ({
         id: `appearance:${option.id}`,
@@ -146,17 +146,17 @@ export function BrowserTabMenu({
     },
     {
       id: "zoom",
-      title: gt("Zoom ({percent}%)", { percent: Math.round(zoomFactor * 100) }),
+      title: gt`Zoom (${{ percent: Math.round(zoomFactor * 100) }}%)`,
       image: "plus.magnifyingglass",
       subactions: [
-        { id: "zoom:in", title: gt("Zoom in"), image: "plus.magnifyingglass" },
-        { id: "zoom:out", title: gt("Zoom out"), image: "minus.magnifyingglass" },
-        { id: "zoom:reset", title: gt("Actual size"), image: "1.magnifyingglass" },
+        { id: "zoom:in", title: gt`Zoom in`, image: "plus.magnifyingglass" },
+        { id: "zoom:out", title: gt`Zoom out`, image: "minus.magnifyingglass" },
+        { id: "zoom:reset", title: gt`Actual size`, image: "1.magnifyingglass" },
       ],
     },
     {
       id: "viewport",
-      title: gt("Viewport"),
+      title: gt`Viewport`,
       image: "rectangle.and.arrow.up.right.and.arrow.down.left",
       subactions: VIEWPORTS.map((option) => ({
         id: `viewport:${option.id}`,
@@ -166,11 +166,11 @@ export function BrowserTabMenu({
     },
     {
       id: "site-data",
-      title: gt("Site data"),
+      title: gt`Site data`,
       image: "trash",
       subactions: [
-        { id: "clear:cookies", title: gt("Clear cookies"), attributes: { destructive: true } },
-        { id: "clear:cache", title: gt("Clear cache"), attributes: { destructive: true } },
+        { id: "clear:cookies", title: gt`Clear cookies`, attributes: { destructive: true } },
+        { id: "clear:cache", title: gt`Clear cache`, attributes: { destructive: true } },
       ],
     },
     closeAction,
@@ -205,12 +205,9 @@ export function BrowserTabMenu({
       const page = webMcp;
       if (id === "web-mcp:revoke") return void changeWebMcp("revoke", page);
       Dialog.confirm({
-        title: gt("Allow page tools?"),
-        message: gt(
-          "Let agents in this thread use the tools {origin} offers on this page? Approval ends when the page navigates or reloads, or when you approve another tab.",
-          { origin: page.origin },
-        ),
-        confirmText: gt("Allow", { $context: "allow page tools" }),
+        title: gt`Allow page tools?`,
+        message: gt`Let agents in this thread use the tools ${{ origin: page.origin }} offers on this page? Approval ends when the page navigates or reloads, or when you approve another tab.`,
+        confirmText: gt({ context: "allow page tools" })`Allow`,
         onConfirm: () => void changeWebMcp("grant", page),
       });
       return;
@@ -254,12 +251,12 @@ export function BrowserTabMenu({
       // the other state's actions.
       key={streaming ? "streaming" : "idle"}
       accessible
-      accessibilityLabel={gt("Browser tab options")}
+      accessibilityLabel={gt`Browser tab options`}
       accessibilityRole="button"
       actions={streaming ? actions : [...openOnDevice, closeAction]}
       onPressAction={({ nativeEvent }) => onAction(nativeEvent.event)}
     >
-      <ControlPill icon="ellipsis" accessibilityLabel={gt("Browser tab options")} />
+      <ControlPill icon="ellipsis" accessibilityLabel={gt`Browser tab options`} />
     </Menu>
   );
 }

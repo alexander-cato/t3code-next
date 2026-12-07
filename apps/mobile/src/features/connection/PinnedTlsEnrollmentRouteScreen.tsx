@@ -84,7 +84,7 @@ export function PinnedTlsEnrollmentRouteScreen({
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <AppBar title={gt("Enroll device")} onClose={() => navigation.goBack()} />
+      <AppBar title={gt`Enroll device`} onClose={() => navigation.goBack()} />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
@@ -98,16 +98,11 @@ export function PinnedTlsEnrollmentRouteScreen({
       >
         {!pinnedTlsAvailable ? (
           <Text className="px-2 text-sm leading-normal text-foreground-muted">
-            {gt(
-              "This build of the app cannot connect through pinned TLS. Update the app, or use a device running Android 10 or later.",
-            )}
+            {gt`This build of the app cannot connect through pinned TLS. Update the app, or use a device running Android 10 or later.`}
           </Text>
         ) : environment === undefined ? (
           <Text className="px-2 text-sm leading-normal text-foreground-muted">
-            {gt(
-              "This environment is no longer listed by {product}. Refresh your environments and try again.",
-              { product: "T3 Connect" },
-            )}
+            {gt`This environment is no longer listed by ${{ product: "T3 Connect" }}. Refresh your environments and try again.`}
           </Text>
         ) : (
           <EnrollmentForm environment={environment} onEnrolled={() => navigation.goBack()} />
@@ -147,15 +142,15 @@ function EnrollmentForm(props: {
     try {
       picked = await pickEnrollmentFile(kind);
     } catch {
-      setFailure(gt("Could not read that file."));
+      setFailure(gt`Could not read that file.`);
       return;
     }
     if (picked === "canceled") return;
     if (picked === "invalid") {
       setFailure(
         kind === "certificate"
-          ? gt("Choose the PEM file that holds only the environment’s public certificate.")
-          : gt("Choose this device’s PKCS#12 identity file (.p12 or .pfx)."),
+          ? gt`Choose the PEM file that holds only the environment’s public certificate.`
+          : gt`Choose this device’s PKCS#12 identity file (.p12 or .pfx).`,
       );
       return;
     }
@@ -192,33 +187,27 @@ function EnrollmentForm(props: {
     }
     if (isAtomCommandInterrupted(result)) return;
     setFailure(
-      errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-        gt("Could not enroll this device."),
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Could not enroll this device.`,
     );
   };
 
   return (
     <>
       <Text className="px-2 text-sm leading-normal text-foreground-muted">
-        {gt(
-          "{environment} uses a pinned TLS tunnel. Choose the files its operator gave you over a trusted channel, such as AirDrop or a cable. This device never takes them from the tunnel.",
-          { environment: label },
-        )}
+        {gt`${{ environment: label }} uses a pinned TLS tunnel. Choose the files its operator gave you over a trusted channel, such as AirDrop or a cable. This device never takes them from the tunnel.`}
       </Text>
 
-      <ListSection title={gt("Trust files")}>
+      <ListSection title={gt`Trust files`}>
         <ListRow
-          label={gt("Environment certificate")}
-          description={
-            certificate?.name ?? gt("PEM file with the environment’s public certificate")
-          }
+          label={gt`Environment certificate`}
+          description={certificate?.name ?? gt`PEM file with the environment’s public certificate`}
           disabled={busy}
           onPress={() => void pick("certificate")}
         />
         <ListRow
-          label={gt("Device identity")}
+          label={gt`Device identity`}
           description={
-            identity?.name ?? gt("PKCS#12 file (.p12 or .pfx) with this device’s certificate")
+            identity?.name ?? gt`PKCS#12 file (.p12 or .pfx) with this device’s certificate`
           }
           disabled={busy}
           onPress={() => void pick("identity")}
@@ -227,8 +216,8 @@ function EnrollmentForm(props: {
 
       <View className="gap-3">
         <SecretTextInput
-          accessibilityLabel={gt("Identity password")}
-          placeholder={gt("Identity password")}
+          accessibilityLabel={gt`Identity password`}
+          placeholder={gt`Identity password`}
           value={password}
           editable={!busy}
           returnKeyType="next"
@@ -236,7 +225,7 @@ function EnrollmentForm(props: {
           onSubmitEditing={() => {}}
         />
         <ConnectionFormField
-          label={gt("Pairing link")}
+          label={gt`Pairing link`}
           placeholder="https://t3.example.com/pair#token=…"
           autoCapitalize="none"
           autoCorrect={false}
@@ -258,7 +247,7 @@ function EnrollmentForm(props: {
       ) : null}
 
       <Button
-        label={gt("Enroll", { $context: "verb, enrolls this device in a pinned TLS environment" })}
+        label={gt({ context: "verb, enrolls this device in a pinned TLS environment" })`Enroll`}
         tone="primary"
         fullWidth
         loading={busy}
@@ -267,10 +256,7 @@ function EnrollmentForm(props: {
       />
 
       <Text className="px-2 text-xs leading-normal text-foreground-muted">
-        {gt(
-          "To revoke access, remove {environment} from this device, which deletes its identity here. To enroll again, ask the operator for a new pairing link. The operator cuts off a lost device by replacing the client CA.",
-          { environment: label },
-        )}
+        {gt`To revoke access, remove ${{ environment: label }} from this device, which deletes its identity here. To enroll again, ask the operator for a new pairing link. The operator cuts off a lost device by replacing the client CA.`}
       </Text>
     </>
   );

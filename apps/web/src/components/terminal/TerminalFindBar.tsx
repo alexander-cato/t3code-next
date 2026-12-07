@@ -95,7 +95,7 @@ export function TerminalFindBar(props: TerminalFindBarProps) {
         size="lg"
         onContextMenu={(event) => event.stopPropagation()}
         role="search"
-        aria-label={gt("Find in terminal")}
+        aria-label={gt`Find in terminal`}
         className="w-full"
       >
         <InputGroupInput
@@ -103,8 +103,8 @@ export function TerminalFindBar(props: TerminalFindBarProps) {
           type="search"
           size="sm"
           value={query}
-          aria-label={gt("Find in terminal")}
-          placeholder={gt("Find in terminal")}
+          aria-label={gt`Find in terminal`}
+          placeholder={gt`Find in terminal`}
           maxLength={200}
           spellCheck={false}
           autoComplete="off"
@@ -130,7 +130,7 @@ export function TerminalFindBar(props: TerminalFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Previous match")}
+            aria-label={gt`Previous match`}
             disabled={total === 0}
             onClick={() => search(query, -1)}
           >
@@ -139,7 +139,7 @@ export function TerminalFindBar(props: TerminalFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Next match")}
+            aria-label={gt`Next match`}
             disabled={total === 0}
             onClick={() => search(query, 1)}
           >
@@ -148,7 +148,7 @@ export function TerminalFindBar(props: TerminalFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Close find")}
+            aria-label={gt`Close find`}
             onClick={props.onClose}
           >
             <XIcon />

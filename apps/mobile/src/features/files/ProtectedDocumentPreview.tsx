@@ -35,11 +35,11 @@ export function ProtectedDocumentPreview(props: {
   useEffect(() => {
     if (unavailable) notifyLoadError();
   }, [unavailable]);
-  if (document._tag !== "Success") return <FilePreviewLoading message={gt("Loading file...")} />;
+  if (document._tag !== "Success") return <FilePreviewLoading message={gt`Loading file...`} />;
   if (unavailable || document.value === null) {
     return (
-      <FilePreviewNotice title={gt("No preview for this file")}>
-        {gt("The file could not be rendered.")}
+      <FilePreviewNotice title={gt`No preview for this file`}>
+        {gt`The file could not be rendered.`}
       </FilePreviewNotice>
     );
   }

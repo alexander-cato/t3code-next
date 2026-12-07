@@ -24,7 +24,7 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
   const gt = useGT();
   if (props.uri === null) {
-    return <FilePreviewLoading message={gt("Preparing preview...")} background="card" />;
+    return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
   return <DocumentWebPreview key={props.uri} uri={props.uri} />;
 }
@@ -38,12 +38,12 @@ function PinnedSvgPreview({ uri }: { readonly uri: string }) {
   const headerInset = useContentTopInset();
   const document = useAtomValue(pinnedSvgDocumentAtom(uri));
   if (document._tag !== "Success") {
-    return <FilePreviewLoading message={gt("Preparing preview...")} background="card" />;
+    return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
   if (document.value === null) {
     return (
-      <FilePreviewNotice title={gt("Preview failed")}>
-        {gt("The file could not be rendered.")}
+      <FilePreviewNotice title={gt`Preview failed`}>
+        {gt`The file could not be rendered.`}
       </FilePreviewNotice>
     );
   }
@@ -87,7 +87,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
     if (/\.svg(?:[?#]|$)/i.test(props.uri)) return <PinnedSvgPreview uri={props.uri} />;
     return (
       <View className="flex-1 bg-card" style={{ paddingTop: headerInset }}>
-        <ProtectedDocumentPreview uri={props.uri} kind="html" title={gt("Document preview")} />
+        <ProtectedDocumentPreview uri={props.uri} kind="html" title={gt`Document preview`} />
       </View>
     );
   }
@@ -99,7 +99,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           <PdfPreview key={linkedPdf} uri={linkedPdf} />
           <SafeAreaView edges={["bottom"]} className="border-t border-border px-4 py-2">
             <ControlPill
-              label={gt("Back to document")}
+              label={gt`Back to document`}
               variant="pill"
               onPress={() => setLinkedPdf(null)}
             />
@@ -137,7 +137,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           }}
           onError={(event) => {
             setLoadProgress(0);
-            setLoadError(event.nativeEvent.description || gt("The file could not be rendered."));
+            setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
           }}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">

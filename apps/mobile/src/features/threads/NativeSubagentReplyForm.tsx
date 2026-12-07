@@ -60,7 +60,7 @@ export function NativeSubagentReplyForm(props: {
     } else if (!isAtomCommandInterrupted(result)) {
       setSendError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not send the message to the subagent."),
+          gt`Could not send the message to the subagent.`,
       );
     }
   };
@@ -68,7 +68,7 @@ export function NativeSubagentReplyForm(props: {
   const status =
     sendError ??
     (sending
-      ? gt("Sending…")
+      ? gt`Sending…`
       : latest === null
         ? null
         : formatNativeSubagentMessageStatus(latest, messages));
@@ -86,24 +86,24 @@ export function NativeSubagentReplyForm(props: {
       )}
       {canSend && !props.canOperate ? (
         <AppText className="text-xs text-foreground-muted">
-          {gt("This connection cannot message subagents.")}
+          {gt`This connection cannot message subagents.`}
         </AppText>
       ) : null}
       {canSend && props.canOperate ? (
         <>
           <View className="flex-row items-end gap-2">
             <TextInput
-              accessibilityLabel={gt("Message the subagent")}
+              accessibilityLabel={gt`Message the subagent`}
               className="max-h-32 flex-1 rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
               placeholderTextColorClassName="accent-foreground-muted"
-              placeholder={gt("Message the subagent")}
+              placeholder={gt`Message the subagent`}
               multiline
               maxLength={NATIVE_SUBAGENT_MESSAGE_MAX_LENGTH}
               value={draft}
               onChangeText={setDraft}
             />
             <IconButton
-              accessibilityLabel={gt("Send to subagent")}
+              accessibilityLabel={gt`Send to subagent`}
               icon="arrow.up"
               variant="primary"
               disabled={sendDisabled}
@@ -116,13 +116,11 @@ export function NativeSubagentReplyForm(props: {
               className="text-xs text-foreground underline"
               onPress={() => setDraft(latest.text)}
             >
-              {gt("Edit and resend")}
+              {gt`Edit and resend`}
             </AppText>
           ) : null}
           <AppText className="text-xs text-foreground-muted">
-            {gt(
-              "If this subagent finishes before it reads your message, Claude resumes the same subagent to answer it.",
-            )}
+            {gt`If this subagent finishes before it reads your message, Claude resumes the same subagent to answer it.`}
           </AppText>
         </>
       ) : null}

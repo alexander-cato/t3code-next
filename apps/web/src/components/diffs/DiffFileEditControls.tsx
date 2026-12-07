@@ -38,7 +38,7 @@ export function DiffFileEditControls({
             type="button"
             size="icon-micro"
             variant="ghost"
-            aria-label={gt("Edit {path}", { path: filePath })}
+            aria-label={gt`Edit ${{ path: filePath }}`}
             disabled={saving}
             onClick={(event) => {
               event.stopPropagation();
@@ -46,7 +46,7 @@ export function DiffFileEditControls({
             }}
           />
         }
-        label={saving ? gt("Saving...") : gt("Edit working copy")}
+        label={saving ? gt`Saving...` : gt`Edit working copy`}
       >
         <PencilIcon className="size-3.5 text-muted-foreground/80" />
       </SharedTooltipTrigger>
@@ -74,15 +74,10 @@ export function DiffFileEditControls({
   );
   return (
     <span className="inline-flex items-center gap-0.5" data-diff-edit-controls>
-      {control(gt("Undo edit"), <Undo2Icon className="size-3.5" />, onUndo, !dirty)}
-      {control(
-        gt("Revert all edits"),
-        <ListRestartIcon className="size-3.5" />,
-        onRevertAll,
-        !dirty,
-      )}
-      {control(gt("Discard edits"), <XIcon className="size-3.5" />, onCancel)}
-      {control(gt("Save {path}", { path: filePath }), <CheckIcon className="size-3.5" />, onSave)}
+      {control(gt`Undo edit`, <Undo2Icon className="size-3.5" />, onUndo, !dirty)}
+      {control(gt`Revert all edits`, <ListRestartIcon className="size-3.5" />, onRevertAll, !dirty)}
+      {control(gt`Discard edits`, <XIcon className="size-3.5" />, onCancel)}
+      {control(gt`Save ${{ path: filePath }}`, <CheckIcon className="size-3.5" />, onSave)}
     </span>
   );
 }

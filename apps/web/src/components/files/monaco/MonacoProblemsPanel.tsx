@@ -22,10 +22,10 @@ export function MonacoProblemsPanel(props: {
     <div
       className="max-h-40 shrink-0 overflow-auto border-t py-0.5 text-xs"
       role="region"
-      aria-label={gt("Problems")}
+      aria-label={gt`Problems`}
     >
       {props.problems.length === 0 ? (
-        <p className="px-2 py-1 text-muted-foreground">{gt("No problems in this file")}</p>
+        <p className="px-2 py-1 text-muted-foreground">{gt`No problems in this file`}</p>
       ) : (
         <ul>
           {props.problems.map((problem) => (

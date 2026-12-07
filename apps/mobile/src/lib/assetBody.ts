@@ -3,6 +3,8 @@ import { isPinnedTlsAddress } from "../native/pinnedTlsAddress";
 
 interface AssetBody {
   readonly body: Response["body"];
+  /** Absent for pinned downloads, which are read from a local copy. */
+  readonly headers?: Response["headers"];
   readonly ok: boolean;
   readonly status: number;
   readonly text: () => Promise<string>;
@@ -13,6 +15,7 @@ export async function withAssetBody<A>(
   options: {
     readonly signal: AbortSignal;
     readonly headers?: Record<string, string>;
+    /** `Infinity` downloads the whole file. */
     readonly pinnedPrefixBytes: number;
     readonly pinnedRange?: false;
   },
@@ -31,14 +34,14 @@ export async function withAssetBody<A>(
   const url = new URL(uri);
   url.hash = "";
   const headers =
-    options.pinnedRange === false
+    options.pinnedRange === false || options.pinnedPrefixBytes === Infinity
       ? options.headers
       : { ...options.headers, Range: `bytes=0-${options.pinnedPrefixBytes - 1}` };
   const copy = await downloadPinnedAssetFile(
     url,
     options.signal,
     headers,
-    options.pinnedPrefixBytes,
+    options.pinnedPrefixBytes === Infinity ? undefined : options.pinnedPrefixBytes,
   );
   if (copy === null) throw new Error("Asset read cancelled.");
   const readerState: { stream: Response["body"] } = { stream: null };

@@ -16,7 +16,7 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
   const pinned = props.uri !== null && isPinnedTlsAddress(props.uri);
   const url = props.uri && !pinned ? epubPreviewUrl(props.uri, props.name) : null;
   const [failed, setFailed] = useState(false);
-  if (!props.uri) return <FilePreviewLoading message={gt("Loading file...")} />;
+  if (!props.uri) return <FilePreviewLoading message={gt`Loading file...`} />;
   if (pinned) {
     return (
       <View className="flex-1 bg-sheet" style={{ paddingTop: header, paddingBottom: bottom }}>
@@ -27,8 +27,8 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
   if (!url || failed) {
     return (
       <View className="flex-1 bg-sheet" style={{ paddingTop: header }}>
-        <FilePreviewNotice title={gt("No preview for this file")}>
-          {gt("The file could not be rendered.")}
+        <FilePreviewNotice title={gt`No preview for this file`}>
+          {gt`The file could not be rendered.`}
         </FilePreviewNotice>
       </View>
     );
@@ -67,7 +67,7 @@ export function EpubFilePreview(props: { readonly uri: string | null; readonly n
           if (event.nativeEvent.url.split("#", 1)[0] === page) setFailed(true);
         }}
         startInLoadingState
-        renderLoading={() => <FilePreviewLoading message={gt("Loading file...")} />}
+        renderLoading={() => <FilePreviewLoading message={gt`Loading file...`} />}
         style={{ flex: 1, backgroundColor: "transparent" }}
       />
     </View>

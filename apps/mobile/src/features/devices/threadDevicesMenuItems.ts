@@ -57,8 +57,8 @@ export function threadDevicesMenuItems(
             return {
               id: `open:${machine.name}`,
               title: running
-                ? resolve(msg("Open {name}", { name: machine.name }))
-                : resolve(msg("Start {name}", { name: machine.name })),
+                ? resolve(msg`Open ${{ name: machine.name }}`)
+                : resolve(msg`Start ${{ name: machine.name }}`),
               subtitle: resolve(msg("macOS virtual machine")),
               icon: "desktopcomputer" as const,
               disabled: !input.canOpenVirtualMachines,

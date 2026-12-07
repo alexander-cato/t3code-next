@@ -49,7 +49,7 @@ export function AcpRegistryPrepareButton({
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setError(failure instanceof Error ? failure.message : gt("Could not prepare the agent."));
+        setError(failure instanceof Error ? failure.message : gt`Could not prepare the agent.`);
       }
     } else if (canRefresh) {
       await refresh({ environmentId, input: { refreshModels: true } });
@@ -68,7 +68,7 @@ export function AcpRegistryPrepareButton({
         onClick={() => void prepareAgent()}
       >
         {pending ? <Spinner /> : <DownloadIcon />}
-        {pending ? gt("Preparing…") : installed ? gt("Repair installation") : gt("Prepare agent")}
+        {pending ? gt`Preparing…` : installed ? gt`Repair installation` : gt`Prepare agent`}
       </Button>
       {error ? (
         <p role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">

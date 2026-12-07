@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, McpConnectorStatus, ProviderInstanceId } from "@t3tools/contracts";
 import { CheckIcon, CopyIcon, EllipsisIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useId, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -81,19 +81,17 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
   const [busy, setBusy] = useState<string | null>(null);
   const section = {
     ...setting("mcp-connectors"),
-    title: gt("MCP connectors"),
+    title: gt`MCP connectors`,
   };
 
   const warnIfNotRevokedRemotely = (name: string, remoteRevoked: boolean) => {
     toastManager.add(
       remoteRevoked
-        ? { type: "success", title: gt("Disconnected {name}", { name }) }
+        ? { type: "success", title: gt`Disconnected ${{ name }}` }
         : {
             type: "warning",
-            title: gt("Disconnected {name} here", { name }),
-            description: gt(
-              "Agents can no longer use it, but the service didn't confirm it revoked access. Revoke CCode from the service's own settings too.",
-            ),
+            title: gt`Disconnected ${{ name }} here`,
+            description: gt`Agents can no longer use it, but the service didn't confirm it revoked access. Revoke CCode from the service's own settings too.`,
           },
     );
   };
@@ -108,10 +106,9 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
 
   const removeConnector = async (name: string) => {
     const confirmed = await ensureLocalApi()
-      .dialogs.confirm(
-        gt("Remove {name}? Agents lose access and its sign-in is revoked.", { name }),
-        { variant: "destructive" },
-      )
+      .dialogs.confirm(gt`Remove ${{ name }}? Agents lose access and its sign-in is revoked.`, {
+        variant: "destructive",
+      })
       .catch(() => false);
     if (!confirmed) return;
     setBusy(name);
@@ -135,17 +132,13 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
         }
       >
         <SettingsRow
-          title={gt("One sign-in for every account")}
-          description={gt(
-            "Add an MCP server once and sign in once. Then choose which tools each provider account may use. Sign-ins stay on this environment.",
-          )}
+          title={gt`One sign-in for every account`}
+          description={gt`Add an MCP server once and sign in once. Then choose which tools each provider account may use. Sign-ins stay on this environment.`}
         />
         {!canManage ? (
           <SettingsRow
-            title={gt("Can't manage connectors here")}
-            description={gt(
-              "This connection doesn't have permission to manage providers on this environment.",
-            )}
+            title={gt`Can't manage connectors here`}
+            description={gt`This connection doesn't have permission to manage providers on this environment.`}
           />
         ) : query.data === null ? (
           query.error === null ? (
@@ -155,21 +148,19 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
             </div>
           ) : (
             <SettingsRow
-              title={gt("Couldn't load connectors")}
+              title={gt`Couldn't load connectors`}
               description={query.error}
               control={
                 <Button size="xs" variant="outline" onClick={query.refresh}>
-                  {gt("Retry")}
+                  {gt`Retry`}
                 </Button>
               }
             />
           )
         ) : query.data.length === 0 ? (
           <SettingsRow
-            title={gt("No connectors yet")}
-            description={gt(
-              "Agents can still use MCP servers set up in each provider's own settings.",
-            )}
+            title={gt`No connectors yet`}
+            description={gt`Agents can still use MCP servers set up in each provider's own settings.`}
           />
         ) : (
           query.data.map((connector) => {
@@ -189,13 +180,8 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
                 }
                 description={
                   accounts === 0
-                    ? gt("{host} · No accounts can use it yet", {
-                        host: mcpConnectorHost(connector.config.endpoint),
-                      })
-                    : gt(
-                        "{host} · {count, plural, one {{count} account can use it} other {{count} accounts can use it}}",
-                        { host: mcpConnectorHost(connector.config.endpoint), count: accounts },
-                      )
+                    ? gt`${{ host: mcpConnectorHost(connector.config.endpoint) }} · No accounts can use it yet`
+                    : gt`${{ host: mcpConnectorHost(connector.config.endpoint) }} · ${plural({ count: accounts }, { one: part`${{ count: accounts }} account can use it`, other: part`${{ count: accounts }} accounts can use it` })}`
                 }
                 control={
                   canManage ? (
@@ -207,20 +193,20 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
                           disabled={rowBusy}
                           onClick={() => void signInFlow.begin(name)}
                         >
-                          {connector.status === "expired" ? gt("Sign in again") : gt("Sign in")}
+                          {connector.status === "expired" ? gt`Sign in again` : gt`Sign in`}
                         </Button>
                       )}
                       <Menu>
                         <MenuTrigger
                           render={<Button size="icon-xs" variant="ghost" />}
-                          aria-label={gt("More actions for {name}", { name })}
+                          aria-label={gt`More actions for ${{ name }}`}
                           disabled={rowBusy}
                         >
                           {rowBusy ? <Spinner className="size-3" /> : <EllipsisIcon />}
                         </MenuTrigger>
                         <MenuPopup align="end">
                           <MenuItem onClick={() => setEditing({ status: connector })}>
-                            {gt("Edit", { $context: "edit an MCP connector" })}
+                            {gt({ context: "edit an MCP connector" })`Edit`}
                           </MenuItem>
                           {mcpConnectorIdentityLocked(connector.status) ? (
                             <MenuItem onClick={() => void disconnect(name)}>
@@ -231,7 +217,7 @@ function McpConnectorsPanel({ environmentId }: { readonly environmentId: Environ
                             variant="destructive"
                             onClick={() => void removeConnector(name)}
                           >
-                            {gt("Remove", { $context: "remove an MCP connector" })}
+                            {gt({ context: "remove an MCP connector" })`Remove`}
                           </MenuItem>
                         </MenuPopup>
                       </Menu>
@@ -351,7 +337,7 @@ function McpConnectorDialog({
       <DialogPopup className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {editing ? gt("Edit {name}", { name: status.config.name }) : gt("Add MCP connector")}
+            {editing ? gt`Edit ${{ name: status.config.name }}` : gt`Add MCP connector`}
           </DialogTitle>
           <DialogDescription>
             <T>
@@ -369,8 +355,8 @@ function McpConnectorDialog({
               void submit();
             }}
           >
-            {field("name", gt("Name"), { disabled: editing, placeholder: "linear" })}
-            {field("endpoint", gt("Server address"), {
+            {field("name", gt`Name`, { disabled: editing, placeholder: "linear" })}
+            {field("endpoint", gt`Server address`, {
               disabled: locked,
               placeholder: "https://mcp.example.com/mcp",
             })}
@@ -383,17 +369,17 @@ function McpConnectorDialog({
               <legend className="mb-2 text-sm font-medium">
                 <T>OAuth</T>
               </legend>
-              {field("authorizationUrl", gt("Authorization address"), { disabled: locked })}
-              {field("tokenUrl", gt("Token address"), { disabled: locked })}
-              {field("clientId", gt("Client ID"), { disabled: locked })}
-              {field("redirectUri", gt("Redirect address"), { disabled: locked })}
-              {field("scope", gt("Scope"), {
+              {field("authorizationUrl", gt`Authorization address`, { disabled: locked })}
+              {field("tokenUrl", gt`Token address`, { disabled: locked })}
+              {field("clientId", gt`Client ID`, { disabled: locked })}
+              {field("redirectUri", gt`Redirect address`, { disabled: locked })}
+              {field("scope", gt`Scope`, {
                 disabled: locked,
-                hint: gt("Optional. Separate scopes with spaces."),
+                hint: gt`Optional. Separate scopes with spaces.`,
               })}
-              {field("revocationUrl", gt("Revocation address"), {
+              {field("revocationUrl", gt`Revocation address`, {
                 disabled: locked,
-                hint: gt("Optional. Lets Disconnect revoke access at the service too."),
+                hint: gt`Optional. Lets Disconnect revoke access at the service too.`,
               })}
             </fieldset>
             <fieldset className="grid gap-3">
@@ -427,17 +413,13 @@ function McpConnectorDialog({
                         <span className="min-w-0 truncate">{account.displayName}</span>
                         {enabled ? (
                           <span className="ms-auto text-xs text-muted-foreground tabular-nums">
-                            {gt("{count, plural, one {{count} tool} other {{count} tools}}", {
-                              count: parseMcpToolNames(tools).length,
-                            })}
+                            {gt`${plural({ count: parseMcpToolNames(tools).length }, { one: part`${{ count: parseMcpToolNames(tools).length }} tool`, other: part`${{ count: parseMcpToolNames(tools).length }} tools` })}`}
                           </span>
                         ) : null}
                       </label>
                       {enabled ? (
                         <Textarea
-                          aria-label={gt("Tools {account} may use", {
-                            account: account.displayName,
-                          })}
+                          aria-label={gt`Tools ${{ account: account.displayName }} may use`}
                           size="sm"
                           spellCheck={false}
                           disabled={saving}
@@ -465,11 +447,11 @@ function McpConnectorDialog({
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button variant="outline" disabled={saving} onClick={onClose}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button type="submit" form={formId} disabled={saving}>
             {saving ? <Spinner className="size-3" /> : null}
-            {editing ? gt("Save") : gt("Add connector")}
+            {editing ? gt`Save` : gt`Add connector`}
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -532,7 +514,7 @@ function useMcpConnectorSignIn(environmentId: EnvironmentId, onSignedIn: () => v
     }
     attempt.current += 1;
     setSignIn(null);
-    toastManager.add({ type: "success", title: gt("Signed in to {name}", { name }) });
+    toastManager.add({ type: "success", title: gt`Signed in to ${{ name }}` });
     onSignedIn();
     return true;
   };
@@ -571,7 +553,7 @@ function McpConnectorSignInDialog({
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{gt("Sign in to {name}", { name: signIn.name })}</DialogTitle>
+          <DialogTitle>{gt`Sign in to ${{ name: signIn.name }}`}</DialogTitle>
           <DialogDescription>
             <T>
               Approve access in your browser. It then opens a page that may not load: copy that
@@ -631,7 +613,7 @@ function McpConnectorSignInDialog({
         </DialogPanel>
         <DialogFooter variant="bare">
           <Button variant="outline" onClick={onClose}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           {url === null && signIn.phase === "failed" ? (
             <Button onClick={onRetry}>

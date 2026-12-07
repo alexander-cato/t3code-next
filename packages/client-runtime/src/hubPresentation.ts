@@ -1,6 +1,6 @@
 import type { HubConfig, HubSnapshot, HubTask, HubTaskBucket } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type HubTaskGroupId = "waiting" | "working" | "queued" | "todo" | "done";
 
@@ -44,42 +44,39 @@ export function groupHubTasks(tasks: ReadonlyArray<HubTask>): ReadonlyArray<HubT
   });
 }
 
-export function hubTaskGroupLabel(id: HubTaskGroupId, resolve: MFunctionType = mFallback): string {
+export function hubTaskGroupLabel(id: HubTaskGroupId, resolve: M = mFallback): string {
   switch (id) {
     case "waiting":
       return resolve(msg("Waiting on you"));
     case "working":
-      return resolve(msg("Working", { $context: "hub workers that are running" }));
+      return resolve(msg({ context: "hub workers that are running" })`Working`);
     case "queued":
-      return resolve(msg("Queued", { $context: "hub tasks waiting for a free worker" }));
+      return resolve(msg({ context: "hub tasks waiting for a free worker" })`Queued`);
     case "todo":
       return resolve(msg("To-dos"));
     case "done":
-      return resolve(msg("Finished", { $context: "hub tasks that ended" }));
+      return resolve(msg({ context: "hub tasks that ended" })`Finished`);
   }
 }
 
-export function hubTaskStateLabel(
-  state: HubTask["state"],
-  resolve: MFunctionType = mFallback,
-): string {
+export function hubTaskStateLabel(state: HubTask["state"], resolve: M = mFallback): string {
   switch (state) {
     case "todo":
       return resolve(msg("To-do"));
     case "queued":
-      return resolve(msg("Queued", { $context: "hub task state" }));
+      return resolve(msg({ context: "hub task state" })`Queued`);
     case "dispatching":
-      return resolve(msg("Starting", { $context: "hub task state" }));
+      return resolve(msg({ context: "hub task state" })`Starting`);
     case "working":
-      return resolve(msg("Working", { $context: "hub task state" }));
+      return resolve(msg({ context: "hub task state" })`Working`);
     case "waiting_on_user":
       return resolve(msg("Waiting on you"));
     case "completed":
-      return resolve(msg("Done", { $context: "hub task state" }));
+      return resolve(msg({ context: "hub task state" })`Done`);
     case "failed":
-      return resolve(msg("Failed", { $context: "hub task state" }));
+      return resolve(msg({ context: "hub task state" })`Failed`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "hub task state" }));
+      return resolve(msg({ context: "hub task state" })`Cancelled`);
   }
 }
 

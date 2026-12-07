@@ -77,9 +77,9 @@ export function ThreadNotesSheet({ route }: StaticScreenProps<NotesTarget>) {
     <FitSheet
       header={
         <SheetHeader
-          title={gt("Notes", { $context: "a thread's notes and pinned messages" })}
+          title={gt({ context: "a thread's notes and pinned messages" })`Notes`}
           onCancel={() => navigation.goBack()}
-          accessibilityLabel={gt("Close notes")}
+          accessibilityLabel={gt`Close notes`}
         />
       }
       keyboardShouldPersistTaps="handled"
@@ -90,10 +90,10 @@ export function ThreadNotesSheet({ route }: StaticScreenProps<NotesTarget>) {
       <View className="gap-2">
         <TextInput
           multiline
-          accessibilityLabel={gt("Thread note")}
+          accessibilityLabel={gt`Thread note`}
           value={body}
           maxLength={THREAD_NOTE_MAX_LENGTH}
-          placeholder={gt("Write anything worth keeping. Link a thread with [[its title]].")}
+          placeholder={gt`Write anything worth keeping. Link a thread with [[its title]].`}
           textAlignVertical="top"
           className="min-h-32 rounded-xl bg-subtle px-4 py-3 text-base"
           onChangeText={(text) => {
@@ -132,7 +132,7 @@ export function ThreadNotesSheet({ route }: StaticScreenProps<NotesTarget>) {
                 numberOfLines={1}
               >
                 {link.target === null
-                  ? gt("{title} (no thread with this title)", { title: link.title })
+                  ? gt`${{ title: link.title }} (no thread with this title)`
                   : link.target.title}
               </Text>
             </Pressable>
@@ -157,11 +157,11 @@ export function ThreadNotesSheet({ route }: StaticScreenProps<NotesTarget>) {
                 tintColorClassName="accent-foreground-muted"
               />
               <Text className="flex-1 text-sm" numberOfLines={3}>
-                {pin.excerpt.length > 0 ? pin.excerpt : gt("Message with no text")}
+                {pin.excerpt.length > 0 ? pin.excerpt : gt`Message with no text`}
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={gt("Unpin message")}
+                accessibilityLabel={gt`Unpin message`}
                 hitSlop={8}
                 onPress={() =>
                   void unpin({ environmentId, input: { threadId, messageId: pin.messageId } })

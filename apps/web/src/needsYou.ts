@@ -7,7 +7,7 @@ import {
 import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { isLatestRunSettled } from "./session-logic";
 
@@ -16,13 +16,13 @@ const NEEDS_YOU_REASONS = ["approval", "input", "request", "worker", "plan", "fa
 type NeedsYouReason = (typeof NEEDS_YOU_REASONS)[number];
 const rankOf = (reason: NeedsYouReason) => NEEDS_YOU_REASONS.indexOf(reason);
 
-export const NEEDS_YOU_REASON_LABELS: Record<NeedsYouReason, string> = {
-  approval: msg("Approval", { $context: "a thread waits for the user to approve an action" }),
-  input: msg("Question", { $context: "a thread waits for the user to answer a question" }),
+export const NEEDS_YOU_REASON_LABELS: Record<NeedsYouReason, string | Msg> = {
+  approval: msg({ context: "a thread waits for the user to approve an action" })`Approval`,
+  input: msg({ context: "a thread waits for the user to answer a question" })`Question`,
   request: msg("Guest request"),
-  worker: msg("Worker stuck", { $context: "a thread's delegated worker stopped making progress" }),
+  worker: msg({ context: "a thread's delegated worker stopped making progress" })`Worker stuck`,
   plan: msg("Plan ready"),
-  failed: msg("Failed", { $context: "a thread's last run failed" }),
+  failed: msg({ context: "a thread's last run failed" })`Failed`,
 };
 
 export interface NeedsYouEntry {

@@ -1,5 +1,5 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { reportProjectFailure } from "../hooks/useProjectGroupUpdate";
@@ -40,7 +40,7 @@ export function useAgentHistoryImport() {
     const failureTitle = m(msg("Could not import history"));
     const toastId = toastManager.add({
       type: "loading",
-      title: m(msg("Importing history for {project}", { project: group.displayName })),
+      title: m(msg`Importing history for ${{ project: group.displayName }}`),
     });
     let totals = EMPTY_HISTORY_IMPORT_TOTALS;
     for (const member of members) {
@@ -62,10 +62,7 @@ export function useAgentHistoryImport() {
         (progress) =>
           toastManager.update(toastId, {
             description: m(
-              msg(
-                "{count, plural, one {Imported {count} thread so far.} other {Imported {count} threads so far.}}",
-                { count: before.importedCount + progress.importedCount },
-              ),
+              msg`${plural({ count: before.importedCount + progress.importedCount }, { one: part`Imported ${{ count: before.importedCount + progress.importedCount }} thread so far.`, other: part`Imported ${{ count: before.importedCount + progress.importedCount }} threads so far.` })}`,
             ),
           }),
       );

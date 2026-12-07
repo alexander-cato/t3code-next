@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { MessageSquarePlusIcon, MessagesSquareIcon, QuoteIcon } from "lucide-react";
+import { MessageSquarePlusIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -32,10 +32,16 @@ export function AssistantSelectionToolbar({
   threadRef,
   onCite,
   destinations,
+  readFromHere,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
-  onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  /** Reads a reply aloud from the start of the selection. */
+  readFromHere?: {
+    readonly canRead: (messageId: MessageId) => boolean;
+    readonly read: (messageId: MessageId, node: Node, offset: number) => void;
+  };
   destinations?: AssistantSelectionDestinations | undefined;
 }) {
   const [selection, setSelection] = useState<{
@@ -171,11 +177,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
-      const first = toolbar.querySelector<HTMLButtonElement>("button:not(:disabled)");
-      if (!first) return;
+      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+      if (!action) return;
       event.preventDefault();
       event.stopPropagation();
-      first.focus({ preventScroll: true });
+      action.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
@@ -195,7 +201,7 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
+    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
     window.getSelection()?.removeAllRanges();
     dismiss();
     return true;
@@ -206,11 +212,22 @@ export function AssistantSelectionToolbar({
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
+  const { messageId } = selection.citation;
+  const readable = readFromHere?.canRead(messageId) === true;
+  const read = () => {
+    const { range } = selection.sourceAnchor;
+    readFromHere?.read(messageId, range.startContainer, range.startOffset);
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+  };
+  const canSendElsewhere =
+    !tooLong && (destinations?.onSideChat !== undefined || destinations?.onNewChat !== undefined);
+  if (!onCite && !readable && !canSendElsewhere) return null;
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
-      aria-label={gt("Selected text")}
+      aria-label={gt`Selection actions`}
       className="fixed z-50 flex max-w-[calc(100vw-1rem)] items-center gap-1"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
@@ -222,31 +239,31 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-      <Button
-        type="button"
-        size="xs"
-        variant="glass"
-        disabled={tooLong}
-        aria-label={
-          tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
-        }
-        onClick={cite}
-      >
-        <QuoteIcon aria-hidden="true" className="size-3.5" />
-        {tooLong
-          ? gt("Shorten selection")
-          : gt("Cite", { $context: "verb, button that quotes the selected text" })}
-      </Button>
+      {onCite ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="glass"
+          disabled={tooLong}
+          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
+          onClick={cite}
+        >
+          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          {tooLong
+            ? gt`Shorten selection`
+            : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      ) : null}
       {!tooLong && destinations?.onSideChat ? (
         <Button
           type="button"
           size="xs"
           variant="glass"
-          aria-label={gt("Ask about the selection in a side chat")}
+          aria-label={gt`Ask about the selection in a side chat`}
           onClick={() => sendElsewhere(destinations.onSideChat)}
         >
           <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
-          {gt("Side chat", { $context: "button that sends the selected text to a new side chat" })}
+          {gt({ context: "button that sends the selected text to a new side chat" })`Side chat`}
         </Button>
       ) : null}
       {!tooLong && destinations?.onNewChat ? (
@@ -254,11 +271,17 @@ export function AssistantSelectionToolbar({
           type="button"
           size="xs"
           variant="glass"
-          aria-label={gt("Start a new chat with the selection")}
+          aria-label={gt`Start a new chat with the selection`}
           onClick={() => sendElsewhere(destinations.onNewChat)}
         >
           <MessageSquarePlusIcon aria-hidden="true" className="size-3.5" />
-          {gt("New chat", { $context: "button that sends the selected text to a new chat" })}
+          {gt({ context: "button that sends the selected text to a new chat" })`New chat`}
+        </Button>
+      ) : null}
+      {readable ? (
+        <Button type="button" size="xs" variant="glass" onClick={read}>
+          <Volume2Icon aria-hidden="true" className="size-3.5" />
+          {gt`Read from here`}
         </Button>
       ) : null}
     </div>,

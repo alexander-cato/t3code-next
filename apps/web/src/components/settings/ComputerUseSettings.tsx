@@ -123,7 +123,7 @@ export function ComputerUseSettings() {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: next ? gt("Couldn't turn on computer use") : gt("Couldn't turn off computer use"),
+        title: next ? gt`Couldn't turn on computer use` : gt`Couldn't turn off computer use`,
         description: errorText(error),
       });
     }
@@ -137,7 +137,7 @@ export function ComputerUseSettings() {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Couldn't open System Settings"),
+        title: gt`Couldn't open System Settings`,
         description: errorText(error),
       });
     }
@@ -162,14 +162,14 @@ export function ComputerUseSettings() {
       if (!started) {
         toastManager.add({
           type: "info",
-          title: gt("Session not approved"),
-          description: gt("Nothing on this Mac was controlled."),
+          title: gt`Session not approved`,
+          description: gt`Nothing on this Mac was controlled.`,
         });
       }
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Couldn't start a session"),
+        title: gt`Couldn't start a session`,
         description: errorText(error),
       });
     }
@@ -185,10 +185,8 @@ export function ComputerUseSettings() {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Couldn't stop the session"),
-        description: gt("{error} Press Command-Shift-Escape to stop it from any app.", {
-          error: errorText(error),
-        }),
+        title: gt`Couldn't stop the session`,
+        description: gt`${{ error: errorText(error) }} Press Command-Shift-Escape to stop it from any app.`,
       });
     }
     await refresh(bridge);
@@ -197,25 +195,23 @@ export function ComputerUseSettings() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="computer-use" title={gt("Computer use")}>
+      <SettingsSection id="computer-use" title={gt`Computer use`}>
         <SettingsUnavailableGroup message={unavailableMessage}>
           <SettingsRow
             {...setting("computer-use-enabled")}
-            description={gt(
-              "Let agents click, type and use menus in one Mac window you approve. Each session asks first.",
-            )}
+            description={gt`Let agents click, type and use menus in one Mac window you approve. Each session asks first.`}
             status={
               loadError
-                ? gt("Couldn't check computer use. {error}", { error: loadError })
+                ? gt`Couldn't check computer use. ${{ error: loadError }}`
                 : busy === "enable"
-                  ? gt("Updating…")
+                  ? gt`Updating…`
                   : undefined
             }
             control={
               <Switch
                 checked={enabled}
                 disabled={!available || busy !== null}
-                aria-label={gt("Allow computer use")}
+                aria-label={gt`Allow computer use`}
                 onCheckedChange={(checked) => void setEnabled(checked)}
               />
             }
@@ -224,15 +220,15 @@ export function ComputerUseSettings() {
             <>
               <PermissionRow
                 id="computer-use-accessibility"
-                title={gt("Accessibility")}
-                description={gt("Needed to click, type and open menus.")}
+                title={gt`Accessibility`}
+                description={gt`Needed to click, type and open menus.`}
                 granted={state?.permissions.accessibility === true}
                 onOpen={() => void openPermissions("accessibility")}
               />
               <PermissionRow
                 id="computer-use-screen-recording"
-                title={gt("Screen Recording")}
-                description={gt("Needed to show you and the agent what the window looks like.")}
+                title={gt`Screen Recording`}
+                description={gt`Needed to show you and the agent what the window looks like.`}
                 granted={state?.permissions.screenRecording === true}
                 onOpen={() => void openPermissions("screenRecording")}
               />
@@ -244,7 +240,7 @@ export function ComputerUseSettings() {
       {available && enabled ? (
         <SettingsSection
           id="computer-use-session"
-          title={gt("Session")}
+          title={gt`Session`}
           headerAction={
             session ? null : (
               <Menu
@@ -257,7 +253,7 @@ export function ComputerUseSettings() {
                   disabled={!ready || busy !== null}
                 >
                   {busy === "start" ? <Spinner className="size-3" /> : <AppWindowIcon />}
-                  {busy === "start" ? gt("Waiting for approval…") : gt("Choose a window…")}
+                  {busy === "start" ? gt`Waiting for approval…` : gt`Choose a window…`}
                 </MenuTrigger>
                 <MenuPopup align="end" className="max-w-96">
                   {targetsError ? (
@@ -295,13 +291,11 @@ export function ComputerUseSettings() {
             />
           ) : (
             <SettingsRow
-              title={gt("No session")}
+              title={gt`No session`}
               description={
                 ready
-                  ? gt(
-                      "Choose a window to start one. macOS asks you to approve it, and it ends when it expires or you stop it.",
-                    )
-                  : gt("Allow both permissions above to start a session.")
+                  ? gt`Choose a window to start one. macOS asks you to approve it, and it ends when it expires or you stop it.`
+                  : gt`Allow both permissions above to start a session.`
               }
             />
           )}
@@ -311,12 +305,12 @@ export function ComputerUseSettings() {
       {bridge && available ? (
         <SettingsSection
           id="computer-use-activity"
-          title={gt("Activity")}
+          title={gt`Activity`}
           headerAction={
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Refresh activity")}
+              aria-label={gt`Refresh activity`}
               onClick={() => void refresh(bridge)}
             >
               <RefreshCwIcon />
@@ -325,8 +319,8 @@ export function ComputerUseSettings() {
         >
           {audit.length === 0 ? (
             <SettingsRow
-              title={gt("No activity yet")}
-              description={gt("Every session and action on this Mac is recorded here.")}
+              title={gt`No activity yet`}
+              description={gt`Every session and action on this Mac is recorded here.`}
             />
           ) : (
             <AuditList entries={audit.slice(0, AUDIT_ROWS_SHOWN)} />
@@ -358,7 +352,7 @@ function PermissionRow({
       description={description}
       control={
         granted ? (
-          <Badge variant="success">{gt("Allowed", { $context: "macOS permission state" })}</Badge>
+          <Badge variant="success">{gt({ context: "macOS permission state" })`Allowed`}</Badge>
         ) : (
           <Button size="xs" variant="outline" onClick={onOpen}>
             <T>Open System Settings</T>
@@ -393,19 +387,19 @@ function ActiveSession({
     try {
       const instructions = await bridge.agentInstructions(session.id);
       if (instructions === null) {
-        toastManager.add({ type: "info", title: gt("Instructions not shared") });
+        toastManager.add({ type: "info", title: gt`Instructions not shared` });
       } else {
         await navigator.clipboard.writeText(instructions);
         toastManager.add({
           type: "success",
-          title: gt("Agent instructions copied"),
-          description: gt("Paste them into the agent's chat. They work only for this session."),
+          title: gt`Agent instructions copied`,
+          description: gt`Paste them into the agent's chat. They work only for this session.`,
         });
       }
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Couldn't copy agent instructions"),
+        title: gt`Couldn't copy agent instructions`,
         description: errorText(error),
       });
     }
@@ -415,9 +409,7 @@ function ActiveSession({
     <>
       <SettingsRow
         title={computerUseTargetLabel(session.target)}
-        description={gt("{expiry}. Bring this window to the front to let the agent use it.", {
-          expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages),
-        })}
+        description={gt`${{ expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages) }}. Bring this window to the front to let the agent use it.`}
         status={
           <T>
             Stop from any app with{" "}
@@ -443,7 +435,7 @@ function ActiveSession({
             ) : null}
             <Button size="xs" variant="destructive" disabled={stopping} onClick={onStop}>
               {stopping ? <Spinner className="size-3" /> : <OctagonXIcon />}
-              {gt("Stop", { $context: "stop the computer use session" })}
+              {gt({ context: "stop the computer use session" })`Stop`}
             </Button>
           </>
         }
@@ -496,12 +488,12 @@ function SessionPreview({
           src={preview.dataUrl}
           width={preview.width}
           height={preview.height}
-          alt={gt("Live view of the controlled window")}
+          alt={gt`Live view of the controlled window`}
           className="h-auto max-h-[28rem] w-full rounded-md border border-border/60 bg-muted/30 object-contain"
         />
       ) : (
         <div className="flex aspect-video w-full items-center justify-center rounded-md border border-dashed border-border/60 text-xs text-muted-foreground">
-          {error ?? gt("Loading live view…")}
+          {error ?? gt`Loading live view…`}
         </div>
       )}
       {preview && error ? (

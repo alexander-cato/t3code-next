@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { HubConfig, HubSnapshot, ScopedThreadRef } from "@t3tools/contracts";
 import { NetworkIcon, PauseIcon, PlayIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useQuietThreadShell } from "../../state/entities";
@@ -70,7 +70,7 @@ export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef })
       <HubHeader threadRef={threadRef} snapshot={snapshot} config={snapshot.config} />
       <div className="border-b border-border/60 px-3 pb-2">
         <ToggleGroup
-          aria-label={gt("Hub section")}
+          aria-label={gt`Hub section`}
           className="w-full *:flex-1"
           value={[view]}
           onValueChange={(next) => {
@@ -93,7 +93,7 @@ export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef })
           <Toggle value="library">
             <T>Library</T>
           </Toggle>
-          <Toggle value="settings">{gt("Settings", { $context: "hub settings tab" })}</Toggle>
+          <Toggle value="settings">{gt({ context: "hub settings tab" })`Settings`}</Toggle>
         </ToggleGroup>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -147,28 +147,23 @@ function HubHeader({
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">
           {config.paused
-            ? gt("Hub paused")
-            : gt("{busy} of {limit} workers busy", { busy, limit: config.concurrency })}
+            ? gt`Hub paused`
+            : gt`${{ busy }} of ${{ limit: config.concurrency }} workers busy`}
         </p>
         <p className="truncate text-xs text-muted-foreground">
           {config.paused
-            ? gt("Running workers finish. No new ones start until you resume.")
+            ? gt`Running workers finish. No new ones start until you resume.`
             : waiting > 0
-              ? gt(
-                  "{count, plural, one {{count} task is waiting on you} other {{count} tasks are waiting on you}}",
-                  {
-                    count: waiting,
-                  },
-                )
-              : gt("Queued tasks start as workers free up.")}
+              ? gt`${plural({ count: waiting }, { one: part`${{ count: waiting }} task is waiting on you`, other: part`${{ count: waiting }} tasks are waiting on you` })}`
+              : gt`Queued tasks start as workers free up.`}
         </p>
       </div>
       {canConfigure ? (
         <Button size="xs" variant="outline" disabled={pending} onClick={() => void togglePause()}>
           {pending ? <Spinner className="size-3" /> : config.paused ? <PlayIcon /> : <PauseIcon />}
           {config.paused
-            ? gt("Resume", { $context: "resume a paused hub" })
-            : gt("Pause", { $context: "pause a hub" })}
+            ? gt({ context: "resume a paused hub" })`Resume`
+            : gt({ context: "pause a hub" })`Pause`}
         </Button>
       ) : null}
     </div>
@@ -254,7 +249,7 @@ function HubConfigForm({
           <T>Workers at once</T>
         </Label>
         <ToggleGroup
-          aria-label={gt("Workers at once")}
+          aria-label={gt`Workers at once`}
           className="w-full *:flex-1"
           disabled={!canConfigure || saving}
           value={[String(draft.concurrency)]}
@@ -281,7 +276,7 @@ function HubConfigForm({
         <Textarea
           id={`hub-instructions-${threadRef.threadId}`}
           className="max-h-64 min-h-24 overflow-y-auto"
-          placeholder={gt("What every worker should know: goals, conventions, what to avoid.")}
+          placeholder={gt`What every worker should know: goals, conventions, what to avoid.`}
           maxLength={16_384}
           disabled={!canConfigure || saving}
           value={draft.instructions}
@@ -312,11 +307,8 @@ function HubConfigForm({
           }
         >
           {nameValid
-            ? gt(
-                "Memory is saved to .t3-hubs/{name}/MEMORY.md in this chat's workspace. CCode keeps library notes and their history on this environment.",
-                { name: draft.libraryName },
-              )
-            : gt("Use lowercase letters, numbers, - and _, starting with a letter or number.")}
+            ? gt`Memory is saved to .t3-hubs/${{ name: draft.libraryName }}/MEMORY.md in this chat's workspace. CCode keeps library notes and their history on this environment.`
+            : gt`Use lowercase letters, numbers, - and _, starting with a letter or number.`}
         </p>
       </div>
       <div className="flex justify-end">
@@ -326,7 +318,7 @@ function HubConfigForm({
           disabled={!canConfigure || saving || !nameValid || (mode === "edit" && !changed)}
         >
           {saving ? <Spinner className="size-3" /> : null}
-          {mode === "create" ? gt("Start Hub") : gt("Save")}
+          {mode === "create" ? gt`Start Hub` : gt`Save`}
         </Button>
       </div>
       {!canConfigure ? (

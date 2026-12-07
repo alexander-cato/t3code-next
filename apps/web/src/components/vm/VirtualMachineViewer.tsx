@@ -209,7 +209,7 @@ export function VirtualMachineViewer(props: {
       <iframe
         ref={frame}
         key={`${props.name}:${frameUrl}`}
-        title={gt("{name} macOS desktop", { name: props.name })}
+        title={gt`${{ name: props.name }} macOS desktop`}
         inert={!streaming}
         tabIndex={streaming ? 0 : -1}
         src={frameUrl}
@@ -230,16 +230,16 @@ export function VirtualMachineViewer(props: {
         >
           <VirtualMachineStatusView
             name={props.name}
-            description={gt("macOS virtual machine")}
+            description={gt`macOS virtual machine`}
             error={needsRecovery}
             message={
               needsRecovery
                 ? requesting
-                  ? gt("Still waiting for the connection attempt. You can close this view.")
-                  : gt("The desktop has not connected yet. Try reconnecting or close this view.")
+                  ? gt`Still waiting for the connection attempt. You can close this view.`
+                  : gt`The desktop has not connected yet. Try reconnecting or close this view.`
                 : status === "reconnecting"
-                  ? gt("Reconnecting to desktop…")
-                  : gt("Connecting to desktop and preparing input…")
+                  ? gt`Reconnecting to desktop…`
+                  : gt`Connecting to desktop and preparing input…`
             }
           >
             {needsRecovery && (
@@ -249,7 +249,7 @@ export function VirtualMachineViewer(props: {
                 </Button>
                 <Button size="sm" onClick={retry} disabled={requesting} aria-busy={requesting}>
                   {requesting && <Spinner size="xs" aria-hidden="true" />}
-                  {requesting ? gt("Reconnecting…") : gt("Retry connection")}
+                  {requesting ? gt`Reconnecting…` : gt`Retry connection`}
                 </Button>
               </div>
             )}

@@ -3,7 +3,7 @@ import {
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, plural, part } from "gt-react";
 import { BugIcon, CircleXIcon, TriangleAlertIcon } from "lucide-react";
 import type * as MonacoModule from "monaco-editor";
 import { use, useEffect, useRef, useState } from "react";
@@ -93,7 +93,7 @@ export default function MonacoFileEditor(props: MonacoFileEditorProps) {
   if ("error" in result) {
     return (
       <FileSurfaceFailure
-        message={gt("The IDE editor could not load. Check your connection and try again.")}
+        message={gt`The IDE editor could not load. Check your connection and try again.`}
         onRetry={() => setRetry((value) => value + 1)}
       />
     );
@@ -214,7 +214,7 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
       lightbulb: { enabled: monaco.editor.ShowLightbulbIconMode.OnCode },
       wordWrap: wordWrap ? "on" : "off",
       padding: { top: 8 },
-      ariaLabel: gt("Editor for {path}", { path: relativePath }),
+      ariaLabel: gt`Editor for ${{ path: relativePath }}`,
       ...codeFont(),
     });
     const disposables: MonacoModule.IDisposable[] = [
@@ -228,11 +228,11 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
     );
     if (debuggable) {
       const actions = [
-        ["t3.debug.start", gt("Start or continue debugging"), monaco.KeyCode.F5, "start"],
-        ["t3.debug.stop", gt("Stop debugging"), monaco.KeyMod.Shift | monaco.KeyCode.F5, "stop"],
-        ["t3.debug.stepOver", gt("Step over"), monaco.KeyCode.F10, "stepOver"],
-        ["t3.debug.stepInto", gt("Step into"), monaco.KeyCode.F11, "stepInto"],
-        ["t3.debug.stepOut", gt("Step out"), monaco.KeyMod.Shift | monaco.KeyCode.F11, "stepOut"],
+        ["t3.debug.start", gt`Start or continue debugging`, monaco.KeyCode.F5, "start"],
+        ["t3.debug.stop", gt`Stop debugging`, monaco.KeyMod.Shift | monaco.KeyCode.F5, "stop"],
+        ["t3.debug.stepOver", gt`Step over`, monaco.KeyCode.F10, "stepOver"],
+        ["t3.debug.stepInto", gt`Step into`, monaco.KeyCode.F11, "stepInto"],
+        ["t3.debug.stepOut", gt`Step out`, monaco.KeyMod.Shift | monaco.KeyCode.F11, "stepOut"],
       ] as const;
       for (const [id, label, keybinding, command] of actions) {
         disposables.push(
@@ -247,7 +247,7 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
       disposables.push(
         instance.addAction({
           id: "t3.debug.toggleBreakpoint",
-          label: gt("Toggle breakpoint"),
+          label: gt`Toggle breakpoint`,
           keybindings: [monaco.KeyCode.F9],
           run: (current) => {
             const line = current.getPosition()?.lineNumber;
@@ -381,7 +381,7 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
         range: new monaco.Range(line, 1, line, 1),
         options: {
           glyphMarginClassName: "t3-monaco-breakpoint",
-          glyphMarginHoverMessage: { value: gt("Breakpoint") },
+          glyphMarginHoverMessage: { value: gt`Breakpoint` },
           stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
         },
       })),
@@ -449,13 +449,7 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
             problemsOpen && "bg-accent text-foreground",
           )}
           aria-pressed={problemsOpen}
-          aria-label={gt(
-            "{errors, plural, one {{errors} error} other {{errors} errors}}, {warnings, plural, one {{warnings} warning} other {{warnings} warnings}}. Show problems",
-            {
-              errors: counts.errors,
-              warnings: counts.warnings,
-            },
-          )}
+          aria-label={gt`${plural({ errors: counts.errors }, { one: part`${{ errors: counts.errors }} error`, other: part`${{ errors: counts.errors }} errors` })}, ${plural({ warnings: counts.warnings }, { one: part`${{ warnings: counts.warnings }} warning`, other: part`${{ warnings: counts.warnings }} warnings` })}. Show problems`}
           onClick={() => setProblemsOpen((open) => !open)}
         >
           <CircleXIcon className={cn("size-3", counts.errors > 0 && "text-destructive")} />
@@ -463,7 +457,7 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
           <TriangleAlertIcon className={cn("size-3", counts.warnings > 0 && "text-warning")} />
           <span>{counts.warnings}</span>
         </button>
-        {readOnly ? <span className="px-1.5">{gt("Read-only")}</span> : null}
+        {readOnly ? <span className="px-1.5">{gt`Read-only`}</span> : null}
         {debuggable ? (
           <button
             type="button"
@@ -473,10 +467,10 @@ function MonacoSurface(props: MonacoFileEditorProps & { readonly monaco: Monaco 
             <BugIcon className="size-3" />
             <span>
               {runState === null || runState.status === "exited"
-                ? gt("Debug (F5)")
+                ? gt`Debug (F5)`
                 : runState.status === "paused"
-                  ? gt("Continue (F5)")
-                  : gt("Debugging")}
+                  ? gt`Continue (F5)`
+                  : gt`Debugging`}
             </span>
           </button>
         ) : null}
