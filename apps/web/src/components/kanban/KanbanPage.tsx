@@ -56,7 +56,7 @@ export function KanbanPage() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-workspace">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
             <T>Kanban</T>

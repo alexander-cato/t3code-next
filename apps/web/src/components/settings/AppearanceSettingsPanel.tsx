@@ -274,7 +274,7 @@ export function AppearanceSettingsPanel() {
           <SettingsRow
             {...searchableSetting("window-translucency")}
             description={gt(
-              "Let the desktop show through the sidebar with the system blur. Glass opacity sets how much.",
+              "Let the desktop show through the window with the system blur. Glass opacity sets how much.",
             )}
             resetAction={
               settings.windowTranslucency !== DEFAULT_UNIFIED_SETTINGS.windowTranslucency ? (

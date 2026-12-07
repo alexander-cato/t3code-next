@@ -50,7 +50,7 @@ describe("standard painted theme colors", () => {
   });
 });
 
-it("lets the native material show through one sidebar tint after theme sync", () => {
+it("paints one native material tint behind the sidebar and nested workspace panes", () => {
   const root = document.documentElement;
   const body = document.body;
   const previousRootStyle = root.style.cssText;
@@ -61,6 +61,13 @@ it("lets the native material show through one sidebar tint after theme sync", ()
   sidebar.className = "bg-sidebar";
   const content = document.createElement("main");
   content.className = "bg-background";
+  content.dataset.slot = "sidebar-inset";
+  const pane = document.createElement("section");
+  pane.className = "bg-workspace";
+  const control = document.createElement("button");
+  control.className = "bg-background";
+  pane.append(control);
+  content.append(pane);
   body.append(sidebar, content);
   const alpha = (element: HTMLElement) =>
     toRgb(getComputedStyle(element).backgroundColor)!.alpha ?? 1;
@@ -75,10 +82,16 @@ it("lets the native material show through one sidebar tint after theme sync", ()
       [100, 1],
     ]) {
       root.style.setProperty("--glass-opacity", `${opacity}%`);
-      expect([alpha(root), alpha(body), alpha(sidebar), alpha(content)]).toEqual([0, 0, tint, 1]);
+      expect([alpha(root), alpha(body), alpha(sidebar), alpha(content)]).toEqual([
+        0,
+        0,
+        tint,
+        tint,
+      ]);
+      expect([alpha(pane), alpha(control)]).toEqual([0, 1]);
     }
     root.dataset.windowTranslucency = "false";
-    expect([alpha(root), alpha(body), alpha(sidebar)]).toEqual([1, 1, 1]);
+    expect([root, body, sidebar, content, pane].map(alpha)).toEqual([1, 1, 1, 1, 1]);
   } finally {
     root.style.cssText = previousRootStyle;
     body.style.cssText = previousBodyStyle;

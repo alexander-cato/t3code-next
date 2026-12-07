@@ -1022,7 +1022,7 @@ export function PreviewView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="flex min-h-0 flex-1 flex-col bg-workspace"
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
     >
