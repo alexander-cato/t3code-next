@@ -1629,6 +1629,7 @@ const withRealGitRepo = <A, E, R>(
           resolvePrimaryRemoteName: () => git.resolvePrimaryRemoteName(cwd),
           resolveDefaultBranchName: (_cwd, remoteName) =>
             git.resolveDefaultBranchName(cwd, remoteName),
+          queryDefaultBranchName: () => Effect.succeed(null),
           currentBranch: () =>
             command(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).pipe(
               Effect.map((result) => result.stdout.trim() || null),
@@ -1679,6 +1680,27 @@ it.effect("re-bases a stored base that no longer exists on the remote default br
       // Tasks saved before the base followed the default branch still record "main".
       yield* launchFromBase(harness(), "main");
       assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), remoteHead);
+    }),
+  ),
+);
+
+it.effect("asks the remote for its default branch when the clone has no record of it", () =>
+  withRealGitRepo(({ directory, cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "trunk"]);
+      const trunk = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(cwd, ["init", "--bare", remote]);
+      yield* command(cwd, ["remote", "add", "origin", remote]);
+      yield* command(cwd, ["push", "origin", "beta:trunk"]);
+      yield* command(cwd, ["update-ref", "-d", "refs/remotes/origin/trunk"]);
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "feature work"]);
+
+      yield* launchFromBase(
+        harness({ git: { queryDefaultBranchName: () => Effect.succeed("trunk") } }),
+        "origin/HEAD",
+      );
+      assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), trunk);
     }),
   ),
 );

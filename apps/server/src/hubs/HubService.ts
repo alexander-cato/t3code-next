@@ -285,16 +285,12 @@ const make = Effect.gen(function* () {
     const cwd = Option.getOrUndefined(project)?.workspaceRoot;
     if (cwd === undefined) return yield* new HubError({ message: "This project is unavailable." });
     const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
-    let branch =
+    const recorded =
       remote === null
         ? null
         : yield* git.resolveDefaultBranchName(cwd, remote).pipe(Effect.orElseSucceed(() => null));
-    // A single-branch clone may not record the remote's default branch.
-    if (remote !== null && branch === null && newWorktreesStartFromOrigin) {
-      branch = yield* git
-        .queryDefaultBranchName(cwd, remote)
-        .pipe(Effect.orElseSucceed(() => null));
-    }
+    // A single-branch clone may not record it. Worktree setup then asks the remote, outside our lock.
+    const branch = recorded ?? (remote !== null && newWorktreesStartFromOrigin ? "HEAD" : null);
     return branch === null
       ? ({ type: "worktree", baseRef: "HEAD", startFromOrigin: false } as const)
       : ({

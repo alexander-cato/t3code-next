@@ -212,7 +212,6 @@ const setup = Effect.fnUntraced(function* (
         Layer.mock(GitWorkflow.GitWorkflowService)({
           resolvePrimaryRemoteName: () => Effect.succeed("origin"),
           resolveDefaultBranchName: () => Effect.succeed(localDefaultBranch),
-          queryDefaultBranchName: () => Effect.succeed("advertised"),
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
           isNonGitProject: () => Effect.succeed(false),
@@ -326,7 +325,7 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
         modelSelection: edited.modelSelection,
         initialMessage: {
           text: expect.stringContaining("Report changes."),
-          workspaceStrategy: { baseRef: "origin/advertised", startFromOrigin: true },
+          workspaceStrategy: { baseRef: "origin/HEAD", startFromOrigin: true },
         },
       });
       yield* TestClock.adjust("3 minutes");

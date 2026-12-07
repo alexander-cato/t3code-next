@@ -562,7 +562,9 @@ const make = Effect.gen(function* () {
     remoteName: string | null,
   ) {
     if (remoteName !== null) {
-      const defaultBranch = yield* git.resolveDefaultBranchName(cwd, remoteName);
+      const defaultBranch =
+        (yield* git.resolveDefaultBranchName(cwd, remoteName)) ??
+        (yield* git.queryDefaultBranchName(cwd, remoteName).pipe(Effect.orElseSucceed(() => null)));
       if (defaultBranch !== null) {
         // Fetch freshens the default branch the way the recorded base would have been.
         const remoteBase = yield* git
