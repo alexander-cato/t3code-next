@@ -26,6 +26,8 @@ export function ThreadHeader(props: {
   readonly onOpenFilesInspector: () => void;
   /** Present on a project's orchestrator chat. */
   readonly onOpenHub?: (() => void) | undefined;
+  /** Present on a project's other chats. */
+  readonly onOpenOrchestrator?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -35,14 +37,15 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
+  const onOpenOrchestration = props.onOpenHub ?? props.onOpenOrchestrator;
   const actions: AppBarAction[] = [
-    ...(props.onOpenHub
+    ...(onOpenOrchestration
       ? [
           {
-            accessibilityLabel: gt("Open workers"),
+            accessibilityLabel: props.onOpenHub ? gt("Open workers") : gt("Open orchestrator"),
             icon: "point.3.connected.trianglepath.dotted",
             separateBackground: false,
-            onPress: props.onOpenHub,
+            onPress: onOpenOrchestration,
           } satisfies AppBarAction,
         ]
       : []),

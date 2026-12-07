@@ -1768,6 +1768,37 @@ it.effect("fetches the origin base from the remote it already resolved", () => {
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("gives a layout command the base that replaced one that does not exist", () => {
+  let created: Deferred.Deferred<string | undefined> | null = null;
+  const harness = makeHarness({
+    hasCommit: () => Effect.succeed(false),
+    fetchWorktreeBaseCommit: () =>
+      Effect.succeed({ commitSha: "trunk-commit", remoteRefName: "origin/trunk" }),
+    git: {
+      resolveWorktreeBaseRemote: () => Effect.succeed(null),
+      resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+      resolveDefaultBranchName: () => Effect.succeed("trunk"),
+    },
+    taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+      plan: () => Effect.succeed({ projectIsRepository: true } as TaskFolders.TaskFolderPlan),
+      create: ({ baseBranch }) =>
+        Deferred.succeed(created!, baseBranch).pipe(Effect.andThen(Effect.never)),
+    }),
+  });
+  return Effect.gen(function* () {
+    created = yield* Deferred.make<string | undefined>();
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    yield* launches.launch(
+      launchInput({
+        command: "command:launch:layout-base",
+        thread: "thread:launch:layout-base",
+        workspace: { type: "worktree", baseRef: "origin/HEAD", startFromOrigin: true },
+      }),
+    );
+    assert.equal(yield* Deferred.await(created), "origin/trunk");
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("shows the fetch diagnosis when preparing a worktree from origin fails", () => {
   const detail =
     "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.";

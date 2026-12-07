@@ -770,6 +770,7 @@ const make = Effect.gen(function* () {
         const requestedBaseRef = input.workspaceStrategy.baseRef;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
+        let baseBranch = requestedBaseRef;
         const remote =
           input.workspaceStrategy.startFromOrigin === true && projectIsRepository
             ? yield* git
@@ -822,6 +823,7 @@ const make = Effect.gen(function* () {
           if (fallback !== null) {
             startRef = fallback.startRef;
             baseRefName = fallback.baseRefName;
+            baseBranch = baseRefName.replace(/^refs\/remotes\//, "");
             yield* setupTracker.update(threadId, (snapshot) => ({
               ...snapshot,
               baseRef: fallback.baseRefName,
@@ -925,7 +927,7 @@ const make = Effect.gen(function* () {
                   plan: taskPlan,
                   branch: branch!,
                   projectStart: { refName: startRef, baseRefName },
-                  baseBranch: input.workspaceStrategy.baseRef,
+                  baseBranch,
                   startFromOrigin: input.workspaceStrategy.startFromOrigin === true,
                   projectCommands: projectCommandsNow,
                   projectProgress: progress,

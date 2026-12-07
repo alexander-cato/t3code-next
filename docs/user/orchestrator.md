@@ -4,7 +4,7 @@ Every project has an orchestrator: one chat that plans work and hands it to up t
 
 ## Open it
 
-Choose **Orchestrator** at the top of any chat in the project, or run **Open orchestrator** from the command palette. On mobile, use the command palette. The chat is created the first time you open it, and no agent runs until you send a message.
+Choose **Orchestrator** at the top of any chat in the project, or run **Open orchestrator** from the command palette. On mobile, it is in the chat's header or its **More actions** menu. The chat is created the first time you open it, and no agent runs until you send a message.
 
 Tell it what you want done. It answers questions itself and queues the rest as tasks. When a task it queued finishes or gets stuck, it gets a message and carries on.
 

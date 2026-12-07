@@ -177,7 +177,7 @@ function HubTaskList(props: {
       <View className="gap-0.5">
         <Text className="font-t3-medium text-base text-foreground">
           {props.config.paused
-            ? gt("Hub paused")
+            ? gt("Workers paused")
             : gt("{busy} of {limit} workers busy", { busy, limit: props.config.concurrency })}
         </Text>
         <Text className="text-xs text-foreground-muted">
@@ -194,7 +194,7 @@ function HubTaskList(props: {
       {groups.length === 0 ? (
         <Text className="text-sm text-foreground-muted">
           <T>
-            No tasks yet. Ask this chat to plan the work: agents can add and update the Hub's tasks.
+            No tasks yet. Ask this chat to plan the work: agents can add and update these tasks.
           </T>
         </Text>
       ) : null}

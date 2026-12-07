@@ -9,10 +9,6 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
@@ -40,7 +36,6 @@ import {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import * as Dialog from "../../components/ui/Dialog";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -84,7 +79,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
-import { hubEnvironment, useHubsSupported } from "../../state/hubs";
+import { useOpenOrchestrator } from "../threads/useOpenOrchestrator";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -238,7 +233,6 @@ export function CommandPalette(props: {
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
-  const openOrchestrator = useAtomCommand(hubEnvironment.open, { reportFailure: false });
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
@@ -301,11 +295,7 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
-  const canOpenOrchestrator = useAtomValue(
-    hubEnvironment.open.permissionAtom(activeThreadRef?.environmentId ?? null),
-  );
-  const hubsSupported =
-    useHubsSupported(activeThreadRef?.environmentId ?? null) && canOpenOrchestrator;
+  const openOrchestrator = useOpenOrchestrator(activeThread);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -427,13 +417,7 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
-      const inProject = projects.some(
-        (project) =>
-          project.environmentId === activeThread?.environmentId &&
-          project.id === activeThread.projectId &&
-          !project.isScratch,
-      );
-      if (hubsSupported && activeThread && inProject) {
+      if (openOrchestrator) {
         actions.push({
           key: "openOrchestrator",
           kind: "action",
@@ -447,23 +431,7 @@ export function CommandPalette(props: {
             "queue",
             "todo",
           ],
-          run: async () => {
-            const { environmentId, projectId } = activeThread;
-            const opened = await openOrchestrator({ environmentId, input: { projectId } });
-            if (opened._tag === "Failure") {
-              if (isAtomCommandInterrupted(opened)) return;
-              const error = squashAtomCommandFailure(opened);
-              Dialog.alert(
-                gt("Could not open the orchestrator"),
-                error instanceof Error ? error.message : gt("An error occurred."),
-              );
-              return;
-            }
-            selectDetail({
-              name: "Thread",
-              params: { environmentId, threadId: opened.value.threadId },
-            });
-          },
+          run: openOrchestrator,
         });
       }
       if (canShareWithGuest) {
@@ -551,7 +519,6 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
-    hubsSupported,
     openOrchestrator,
     navigation,
     projects,
