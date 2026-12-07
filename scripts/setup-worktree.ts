@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { resolveVp } from "./vp.ts";
+import { resolveInstallVp } from "./vp.ts";
 
 const ENV_FILES = [".env", NodePath.join("infra", "relay", ".env")];
 
@@ -51,10 +51,8 @@ if (!projectRoot) {
 // Use the shell for Windows vp shims. Unattended installs need pnpm's confirmation
 // flag and closed stdin so other prompts fail. A stale lockfile must fail, not be rewritten.
 // Pipe output so the failure marker can keep its tail.
-const vp = resolveVp();
-const install = NodeChildProcess.spawn(`${vp.command} i --frozen-lockfile -- --yes`, {
+const install = NodeChildProcess.spawn(`${resolveInstallVp()} i --frozen-lockfile -- --yes`, {
   cwd: worktree,
-  env: vp.env,
   shell: true,
   stdio: ["ignore", "pipe", "pipe"],
 });

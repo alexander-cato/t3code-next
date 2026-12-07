@@ -7,6 +7,22 @@ import * as NodePath from "node:path";
 
 const root = NodePath.dirname(import.meta.dirname);
 
+function hasGlobalVp(env: NodeJS.ProcessEnv): boolean {
+  return (
+    NodeChildProcess.spawnSync("vp --version", { shell: true, stdio: "ignore", env }).status === 0
+  );
+}
+
+function npxVp(): string {
+  const workspace = NodeFS.readFileSync(NodePath.join(root, "pnpm-workspace.yaml"), "utf8");
+  const version = /^\s*vite-plus:\s*["']?([^\s"'#]+)/m.exec(workspace)?.[1];
+  if (!version) throw new Error("pnpm-workspace.yaml has no vite-plus catalog version.");
+  const { packageManager } = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(root, "package.json"), "utf8"),
+  );
+  return `npx --yes --package vite-plus@${version} --package ${packageManager} vp`;
+}
+
 export function resolveVp(env: NodeJS.ProcessEnv = process.env): {
   readonly command: string;
   readonly env: NodeJS.ProcessEnv;
@@ -19,12 +35,13 @@ export function resolveVp(env: NodeJS.ProcessEnv = process.env): {
       env: { ...env, PATH: `${localBin}${NodePath.delimiter}${env.PATH ?? ""}` },
     };
   }
-  const global = NodeChildProcess.spawnSync("vp --version", { shell: true, stdio: "ignore", env });
-  if (global.status === 0) return { command: "vp", env };
-  const workspace = NodeFS.readFileSync(NodePath.join(root, "pnpm-workspace.yaml"), "utf8");
-  const version = /^\s*vite-plus:\s*["']?([^\s"'#]+)/m.exec(workspace)?.[1];
-  if (!version) throw new Error("pnpm-workspace.yaml has no vite-plus catalog version.");
-  return { command: `npx --yes --package vite-plus@${version} vp`, env };
+  return { command: resolveInstallVp(env), env };
+}
+
+// Only a global `vp` downloads pnpm itself. The worktree's copy needs pnpm on PATH, so installs
+// skip it and npx supplies the pinned pnpm.
+export function resolveInstallVp(env: NodeJS.ProcessEnv = process.env): string {
+  return hasGlobalVp(env) ? "vp" : npxVp();
 }
 
 if (import.meta.main) {
