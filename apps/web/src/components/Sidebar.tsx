@@ -1325,6 +1325,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const openOrchestrator = useOpenOrchestrator();
   const orchestratorSupported = (group: SidebarProjectSnapshot) =>
     !group.isScratch &&
+    readEnvironmentScope(group.environmentId, AuthOrchestrationOperateScope) &&
     serverConfigs.get(group.environmentId)?.environment.capabilities.projectOrchestrators === true;
   const openProjectOrchestrator = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);

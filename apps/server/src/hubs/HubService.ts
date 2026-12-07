@@ -268,9 +268,14 @@ const make = Effect.gen(function* () {
 
   // The project folder may sit on a feature branch, so workers start from the default branch.
   const workerWorkspace = Effect.fn("HubService.workerWorkspace")(function* (projectId: ProjectId) {
+    const { newWorktreesStartFromOrigin } = yield* projectDefaults(projectId);
     if (yield* launches.isNonGitProject(projectId)) {
       // A plain folder can still hold repositories to check out; one that holds none is shared.
-      const workspaceStrategy = { type: "worktree", baseRef: "HEAD" } as const;
+      const workspaceStrategy = {
+        type: "worktree",
+        baseRef: "HEAD",
+        startFromOrigin: newWorktreesStartFromOrigin,
+      } as const;
       return yield* launches.checkWorktreeBase({ projectId, workspaceStrategy }).pipe(
         Effect.as(workspaceStrategy),
         Effect.orElseSucceed(() => ({ type: "root" }) as const),
@@ -284,7 +289,6 @@ const make = Effect.gen(function* () {
       remote === null
         ? null
         : yield* git.resolveDefaultBranchName(cwd, remote).pipe(Effect.orElseSucceed(() => null));
-    const { newWorktreesStartFromOrigin } = yield* projectDefaults(projectId);
     return branch === null
       ? ({ type: "worktree", baseRef: "HEAD", startFromOrigin: false } as const)
       : ({
@@ -431,6 +435,22 @@ const make = Effect.gen(function* () {
         });
       }
       const id = ThreadId.make(`${ORCHESTRATOR_THREAD_PREFIX}${yield* randomUuidV4}`);
+      const config =
+        row?.config ??
+        (yield* encodeConfig({ projectId, concurrency: 3, instructions: "", paused: false }));
+      // Tasks belong to the project, so a deleted chat's replacement takes them over. Saved before
+      // the launch: a crash in between leaves no unowned chat, and the next open starts over.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO coordinator_hubs (thread_id, config) VALUES (${id}, ${config})`;
+          if (row === undefined) return;
+          yield* sql`
+            UPDATE coordinator_hub_tasks SET coordinator_thread_id = ${id}
+            WHERE coordinator_thread_id = ${row.id}
+          `;
+          yield* sql`DELETE FROM coordinator_hubs WHERE thread_id = ${row.id}`;
+        }),
+      );
       yield* launches.launch({
         commandId: CommandId.make(`orchestrator-open:${id}`),
         threadId: id,
@@ -444,21 +464,6 @@ const make = Effect.gen(function* () {
         createdBy: "user",
         creationSource: "server",
       });
-      const config =
-        row?.config ??
-        (yield* encodeConfig({ projectId, concurrency: 3, instructions: "", paused: false }));
-      // Tasks belong to the project, so a deleted chat's replacement takes them over.
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`INSERT INTO coordinator_hubs (thread_id, config) VALUES (${id}, ${config})`;
-          if (row === undefined) return;
-          yield* sql`
-            UPDATE coordinator_hub_tasks SET coordinator_thread_id = ${id}
-            WHERE coordinator_thread_id = ${row.id}
-          `;
-          yield* sql`DELETE FROM coordinator_hubs WHERE thread_id = ${row.id}`;
-        }),
-      );
       yield* notify(id);
       return id;
     },
@@ -827,6 +832,8 @@ const make = Effect.gen(function* () {
         state !== task.state &&
         ["completed", "failed", "cancelled", "waiting_on_user"].includes(state) &&
         operation?.kind !== "stop" &&
+        // A recovery interrupts the run itself; any other stop came from the worker's chat.
+        (operation?.kind === "recover" || worker?.latestRunStopRequested !== true) &&
         worker?.latestUserAuthoredMessageAt == null
       )
         yield* report(thread, task, state, patch.statusDetail ?? null);
@@ -1233,13 +1240,16 @@ const make = Effect.gen(function* () {
       : Option.none();
     for (const row of next) {
       if (row.launchPrompt === null && Option.isNone(memory)) {
+        const statusDetail = "The worker needs the project's MEMORY.md before it can start.";
+        if (row.task.modeCeiling != null)
+          yield* report(thread, row.task, "waiting_on_user", statusDetail);
         yield* save(id, {
           ...row,
           task: {
             ...row.task,
             state: "waiting_on_user",
             stalled: true,
-            statusDetail: "The worker needs the project's MEMORY.md before it can start.",
+            statusDetail,
             updatedAt: date(now),
           },
         });

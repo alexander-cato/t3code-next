@@ -837,7 +837,7 @@ it.effect("opens one orchestrator per project and moves its tasks when the chat 
 
 it.effect("waits out worktree setup, then reports an agent's finished task once", () =>
   Effect.gen(function* () {
-    const { layer, launches, reports, worker } = yield* setup(true, "preparing");
+    const { layer, launches, reports, worker, overrides } = yield* setup(true, "preparing");
     yield* Effect.gen(function* () {
       const hubs = yield* Hubs.HubService;
       yield* hubs.configure(coordinator, { concurrency: 1, paused: false, instructions: "" });
@@ -870,6 +870,19 @@ it.effect("waits out worktree setup, then reports an agent's finished task once"
       yield* Ref.update(worker, (run) => run && { ...run, status: "completed" as const });
       yield* TestClock.adjust("1 minute");
       expect((yield* hubs.get(coordinator)).tasks[1]?.state).toBe("completed");
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      yield* Ref.set(worker, null);
+      const stopped = { ...task, key: "stopped-in-chat" };
+      yield* hubs.task(coordinator, { action: "add", task: stopped, enqueue: true }, broadModes);
+      yield* Queue.take(launches);
+      yield* Ref.set(overrides, { latestRunStopRequested: true });
+      yield* TestClock.adjust("1 minute");
+      yield* Ref.update(worker, (run) => run && { ...run, status: "interrupted" as const });
+      yield* TestClock.adjust("1 minute");
+      expect(
+        (yield* hubs.get(coordinator)).tasks.find(({ key }) => key === stopped.key)?.state,
+      ).toBe("cancelled");
       expect(yield* Queue.size(reports)).toBe(0);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),

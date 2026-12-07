@@ -301,7 +301,11 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
-  const hubsSupported = useHubsSupported(activeThreadRef?.environmentId ?? null);
+  const canOpenOrchestrator = useAtomValue(
+    hubEnvironment.open.permissionAtom(activeThreadRef?.environmentId ?? null),
+  );
+  const hubsSupported =
+    useHubsSupported(activeThreadRef?.environmentId ?? null) && canOpenOrchestrator;
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")

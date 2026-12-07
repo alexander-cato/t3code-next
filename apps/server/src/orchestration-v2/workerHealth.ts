@@ -26,9 +26,11 @@ export const legacyHubWorkerModeCeiling = {
   interactionMode: "plan",
 } as const;
 
+export const isHubWorkerThread = (threadId: ThreadId) => threadId.startsWith("hub-worker:");
+
 export function isHubWorkerWork(message: WorkerMessage) {
   return (
-    message.threadId.startsWith("hub-worker:") &&
+    isHubWorkerThread(message.threadId) &&
     (message.messageId === `hub-message:${message.threadId}` ||
       message.messageId.startsWith(`hub-retry:${message.threadId}:`))
   );
@@ -41,7 +43,7 @@ export function isDelegatedWorkerNudge(message: WorkerMessage) {
 export function isWorkerNudge(message: WorkerMessage) {
   return (
     isDelegatedWorkerNudge(message) ||
-    (message.threadId.startsWith("hub-worker:") &&
+    (isHubWorkerThread(message.threadId) &&
       message.messageId.startsWith(`hub-nudge:${message.threadId}:`))
   );
 }
