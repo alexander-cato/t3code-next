@@ -82,6 +82,7 @@ import {
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
 import {
   getProviderReinstallCommand,
+  canInstallMissingProvider,
   getProviderVersionAdvisoryPresentation,
   PROVIDER_STATUS_STYLES,
   getProviderStatusKey,
@@ -912,6 +913,8 @@ export function ProviderInstanceCard({
     !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
       ? updateState.message
       : null;
+  const showInstall =
+    enabled && canInstallMissingProvider(liveProvider) && !readOnly && onRunUpdate;
   const restartNotice =
     enabled && !isUpdating && liveProvider ? getProviderRestartNotice(liveProvider) : null;
   const hasCompatibilityWarning =
@@ -1365,6 +1368,18 @@ export function ProviderInstanceCard({
           installed={liveProvider?.installed === true}
           readOnly={readOnly}
         />
+      ) : null}
+      {showInstall ? (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Button size="sm" variant="outline" disabled={isUpdating} onClick={onRunUpdate}>
+            {isUpdating ? gt("Installing…") : gt("Install CLI")}
+          </Button>
+          {updateProgress || updateProblem ? (
+            <span role="status" className="text-xs text-muted-foreground">
+              {updateProgress ?? updateProblem}
+            </span>
+          ) : null}
+        </div>
       ) : null}
       {versionAdvisory && onRunVersionAction ? (
         <div className="flex flex-wrap items-center gap-2 pt-1">

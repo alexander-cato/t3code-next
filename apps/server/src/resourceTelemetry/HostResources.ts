@@ -5,6 +5,7 @@ import type {
   HostPressure,
   HostPressureAgent,
   HostPressureLevel,
+  HostPressureProcess,
   HostResourcesSnapshot,
 } from "@t3tools/contracts";
 import { CALM_HOST_PRESSURE, ThreadId } from "@t3tools/contracts";
@@ -19,10 +20,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as Config from "../config.ts";
+import * as HostProcesses from "./HostProcesses.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
 export class HostResources extends Context.Service<
@@ -195,6 +198,9 @@ const PRESSURE_INTERVAL = "5 seconds";
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+// Scans are spaced out: they cost CPU on a machine short of it, and each can push an update.
+const PROCESS_SCAN_INTERVAL_MS = { cpu: 15_000, memory: 30_000 } as const;
+const PROCESS_LIST_MAX_AGE_MS = 90_000;
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
 export function roundCoarsely(bytes: number): number {
@@ -227,6 +233,36 @@ export function heaviestAgents(
     }));
 }
 
+interface ProcessUsage {
+  readonly by: "memory" | "cpu";
+  readonly scan: HostProcesses.ProcessScan;
+  /** Null until a second scan can tell CPU use. */
+  readonly heaviest: ReadonlyArray<HostPressureProcess> | null;
+}
+
+const roundProcess = (entry: HostPressureProcess): HostPressureProcess => ({
+  ...entry,
+  memoryBytes: entry.memoryBytes === null ? null : roundCoarsely(entry.memoryBytes),
+  cpuCores: entry.cpuCores === null ? null : roundCores(entry.cpuCores),
+});
+
+/** Where cgroups cannot name agents, those among the machine's heaviest processes are the culprits. */
+const agentsAmong = (processes: ReadonlyArray<HostPressureProcess>) =>
+  processes
+    .flatMap((entry): ReadonlyArray<HostPressureAgent> =>
+      entry.kind === "agent"
+        ? [
+            {
+              threadId: entry.threadId,
+              agent: entry.name,
+              memoryBytes: entry.memoryBytes ?? 0,
+              cpuCores: entry.cpuCores,
+            },
+          ]
+        : [],
+    )
+    .slice(0, HEAVIEST_AGENT_COUNT);
+
 function cgroupNumber(text: string, pattern: RegExp): number | null {
   const value = pattern.exec(text)?.[1];
   return value === undefined ? null : Number(value);
@@ -245,6 +281,45 @@ const make = Effect.fn("makeHostResources")(function* () {
     readonly at: number;
     readonly usage: ReadonlyMap<string, number>;
   } | null>(null);
+
+  const layerScope = yield* Effect.scope;
+  const scanProcesses = yield* HostProcesses.makeScan;
+  const processUsage = yield* Ref.make<ProcessUsage | null>(null);
+  const scanning = yield* Semaphore.make(1);
+
+  const refreshProcessUsage = Effect.fnUntraced(function* (by: "memory" | "cpu") {
+    const last = yield* Ref.get(processUsage);
+    const previous = last?.by === by ? last : null;
+    const age = previous === null ? null : (yield* Clock.currentTimeMillis) - previous.scan.at;
+    if (
+      previous !== null &&
+      previous.heaviest !== null &&
+      age !== null &&
+      age < PROCESS_SCAN_INTERVAL_MS[by]
+    ) {
+      return;
+    }
+    const scan = yield* scanProcesses(by);
+    if (scan === null) return;
+    // An old baseline would average in the time before the overload.
+    const baseline =
+      previous !== null && scan.at - previous.scan.at <= PROCESS_LIST_MAX_AGE_MS
+        ? previous.scan
+        : null;
+    yield* Ref.set(processUsage, {
+      by,
+      scan,
+      heaviest:
+        by === "cpu" && baseline === null
+          ? null
+          : HostProcesses.heaviestProcesses({
+              scan,
+              previous: baseline,
+              by,
+              serverPid: process.pid,
+            }).map(roundProcess),
+    });
+  });
 
   const readFile = (path: string) => fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
 
@@ -401,10 +476,32 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
+    // Only a severe shortage shows a warning, so only then is the whole machine worth scanning.
+    const scanBy = rankBy !== null && next[rankBy] === "severe" ? rankBy : null;
+    const usage = yield* Ref.get(processUsage);
+    if (scanBy === null) {
+      if (usage !== null) yield* Ref.set(processUsage, null);
+    } else if (platform !== "win32") {
+      // In the background: under pressure a new process may not start, and the levels must not wait.
+      yield* refreshProcessUsage(scanBy).pipe(
+        Semaphore.withPermitsIfAvailable(scanning, 1),
+        Effect.forkIn(layerScope),
+      );
+    }
+    const processes =
+      usage !== null && usage.by === scanBy && now - usage.scan.at <= PROCESS_LIST_MAX_AGE_MS
+        ? (usage.heaviest ?? [])
+        : [];
     return {
       ...next,
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
-      heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
+      heaviestAgents:
+        rankBy === null
+          ? []
+          : agents === undefined
+            ? agentsAmong(processes)
+            : heaviestAgents(agentUsage, rankBy),
+      ...(processes.length === 0 ? {} : { heaviestProcesses: processes }),
     } satisfies HostPressure;
   });
 

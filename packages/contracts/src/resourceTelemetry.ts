@@ -20,6 +20,23 @@ export const HostPressureAgent = Schema.Struct({
 });
 export type HostPressureAgent = typeof HostPressureAgent.Type;
 
+/** Everything one agent, terminal, app or command runs, summed. */
+export const HostPressureProcess = Schema.Struct({
+  /**
+   * `agent` and `terminal` run in a thread on this server, `self` is this server and its desktop
+   * app, `app` can be quit by the user, and `process` is any other command, grouped by name.
+   */
+  kind: Schema.Literals(["agent", "terminal", "self", "app", "process"]),
+  /** An app or command name; never arguments, which can hold secrets. */
+  name: TrimmedNonEmptyString,
+  threadId: Schema.NullOr(ThreadId),
+  processCount: PositiveInt,
+  /** Only the resource the list is ranked by is measured; the other is null. */
+  memoryBytes: Schema.NullOr(NonNegativeInt),
+  cpuCores: Schema.NullOr(Schema.Number),
+});
+export type HostPressureProcess = typeof HostPressureProcess.Type;
+
 /** Whether work on the machine is stalling, by cause. Busy is not stalling. */
 export const HostPressure = Schema.Struct({
   memory: HostPressureLevel,
@@ -33,6 +50,11 @@ export const HostPressure = Schema.Struct({
   diskFreeBytes: Schema.NullOr(NonNegativeInt),
   /** The largest agents by the resource under pressure; empty while memory and CPU are calm. */
   heaviestAgents: Schema.Array(HostPressureAgent),
+  /**
+   * The largest users of that resource on the whole machine, while it is severe. Absent from older
+   * servers, on Windows, and until the first scan finishes.
+   */
+  heaviestProcesses: Schema.optionalKey(Schema.Array(HostPressureProcess)),
 });
 export type HostPressure = typeof HostPressure.Type;
 
@@ -63,6 +85,25 @@ export function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<H
 /** What `heaviestAgents` is ranked by: the more pressured of memory and CPU, memory on a tie. */
 export function hostPressureRanking(pressure: HostPressure): "memory" | "cpu" {
   return HOST_PRESSURE_RANK[pressure.cpu] > HOST_PRESSURE_RANK[pressure.memory] ? "cpu" : "memory";
+}
+
+/**
+ * What to blame while memory or CPU is severe: the whole-machine scan, else the agents alone.
+ * Neither says anything about a full or slow disk.
+ */
+export function hostPressureProcesses(pressure: HostPressure): ReadonlyArray<HostPressureProcess> {
+  if (pressure.memory !== "severe" && pressure.cpu !== "severe") return [];
+  if (pressure.heaviestProcesses !== undefined && pressure.heaviestProcesses.length > 0) {
+    return pressure.heaviestProcesses;
+  }
+  return pressure.heaviestAgents.map((agent) => ({
+    kind: "agent",
+    name: agent.agent,
+    threadId: agent.threadId,
+    processCount: 1,
+    memoryBytes: agent.memoryBytes,
+    cpuCores: agent.cpuCores,
+  }));
 }
 
 /** The thread's agent when it is among the heaviest while memory or CPU is severe. */

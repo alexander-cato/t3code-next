@@ -3,11 +3,13 @@ import { afterEach, assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -116,7 +118,8 @@ const linuxHost = (files: Record<string, ReadonlyArray<string>>) => {
         layerConfig,
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die("HostResources spawned on linux")),
+          // The process scan finds nothing, so only the cgroups name agents.
+          ChildProcessSpawner.make(() => Effect.never),
         ),
       ),
     ),
@@ -591,10 +594,10 @@ describe("HostResources memory pressure on macOS", () => {
               Layer.succeed(HostProcess.Platform, "darwin"),
               FileSystem.layerNoop({}),
               layerConfig,
-              // Under pressure a new process may never start, so sampling must not spawn one.
+              // Under pressure a new process may never start, so the levels must not wait for one.
               Layer.succeed(
                 ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
+                ChildProcessSpawner.make(() => Effect.never),
               ),
             ),
           ),
@@ -602,4 +605,71 @@ describe("HostResources memory pressure on macOS", () => {
       ),
     ),
   );
+
+  it.effect("names what uses the CPU once two scans can be compared", () => {
+    setup();
+    host.load = 40;
+    // Xcode keeps six cores busy, whenever the scans happen to run.
+    const listing = (now: number) =>
+      [
+        `${process.pid} 1 1:00.00 2048 node`,
+        `900 1 0:${(now / 1000) * 6}.00 2048 /Applications/Xcode.app/Contents/MacOS/Xcode`,
+      ].join("\n");
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.map(Clock.currentTimeMillis, (now) =>
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.encodeText(
+            Stream.make(
+              command._tag === "StandardCommand" && command.args.includes("-A") ? listing(now) : "",
+            ),
+          ),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const hostResources = yield* HostResources.HostResources;
+      const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("30 seconds");
+      const [first, second] = yield* Fiber.join(samples);
+      expect(first).toMatchObject({ cpu: "severe", heaviestAgents: [] });
+      expect(first?.heaviestProcesses).toBeUndefined();
+      expect(second?.heaviestProcesses).toEqual([
+        {
+          kind: "app",
+          name: "Xcode",
+          threadId: null,
+          processCount: 1,
+          memoryBytes: null,
+          cpuCores: 6,
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        HostResources.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              NativeTelemetryClient.layerTest(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              FileSystem.layerNoop({}),
+              layerConfig,
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
 });

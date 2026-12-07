@@ -123,7 +123,7 @@ test("uses only newly incorporated upstream nightlies and new fork-only commits"
   const notes = await generateForkReleaseNotes(options);
   assert.equal(
     summary(notes).trim(),
-    "## Our changes\n\n- **Our fork:** Remember the selected provider\n\n## Upstream changes\n\n- **Upstream: Upstream improvement.** Restore remote connections.",
+    "## CCode\n\n- **CCode:** Remember the selected provider\n\n## T3 Code (Upstream)\n\n- **T3 Code (Upstream): Upstream improvement.** Restore remote connections.",
   );
   assert.doesNotMatch(
     notes,
@@ -147,10 +147,7 @@ test("does not repeat upstream highlights on a fork-only rebuild", async () => {
     },
   });
   const notes = await generateForkReleaseNotes(options);
-  assert.equal(
-    summary(notes).trim(),
-    "## Our changes\n\n- **Our fork:** Retain the selected environment",
-  );
+  assert.equal(summary(notes).trim(), "## CCode\n\n- **CCode:** Retain the selected environment");
   assert.match(notes, new RegExp(`/releases/tag/${tag(2)}`));
 });
 
@@ -194,7 +191,7 @@ test("paginates both commit ranges before intersecting their SHAs", async () => 
   });
   assert.equal(
     summary(await generateForkReleaseNotes(options)).trim(),
-    "## Our changes\n\n- **Our fork:** Load long threads faster",
+    "## CCode\n\n- **CCode:** Load long threads faster",
   );
   for (const basehead of [`${previous}...${current}`, `${upstream}...${current}`]) {
     assert.ok(
@@ -212,10 +209,10 @@ test("describes a first release using only the newest included upstream baseline
     });
     delete options.previousRef;
     const notes = await generateForkReleaseNotes(options);
-    assert.match(summary(notes), /First fork release\./);
+    assert.match(summary(notes), /First CCode release\./);
     assert.ok(summary(notes).includes(countSummary.slice(2)));
-    assert.match(summary(notes), /## Upstream changes\n\n- \*\*Upstream:/);
-    assert.doesNotMatch(summary(notes), /## Our changes|Our fork:/);
+    assert.match(summary(notes), /## T3 Code \(Upstream\)\n\n- \*\*T3 Code \(Upstream\):/);
+    assert.doesNotMatch(summary(notes), /## CCode|CCode:/);
     assert.doesNotMatch(notes, /Old highlight|compare\/0000000000000000000000000000000000000002/);
   }
 });
@@ -224,7 +221,7 @@ test("reports a rebuild honestly when no user-facing changes are found", async (
   const { options } = fixture({ relations: { [`${upstream}...${previous}`]: "ahead" } });
   assert.match(
     summary(await generateForkReleaseNotes(options)),
-    /No user-facing changes were identified since the previous fork release\./,
+    /No user-facing changes were identified since the previous CCode release\./,
   );
 });
 
@@ -242,13 +239,10 @@ test("deduplicates and bounds highlights while leaving room for a new upstream h
   const notes = summary(await generateForkReleaseNotes(options));
   assert.equal((notes.match(/^- /gm) ?? []).length, 7);
   assert.equal((notes.match(/Repair action 9/g) ?? []).length, 1);
-  assert.match(
-    notes,
-    /^## Our changes\n\n- \*\*Our fork:\*\* Reopen closed threads after restart\./,
-  );
+  assert.match(notes, /^## CCode\n\n- \*\*CCode:\*\* Reopen closed threads after restart\./);
   assert.match(notes, /Upstream improvement/);
-  assert.equal((notes.match(/^- \*\*Our fork:/gm) ?? []).length, 6);
-  assert.equal((notes.match(/^- \*\*Upstream:/gm) ?? []).length, 1);
+  assert.equal((notes.match(/^- \*\*CCode:/gm) ?? []).length, 6);
+  assert.equal((notes.match(/^- \*\*T3 Code \(Upstream\):/gm) ?? []).length, 1);
 });
 
 test("ignores invalid release entries and rejects incomplete API responses", async () => {

@@ -96,6 +96,8 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 | **ACP Registry** | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                              | [ACP](./providers-acp.md)                 |
 
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.
+- **Install CLI**: If OpenCode or Grok is missing and npm is available on the environment, open the provider's settings and click **Install CLI**. This installs the official package using that machine's npm configuration. On Windows, install OpenCode from the standalone download.
+- **ACP CLI setup**: To install the Cursor CLI, GitHub Copilot CLI, or Kimi Code for use inside T3 Code, search for it under **Add provider → Show more**. Select the registry result to prepare the CLI on the environment.
 - **Updates**: Click **Update now** on outdated provider cards (supports Homebrew, mise `latest`, npm/pnpm/Yarn/Bun/Volta/Vite+, or the CLI's own updater; update Nix, Chocolatey, or pinned mise installs manually).
 - **Multiple instances**: Add extra provider instances for separate accounts, API keys, or custom endpoints (mark secret env vars as sensitive).
 

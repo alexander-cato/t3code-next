@@ -1,22 +1,30 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  hostPressureAdvice,
+  hostPressureProcessDetail,
+  hostPressureProcessName,
+} from "@t3tools/client-runtime/host-pressure-copy";
+import {
   type EnvironmentId,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureKind,
+  type HostPressureProcess,
+  hostPressureProcesses,
   hostPressureRanking,
   severeHostPressureKinds,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
-import { memo } from "react";
+import { memo, useState } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { ThreadDetailsMachineLoad } from "../chat/ThreadDetailsMachineLoad";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -41,6 +49,8 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
       ? [{ environmentId, label: config.environment.label, pressure }]
       : [];
   });
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
   // One notice however many machines are strained, so the sidebar never fills with warnings.
@@ -53,7 +63,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           configs.size > 1 ? only.label : null,
         );
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <Button
@@ -65,11 +75,15 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         }
       >
         <TriangleAlertIcon />
-        <span className="min-w-0 truncate">{pillTitle}</span>
+        <span className="min-w-0 truncate">
+          {pillTitle}
+          {only === null ? null : <TopProcess pressure={only.pressure} />}
+        </span>
       </PopoverTrigger>
-      <PopoverPopup side="top" align="start" padding="compact">
+      {/* Focusing the first gauge would open its tooltip over the list. */}
+      <PopoverPopup side="top" align="start" width="md" initialFocus={false}>
         {only === null ? (
-          <MachinesDetails strained={strained} />
+          <MachinesDetails strained={strained} onNavigate={close} />
         ) : (
           <>
             <KindExplanations
@@ -77,7 +91,11 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
               pressure={only.pressure}
               machineName={configs.size > 1 ? only.label : null}
             />
-            <AgentList environmentId={only.environmentId} pressure={only.pressure} />
+            <MachineUsage
+              environmentId={only.environmentId}
+              pressure={only.pressure}
+              onNavigate={close}
+            />
           </>
         )}
       </PopoverPopup>
@@ -125,7 +143,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
   switch (kind) {
     case "memory":
       return gt(
-        "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
+        "Agents keep waiting while the system frees up memory, so they may stop responding.",
       );
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
@@ -150,7 +168,7 @@ function KindExplanations(props: {
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
       <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
-      <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
+      <p className="mt-1.5 text-xs text-muted-foreground">
         {kindExplanation(gt, kind, props.pressure)}
       </p>
     </div>
@@ -158,7 +176,10 @@ function KindExplanations(props: {
 }
 
 /** Each problem is explained once; each machine then lists its own problems and agents. */
-function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
+function MachinesDetails(props: {
+  readonly strained: ReadonlyArray<Strained>;
+  readonly onNavigate: () => void;
+}) {
   const gt = useGT();
   const kinds = (["memory", "disk", "cpu", "io"] as const).filter((kind) =>
     props.strained.some((entry) => entry.pressure[kind] === "severe"),
@@ -176,88 +197,159 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
                 .join(" · ")}
             </p>
           ) : null}
-          <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
+          <MachineUsage
+            environmentId={entry.environmentId}
+            pressure={entry.pressure}
+            onNavigate={props.onNavigate}
+          />
         </section>
       ))}
     </>
   );
 }
 
-function AgentList(props: {
+/** The largest user's command, so the warning says what is wrong before it is opened. */
+function TopProcess({ pressure }: { readonly pressure: HostPressure }) {
+  const gt = useGT();
+  const top = hostPressureProcesses(pressure)[0];
+  // With a full disk in the title, naming a heavy process would blame it for the disk.
+  if (top === undefined || severeHostPressureKinds(pressure)[0] === "disk") return null;
+  return ` · ${top.name} ${hostPressureAgentUsage(gt, top, hostPressureRanking(pressure))}`;
+}
+
+function useProcessName(environmentId: EnvironmentId, process: HostPressureProcess) {
+  const m = useMessages();
+  const { threadId } = process;
+  const thread = useThreadShell(threadId === null ? null : scopeThreadRef(environmentId, threadId));
+  return hostPressureProcessName(process, thread?.title ?? null, m);
+}
+
+/** Live gauges, what is using the machine, and what to do about the largest of them. */
+function MachineUsage(props: {
   readonly environmentId: EnvironmentId;
   readonly pressure: HostPressure;
+  readonly onNavigate: () => void;
 }) {
+  const gt = useGT();
   const rankedBy = hostPressureRanking(props.pressure);
-  if (props.pressure.heaviestAgents.length === 0) return null;
+  const processes = hostPressureProcesses(props.pressure);
+  const top = processes[0];
   return (
-    <ul className="mt-2 flex flex-col gap-1">
-      {props.pressure.heaviestAgents.map((agent, index) => (
-        <HostPressureAgentRow
-          key={agent.threadId ?? `${agent.agent}:${index}`}
-          environmentId={props.environmentId}
-          agent={agent}
-          rankedBy={rankedBy}
-        />
-      ))}
-    </ul>
+    <>
+      <div className="-mx-4 mt-1">
+        <ThreadDetailsMachineLoad environmentId={props.environmentId} />
+      </div>
+      {top === undefined ? null : (
+        <>
+          <p className="text-2xs font-medium text-muted-foreground">
+            {rankedBy === "memory" ? gt("Using the most memory") : gt("Using the most CPU")}
+          </p>
+          <ul className="mt-1.5 flex flex-col gap-2">
+            {processes.map((process) => (
+              <HostPressureProcessRow
+                key={`${process.kind}:${process.threadId ?? process.name}`}
+                environmentId={props.environmentId}
+                process={process}
+                rankedBy={rankedBy}
+                onNavigate={props.onNavigate}
+              />
+            ))}
+          </ul>
+          <Advice environmentId={props.environmentId} process={top} />
+        </>
+      )}
+      <div className="mt-3">
+        <Button
+          size="xs"
+          variant="outline"
+          render={
+            <Link
+              to="/settings/diagnostics"
+              search={{ machine: props.environmentId }}
+              onClick={props.onNavigate}
+            />
+          }
+        >
+          <T>View diagnostics</T>
+        </Button>
+      </div>
+    </>
   );
+}
+
+function Advice(props: {
+  readonly environmentId: EnvironmentId;
+  readonly process: HostPressureProcess;
+}) {
+  const name = useProcessName(props.environmentId, props.process);
+  const advice = hostPressureAdvice(props.process, name, useMessages());
+  return advice === null ? null : <p className="mt-2.5 text-xs">{advice}</p>;
 }
 
 /** Memory or cores, whichever the server ranked agents by. */
 export function hostPressureAgentUsage(
   gt: GT,
-  agent: HostPressureAgent,
+  agent: HostPressureAgent | HostPressureProcess,
   rankedBy: "memory" | "cpu",
 ): string {
   return rankedBy === "memory" || agent.cpuCores === null
-    ? formatBytes(agent.memoryBytes)
+    ? formatBytes(agent.memoryBytes ?? 0)
     : gt("{count, plural, one {{count} core} other {{count} cores}}", { count: agent.cpuCores });
 }
 
-function HostPressureAgentRow(props: {
+function HostPressureProcessRow(props: {
   readonly environmentId: EnvironmentId;
-  readonly agent: HostPressureAgent;
+  readonly process: HostPressureProcess;
   readonly rankedBy: "memory" | "cpu";
+  readonly onNavigate: () => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const threadId = props.agent.threadId;
+  const { process } = props;
+  const { threadId } = process;
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
-  const thread = useThreadShell(threadRef);
+  const name = useProcessName(props.environmentId, process);
   const forceStop = useForceStopThread(props.environmentId);
-  const name =
-    thread?.title ??
-    (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
+  const detail = hostPressureProcessDetail(process, name, useMessages());
   return (
-    <li className="flex min-w-0 items-center gap-2 text-xs">
-      {threadRef === null ? (
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-      ) : (
-        <span className="min-w-0 flex-1 truncate">
-          <InlineButton
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(threadRef),
-              })
-            }
-          >
-            {name}
-          </InlineButton>
+    <li className="flex min-w-0 items-start gap-2 text-xs">
+      <div className="min-w-0 flex-1">
+        <p className="truncate">
+          {threadRef === null ? (
+            name
+          ) : (
+            <InlineButton
+              className="max-w-full"
+              onClick={() => {
+                props.onNavigate();
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(threadRef),
+                });
+              }}
+            >
+              <span className="truncate">{name}</span>
+            </InlineButton>
+          )}
+        </p>
+        {detail === null ? null : (
+          <p className="truncate text-2xs text-muted-foreground">{detail}</p>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col items-end">
+        <span className="text-muted-foreground tabular-nums">
+          {hostPressureAgentUsage(gt, process, props.rankedBy)}
         </span>
-      )}
-      <span className="shrink-0 text-muted-foreground tabular-nums">
-        {hostPressureAgentUsage(gt, props.agent, props.rankedBy)}
-      </span>
-      {threadId !== null && forceStop.canForceStop ? (
-        <InlineButton
-          tone="muted"
-          disabled={forceStop.stoppingThreadId === threadId}
-          onClick={() => void forceStop.forceStopThread(threadId)}
-        >
-          {forceStop.stoppingThreadId === threadId ? <T>Force stopping...</T> : <T>Force stop</T>}
-        </InlineButton>
-      ) : null}
+        {threadId !== null && process.kind === "agent" && forceStop.canForceStop ? (
+          <InlineButton
+            tone="muted"
+            disabled={forceStop.stoppingThreadId === threadId}
+            onClick={() => void forceStop.forceStopThread(threadId)}
+          >
+            {forceStop.stoppingThreadId === threadId ? <T>Force stopping...</T> : <T>Force stop</T>}
+          </InlineButton>
+        ) : null}
+      </div>
     </li>
   );
 }

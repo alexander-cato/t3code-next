@@ -245,7 +245,28 @@ const startLocalBackend = Effect.gen(function* () {
     yield* logBootstrapWarning("bootstrap found another server owning the T3 home", {
       owner: Option.getOrNull(owner),
     });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    if (Option.isSome(owner) && owner.value.serviceManaged && !environment.isDevelopment) {
+      const choice = yield* dialog.showMessageBox({
+        type: "question",
+        message: m(msg("Use the running background service?")),
+        detail: m(
+          msg(
+            "Open as a client and connect to the service from the environment picker. The service keeps your agents running after you quit the app.",
+          ),
+        ),
+        buttons: [m(msg("Open as client")), m(msg("Quit"))],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (choice.response === 0) {
+        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        return false;
+      }
+      yield* (yield* ElectronApp.ElectronApp).quit;
+      return false;
+    }
+    yield* dialog.showErrorBox(
       m(msg("This T3 home is unavailable")),
       DesktopHomeOwner.homeOwnedMessage(owner),
     );
