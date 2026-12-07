@@ -1,16 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  hostPressureAdvice,
+  hostPressureProcessDetail,
+  hostPressureProcessName,
+} from "@t3tools/client-runtime/host-pressure-copy";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type HostPressure,
-  type HostPressureAgent,
   type HostPressureKind,
+  type HostPressureProcess,
   type RunId,
+  hostPressureProcesses,
   hostPressureRanking,
   severeHostPressureKinds,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -126,7 +132,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
   switch (kind) {
     case "memory":
       return gt(
-        "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
+        "Agents keep waiting while the system frees up memory, so they may stop responding.",
       );
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
@@ -158,7 +164,7 @@ function SingleMachineDetails(props: {
           </AppText>
         </View>
       ))}
-      <AgentRows entry={props.entry} />
+      <ProcessRows entry={props.entry} />
     </>
   );
 }
@@ -198,37 +204,73 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
               </AppText>
             ) : null}
           </View>
-          <AgentRows entry={entry} />
+          <ProcessRows entry={entry} />
         </View>
       ))}
     </>
   );
 }
 
-function AgentRows(props: { readonly entry: Strained }) {
-  const rankedBy = hostPressureRanking(props.entry.pressure);
-  return props.entry.pressure.heaviestAgents.map((agent, index) => (
-    <HostPressureAgentRow
-      key={agent.threadId ?? `${agent.agent}:${index}`}
-      environmentId={props.entry.environmentId}
-      agent={agent}
-      rankedBy={rankedBy}
-      canForceStop={props.entry.canForceStop}
-    />
-  ));
+/** The card stays above the thread list, so it lists fewer rows than the web popover. */
+const MAX_PROCESS_ROWS = 3;
+
+function ProcessRows(props: { readonly entry: Strained }) {
+  const gt = useGT();
+  const { environmentId, pressure, canForceStop } = props.entry;
+  const rankedBy = hostPressureRanking(pressure);
+  const processes = hostPressureProcesses(pressure).slice(0, MAX_PROCESS_ROWS);
+  const top = processes[0];
+  if (top === undefined) return null;
+  return (
+    <>
+      <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
+        {rankedBy === "memory" ? gt("Using the most memory") : gt("Using the most CPU")}
+      </AppText>
+      {processes.map((process) => (
+        <HostPressureProcessRow
+          key={`${process.kind}:${process.threadId ?? process.name}`}
+          environmentId={environmentId}
+          process={process}
+          rankedBy={rankedBy}
+          canForceStop={canForceStop}
+        />
+      ))}
+      <Advice environmentId={environmentId} process={top} />
+    </>
+  );
 }
 
-function HostPressureAgentRow(props: {
+function useProcessThread(environmentId: EnvironmentId, process: HostPressureProcess) {
+  const m = useMessages();
+  const thread = useQuietThreadShell(
+    process.threadId === null ? null : scopeThreadRef(environmentId, process.threadId),
+  );
+  return { thread, name: hostPressureProcessName(process, thread?.title ?? null, m) };
+}
+
+function Advice(props: {
   readonly environmentId: EnvironmentId;
-  readonly agent: HostPressureAgent;
+  readonly process: HostPressureProcess;
+}) {
+  const { name } = useProcessThread(props.environmentId, props.process);
+  const advice = hostPressureAdvice(props.process, name, useMessages());
+  return advice === null ? null : (
+    <AppText textRole="caption" className="text-foreground">
+      {advice}
+    </AppText>
+  );
+}
+
+function HostPressureProcessRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly process: HostPressureProcess;
   readonly rankedBy: "memory" | "cpu";
   readonly canForceStop: boolean;
 }) {
   const gt = useGT();
-  const threadId = props.agent.threadId;
-  const thread = useQuietThreadShell(
-    threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
-  );
+  const threadId = props.process.threadId;
+  const { thread, name } = useProcessThread(props.environmentId, props.process);
+  const detail = hostPressureProcessDetail(props.process, name, useMessages());
   const openThread = useOpenLinkedThread();
   const permitted = useAtomValue(
     orchestrationEnvironment.forceStopThread.permissionAtom(props.environmentId),
@@ -237,10 +279,7 @@ function HostPressureAgentRow(props: {
     reportFailure: false,
   });
   const [stopping, setStopping] = useState(false);
-  const name =
-    thread?.title ??
-    (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
-  const usage = hostPressureAgentUsage(gt, props.agent, props.rankedBy);
+  const usage = hostPressureAgentUsage(gt, props.process, props.rankedBy);
   const forceStop = async (target: NonNullable<typeof threadId>, runId: RunId | null) => {
     setStopping(true);
     const result = await forceStopThread({
@@ -267,11 +306,16 @@ function HostPressureAgentRow(props: {
         <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
           {name}
         </AppText>
+        {detail === null ? null : (
+          <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
+            {detail}
+          </AppText>
+        )}
       </Pressable>
       <AppText textRole="footnote" className="text-foreground-muted tabular-nums">
         {usage}
       </AppText>
-      {threadId !== null && props.canForceStop && permitted ? (
+      {threadId !== null && props.process.kind === "agent" && props.canForceStop && permitted ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Force stop {name}", { name })}
