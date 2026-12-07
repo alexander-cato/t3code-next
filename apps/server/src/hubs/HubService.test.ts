@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  ProviderDriverKind,
   ProviderInstanceId,
   HubTask,
   RunId,
@@ -10,6 +11,7 @@ import {
   type OrchestrationV2Run,
   ThreadId,
   type OrchestrationV2ServerCommand,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -43,6 +45,33 @@ import * as Hubs from "./HubService.ts";
 const coordinator = ThreadId.make("orchestrator:test");
 const shell = liveThreadShell(coordinator);
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
+const signedIn: ServerProvider = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [
+    { slug: "older", name: "Older", isCustom: false, capabilities: null },
+    {
+      slug: modelSelection.model,
+      name: "Default",
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+  ],
+  slashCommands: [],
+  skills: [],
+};
+const signedOut: ServerProvider = {
+  ...signedIn,
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  auth: { status: "unauthenticated" },
+};
 
 const setup = Effect.fnUntraced(function* (
   acknowledgeLaunch = false,
@@ -216,7 +245,9 @@ const setup = Effect.fnUntraced(function* (
                   Effect.as({} as ThreadLaunch.ThreadLaunchResult),
                 ),
         }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([signedOut, signedIn]),
+        }),
         ServerSettings.layerTest(),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
@@ -226,7 +257,7 @@ const setup = Effect.fnUntraced(function* (
               workspaceRoot,
               repositoryIdentity: null,
               faviconPath: null,
-              defaultModelSelection: modelSelection,
+              defaultModelSelection: null,
               defaultThreadEnvMode: null,
               scripts: [],
               trackedFolders: [],
@@ -787,7 +818,11 @@ it.effect("opens one orchestrator per project and moves its tasks when the chat 
       const replacement = yield* hubs.open(shell.projectId);
       expect(replacement).not.toBe(coordinator);
       const created = yield* Queue.take(launches);
-      expect(created).toMatchObject({ type: "thread.create", threadId: replacement });
+      expect(created).toMatchObject({
+        type: "thread.create",
+        threadId: replacement,
+        modelSelection,
+      });
       expect(created).not.toHaveProperty("initialMessage");
       const sql = yield* SqlClient.SqlClient;
       expect(

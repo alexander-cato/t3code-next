@@ -9,6 +9,10 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
@@ -36,6 +40,7 @@ import {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import * as Dialog from "../../components/ui/Dialog";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -233,7 +238,7 @@ export function CommandPalette(props: {
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
-  const openOrchestrator = useAtomCommand(hubEnvironment.open, { label: "open orchestrator" });
+  const openOrchestrator = useAtomCommand(hubEnvironment.open, { reportFailure: false });
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
@@ -441,7 +446,15 @@ export function CommandPalette(props: {
           run: async () => {
             const { environmentId, projectId } = activeThread;
             const opened = await openOrchestrator({ environmentId, input: { projectId } });
-            if (opened._tag === "Failure") return;
+            if (opened._tag === "Failure") {
+              if (isAtomCommandInterrupted(opened)) return;
+              const error = squashAtomCommandFailure(opened);
+              Dialog.alert(
+                gt("Could not open the orchestrator"),
+                error instanceof Error ? error.message : gt("An error occurred."),
+              );
+              return;
+            }
             selectDetail({
               name: "Thread",
               params: { environmentId, threadId: opened.value.threadId },

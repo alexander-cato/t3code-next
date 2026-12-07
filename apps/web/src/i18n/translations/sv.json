@@ -3076,6 +3076,7 @@
   "01c37ddc7489a372": "{error} Projektet finns i {path}.",
   "22beed0f82b431e3": "{error} Det visas i sidofältet när den här klienten har kommit ikapp.",
   "fc774dacd9d9002b": "CCode kunde inte lägga till projektet.",
+  "61dd7f9c504da8ba": "Det gick inte att öppna orkestreraren",
   "138dd2315e3b4853": "Anslut den valda miljön och försök igen.",
   "dc8fdfd5ac8c8080": "Anslut {environment} och försök igen.",
   "6c2742bb85832341": "{title} i den aktuella miljön",

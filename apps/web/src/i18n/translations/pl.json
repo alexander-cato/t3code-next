@@ -3076,6 +3076,7 @@
   "01c37ddc7489a372": "{error} Projekt znajduje się w {path}.",
   "22beed0f82b431e3": "{error} Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie.",
   "fc774dacd9d9002b": "CCode nie mógł dodać projektu.",
+  "61dd7f9c504da8ba": "Nie udało się otworzyć orkiestratora",
   "138dd2315e3b4853": "Połącz wybrane środowisko i spróbuj ponownie.",
   "dc8fdfd5ac8c8080": "Połącz {environment} i spróbuj ponownie.",
   "6c2742bb85832341": "{title} na bieżącym środowisku",

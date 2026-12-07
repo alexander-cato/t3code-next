@@ -3076,6 +3076,7 @@
   "01c37ddc7489a372": "{error} The project is in {path}.",
   "22beed0f82b431e3": "{error} It will appear in the sidebar once this client catches up.",
   "fc774dacd9d9002b": "CCode could not add the project.",
+  "61dd7f9c504da8ba": "Could not open the orchestrator",
   "138dd2315e3b4853": "Connect the selected environment and try again.",
   "dc8fdfd5ac8c8080": "Connect {environment} and try again.",
   "6c2742bb85832341": "{title} on the current environment",

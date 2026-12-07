@@ -4,10 +4,12 @@ import {
   HubError,
   HubTask,
   isOrchestratorThreadId,
+  isProviderAvailable,
   isRuntimeModeAbove,
   ORCHESTRATOR_THREAD_PREFIX,
   ProjectId,
   ProviderInteractionMode,
+  resolveProjectProviderInstanceEnabled,
   RuntimeMode,
   MessageId,
   ThreadId,
@@ -21,6 +23,8 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type ServerProvider,
+  type ServerSettings as Settings,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -123,6 +127,28 @@ const decodeTask = Schema.decodeUnknownEffect(Schema.fromJsonString(HubTask));
 const encodeConfig = Schema.encodeEffect(Schema.fromJsonString(StoredHubConfig));
 const decodeStoredTask = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredHubTask));
 const encodeTask = Schema.encodeEffect(Schema.fromJsonString(StoredHubTask));
+
+const firstUsableModel = (
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Settings,
+  projectId: ProjectId,
+) => {
+  for (const provider of providers) {
+    const models = provider.models.filter((model) => !model.isCustom);
+    const model = models.find((model) => model.isDefault) ?? models[0] ?? provider.models[0];
+    if (
+      model !== undefined &&
+      provider.enabled &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      isProviderAvailable(provider) &&
+      resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId)
+    ) {
+      return { instanceId: provider.instanceId, model: model.slug };
+    }
+  }
+  return null;
+};
 
 const TASK_PAGE_SIZE = 16;
 const taskBuckets = [
@@ -388,17 +414,19 @@ const make = Effect.gen(function* () {
       }
 
       const defaults = yield* projectDefaults(projectId);
+      const available = yield* providers.getProviders;
       const { selection } = resolveNewThreadModelSelection({
-        defaultSelection: defaults.defaultModelSelection,
+        defaultSelection:
+          defaults.defaultModelSelection ?? firstUsableModel(available, defaults, projectId),
         fallbackSelection: defaults.fallbackModelSelection,
-        providers: yield* providers.getProviders,
+        providers: available,
         settings: defaults,
         projectId,
         now: yield* Clock.currentTimeMillis,
       });
       if (selection == null) {
         return yield* new HubError({
-          message: "Choose a default model for this project before opening its orchestrator.",
+          message: "Set up a provider in Settings before opening the orchestrator.",
         });
       }
       const id = ThreadId.make(`${ORCHESTRATOR_THREAD_PREFIX}${yield* randomUuidV4}`);

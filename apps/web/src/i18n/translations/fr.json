@@ -3076,6 +3076,7 @@
   "01c37ddc7489a372": "{error} Le projet se trouve dans {path}.",
   "22beed0f82b431e3": "{error} Il apparaîtra dans la barre latérale une fois ce client synchronisé.",
   "fc774dacd9d9002b": "CCode n’a pas pu ajouter le projet.",
+  "61dd7f9c504da8ba": "Impossible d’ouvrir l’orchestrateur",
   "138dd2315e3b4853": "Connectez l’environnement sélectionné et réessayez.",
   "dc8fdfd5ac8c8080": "Connectez {environment} et réessayez.",
   "6c2742bb85832341": "{title} sur l’environnement actuel",

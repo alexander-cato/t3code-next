@@ -3076,6 +3076,7 @@
   "01c37ddc7489a372": "{error} El proyecto está en {path}.",
   "22beed0f82b431e3": "{error} Aparecerá en la barra lateral cuando este cliente se ponga al día.",
   "fc774dacd9d9002b": "CCode no pudo añadir el proyecto.",
+  "61dd7f9c504da8ba": "No se pudo abrir el orquestador",
   "138dd2315e3b4853": "Conecta el entorno seleccionado y vuelve a intentarlo.",
   "dc8fdfd5ac8c8080": "Conecta {environment} y vuelve a intentarlo.",
   "6c2742bb85832341": "{title} en el entorno actual",
