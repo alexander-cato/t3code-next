@@ -6,6 +6,7 @@ import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
 
 type NotificationMode = ClientSettings["notificationMode"];
+export type NotificationSoundCategory = ClientSettings["disabledNotificationSounds"][number];
 export const NOTIFICATION_MODE_LABELS = {
   off: msg("Off", { $context: "notification setting, no notifications or sound" }),
   notifications: msg("Notifications only"),
@@ -86,6 +87,74 @@ const buffers = new Map<string, Promise<AudioBuffer>>();
 /** When each sound's current playback ends, on the audio context's clock. */
 const playingUntil = new Map<string, number>();
 
+const customBuffers = new Map<NotificationSoundCategory, Promise<AudioBuffer | undefined>>();
+const MAX_SOUND_BYTES = 5 * 1024 * 1024;
+let soundChanges: BroadcastChannel | undefined;
+
+function notificationSoundChanges() {
+  if (!soundChanges && typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+    soundChanges = new BroadcastChannel("t3-notification-sounds");
+    soundChanges.onmessage = ({ data }) => {
+      if (data === "completion" || data === "input") customBuffers.delete(data);
+    };
+  }
+  return soundChanges;
+}
+
+function soundStore<T>(
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("t3-notification-sounds", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("sounds");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      const transaction = database.transaction("sounds", mode);
+      const request = operation(transaction.objectStore("sounds"));
+      transaction.oncomplete = () => {
+        database.close();
+        resolve(request.result);
+      };
+      transaction.onabort = () => {
+        database.close();
+        reject(transaction.error);
+      };
+    };
+  });
+}
+
+export async function setCustomNotificationSound(
+  kind: NotificationSoundCategory,
+  file: File | null,
+) {
+  if (file === null) {
+    await soundStore("readwrite", (store) => store.delete(kind));
+    customBuffers.delete(kind);
+    notificationSoundChanges()?.postMessage(kind);
+    return;
+  }
+  if (file.size > MAX_SOUND_BYTES) throw new Error("Notification sound exceeds 5 MiB.");
+  unlockNotificationAudio();
+  const decoded = await audioContext!.decodeAudioData(await file.arrayBuffer());
+  await soundStore("readwrite", (store) => store.put(file, kind));
+  customBuffers.set(kind, Promise.resolve(decoded));
+  notificationSoundChanges()?.postMessage(kind);
+}
+
+function customNotificationBuffer(context: AudioContext, kind: NotificationSoundCategory) {
+  if (typeof indexedDB === "undefined") return undefined;
+  notificationSoundChanges();
+  const cached = customBuffers.get(kind);
+  if (cached) return cached;
+  const pending = soundStore<Blob | undefined>("readonly", (store) => store.get(kind))
+    .then(async (file) => (file ? context.decodeAudioData(await file.arrayBuffer()) : undefined))
+    .catch(() => undefined);
+  customBuffers.set(kind, pending);
+  return pending;
+}
+
 function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
   if (!buffer) {
@@ -114,20 +183,28 @@ export function unlockNotificationAudio() {
 }
 
 export async function playNotificationSound(
-  kind: "completion" | "input",
+  kind: NotificationSoundCategory,
   shouldPlay: () => boolean,
+  volume = 100,
 ) {
-  if (!audioContext || audioContext.state !== "running") return;
+  if (!audioContext || audioContext.state !== "running" || volume <= 0) return;
   const context = audioContext;
   const url = kind === "completion" ? completionUrl : inputUrl;
   try {
-    const decoded = await loadNotificationBuffer(context, url);
+    const custom = customNotificationBuffer(context, kind);
+    const decoded = (custom && (await custom)) ?? (await loadNotificationBuffer(context, url));
     if (!shouldPlay() || context.state !== "running") return;
     // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
     if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
     const source = context.createBufferSource();
     source.buffer = decoded;
-    source.connect(context.destination);
+    if (volume === 100) {
+      source.connect(context.destination);
+    } else {
+      const gain = context.createGain();
+      gain.gain.value = volume / 100;
+      source.connect(gain).connect(context.destination);
+    }
     source.start();
     playingUntil.set(url, context.currentTime + decoded.duration);
   } catch {

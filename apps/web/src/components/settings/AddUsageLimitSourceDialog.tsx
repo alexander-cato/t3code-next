@@ -1,4 +1,10 @@
-import type { EnvironmentId, SecretReference, UnifiedSettings } from "@t3tools/contracts";
+import {
+  NATIVE_QUOTA_PROVIDERS,
+  type EnvironmentId,
+  type NativeQuotaProvider,
+  type SecretReference,
+  type UnifiedSettings,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
@@ -26,12 +32,14 @@ export function AddUsageLimitSourceDialog({
   environmentLabel,
   sources,
   kind = "cliproxy",
+  nativeProvider,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly kind?: "cliproxy" | "http";
+  readonly nativeProvider?: NativeQuotaProvider | undefined;
   readonly sources: UnifiedSettings["usageLimitSources"];
 }) {
   const gt = useGT();
@@ -43,11 +51,13 @@ export function AddUsageLimitSourceDialog({
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>("");
   const [keyValid, setKeyValid] = useState(true);
   const managementKey = typeof keyDraft === "string" ? keyDraft.trim() : keyDraft;
-  const trimmedUrl = url.trim();
+  const preset = nativeProvider ? NATIVE_QUOTA_PROVIDERS[nativeProvider] : undefined;
+  const trimmedUrl = preset?.url ?? url.trim();
   const http = kind === "http";
   const endpoint = URL.parse(trimmedUrl);
   const canSave =
     keyValid &&
+    (!preset || managementKey !== "") &&
     (http
       ? endpoint !== null &&
         /^https?:$/.test(endpoint.protocol) &&
@@ -69,6 +79,7 @@ export function AddUsageLimitSourceDialog({
       usageLimitSources: {
         [id]: {
           kind,
+          ...(nativeProvider ? { nativeProvider } : {}),
           ...(label.trim() ? { label: label.trim() } : {}),
           url: trimmedUrl,
           managementKey,
@@ -91,7 +102,13 @@ export function AddUsageLimitSourceDialog({
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {http ? <T>Add an HTTP quota source</T> : <T>Add a CLIProxyAPI hub</T>}
+            {preset ? (
+              gt("Add {provider} quota", { provider: preset.label })
+            ) : http ? (
+              <T>Add an HTTP quota source</T>
+            ) : (
+              <T>Add a CLIProxyAPI hub</T>
+            )}
           </DialogTitle>
           <DialogDescription>
             {http ? (
@@ -115,25 +132,39 @@ export function AddUsageLimitSourceDialog({
               save();
             }}
           >
-            <div className="grid gap-1.5">
-              <Label htmlFor="usage-source-url">
-                {http ? <T>Endpoint URL</T> : <T>Hub URL</T>}
-              </Label>
-              <Input
-                id="usage-source-url"
-                placeholder="https://hub.example.ts.net:8318"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-                autoFocus
-              />
-            </div>
+            {!preset ? (
+              <div className="grid gap-1.5">
+                <Label htmlFor="usage-source-url">
+                  {http ? <T>Endpoint URL</T> : <T>Hub URL</T>}
+                </Label>
+                <Input
+                  id="usage-source-url"
+                  placeholder="https://hub.example.ts.net:8318"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                  autoFocus
+                />
+              </div>
+            ) : null}
             <div className="grid gap-1.5">
               <Label htmlFor="usage-source-key">
-                {http ? <T>Bearer token (optional)</T> : <T>Management key</T>}
+                {preset ? (
+                  <T>API key</T>
+                ) : http ? (
+                  <T>Bearer token (optional)</T>
+                ) : (
+                  <T>Management key</T>
+                )}
               </Label>
               <SecretSourceInput
                 id="usage-source-key"
-                aria-label={http ? gt("Bearer token (optional)") : gt("Management key")}
+                aria-label={
+                  preset
+                    ? gt("API key")
+                    : http
+                      ? gt("Bearer token (optional)")
+                      : gt("Management key")
+                }
                 value={keyDraft}
                 sources={secretSources}
                 environmentId={environmentId}
@@ -148,7 +179,7 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <Input
                 id="usage-source-label"
-                placeholder={gt("Defaults to the hub's host name")}
+                placeholder={preset?.label ?? gt("Defaults to the hub's host name")}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />

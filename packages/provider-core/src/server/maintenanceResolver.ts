@@ -233,6 +233,32 @@ export function makeManualOnlyProviderMaintenanceCapabilities(input: {
   };
 }
 
+export const resolveMissingNpmCliInstall = Effect.fn("resolveMissingNpmCliInstall")(
+  function* (input: {
+    readonly provider: ProviderDriverKind;
+    readonly packageName: string;
+    readonly binary: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly allowInstallScript?: boolean;
+  }) {
+    if (yield* resolveCommandPath(input.binary, { env: input.env })) return null;
+    const npm = yield* resolveCommandPath("npm", { env: input.env });
+    if (!npm) return null;
+    return makeProviderMaintenanceCapabilities({
+      provider: input.provider,
+      packageName: input.packageName,
+      updateExecutable: npm,
+      updateArgs: ["install", "--global", `${input.packageName}@latest`],
+      updateLockKey: `npm-cli-install:${npm}`,
+      platform: yield* HostProcess.Platform,
+      env: {
+        ...input.env,
+        ...(input.allowInstallScript ? { npm_config_allow_scripts: input.packageName } : {}),
+      },
+    });
+  },
+);
+
 export function normalizeCommandPath(commandPath: string): string {
   return commandPath.replaceAll("\\", "/").toLowerCase();
 }

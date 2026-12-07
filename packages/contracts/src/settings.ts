@@ -23,6 +23,7 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
+import { NativeQuotaProvider } from "./providerUsageLimits.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -421,9 +422,22 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+const NotificationSoundVolume = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+const NotificationSoundCategory = Schema.Literals(["completion", "input"]);
+const NotificationMutedProjectKeys = Schema.Array(TrimmedNonEmptyString);
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
+  ),
+  notificationSoundVolume: NotificationSoundVolume.pipe(
+    Schema.withDecodingDefault(Effect.succeed(100)),
+  ),
+  disabledNotificationSounds: Schema.Array(NotificationSoundCategory).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  notificationMutedProjectKeys: NotificationMutedProjectKeys.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
   ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   diffColorScheme: DiffColorScheme.pipe(
@@ -979,6 +993,7 @@ export type AntigravitySettings = typeof AntigravitySettings.Type;
 
 export const UsageLimitSourceConfig = Schema.Struct({
   kind: Schema.Literals(["cliproxy", "http"]),
+  nativeProvider: Schema.optional(NativeQuotaProvider),
   label: Schema.optional(TrimmedNonEmptyString),
   url: TrimmedNonEmptyString,
   managementKey: SettingsSecretValue.pipe(
@@ -2182,6 +2197,9 @@ export function requiredScopesForProjectMutation(
 
 export const ClientSettingsPatch = Schema.Struct({
   notificationMode: Schema.optionalKey(NotificationMode),
+  notificationSoundVolume: Schema.optionalKey(NotificationSoundVolume),
+  disabledNotificationSounds: Schema.optionalKey(Schema.Array(NotificationSoundCategory)),
+  notificationMutedProjectKeys: Schema.optionalKey(NotificationMutedProjectKeys),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),

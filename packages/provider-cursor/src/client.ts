@@ -7,7 +7,7 @@ export const cursorClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("cursor"),
   label: "Cursor",
   modelFamilies: ["Grok "],
-  acpRegistryAgentIds: ["cursor"],
+  // The built-in SDK and the registry's Cursor CLI are separate ways to run Cursor.
   settingsSchema: CursorSettings,
   environmentFields: [
     {

@@ -4589,7 +4589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-  ) {
+  ): Effect.fn.Return<void, OrchestratorV2Error> {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -7995,9 +7995,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.providerTurns.filter((candidate) => candidate.nodeId === target?.rootNodeId),
         target?.activeAttemptId,
       );
-      // The client may still show a running turn while its completion is being
-      // projected. Preserve the submission as a new turn when steering is too late.
-      if (
+      const targetEnded =
         target !== undefined &&
         (target.status === "completed" ||
           (dispatchMode.type === "restart_active" && !isActiveRun(target)) ||
@@ -8006,8 +8004,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (turn.status === "completed" ||
               (dispatchMode.type === "restart_active" &&
                 turn.status !== "pending" &&
-                turn.status !== "running"))))
+                turn.status !== "running"))));
+      if (
+        dispatchMode.type === "restart_active" &&
+        dispatchMode.onStale === "set_model_selection" &&
+        command.modelSelection !== undefined &&
+        (target === undefined ||
+          targetEnded ||
+          projection.messages.some(
+            (message) => message.id === target.userMessageId && isNativeMaintenanceCommand(message),
+          ) ||
+          (yield* projectionStore
+            .getThreadRecords(command.threadId, ["turnItems"], {
+              turnItemRunId: targetRunId,
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["running"],
+            })
+            .pipe(mapDispatchError(command))).turnItems.length > 0 ||
+          (yield* stopReachedRun(command, command.threadId, targetRunId)))
       ) {
+        yield* dispatchThreadMutation(
+          {
+            type: "thread.model-selection.set",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            modelSelection: command.modelSelection,
+          },
+          events,
+          effects,
+        );
+        return;
+      }
+      // Preserve the user's message when a steer arrives after its target ended.
+      if (targetEnded) {
         dispatchMode = { type: "start_immediately" };
       }
     }
@@ -17007,7 +17036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
-    expectedThreadSequence?: number,
+    observedThreadSequence?: number,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -17030,11 +17059,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
-    if (expectedThreadSequence !== undefined) {
+    if (observedThreadSequence !== undefined) {
       const sequence = yield* eventSink
         .latestSequence({ threadId: commandThreadId(command) })
         .pipe(mapDispatchError(command));
-      if (sequence !== expectedThreadSequence) {
+      if (sequence !== observedThreadSequence) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -17042,6 +17071,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    // Provider events can finish or compact the targeted turn while the restart is planned.
+    const expectedThreadSequence =
+      observedThreadSequence ??
+      (command.type === "message.dispatch" &&
+      command.dispatchMode.type === "restart_active" &&
+      command.dispatchMode.onStale === "set_model_selection"
+        ? yield* eventSink
+            .latestSequence({ threadId: command.threadId })
+            .pipe(mapDispatchError(command))
+        : undefined);
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
