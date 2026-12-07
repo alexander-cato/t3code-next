@@ -852,7 +852,12 @@ it.effect("waits out worktree setup, then reports an agent's finished task once"
       yield* Ref.update(worker, (run) => run && { ...run, status: "completed" as const });
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.takeAll(reports)).toMatchObject([
-        { threadId: coordinator, text: expect.stringContaining("(key slow) is now completed") },
+        {
+          threadId: coordinator,
+          text: expect.stringMatching(
+            /^Task \[Slow setup\]\(t3-thread:\/\/v1\/hub-worker:\S+\) \(key slow\) is now completed\./,
+          ),
+        },
       ]);
 
       yield* Ref.set(worker, null);

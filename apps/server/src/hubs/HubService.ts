@@ -27,6 +27,7 @@ import {
   type ServerSettings as Settings,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
@@ -778,6 +779,10 @@ const make = Effect.gen(function* () {
       state: HubTask["state"],
       detail: string | null,
     ) {
+      const worker = formatThreadLink(
+        { environmentId: null, threadId: task.workerThreadId },
+        task.title,
+      );
       const id = `orchestrator-report:${task.workerThreadId}:${task.updatedAt}:${state}`;
       yield* threads.sendToThread({
         projectId: thread.projectId,
@@ -785,9 +790,9 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(id),
         messageId: MessageId.make(id),
         text: [
-          `Task "${task.title}" (key ${task.key}) is now ${state}.`,
+          `Task ${worker} (key ${task.key}) is now ${state}.`,
           detail,
-          `Read worker thread ${task.workerThreadId} for the result, then continue or report to the user.`,
+          "Read its thread for the result, then continue or report to the user.",
         ]
           .filter(Boolean)
           .join(" "),
