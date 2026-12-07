@@ -1,8 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  defaultHubConfig,
   groupHubTasks,
   hubBusyWorkerCount,
   hubTaskActions,
@@ -35,7 +33,6 @@ import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { hubEnvironment, useThreadHub } from "../../state/hubs";
-import { environmentThreadShells } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -50,8 +47,6 @@ export function ThreadHubSheet({ route }: StaticScreenProps<HubTarget>) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const target = route.params;
-  const threadRef = scopeThreadRef(target.environmentId, target.threadId);
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const query = useThreadHub(target.environmentId, target.threadId);
   const canConfigure = useAtomValue(hubEnvironment.configure.permissionAtom(target.environmentId));
   const configure = useAtomCommand(hubEnvironment.configure, { label: "hub configure" });
@@ -89,29 +84,9 @@ export function ThreadHubSheet({ route }: StaticScreenProps<HubTarget>) {
         )}
       </View>
     ) : config === null ? (
-      <View className="gap-4 px-5 pt-4">
-        <Text className="text-sm text-foreground-muted">
-          <T>
-            A Hub hands tasks to up to 8 worker chats at once and queues the rest. Workers share
-            your instructions, a memory file and a library of notes.
-          </T>
-        </Text>
-        {canConfigure ? (
-          <HubActionButton
-            label={gt("Start Hub")}
-            tone="primary"
-            loading={configuring}
-            onPress={() => void saveConfig(defaultHubConfig(thread?.title ?? ""))}
-          />
-        ) : (
-          <Text className="text-sm text-foreground-muted">
-            <T>This connection can't change this Hub.</T>
-          </Text>
-        )}
-        <Text className="text-xs text-foreground-muted">
-          <T>Set instructions and edit memory and library notes from the desktop or web app.</T>
-        </Text>
-      </View>
+      <Text className="px-5 pt-4 text-sm text-foreground-muted">
+        <T>Open the orchestrator from the command palette.</T>
+      </Text>
     ) : (
       <HubTaskList
         environmentId={target.environmentId}
@@ -125,7 +100,7 @@ export function ThreadHubSheet({ route }: StaticScreenProps<HubTarget>) {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
-        title={gt("Hub", { $context: "right panel tab for a coordinator chat's workers" })}
+        title={gt("Workers", { $context: "right panel tab for an orchestrator chat's workers" })}
         onClose={() => navigation.goBack()}
       />
       <ScreenContent>
@@ -202,7 +177,7 @@ function HubTaskList(props: {
       <View className="gap-0.5">
         <Text className="font-t3-medium text-base text-foreground">
           {props.config.paused
-            ? gt("Hub paused")
+            ? gt("Workers paused")
             : gt("{busy} of {limit} workers busy", { busy, limit: props.config.concurrency })}
         </Text>
         <Text className="text-xs text-foreground-muted">
@@ -219,7 +194,7 @@ function HubTaskList(props: {
       {groups.length === 0 ? (
         <Text className="text-sm text-foreground-muted">
           <T>
-            No tasks yet. Ask this chat to plan the work: agents can add and update the Hub's tasks.
+            No tasks yet. Ask this chat to plan the work: agents can add and update these tasks.
           </T>
         </Text>
       ) : null}

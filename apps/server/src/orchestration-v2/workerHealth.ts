@@ -15,6 +15,10 @@ export const workerToolTypes = [
   "web_search",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
+/** Only the orchestrator's own turns carry this, so other chats' context does not grow. */
+export const orchestratorInstructions =
+  "[This chat is the project's orchestrator. Answer questions yourself, and hand real work to workers with the t3_hub tool: add each task with enqueue true. Every worker gets its own worktree. You get a message when a task you queued finishes or needs attention, so end your turn instead of waiting for it.]";
+
 type WorkerMessage = { readonly threadId: ThreadId; readonly messageId: MessageId };
 
 export const legacyHubWorkerModeCeiling = {
@@ -22,9 +26,11 @@ export const legacyHubWorkerModeCeiling = {
   interactionMode: "plan",
 } as const;
 
+export const isHubWorkerThread = (threadId: ThreadId) => threadId.startsWith("hub-worker:");
+
 export function isHubWorkerWork(message: WorkerMessage) {
   return (
-    message.threadId.startsWith("hub-worker:") &&
+    isHubWorkerThread(message.threadId) &&
     (message.messageId === `hub-message:${message.threadId}` ||
       message.messageId.startsWith(`hub-retry:${message.threadId}:`))
   );
@@ -37,7 +43,7 @@ export function isDelegatedWorkerNudge(message: WorkerMessage) {
 export function isWorkerNudge(message: WorkerMessage) {
   return (
     isDelegatedWorkerNudge(message) ||
-    (message.threadId.startsWith("hub-worker:") &&
+    (isHubWorkerThread(message.threadId) &&
       message.messageId.startsWith(`hub-nudge:${message.threadId}:`))
   );
 }
