@@ -1666,6 +1666,7 @@ function OpenCommandPaletteDialog(props: {
 
   if (
     currentProject &&
+    !isScratchProject(currentProject, scratchWorkspaceRootFor(currentProject.environmentId)) &&
     environments.find((environment) => environment.environmentId === currentProject.environmentId)
       ?.serverConfig?.environment.capabilities.projectOrchestrators === true
   ) {

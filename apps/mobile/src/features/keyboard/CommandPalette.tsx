@@ -418,7 +418,13 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
-      if (hubsSupported && activeThread) {
+      const inProject = projects.some(
+        (project) =>
+          project.environmentId === activeThread?.environmentId &&
+          project.id === activeThread.projectId &&
+          !project.isScratch,
+      );
+      if (hubsSupported && activeThread && inProject) {
         actions.push({
           key: "openOrchestrator",
           kind: "action",

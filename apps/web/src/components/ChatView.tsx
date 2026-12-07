@@ -53,6 +53,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -3130,6 +3131,19 @@ export default function ChatView(props: ChatViewProps) {
     activeThread !== undefined &&
     isOrchestratorThreadId(activeThread.id) &&
     serverConfig?.environment.capabilities.projectOrchestrators === true;
+  const orchestratorOffered =
+    activeProject !== null &&
+    !activeProject.isScratch &&
+    canOperateThread &&
+    activeThread !== undefined &&
+    !isOrchestratorThreadId(activeThread.id) &&
+    serverConfig?.environment.capabilities.projectOrchestrators === true;
+  const openOrchestrator = useOpenOrchestrator();
+  const openOrchestratorStable = useStableCallback(() => {
+    if (activeProject) {
+      void openOrchestrator(scopeProjectRef(activeProject.environmentId, activeProject.id));
+    }
+  });
   const openHubStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
   });
@@ -3711,6 +3725,7 @@ export default function ChatView(props: ChatViewProps) {
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
+              {...(orchestratorOffered ? { onOpenOrchestrator: openOrchestratorStable } : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
           </header>

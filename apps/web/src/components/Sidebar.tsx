@@ -77,6 +77,7 @@ import {
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
+  NetworkIcon,
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -1323,6 +1324,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const openOrchestrator = useOpenOrchestrator();
   const orchestratorSupported = (group: SidebarProjectSnapshot) =>
+    !group.isScratch &&
     serverConfigs.get(group.environmentId)?.environment.capabilities.projectOrchestrators === true;
   const openProjectOrchestrator = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
@@ -3388,21 +3390,47 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   ) : null
                                 }
                                 settings={
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    tabIndex={-1}
-                                    aria-hidden="true"
-                                    title={gt("Project settings for {project}", {
-                                      project: project.displayName,
-                                    })}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                      void handleProjectSettings(event, project);
-                                    }}
-                                  >
-                                    <SettingsIcon className="size-3.5" />
-                                  </Button>
+                                  <>
+                                    {orchestratorSupported(project) ? (
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        tabIndex={-1}
+                                        aria-hidden="true"
+                                        title={gt("Open {project} orchestrator", {
+                                          project: project.displayName,
+                                        })}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          event.preventDefault();
+                                          event.stopPropagation();
+                                          suppressNextScopeChangeRef.current = true;
+                                          dispatchProjectScopeMenu({
+                                            type: "open-changed",
+                                            open: false,
+                                          });
+                                          openProjectOrchestrator(project);
+                                        }}
+                                      >
+                                        <NetworkIcon className="size-3.5" />
+                                      </Button>
+                                    ) : null}
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost-muted"
+                                      tabIndex={-1}
+                                      aria-hidden="true"
+                                      title={gt("Project settings for {project}", {
+                                        project: project.displayName,
+                                      })}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onClick={(event) => {
+                                        void handleProjectSettings(event, project);
+                                      }}
+                                    >
+                                      <SettingsIcon className="size-3.5" />
+                                    </Button>
+                                  </>
                                 }
                               />
                             ) : (

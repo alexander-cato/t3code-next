@@ -2678,6 +2678,7 @@
   "1c8fc3c4a42949ab": "Projekt: {projects}",
   "165511761be2855c": "Sök projekt",
   "a46a6467883575a4": "Sök projekt...",
+  "02962b4b38867145": "Öppna orkestreraren för {project}",
   "fdc0e086438a3045": "Projektinställningar för {project}",
   "4c1197b422538300": "Sökresultat för trådar",
   "792fd010fcd31023": "Kunde inte söka i trådmeddelanden",
@@ -3590,6 +3591,7 @@
     },
     " via en länkad miljö."
   ],
+  "2e96a6b4384fb03d": "Orkestrerare",
   "601807baf4e25b94": "Förhandsvisa {name}",
   "922a18febd2c86d7": "Förhandsvisa bild",
   "932e6e0577492ff3": "Ljudet är inte tillgängligt",
@@ -12885,7 +12887,6 @@
   "18fc8976ddb6783d": ", misslyckades",
   "10ae251c9435642b": ", klar",
   "ef436cc0f1cee213": ", arbetar",
-  "02962b4b38867145": "Öppna orkestreraren för {project}",
   "2c3bb8ccf6c38078": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
   "0f90824868d6c3af": "Ny tråd ({shortcut})",

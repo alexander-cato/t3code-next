@@ -2678,6 +2678,7 @@
   "1c8fc3c4a42949ab": "Proyectos: {projects}",
   "165511761be2855c": "Buscar proyectos",
   "a46a6467883575a4": "Buscar proyectos...",
+  "02962b4b38867145": "Abrir el orquestador de {project}",
   "fdc0e086438a3045": "Ajustes del proyecto {project}",
   "4c1197b422538300": "Resultados de búsqueda de hilos",
   "792fd010fcd31023": "No se pudo buscar en los mensajes de los hilos",
@@ -3590,6 +3591,7 @@
     },
     " a través de un entorno vinculado."
   ],
+  "2e96a6b4384fb03d": "Orquestador",
   "601807baf4e25b94": "Vista previa de {name}",
   "922a18febd2c86d7": "Vista previa de la imagen",
   "932e6e0577492ff3": "Audio no disponible",
@@ -12872,7 +12874,6 @@
   "18fc8976ddb6783d": ", con errores",
   "10ae251c9435642b": ", terminado",
   "ef436cc0f1cee213": ", en curso",
-  "02962b4b38867145": "Abrir el orquestador de {project}",
   "2c3bb8ccf6c38078": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
   "0f90824868d6c3af": "Nuevo hilo ({shortcut})",

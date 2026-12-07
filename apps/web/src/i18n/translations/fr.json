@@ -2678,6 +2678,7 @@
   "1c8fc3c4a42949ab": "Projets : {projects}",
   "165511761be2855c": "Rechercher des projets",
   "a46a6467883575a4": "Rechercher des projets...",
+  "02962b4b38867145": "Ouvrir l’orchestrateur de {project}",
   "fdc0e086438a3045": "Paramètres du projet {project}",
   "4c1197b422538300": "Résultats de la recherche de fils",
   "792fd010fcd31023": "Impossible de rechercher dans les messages des fils",
@@ -3590,6 +3591,7 @@
     },
     " via un environnement associé."
   ],
+  "2e96a6b4384fb03d": "Orchestrateur",
   "601807baf4e25b94": "Aperçu de {name}",
   "922a18febd2c86d7": "Aperçu de l’image",
   "932e6e0577492ff3": "Audio indisponible",
@@ -12877,7 +12879,6 @@
   "18fc8976ddb6783d": ", en échec",
   "10ae251c9435642b": ", terminé",
   "ef436cc0f1cee213": ", en cours",
-  "02962b4b38867145": "Ouvrir l’orchestrateur de {project}",
   "2c3bb8ccf6c38078": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
   "0f90824868d6c3af": "Nouveau fil ({shortcut})",

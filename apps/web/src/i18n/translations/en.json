@@ -2678,6 +2678,7 @@
   "1c8fc3c4a42949ab": "Projects: {projects}",
   "165511761be2855c": "Search projects",
   "a46a6467883575a4": "Search projects...",
+  "02962b4b38867145": "Open {project} orchestrator",
   "fdc0e086438a3045": "Project settings for {project}",
   "4c1197b422538300": "Thread search results",
   "792fd010fcd31023": "Couldn't search thread messages",
@@ -3590,6 +3591,7 @@
     },
     " through a linked environment."
   ],
+  "2e96a6b4384fb03d": "Orchestrator",
   "601807baf4e25b94": "Preview {name}",
   "922a18febd2c86d7": "Preview image",
   "932e6e0577492ff3": "Audio unavailable",
@@ -12886,7 +12888,6 @@
   "18fc8976ddb6783d": ", failed",
   "10ae251c9435642b": ", done",
   "ef436cc0f1cee213": ", working",
-  "02962b4b38867145": "Open {project} orchestrator",
   "2c3bb8ccf6c38078": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "0f90824868d6c3af": "New thread ({shortcut})",

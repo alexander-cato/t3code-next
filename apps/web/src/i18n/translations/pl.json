@@ -2678,6 +2678,7 @@
   "1c8fc3c4a42949ab": "Projekty: {projects}",
   "165511761be2855c": "Szukaj projektów",
   "a46a6467883575a4": "Szukaj projektów...",
+  "02962b4b38867145": "Otwórz orkiestratora projektu {project}",
   "fdc0e086438a3045": "Ustawienia projektu dla {project}",
   "4c1197b422538300": "Wyniki wyszukiwania wątków",
   "792fd010fcd31023": "Nie udało się przeszukać wiadomości wątków",
@@ -3590,6 +3591,7 @@
     },
     " przez powiązane środowisko."
   ],
+  "2e96a6b4384fb03d": "Orkiestrator",
   "601807baf4e25b94": "Podgląd {name}",
   "922a18febd2c86d7": "Podgląd obrazu",
   "932e6e0577492ff3": "Dźwięk niedostępny",
@@ -12886,7 +12888,6 @@
   "18fc8976ddb6783d": ", niepowodzenie",
   "10ae251c9435642b": ", gotowe",
   "ef436cc0f1cee213": ", pracuje",
-  "02962b4b38867145": "Otwórz orkiestratora projektu {project}",
   "2c3bb8ccf6c38078": "Ukryj powiadomienie o aktualizacji dostawcy",
   "3cef7762c22f5fb1": "Ukryj do zmiany stanu dostawcy",
   "0f90824868d6c3af": "Nowy wątek ({shortcut})",

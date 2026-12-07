@@ -2678,6 +2678,7 @@
   "1c8fc3c4a42949ab": "Projekte: {projects}",
   "165511761be2855c": "Projekte durchsuchen",
   "a46a6467883575a4": "Projekte durchsuchen...",
+  "02962b4b38867145": "Orchestrator von {project} öffnen",
   "fdc0e086438a3045": "Projekteinstellungen für {project}",
   "4c1197b422538300": "Suchergebnisse für Threads",
   "792fd010fcd31023": "Thread-Nachrichten konnten nicht durchsucht werden",
@@ -3591,6 +3592,7 @@
     },
     " über eine verknüpfte Umgebung gestartet."
   ],
+  "2e96a6b4384fb03d": "Orchestrator",
   "601807baf4e25b94": "Vorschau von {name}",
   "922a18febd2c86d7": "Bildvorschau",
   "932e6e0577492ff3": "Audio nicht verfügbar",
@@ -12879,7 +12881,6 @@
   "18fc8976ddb6783d": ", fehlgeschlagen",
   "10ae251c9435642b": ", fertig",
   "ef436cc0f1cee213": ", arbeitet",
-  "02962b4b38867145": "Orchestrator von {project} öffnen",
   "2c3bb8ccf6c38078": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
   "0f90824868d6c3af": "Neuer Thread ({shortcut})",
