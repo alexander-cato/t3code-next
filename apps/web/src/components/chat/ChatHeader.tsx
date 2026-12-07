@@ -18,6 +18,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -62,6 +63,7 @@ interface ChatHeaderProps {
   /** Absent in the orchestrator chat itself and where the project has none. */
   onOpenOrchestrator?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  accountControl?: ReactNode;
 }
 
 function resolveRenameCommit(input: {
@@ -88,6 +90,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenProjectSettings,
   onOpenOrchestrator,
   onFindInThread,
+  accountControl,
 }: ChatHeaderProps) {
   const gt = useGT();
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
@@ -427,6 +430,7 @@ export const ChatHeader = memo(function ChatHeader({
           </span>
         </Button>
       ) : null}
+      {accountControl}
     </div>
   );
 });

@@ -1,4 +1,9 @@
-import type { EnvironmentId, UnifiedSettings } from "@t3tools/contracts";
+import {
+  NATIVE_QUOTA_PROVIDERS,
+  type EnvironmentId,
+  type NativeQuotaProvider,
+  type UnifiedSettings,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
@@ -14,6 +19,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { AddUsageLimitSourceDialog } from "./AddUsageLimitSourceDialog";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -34,7 +40,7 @@ export function UsageProviderSettings({
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const [adding, setAdding] = useState<"cliproxy" | "http" | null>(null);
+  const [adding, setAdding] = useState<"cliproxy" | "http" | NativeQuotaProvider | null>(null);
   const entries = Object.entries(sources);
 
   return (
@@ -43,7 +49,7 @@ export function UsageProviderSettings({
         {...searchableSetting("usage-providers")}
         headerAction={
           !readOnly ? (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button size="xs" variant="outline" onClick={() => setAdding("cliproxy")}>
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add hub</T>
@@ -52,6 +58,19 @@ export function UsageProviderSettings({
                 <PlusIcon className="size-3" aria-hidden />
                 <T>Add HTTP source</T>
               </Button>
+              <Menu>
+                <MenuTrigger render={<Button size="xs" variant="outline" />}>
+                  <PlusIcon />
+                  <T>Add provider quota</T>
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {(["minimax", "kimi", "glm"] as const).map((provider) => (
+                    <MenuItem key={provider} onClick={() => setAdding(provider)}>
+                      {NATIVE_QUOTA_PROVIDERS[provider].label}
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
             </div>
           ) : null
         }
@@ -60,8 +79,10 @@ export function UsageProviderSettings({
           <SettingsRow title={gt("No usage sources configured.")} />
         ) : (
           entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME;
-            const label = source.label?.trim() || source.url;
+            const preset = source.nativeProvider && NATIVE_QUOTA_PROVIDERS[source.nativeProvider];
+            const kindLabel =
+              preset?.label ?? (source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME);
+            const label = source.label?.trim() || preset?.label || source.url;
             return (
               <SettingsRow
                 key={id}
@@ -88,7 +109,8 @@ export function UsageProviderSettings({
       {adding && !readOnly ? (
         <AddUsageLimitSourceDialog
           open
-          kind={adding}
+          kind={adding === "cliproxy" ? "cliproxy" : "http"}
+          nativeProvider={adding === "cliproxy" || adding === "http" ? undefined : adding}
           onOpenChange={(open) => {
             if (!open) setAdding(null);
           }}

@@ -144,7 +144,12 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
+import { contextMenuSourceOf } from "../contextMenuSource";
+import {
+  projectGroupNotificationsMuted,
+  setProjectGroupNotificationsMuted,
+} from "../projectNotificationSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1339,6 +1344,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
+      const muted = projectGroupNotificationsMuted(getClientSettings(), group.memberProjectRefs);
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -1348,6 +1354,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ? [{ id: "orchestrator", label: gt("Open orchestrator") }]
                 : []),
               { id: "copy-path", label: gt("Copy path") },
+              {
+                id: "toggle-notifications",
+                label: muted
+                  ? gt("Unmute project notifications")
+                  : gt("Mute project notifications"),
+              },
               ...(canPinProject(group)
                 ? [
                     group.pinned
@@ -1371,6 +1383,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
+            return;
+          case "toggle-notifications":
+            await setProjectGroupNotificationsMuted(group.memberProjectRefs, !muted).catch(() =>
+              toastManager.add({
+                type: "error",
+                title: gt("Could not save notification settings"),
+              }),
+            );
             return;
           case "pin":
           case "unpin":
@@ -3350,7 +3370,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             // The icon badge marks selection; Base UI's single value would shade one row.
                             data-selected={undefined}
                             onContextMenu={(event) => {
-                              if (project) handleProjectSettings(event, project);
+                              if (!project) return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              suppressNextScopeChangeRef.current = true;
+                              dispatchProjectScopeMenu({ type: "project-settings-opened" });
+                              handleProjectFolderContextMenu(
+                                project,
+                                { x: event.clientX, y: event.clientY },
+                                contextMenuSourceOf(event),
+                              );
                             }}
                           >
                             <ProjectScopeRowIcon isSelected={isSelected}>

@@ -24,6 +24,24 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+const CLAUDE_WEEKLY_SCOPE_PREFIX = "seven_day_";
+const claudeScopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+export function claudeWeeklyWindowId(displayName: string): string {
+  return `${CLAUDE_WEEKLY_SCOPE_PREFIX}${claudeScopeToken(displayName)}`;
+}
+
+export function claudeQuotaWindowMatchesModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith(CLAUDE_WEEKLY_SCOPE_PREFIX)) return true;
+  return (
+    model !== null &&
+    claudeScopeToken(model).includes(window.id.slice(CLAUDE_WEEKLY_SCOPE_PREFIX.length))
+  );
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
