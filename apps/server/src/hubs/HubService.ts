@@ -285,10 +285,16 @@ const make = Effect.gen(function* () {
     const cwd = Option.getOrUndefined(project)?.workspaceRoot;
     if (cwd === undefined) return yield* new HubError({ message: "This project is unavailable." });
     const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
-    const branch =
+    let branch =
       remote === null
         ? null
         : yield* git.resolveDefaultBranchName(cwd, remote).pipe(Effect.orElseSucceed(() => null));
+    // A single-branch clone may not record the remote's default branch.
+    if (remote !== null && branch === null && newWorktreesStartFromOrigin) {
+      branch = yield* git
+        .queryDefaultBranchName(cwd, remote)
+        .pipe(Effect.orElseSucceed(() => null));
+    }
     return branch === null
       ? ({ type: "worktree", baseRef: "HEAD", startFromOrigin: false } as const)
       : ({
@@ -805,7 +811,7 @@ const make = Effect.gen(function* () {
           .join(" "),
         attachments: [],
         mode: "queue",
-        senderThreadId: task.workerThreadId,
+        ...(started ? { senderThreadId: task.workerThreadId } : {}),
         createdBy: "agent",
         creationSource: "server",
       });

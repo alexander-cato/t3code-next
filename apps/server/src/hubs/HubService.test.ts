@@ -76,6 +76,7 @@ const signedOut: ServerProvider = {
 const setup = Effect.fnUntraced(function* (
   acknowledgeLaunch = false,
   initialRunStatus: OrchestrationV2Run["status"] = "running",
+  localDefaultBranch: string | null = "trunk",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-hub-" });
@@ -210,7 +211,8 @@ const setup = Effect.fnUntraced(function* (
         }),
         Layer.mock(GitWorkflow.GitWorkflowService)({
           resolvePrimaryRemoteName: () => Effect.succeed("origin"),
-          resolveDefaultBranchName: () => Effect.succeed("trunk"),
+          resolveDefaultBranchName: () => Effect.succeed(localDefaultBranch),
+          queryDefaultBranchName: () => Effect.succeed("advertised"),
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
           isNonGitProject: () => Effect.succeed(false),
@@ -289,7 +291,7 @@ const setup = Effect.fnUntraced(function* (
 
 it.effect("keeps FIFO capacity and redelivers only the same durable launch for a task key", () =>
   Effect.gen(function* () {
-    const { layer, launches, reports } = yield* setup();
+    const { layer, launches, reports } = yield* setup(false, "running", null);
     yield* Effect.gen(function* () {
       const hubs = yield* Hubs.HubService;
       const config = {
@@ -322,7 +324,10 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
       expect(first).toMatchObject({
         type: "thread.create",
         modelSelection: edited.modelSelection,
-        initialMessage: { text: expect.stringContaining("Report changes.") },
+        initialMessage: {
+          text: expect.stringContaining("Report changes."),
+          workspaceStrategy: { baseRef: "origin/advertised", startFromOrigin: true },
+        },
       });
       yield* TestClock.adjust("3 minutes");
       expect(yield* Queue.take(launches)).toEqual(first);
@@ -345,9 +350,11 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
 
       // Its worker chat was never created, so there is nothing to link to.
       yield* TestClock.adjust("10 minutes");
-      expect(yield* Queue.takeAll(reports)).toMatchObject([
+      const unstarted = yield* Queue.takeAll(reports);
+      expect(unstarted).toMatchObject([
         { text: expect.stringMatching(/^Task "First" \(key second\) is now waiting_on_user\./) },
       ]);
+      expect(unstarted[0]).not.toHaveProperty("senderThreadId");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
 );
