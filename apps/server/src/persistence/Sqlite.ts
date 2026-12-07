@@ -9,6 +9,7 @@ import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as DatabaseBackup from "./DatabaseBackup.ts";
+import { forkManifest } from "./forkMigrationHistory.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
@@ -70,7 +71,9 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
 const migrateFile = Effect.fn("SqlitePersistence.migrateFile")(function* (dbPath: string) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' LIMIT 1`;
-  const target = migrationManifest.at(-1)?.join("_") ?? "";
+  const target = [migrationManifest.at(-1), forkManifest.at(-1)]
+    .map((entry) => entry?.join("_"))
+    .join("+");
   let archive: string | undefined;
   yield* runMigrations(
     {},

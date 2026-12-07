@@ -2,33 +2,31 @@
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 
+import { adoptedForkHistory, forkLedger } from "./forkMigrationHistory.ts";
 import { migrationManifest } from "./Migrations.ts";
 
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 
 /** Migrations the database records, read-only. A missing or new database records none; one that
  * exists but cannot be read is null, since its history is unknown. */
-export function recordedMigrations(
-  databasePath: string,
-): ReadonlyArray<{ readonly id: number; readonly name: string }> | null {
+export function recordedMigrations(databasePath: string) {
   let db: NodeSqlite.DatabaseSync;
   try {
     db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   } catch {
     // oxlint-disable-next-line t3code/no-sync-filesystem -- Existing read-only SQLite preflight resolves a missing database synchronously.
-    return NodeFS.existsSync(databasePath) ? null : [];
+    return NodeFS.existsSync(databasePath) ? null : { shared: [], fork: [] };
   }
   try {
-    const hasTable = db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'",
-      )
-      .get();
-    if (hasTable === undefined) return [];
-    return db
-      .prepare("SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id")
-      .all()
-      .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
+    function rows(table: "effect_sql_migrations" | typeof forkLedger) {
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table))
+        return [];
+      return db
+        .prepare(`SELECT migration_id, name FROM ${table} ORDER BY migration_id`)
+        .all()
+        .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
+    }
+    return { shared: rows("effect_sql_migrations"), fork: rows(forkLedger) };
   } catch {
     return null;
   } finally {
@@ -46,5 +44,8 @@ export function databaseMigrationHead(databasePath: string): number | undefined 
   const recorded = recordedMigrations(databasePath);
   return recorded === null
     ? undefined
-    : Math.max(BUILD_MIGRATION_HEAD, ...recorded.map(({ id }) => id));
+    : Math.max(
+        BUILD_MIGRATION_HEAD,
+        ...(adoptedForkHistory(recorded.shared)?.shared ?? recorded.shared).map(({ id }) => id),
+      );
 }
