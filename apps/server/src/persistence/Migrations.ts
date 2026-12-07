@@ -9,6 +9,13 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import {
+  adoptedForkHistory,
+  forkEntries,
+  forkHistoryConflicts,
+  forkLedger,
+  readForkHistory,
+} from "./forkMigrationHistory.ts";
 import { reconcileV2PreviewMigration } from "./reconcileV2PreviewMigration.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
@@ -133,10 +140,12 @@ import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
 import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
 import Migration0121 from "./Migrations/121_AgentFeedbackErrorCode.ts";
 import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
-import Migration0123 from "./Migrations/123_CoordinatorHubs.ts";
-import Migration0124 from "./Migrations/124_ThreadNotes.ts";
-import Migration0125 from "./Migrations/125_NativeSubagentMessages.ts";
-import Migration0126 from "./Migrations/126_HubTaskPages.ts";
+
+import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
+import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
+import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
+import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
+import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -262,45 +271,16 @@ const migrationEntries = [
   [120, "PeerLinkReachabilityErrors", Migration0120],
   [121, "AgentFeedbackErrorCode", Migration0121],
   [122, "WorkflowOpenedRunReceipts", Migration0122],
-  [123, "CoordinatorHubs", Migration0123],
-  [124, "ThreadNotes", Migration0124],
-  [125, "NativeSubagentMessages", Migration0125],
-  [126, "HubTaskPages", Migration0126],
+  [123, "WorkflowRunTagIndex", Migration0123],
+  [124, "PullRequestThreadIndex", Migration0124],
+  [125, "WorkflowRunReferenceLookup", Migration0125],
+  [126, "ScheduledTaskPendingOutcome", Migration0126],
+  [127, "ScheduledRunPromptIndex", Migration0127],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
-const makeMigrationLoader = (throughId?: number) =>
-  Migrator.fromRecord(
-    Object.fromEntries(
-      migrationEntries
-        .filter(([id]) => throughId === undefined || id <= throughId)
-        .map(([id, name, migration]) => [`${id}_${name}`, migration]),
-    ),
-  );
-
 const FIRST_V2_MIGRATION_ID = 55;
-
-type MigrationRow = { readonly id: number; readonly name: string };
-
-function legacyCoordinatorRows(history: ReadonlyArray<MigrationRow>) {
-  const rows = history.filter(({ id }) => id >= 122).sort((a, b) => a.id - b.id);
-  const names = ["CoordinatorHubs", "ThreadNotes", "NativeSubagentMessages", "HubTaskPages"];
-  return rows.length > 0 && rows.every((row, i) => row.id === 122 + i && row.name === names[i])
-    ? rows
-    : [];
-}
-
-// The fork shipped a contiguous prefix of 122–125 before nightly assigned 122 to receipts.
-export function reconciledCoordinatorHistory(history: ReadonlyArray<MigrationRow>) {
-  const legacy = legacyCoordinatorRows(history);
-  if (legacy.length === 0) return history;
-  return [
-    ...history.filter(({ id }) => id < 122),
-    { id: 122, name: "WorkflowOpenedRunReceipts" },
-    ...legacy.map(({ id, name }) => ({ id: id + 1, name })),
-  ];
-}
 
 export function skippedV2Migrations(
   recorded: ReadonlyArray<{ readonly id: number; readonly name: string }>,
@@ -326,14 +306,26 @@ const prepareV2Migrations = Effect.fn("prepareV2Migrations")(function* (throughI
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
-  if (tables.length === 0) return [];
+  if (tables.length === 0) {
+    if ((yield* readForkHistory).length > 0)
+      return yield* new Migrator.MigrationError({
+        kind: "BadState",
+        message: "Fork migration history without shared migration history",
+      });
+    return [];
+  }
   const recorded = yield* sql<{
     readonly migration_id: number;
     readonly name: string;
   }>`SELECT migration_id, name FROM effect_sql_migrations`;
   const history = recorded.map((row) => ({ id: row.migration_id, name: row.name }));
-  const projected =
-    throughId === undefined || throughId >= 122 ? reconciledCoordinatorHistory(history) : history;
+  const adoption =
+    throughId === undefined || throughId >= 123 ? adoptedForkHistory(history) : undefined;
+  const fork = yield* readForkHistory;
+  const conflicts = forkHistoryConflicts(history, fork);
+  if (conflicts.length > 0)
+    return yield* new Migrator.MigrationError({ kind: "BadState", message: conflicts.join(", ") });
+  const projected = adoption?.shared ?? history;
   const skipped = skippedV2Migrations(projected, throughId);
   if (skipped.length > 0) {
     const latestRecordedId = Math.max(0, ...history.map((row) => row.id));
@@ -342,17 +334,29 @@ const prepareV2Migrations = Effect.fn("prepareV2Migrations")(function* (throughI
       message: `This database's migration history would skip required schema migrations: ${skipped.join(", ")}. The migrator skips every id up to the highest recorded id (${latestRecordedId}), regardless of name. It was probably written by a different build. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
     });
   }
-  if (projected === history) return [];
+  if (!adoption) return [];
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      // Move later rows first so the ledger's primary key and original timestamps survive.
-      for (const { id, name } of legacyCoordinatorRows(history).reverse()) {
-        yield* sql`UPDATE effect_sql_migrations SET migration_id = ${id + 1}
-        WHERE migration_id = ${id} AND name = ${name}`;
+      yield* sql`CREATE TABLE IF NOT EXISTS ${sql(forkLedger)} (
+        migration_id INTEGER PRIMARY KEY NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        name VARCHAR(255) NOT NULL)`;
+      for (const { id, name } of adoption.fork) {
+        yield* sql`INSERT INTO ${sql(forkLedger)} (migration_id, name, created_at)
+          SELECT ${id + adoption.offset}, name, created_at FROM effect_sql_migrations
+          WHERE migration_id = ${id} AND name = ${name}`;
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${id} AND name = ${name}`;
       }
-      yield* Migration0122;
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (122, 'WorkflowOpenedRunReceipts')`;
-      return [[122, "WorkflowOpenedRunReceipts"] as const];
+      const executed: Array<readonly [number, string]> = [];
+      if (adoption.offset === 1) {
+        yield* Migration0122;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (122, 'WorkflowOpenedRunReceipts')`;
+        executed.push([122, "WorkflowOpenedRunReceipts"]);
+      }
+      // A published single-ledger fork must reject this history even if startup stops after the transfer.
+      yield* Migration0123;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (123, 'WorkflowRunTagIndex')`;
+      executed.push([123, "WorkflowRunTagIndex"]);
+      return executed;
     }),
   );
 });
@@ -373,7 +377,9 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     FROM effect_sql_migrations
   `;
   const row = rows[0];
-  return (row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0;
+  if ((row?.latestId ?? 0) < latestMigrationId || (row?.previewRows ?? 0) > 0) return true;
+  const fork = yield* readForkHistory;
+  return fork.length < forkEntries.length;
 });
 
 const run = Migrator.make({});
@@ -397,7 +403,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* <E = never, R 
     toMigrationInclusive === undefined || toMigrationInclusive >= FIRST_V2_MIGRATION_ID;
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
-  const coordinatorMigrations = includesV2 ? yield* prepareV2Migrations(toMigrationInclusive) : [];
+  const adoptedMigrations = includesV2 ? yield* prepareV2Migrations(toMigrationInclusive) : [];
   const sql = yield* SqlClient.SqlClient;
   const ledger = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
@@ -409,18 +415,31 @@ export const runMigrations = Effect.fn("runMigrations")(function* <E = never, R 
           readonly id: number | null;
         }>`SELECT MAX(migration_id) AS id FROM effect_sql_migrations`;
   const latestRecordedId = latest?.id ?? 0;
-  const pending = migrationEntries.filter(
+  const forkHistory = yield* readForkHistory;
+  const pendingShared = migrationEntries.filter(
     ([id]) =>
       id > latestRecordedId && (toMigrationInclusive === undefined || id <= toMigrationInclusive),
   );
+  const pendingFork = forkEntries
+    .slice(forkHistory.length)
+    .filter(([id]) => toMigrationInclusive === undefined || id <= toMigrationInclusive);
+  const pending = [
+    ...pendingShared.map(([id, name, migration]) => ({
+      id,
+      name,
+      migration,
+      table: "effect_sql_migrations",
+    })),
+    ...pendingFork.map(([id, name, migration]) => ({ id, name, migration, table: forkLedger })),
+  ];
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
   const executedMigrations: Array<readonly [id: number, name: string]> = [
     ...previewMigrations,
-    ...coordinatorMigrations,
+    ...adoptedMigrations,
   ];
   yield* Effect.gen(function* () {
-    for (const [index, [id, name]] of pending.entries()) {
+    for (const [index, { id, name, migration, table }] of pending.entries()) {
       if (Option.isSome(progress)) {
         yield* Ref.set(progress.value.current, { current: index + 1, total: pending.length });
       }
@@ -434,7 +453,21 @@ export const runMigrations = Effect.fn("runMigrations")(function* <E = never, R 
           }),
         );
       }
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      const completed = yield* run({
+        table,
+        loader: Migrator.fromRecord({ [`${id}_${name}`]: migration }),
+      });
+      // Effect also reports an empty result on a rejected ledger insert. Advancing would skip this schema.
+      if (completed.length === 0) {
+        const recorded =
+          yield* sql`SELECT 1 FROM ${sql(table)} WHERE migration_id = ${id} AND name = ${name}`;
+        if (recorded.length === 0)
+          return yield* new Migrator.MigrationError({
+            kind: "BadState",
+            message: `Migration ${id}_${name} was not recorded in ${table}.`,
+          });
+      }
+      executedMigrations.push(...completed);
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),

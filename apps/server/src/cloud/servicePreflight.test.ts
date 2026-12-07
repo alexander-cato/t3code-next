@@ -113,6 +113,18 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(preflight().status).toBe("blocked");
 
       const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id >= 122");
+      insert.run(122, "WorkflowOpenedRunReceipts");
+      insert.run(123, "CoordinatorHubs");
+      expect(preflight().status).toBe("ready");
+      expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+      db.exec("CREATE TABLE t3_fork_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
+      db.exec("INSERT INTO t3_fork_migrations VALUES (123, 'CoordinatorHubs')");
+      expect(preflight().status).toBe("blocked");
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 123");
+      expect(preflight().status).toBe("ready");
+      db.exec("INSERT INTO t3_fork_migrations VALUES (127, 'NewForkMigration')");
+      expect(preflight().status).toBe("blocked");
       insert.run(newerId, "FromNightly");
       db.close();
       const result = preflight();

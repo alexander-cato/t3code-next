@@ -19,12 +19,10 @@ import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 
-import coordinatorHubs from "./Migrations/123_CoordinatorHubs.ts";
-import threadNotes from "./Migrations/124_ThreadNotes.ts";
-import nativeMessages from "./Migrations/125_NativeSubagentMessages.ts";
-import taskPages from "./Migrations/126_HubTaskPages.ts";
+import { forkEntries, forkManifest } from "./forkMigrationHistory.ts";
 
-const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
+const allMigrations = [...migrationManifest, ...forkManifest];
+const v2Migrations = allMigrations.filter(([id]) => id >= 55);
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
 
 const history = Effect.gen(function* () {
@@ -44,39 +42,94 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
-  it.effect.each([122, 123, 124, 125])(
-    "upgrades the fork's coordinator history through %i without replaying it",
-    (head) =>
+  it.effect.each([122, 123].flatMap((first) => [1, 2, 3, 4].map((count) => ({ first, count }))))(
+    "preserves $count published fork migrations starting at $first",
+    ({ first, count }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 121 });
-        const forkMigrations = [
-          ["CoordinatorHubs", coordinatorHubs],
-          ["ThreadNotes", threadNotes],
-          ["NativeSubagentMessages", nativeMessages],
-          ["HubTaskPages", taskPages],
-        ] as const;
-        for (const [index, [name, migration]] of forkMigrations.slice(0, head - 121).entries()) {
+        yield* runMigrations({ toMigrationInclusive: first - 1 });
+        const timestamp = "2026-11-01 12:34:56";
+        for (const [index, [, name, migration]] of forkEntries.slice(0, count).entries()) {
           yield* migration;
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${122 + index}, ${name})`;
+          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name, created_at) VALUES (${first + index}, ${name}, ${timestamp})`;
         }
         yield* sql`INSERT INTO coordinator_hubs VALUES ('thread', 'preserved')`;
-        if (head === 125) {
-          yield* sql`CREATE TRIGGER fail_receipts BEFORE INSERT ON effect_sql_migrations
-            WHEN NEW.name = 'WorkflowOpenedRunReceipts' BEGIN SELECT RAISE(ABORT, 'fixture'); END`;
+        if (count >= 2)
+          yield* sql`INSERT INTO thread_notes VALUES ('thread', 'note', ${timestamp})`;
+        if (count >= 3)
+          yield* sql`INSERT INTO orchestration_v2_projection_native_subagent_messages VALUES ('thread', 'msg', '{"message":"hello"}')`;
+        if (first === 123)
+          yield* sql`INSERT INTO workflow_opened_run_receipts VALUES ('workflow', 'key')`;
+        if (count === 4) {
+          yield* sql`CREATE TRIGGER fail_transfer BEFORE DELETE ON effect_sql_migrations
+          WHEN OLD.name = 'ThreadNotes' BEGIN SELECT RAISE(ABORT, 'fixture'); END`;
           const before = yield* history;
           assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
           assert.deepStrictEqual(yield* history, before);
-          yield* sql`DROP TRIGGER fail_receipts`;
+          assert.deepStrictEqual(
+            yield* sql`SELECT name FROM sqlite_schema WHERE name = 't3_fork_migrations'`,
+            [],
+          );
+          yield* sql`DROP TRIGGER fail_transfer`;
+        }
+        if (first === 123 && count === 4) {
+          yield* sql`CREATE TRIGGER stop_after_transfer BEFORE INSERT ON effect_sql_migrations
+            WHEN NEW.name = 'PullRequestThreadIndex' BEGIN SELECT RAISE(ABORT, 'fixture'); END`;
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+          assert.deepStrictEqual(
+            yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 123`,
+            [{ name: "WorkflowRunTagIndex" }],
+          );
+          yield* sql`DROP TRIGGER stop_after_transfer`;
         }
         yield* runMigrations();
         assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(
+          yield* sql`SELECT migration_id, name FROM t3_fork_migrations WHERE created_at = ${timestamp} ORDER BY migration_id`,
+          forkManifest.slice(0, count).map(([id, name]) => ({ migration_id: id, name })),
+        );
         assert.deepStrictEqual(yield* sql`SELECT config FROM coordinator_hubs`, [
           { config: "preserved" },
         ]);
-        yield* sql`INSERT INTO workflow_opened_run_receipts VALUES ('workflow', 'key')`;
+        if (count >= 2)
+          assert.deepStrictEqual(yield* sql`SELECT body FROM thread_notes`, [{ body: "note" }]);
+        if (count >= 3)
+          assert.deepStrictEqual(
+            yield* sql`SELECT payload_json FROM orchestration_v2_projection_native_subagent_messages`,
+            [{ payload_json: '{"message":"hello"}' }],
+          );
+        if (first === 123)
+          assert.deepStrictEqual(
+            yield* sql`SELECT idempotency_key FROM workflow_opened_run_receipts`,
+            [{ idempotency_key: "key" }],
+          );
+        else yield* sql`INSERT INTO workflow_opened_run_receipts VALUES ('workflow', 'key')`;
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 123`,
+          [{ name: "WorkflowRunTagIndex" }],
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM t3_fork_migrations WHERE migration_id = 123`,
+          [{ name: "CoordinatorHubs" }],
+        );
+        yield* sql`PRAGMA query_only = ON`;
         assert.deepStrictEqual(yield* runMigrations(), []);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("refuses a partial fork history with a gap", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 122 });
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (124, 'ThreadNotes')`;
+      const before = yield* history;
+      assert.include(String(yield* Effect.exit(runMigrations())), "unexpected fork history");
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_schema WHERE name = 't3_fork_migrations'`,
+        [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("preserves existing nightly workflow receipts while applying fork migrations", () =>
@@ -125,7 +178,7 @@ describe("runMigrations", () => {
       const exit = yield* Effect.exit(runMigrations());
 
       assert.isTrue(Exit.isFailure(exit));
-      for (const [id, name] of v2Migrations) {
+      for (const [id, name] of migrationManifest.filter(([id]) => id >= 55)) {
         assert.include(String(exit), `${id}_${name} (recorded: nothing)`);
       }
       assert.deepStrictEqual(yield* history, before);
@@ -288,7 +341,7 @@ describe("runMigrations", () => {
 
       assert.deepStrictEqual(
         yield* runMigrations(),
-        migrationManifest.filter(([id]) => id >= 70),
+        allMigrations.filter(([id]) => id >= 70),
       );
       assert.deepStrictEqual(yield* history, migrationManifest);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
@@ -309,18 +362,21 @@ describe("runMigrations", () => {
 });
 
 // The npm launcher reads the highest migration id from these file names.
-it.effect("registers every migration file", () =>
+it.effect.each([
+  ["Migrations", migrationManifest],
+  ["ForkMigrations", forkManifest],
+] as const)("registers every migration file in %s", ([directory, manifest]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = path.join(import.meta.dirname, "Migrations");
+    const dir = path.join(import.meta.dirname, directory);
     const files = (yield* fs.readDirectory(dir)).flatMap((name) => {
       const match = /^(\d+)_(\w+)\.ts$/.exec(name);
       return match ? [[Number(match[1]), match[2]] as const] : [];
     });
     assert.deepStrictEqual(
       files.toSorted(([a], [b]) => a - b),
-      migrationManifest,
+      manifest,
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { forkManifest } from "./forkMigrationHistory.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
@@ -16,6 +17,7 @@ const preview53Migrations = [
   filesViewedMigration,
   autoSettleMigration,
   ...migrationManifest.filter(([id]) => id > 55),
+  ...forkManifest,
 ];
 
 const markFileViewed = Effect.gen(function* () {
@@ -98,6 +100,7 @@ describe("V2 preview upgrade", () => {
           ...(withFilesViewed ? [] : [filesViewedMigration]),
           autoSettleMigration,
           ...migrationManifest.filter(([id]) => id > (withIndexCleanup ? 56 : 55)),
+          ...forkManifest,
         ]);
         assert.deepStrictEqual(yield* runMigrations(), []);
         const history = yield* sql<{
