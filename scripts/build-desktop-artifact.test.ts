@@ -590,7 +590,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ]);
       assert.isNull(unsigned.publish);
       expect(signed.mac).toMatchObject({
-        protocols: [{ name: "CCode", schemes: ["t3code-fork"] }],
+        protocols: [
+          { name: "CCode", schemes: ["t3code-fork"] },
+          { name: "Web site URL", schemes: ["http", "https"], role: "Viewer" },
+        ],
       });
     }).pipe(
       Effect.provide(
@@ -618,7 +621,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(signed.productName, "CCode (v2)");
       assert.isNull(signed.publish);
       expect(signed.mac).toMatchObject({
-        protocols: [{ name: "CCode", schemes: ["t3code-fork-v2"] }],
+        protocols: [
+          { name: "CCode", schemes: ["t3code-fork-v2"] },
+          { name: "Web site URL", schemes: ["http", "https"], role: "Viewer" },
+        ],
       });
     }).pipe(
       Effect.provide(
