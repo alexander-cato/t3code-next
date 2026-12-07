@@ -32,9 +32,14 @@ vi.mock("../../state/entities", () => ({
   useServerConfigs: () => state.configs,
   useThreadShell: () => null,
 }));
+vi.mock("../chat/ThreadDetailsMachineLoad", () => ({ ThreadDetailsMachineLoad: () => null }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  Link: () => <a href="/settings/diagnostics">link</a>,
+}));
 vi.mock("../chat/useForceStopThread", () => ({
   useForceStopThread: () => ({
-    canForceStop: false,
+    canForceStop: true,
     stoppingThreadId: null,
     forceStopThread: async () => {},
   }),
@@ -69,7 +74,7 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { memory: "severe" }, nucbox: {} });
     await using screen = await render(<SidebarHostPressureWarning />);
     expect(screen.container.querySelectorAll("[data-host-pressure]")).toHaveLength(1);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+    expect(screen.container.textContent).toBe("Memory is slowing agents on cups · codex 5.59 GB");
   });
 
   it("collapses strained machines into one notice listing each", async () => {
@@ -97,6 +102,34 @@ describe("SidebarHostPressureWarning", () => {
   it("leaves out a disconnected machine's last reading", async () => {
     setup({ cups: { memory: "severe" }, nucbox: { memory: "severe" } }, ["nucbox"]);
     await using screen = await render(<SidebarHostPressureWarning />);
-    expect(screen.container.textContent).toBe("Memory is slowing agents on cups");
+    expect(screen.container.textContent).toBe("Memory is slowing agents on cups · codex 5.59 GB");
+  });
+
+  it("says what uses the CPU and offers to stop only agents", async () => {
+    const usage = { memoryBytes: null, processCount: 1 };
+    setup({
+      cups: {
+        cpu: "severe",
+        heaviestProcesses: [
+          { ...usage, kind: "app", name: "Xcode", threadId: null, cpuCores: 9 },
+          { ...usage, kind: "agent", name: "cargo", threadId: ThreadId.make("a"), cpuCores: 4 },
+          { ...usage, kind: "terminal", name: "node", threadId: ThreadId.make("b"), cpuCores: 1 },
+        ],
+      },
+    });
+    await using screen = await render(<SidebarHostPressureWarning />);
+    const pill = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!;
+    expect(pill.textContent).toBe("Machine overloaded · Xcode 9 cores");
+
+    await act(() => pill.click());
+    await vi.waitFor(() => {
+      const popup = document.querySelector('[data-slot="popover-popup"]');
+      expect([...popup!.querySelectorAll("li")].map((row) => row.textContent)).toEqual([
+        "Xcode9 cores",
+        "cargo4 coresForce stop",
+        "node1 core",
+      ]);
+      expect(popup?.textContent).toContain("Quit Xcode to free up the most.");
+    });
   });
 });
