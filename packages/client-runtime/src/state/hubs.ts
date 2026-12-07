@@ -17,6 +17,11 @@ export function createHubEnvironmentAtoms<R, E>(
     tag: WS_METHODS.hubsSubscribe,
   });
   return {
+    /** A project's orchestrator chat, created the first time. */
+    open: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:hubs:open",
+      tag: WS_METHODS.hubsOpen,
+    }),
     snapshot,
     configure: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:hubs:configure",
@@ -36,8 +41,7 @@ export function createHubEnvironmentAtoms<R, E>(
     documents: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:hubs:documents",
       tag: WS_METHODS.hubsReadDocuments,
-      // Workers write memory and notes as they go, and a new library folder holds other files,
-      // so any Hub change reads them again.
+      // Workers write memory and notes as they go, so any task change reads them again.
       refreshTrigger: ({ environmentId, input }) => {
         const live = snapshot({
           environmentId,
@@ -46,11 +50,10 @@ export function createHubEnvironmentAtoms<R, E>(
         return Atom.make((get) => {
           const hub = Option.getOrUndefined(AsyncResult.value(get(live)));
           if (!hub) return undefined;
-          const latest = hub.tasks.reduce(
+          return hub.tasks.reduce(
             (newest, task) => (task.updatedAt > newest ? task.updatedAt : newest),
             "",
           );
-          return `${hub.config?.libraryName ?? ""}:${latest}`;
         });
       },
     }),

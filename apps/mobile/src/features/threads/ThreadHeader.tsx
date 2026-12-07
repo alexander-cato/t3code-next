@@ -24,7 +24,7 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-  /** Present when the thread coordinates a Hub. */
+  /** Present on a project's orchestrator chat. */
   readonly onOpenHub?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -39,7 +39,7 @@ export function ThreadHeader(props: {
     ...(props.onOpenHub
       ? [
           {
-            accessibilityLabel: gt("Open Hub"),
+            accessibilityLabel: gt("Open workers"),
             icon: "point.3.connected.trianglepath.dotted",
             separateBackground: false,
             onPress: props.onOpenHub,

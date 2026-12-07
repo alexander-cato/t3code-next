@@ -79,7 +79,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
-import { useHubsSupported } from "../../state/hubs";
+import { hubEnvironment, useHubsSupported } from "../../state/hubs";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -233,6 +233,7 @@ export function CommandPalette(props: {
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
+  const openOrchestrator = useAtomCommand(hubEnvironment.open, { label: "open orchestrator" });
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
@@ -417,17 +418,29 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
-      if (
-        hubsSupported &&
-        activeThread?.lineage.relationshipToParent !== "subagent" &&
-        activeThread?.lineage.sideChat !== true
-      ) {
+      if (hubsSupported && activeThread) {
         actions.push({
-          key: "openHub",
+          key: "openOrchestrator",
           kind: "action",
-          title: gt("Open Hub"),
-          searchTerms: ["hub", "workers", "coordinator", "parallel", "queue", "todo"],
-          run: () => navigation.navigate("ThreadHub", activeThreadRef),
+          title: gt("Open orchestrator"),
+          searchTerms: [
+            "orchestrator",
+            "hub",
+            "workers",
+            "coordinator",
+            "parallel",
+            "queue",
+            "todo",
+          ],
+          run: async () => {
+            const { environmentId, projectId } = activeThread;
+            const opened = await openOrchestrator({ environmentId, input: { projectId } });
+            if (opened._tag === "Failure") return;
+            selectDetail({
+              name: "Thread",
+              params: { environmentId, threadId: opened.value.threadId },
+            });
+          },
         });
       }
       if (canShareWithGuest) {
@@ -516,6 +529,7 @@ export function CommandPalette(props: {
     canTriage,
     canShareWithGuest,
     hubsSupported,
+    openOrchestrator,
     navigation,
     projects,
     sidebarOrderedProjects,

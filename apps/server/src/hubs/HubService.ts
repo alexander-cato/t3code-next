@@ -3,7 +3,10 @@ import {
   HubConfig,
   HubError,
   HubTask,
+  isOrchestratorThreadId,
   isRuntimeModeAbove,
+  ORCHESTRATOR_THREAD_PREFIX,
+  ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
   MessageId,
@@ -19,6 +22,8 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,8 +48,11 @@ import {
   exceededDispatchModeLimit,
   type DispatchModes,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as HubDocuments from "./HubDocuments.ts";
 
@@ -108,9 +116,10 @@ const interruptReason = (operation: StoredHubTask["operation"]) =>
     : `Hub worker ${operation.kind === "stop" ? "stop" : "recovery"} (${operation.id})`;
 
 const isTaskTimestamp = Schema.is(HubTask.fields.updatedAt);
-const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(HubConfig));
+const StoredHubConfig = Schema.Struct({ ...HubConfig.fields, projectId: ProjectId });
+const decodeConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredHubConfig));
 const decodeTask = Schema.decodeUnknownEffect(Schema.fromJsonString(HubTask));
-const encodeConfig = Schema.encodeEffect(Schema.fromJsonString(HubConfig));
+const encodeConfig = Schema.encodeEffect(Schema.fromJsonString(StoredHubConfig));
 const decodeStoredTask = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredHubTask));
 const encodeTask = Schema.encodeEffect(Schema.fromJsonString(StoredHubTask));
 
@@ -144,6 +153,8 @@ type StoredTask = Omit<TaskRow, "task"> & {
 export class HubService extends Context.Service<
   HubService,
   {
+    /** The project's orchestrator chat, created if it has none. Starts no turn. */
+    readonly open: (projectId: ProjectId) => Effect.Effect<ThreadId, HubError>;
     readonly get: (id: ThreadId) => Effect.Effect<HubSnapshot, HubError>;
     readonly subscribe: (id: ThreadId) => Stream.Stream<HubSnapshot, HubError>;
     readonly tasksPage: (
@@ -173,7 +184,10 @@ const isHubError = Schema.is(HubError);
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const { stateDir } = yield* ServerConfig;
   const documentContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
@@ -199,10 +213,9 @@ const make = Effect.gen(function* () {
       thread === null ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
-      thread.linkOrigin !== undefined ||
-      thread.id.startsWith("hub-worker:")
+      !isOrchestratorThreadId(thread.id)
     ) {
-      return yield* new HubError({ message: "A Hub needs an active local coordinator thread." });
+      return yield* new HubError({ message: "This is not a project's orchestrator chat." });
     }
     return thread;
   });
@@ -217,25 +230,20 @@ const make = Effect.gen(function* () {
   const requireConfig = Effect.fn("HubService.requireConfig")(function* (id: ThreadId) {
     const config = yield* configFor(id);
     if (config === null)
-      return yield* new HubError({ message: "Enable the Hub in this thread first." });
+      return yield* new HubError({ message: "Open the orchestrator from its project first." });
     return config;
   });
 
-  const documents = Effect.fn("HubService.documents")(function* (
-    thread: OrchestrationV2ThreadShell,
-    config: HubConfig,
-    change: HubDocumentAction,
-  ) {
-    const project = yield* projects.getById(thread.projectId);
+  const documents = (projectId: ProjectId, change: HubDocumentAction) =>
+    HubDocuments.access(stateDir, projectId, change).pipe(Effect.provide(documentContext));
+
+  const projectDefaults = Effect.fn("HubService.projectDefaults")(function* (projectId: ProjectId) {
+    const project = yield* projects.getById(projectId);
     if (Option.isNone(project)) {
-      return yield* new HubError({ message: "The Hub workspace is unavailable." });
+      return yield* new HubError({ message: "This project is unavailable." });
     }
-    return yield* HubDocuments.access(
-      stateDir,
-      thread.worktreePath ?? project.value.workspaceRoot,
-      config.libraryName,
-      change,
-    ).pipe(Effect.provide(documentContext));
+    const settings = yield* serverSettings.getSettings;
+    return resolveProjectSettings(settings, projectId, project.value).settings;
   });
 
   const taskPage = Effect.fn("HubService.taskPage")(function* (
@@ -331,19 +339,85 @@ const make = Effect.gen(function* () {
     return yield* snapshot(id);
   }, publicError("Could not read the Hub."));
 
+  const open = Effect.fn("HubService.open")(
+    function* (projectId: ProjectId) {
+      const [row] = yield* sql<{ readonly id: ThreadId; readonly config: string }>`
+        SELECT thread_id AS id, config FROM coordinator_hubs
+        WHERE json_extract(config, '$.projectId') = ${projectId}
+      `;
+      const existing = row === undefined ? null : yield* threads.getThreadShell(row.id);
+      if (existing !== null && existing.deletedAt === null) {
+        if (existing.archivedAt !== null) {
+          yield* threads.dispatch({
+            type: "thread.unarchive",
+            commandId: CommandId.make(`orchestrator-unarchive:${yield* randomUuidV4}`),
+            threadId: existing.id,
+          });
+        }
+        return existing.id;
+      }
+
+      const defaults = yield* projectDefaults(projectId);
+      const { selection } = resolveNewThreadModelSelection({
+        defaultSelection: defaults.defaultModelSelection,
+        fallbackSelection: defaults.fallbackModelSelection,
+        providers: yield* providers.getProviders,
+        settings: defaults,
+        projectId,
+        now: yield* Clock.currentTimeMillis,
+      });
+      if (selection == null) {
+        return yield* new HubError({
+          message: "Choose a default model for this project before opening its orchestrator.",
+        });
+      }
+      const id = ThreadId.make(`${ORCHESTRATOR_THREAD_PREFIX}${yield* randomUuidV4}`);
+      yield* launches.launch({
+        commandId: CommandId.make(`orchestrator-open:${id}`),
+        threadId: id,
+        projectId,
+        title: "Orchestrator",
+        titleRenamed: true,
+        modelSelection: selection,
+        runtimeMode: defaults.defaultRuntimeMode,
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+        createdBy: "user",
+        creationSource: "server",
+      });
+      const config =
+        row?.config ??
+        (yield* encodeConfig({ projectId, concurrency: 3, instructions: "", paused: false }));
+      // Tasks belong to the project, so a deleted chat's replacement takes them over.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`INSERT INTO coordinator_hubs (thread_id, config) VALUES (${id}, ${config})`;
+          if (row === undefined) return;
+          yield* sql`
+            UPDATE coordinator_hub_tasks SET coordinator_thread_id = ${id}
+            WHERE coordinator_thread_id = ${row.id}
+          `;
+          yield* sql`DELETE FROM coordinator_hubs WHERE thread_id = ${row.id}`;
+        }),
+      );
+      yield* notify(id);
+      return id;
+    },
+    lock.withPermits(1),
+    publicError("Could not open the project's orchestrator."),
+  );
+
   const configure = Effect.fn("HubService.configure")(
     function* (id: ThreadId, config: HubConfig) {
       yield* coordinator(id);
-      const encoded = yield* encodeConfig(config);
-      yield* sql`
-        INSERT INTO coordinator_hubs (thread_id, config) VALUES (${id}, ${encoded})
-        ON CONFLICT (thread_id) DO UPDATE SET config = excluded.config
-      `;
+      const { projectId } = yield* requireConfig(id);
+      const encoded = yield* encodeConfig({ ...config, projectId });
+      yield* sql`UPDATE coordinator_hubs SET config = ${encoded} WHERE thread_id = ${id}`;
       yield* notify(id);
       return yield* snapshot(id);
     },
     lock.withPermits(1),
-    publicError("Could not configure the Hub."),
+    publicError("Could not configure the orchestrator."),
   );
 
   const save = Effect.fn("HubService.save")(function* (id: ThreadId, row: StoredTask) {
@@ -548,9 +622,9 @@ const make = Effect.gen(function* () {
     if (exceededDispatchModeLimit(limits, modes)) {
       return yield* new HubError({ message: modeBlockedMessage });
     }
-    yield* threads
-      .dispatch({
-        type: "thread.create",
+    const defaults = yield* projectDefaults(thread.projectId);
+    yield* launches
+      .launch({
         commandId,
         threadId: task.workerThreadId,
         projectId: thread.projectId,
@@ -559,8 +633,12 @@ const make = Effect.gen(function* () {
         modelSelection: task.modelSelection,
         runtimeMode: modes.runtimeMode,
         interactionMode: modes.interactionMode,
-        branch: thread.branch,
-        worktreePath: thread.worktreePath,
+        // Workers run side by side, so each gets its own checkout.
+        workspaceStrategy: {
+          type: "worktree",
+          baseRef: thread.branch ?? "HEAD",
+          startFromOrigin: defaults.newWorktreesStartFromOrigin,
+        },
         createdBy: "agent",
         creationSource: "server",
         initialMessage: {
@@ -638,6 +716,38 @@ const make = Effect.gen(function* () {
     return { ownInterrupt, toolRunning, activity, startedModes };
   });
 
+  // Sent before the new state is saved, under an id from the old one, so a crash in between
+  // repeats the same command instead of losing the report.
+  const report = Effect.fn("HubService.report")(
+    function* (
+      thread: OrchestrationV2ThreadShell,
+      task: StoredHubTask,
+      state: HubTask["state"],
+      detail: string | null,
+    ) {
+      const id = `orchestrator-report:${task.workerThreadId}:${task.updatedAt}:${state}`;
+      yield* threads.sendToThread({
+        projectId: thread.projectId,
+        threadId: thread.id,
+        commandId: CommandId.make(id),
+        messageId: MessageId.make(id),
+        text: [
+          `Task "${task.title}" (key ${task.key}) is now ${state}.`,
+          detail,
+          `Read worker thread ${task.workerThreadId} for the result, then continue or report to the user.`,
+        ]
+          .filter(Boolean)
+          .join(" "),
+        attachments: [],
+        mode: "queue",
+        senderThreadId: task.workerThreadId,
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+    Effect.catch((cause) => Effect.logWarning("Could not report to the orchestrator", { cause })),
+  );
+
   const reconcileTask = Effect.fn("HubService.reconcileTask")(function* (
     thread: OrchestrationV2ThreadShell,
     row: StoredTask,
@@ -645,19 +755,30 @@ const make = Effect.gen(function* () {
   ) {
     const { task } = row;
     const { operation } = task;
-    const update = (
+    if (task.stalled && task.runId === null) return false;
+    const { worker, run, replacement, sequence, otherWork } = yield* observe(task);
+    const update = Effect.fnUntraced(function* (
       patch: Partial<StoredHubTask>,
       healthCheckAt: number | null,
-      lastActivityAt = row.lastActivityAt,
-    ) =>
-      save(thread.id, {
+      lastActivityAt: number | null = row.lastActivityAt,
+    ) {
+      const state = patch.state ?? task.state;
+      // The orchestrator hears about work it queued itself, unless the user took the worker over.
+      if (
+        task.modeCeiling != null &&
+        state !== task.state &&
+        ["completed", "failed", "cancelled", "waiting_on_user"].includes(state) &&
+        operation?.kind !== "stop" &&
+        worker?.latestUserAuthoredMessageAt == null
+      )
+        yield* report(thread, task, state, patch.statusDetail ?? null);
+      return yield* save(thread.id, {
         ...row,
         task: { ...task, ...patch, updatedAt: date(now) },
         healthCheckAt,
         lastActivityAt,
       });
-    if (task.stalled && task.runId === null) return false;
-    const { worker, run, replacement, sequence, otherWork } = yield* observe(task);
+    });
     const stalled = (statusDetail: string) =>
       update(
         {
@@ -837,6 +958,8 @@ const make = Effect.gen(function* () {
       return true;
     }
     const blocked =
+      // Creating a worktree and running its setup script can outlast the start timeout.
+      run.status === "preparing" ||
       toolRunning ||
       (worker.pendingBackgroundTasks?.length ?? 0) > 0 ||
       worker.blockedOnThreadWait === true;
@@ -1043,9 +1166,9 @@ const make = Effect.gen(function* () {
     );
     const needsMemory = next.some((row) => row.launchPrompt === null);
     const memory = needsMemory
-      ? yield* documents(thread, config, { action: "read", document: { kind: "memory" } }).pipe(
+      ? yield* documents(thread.projectId, { action: "read", document: { kind: "memory" } }).pipe(
           Effect.tapError((cause) =>
-            Effect.logWarning("Could not read Hub memory before dispatch", { cause }),
+            Effect.logWarning("Could not read project memory before dispatch", { cause }),
           ),
           Effect.option,
         )
@@ -1058,7 +1181,7 @@ const make = Effect.gen(function* () {
             ...row.task,
             state: "waiting_on_user",
             stalled: true,
-            statusDetail: "The worker needs access to the Hub's MEMORY.md before it can start.",
+            statusDetail: "The worker needs the project's MEMORY.md before it can start.",
             updatedAt: date(now),
           },
         });
@@ -1070,9 +1193,9 @@ const make = Effect.gen(function* () {
         [
           `Hub task key: ${row.task.key}`,
           row.task.prompt,
-          config.instructions && `Shared Hub instructions:\n${config.instructions}`,
-          memoryText && `Hub memory:\n${memoryText}`,
-          "Use the t3_hub documents action to read and update shared Hub Library notes.",
+          config.instructions && `Shared instructions:\n${config.instructions}`,
+          memoryText && `Project memory:\n${memoryText}`,
+          "Use the t3_hub documents action to read and update the project's shared memory and Library notes.",
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -1134,18 +1257,18 @@ const make = Effect.gen(function* () {
           WHERE json_extract(task, '$.workerThreadId') = ${id}
         `;
         if (owner === undefined)
-          return yield* new HubError({ message: "This thread has no Hub Library." });
+          return yield* new HubError({ message: "This thread has no project library." });
         coordinatorId = owner.id;
       }
       const thread = yield* coordinator(coordinatorId);
-      const config = yield* requireConfig(coordinatorId);
-      return yield* documents(thread, config, change);
+      return yield* documents(thread.projectId, change);
     },
     documentLock.withPermits(1),
     publicError("Could not access Hub documents."),
   );
 
   return HubService.of({
+    open,
     get,
     tasksPage,
     subscribe: (id) =>

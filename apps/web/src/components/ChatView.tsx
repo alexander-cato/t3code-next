@@ -60,7 +60,7 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import { isOrchestratorThreadId, type UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -3123,14 +3123,13 @@ export default function ChatView(props: ChatViewProps) {
     disabledReason: sideChatDisabledReason,
     start: openSideChatStable,
   });
-  // A Hub coordinates from a top-level chat; workers and side chats do not run their own.
   const hubsOffered =
     !embedded &&
     isServerThread &&
     canOperateThread &&
-    activeThread?.lineage.sideChat !== true &&
-    !isSubagentThread &&
-    serverConfig?.environment.capabilities.hubs === true;
+    activeThread !== undefined &&
+    isOrchestratorThreadId(activeThread.id) &&
+    serverConfig?.environment.capabilities.projectOrchestrators === true;
   const openHubStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
   });

@@ -179,7 +179,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Absent where Hubs are not offered, such as on a thread another chat coordinates. */
+  /** Present only on a project's orchestrator chat. */
   onAddHub?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
@@ -365,7 +365,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Absent where Hubs are not offered, such as on a thread another chat coordinates. */
+  /** Present only on a project's orchestrator chat. */
   onAddHub?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
@@ -458,7 +458,9 @@ function RightPanelEmptyState(props: {
     ...(props.onAddHub
       ? [
           {
-            label: msg("Hub", { $context: "right panel tab for a coordinator chat's workers" }),
+            label: msg("Workers", {
+              $context: "right panel tab for an orchestrator chat's workers",
+            }),
             description: msg("Run tasks on parallel worker chats from this one."),
             icon: Network,
             shortcut: "H",
@@ -670,7 +672,9 @@ function surfaceTitle(
     case "pull-requests":
       return resolve(msg("Linked items"));
     case "hub":
-      return resolve(msg("Hub", { $context: "right panel tab for a coordinator chat's workers" }));
+      return resolve(
+        msg("Workers", { $context: "right panel tab for an orchestrator chat's workers" }),
+      );
     case "notes":
       return resolve(
         msg("Notes", { $context: "right panel tab with the thread's notes and pinned messages" }),
@@ -1393,7 +1397,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(props.onAddHub
       ? [
           {
-            label: msg("Hub", { $context: "right panel tab for a coordinator chat's workers" }),
+            label: msg("Workers", {
+              $context: "right panel tab for an orchestrator chat's workers",
+            }),
             icon: Network,
             shortcut: "H",
             available: true,

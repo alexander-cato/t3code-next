@@ -15,7 +15,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -32,12 +31,15 @@ import {
   exceededDispatchModeLimit,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Hubs from "./HubService.ts";
 
-const coordinator = ThreadId.make("coordinator");
+const coordinator = ThreadId.make("orchestrator:test");
 const shell = liveThreadShell(coordinator);
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
 
@@ -54,10 +56,86 @@ const setup = Effect.fnUntraced(function* (
   const items = yield* Ref.make<ReadonlyArray<OrchestrationV2TurnItem>>([]);
   const providerTurns = yield* Ref.make<ReadonlyArray<OrchestrationV2ProviderTurn>>([]);
   const overrides = yield* Ref.make<Partial<typeof shell>>({});
-  const coordinatorOverrides = yield* Ref.make<Partial<DispatchModes>>({});
+  const coordinatorOverrides = yield* Ref.make<Partial<typeof shell>>({});
   const workerModes = yield* Ref.make<Partial<DispatchModes>>({});
   const dispatchLimits = yield* Ref.make<ReadonlyArray<DispatchModes | undefined>>([]);
   const failAfterInterrupt = yield* Ref.make(false);
+  const reports = yield* Queue.unbounded<ThreadManagement.ThreadManagementSendInput>();
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO coordinator_hubs (thread_id, config)
+    VALUES (${coordinator}, ${JSON.stringify({ projectId: shell.projectId, concurrency: 1, instructions: "", paused: true })})
+  `;
+  const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
+    const limit = yield* DispatchModeLimit;
+    yield* Ref.update(dispatchLimits, (rows) => [...rows, limit]);
+    if (command.type === "thread.create") {
+      if (limit !== undefined && exceededDispatchModeLimit(limit, command)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+        });
+      }
+      yield* Ref.set(workerModes, {
+        runtimeMode: command.runtimeMode,
+        interactionMode: command.interactionMode,
+      });
+    }
+
+    if (!acknowledgeLaunch) {
+      yield* Queue.offer(launches, command);
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+      });
+    }
+    const prior = yield* Ref.get(commands);
+    if (prior.has(command.commandId)) return { sequence: 1, storedEvents: [] };
+    yield* Ref.set(commands, new Set([...prior, command.commandId]));
+    const messageId =
+      command.type === "thread.create"
+        ? command.initialMessage?.messageId
+        : command.type === "message.dispatch" && command.dispatchMode.type === "start_immediately"
+          ? command.messageId
+          : undefined;
+    if (messageId !== undefined && "threadId" in command) {
+      const now = yield* DateTime.now;
+      yield* Ref.set(worker, {
+        id: RunId.make(command.type === "thread.create" ? "hub-worker-run" : `run:${messageId}`),
+        threadId: command.threadId,
+        ordinal: 1,
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: messageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: command.type === "thread.create" ? initialRunStatus : "running",
+        requestedAt: now,
+        startedAt: command.type === "thread.create" && initialRunStatus === "starting" ? null : now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+    }
+    if (command.type === "run.interrupt") {
+      const now = yield* DateTime.now;
+      yield* Ref.update(worker, (run) => run && { ...run, status: "interrupted" as const });
+      yield* Ref.set(items, [
+        {
+          type: "run_interrupt_request",
+          message: command.reason,
+          updatedAt: now,
+        } as OrchestrationV2TurnItem,
+      ]);
+      if (yield* Ref.get(failAfterInterrupt)) {
+        yield* Queue.offer(launches, command);
+        return yield* Effect.never;
+      }
+    }
+    yield* Queue.offer(launches, command);
+    return { sequence: 1, storedEvents: [] };
+  });
   const layer = Hubs.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -94,81 +172,46 @@ const setup = Effect.fnUntraced(function* (
               })),
             ),
           assertProviderInstanceEnabled: () => Effect.void,
-          dispatch: Effect.fnUntraced(function* (command) {
-            const limit = yield* DispatchModeLimit;
-            yield* Ref.update(dispatchLimits, (rows) => [...rows, limit]);
-            if (command.type === "thread.create") {
-              if (limit !== undefined && exceededDispatchModeLimit(limit, command)) {
-                return yield* new OrchestratorDispatchError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                });
-              }
-              yield* Ref.set(workerModes, {
-                runtimeMode: command.runtimeMode,
-                interactionMode: command.interactionMode,
-              });
-            }
-
-            if (!acknowledgeLaunch) {
-              yield* Queue.offer(launches, command);
-              return yield* new OrchestratorDispatchError({
-                commandId: command.commandId,
-                commandType: command.type,
-              });
-            }
-            const prior = yield* Ref.get(commands);
-            if (prior.has(command.commandId)) return { sequence: 1, storedEvents: [] };
-            yield* Ref.set(commands, new Set([...prior, command.commandId]));
-            const messageId =
-              command.type === "thread.create"
-                ? command.initialMessage?.messageId
-                : command.type === "message.dispatch" &&
-                    command.dispatchMode.type === "start_immediately"
-                  ? command.messageId
-                  : undefined;
-            if (messageId !== undefined && "threadId" in command) {
-              const now = yield* DateTime.now;
-              yield* Ref.set(worker, {
-                id: RunId.make(
-                  command.type === "thread.create" ? "hub-worker-run" : `run:${messageId}`,
-                ),
-                threadId: command.threadId,
-                ordinal: 1,
-                providerInstanceId: modelSelection.instanceId,
-                modelSelection,
-                providerThreadId: null,
-                userMessageId: messageId,
-                rootNodeId: null,
-                activeAttemptId: null,
-                status: command.type === "thread.create" ? initialRunStatus : "running",
-                requestedAt: now,
-                startedAt:
-                  command.type === "thread.create" && initialRunStatus === "starting" ? null : now,
-                completedAt: null,
-                checkpointId: null,
-                contextHandoffId: null,
-              });
-            }
-            if (command.type === "run.interrupt") {
-              const now = yield* DateTime.now;
-              yield* Ref.update(worker, (run) => run && { ...run, status: "interrupted" as const });
-              yield* Ref.set(items, [
-                {
-                  type: "run_interrupt_request",
-                  message: command.reason,
-                  updatedAt: now,
-                } as OrchestrationV2TurnItem,
-              ]);
-              if (yield* Ref.get(failAfterInterrupt)) {
-                yield* Queue.offer(launches, command);
-                return yield* Effect.never;
-              }
-            }
-            yield* Queue.offer(launches, command);
-            return { sequence: 1, storedEvents: [] };
-          }),
+          dispatch,
+          sendToThread: (input) =>
+            Queue.offer(reports, input).pipe(
+              Effect.as({} as ThreadManagement.ThreadManagementSendResult),
+            ),
         }),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: ({ workspaceStrategy, initialMessage, threadId, ...input }) =>
+            threadId === undefined
+              ? Effect.die("Launches name their thread")
+              : dispatch({
+                  ...input,
+                  type: "thread.create",
+                  threadId,
+                  branch: null,
+                  worktreePath: null,
+                  ...(initialMessage === undefined
+                    ? {}
+                    : {
+                        initialMessage: {
+                          ...initialMessage,
+                          messageId: initialMessage.messageId!,
+                          workspaceStrategy,
+                        },
+                      }),
+                } as OrchestrationV2ServerCommand).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ThreadLaunch.ThreadLaunchError({
+                        operation: "create-thread",
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        cause,
+                      }),
+                  ),
+                  Effect.as({} as ThreadLaunch.ThreadLaunchResult),
+                ),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        ServerSettings.layerTest(),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeedSome({
@@ -194,6 +237,7 @@ const setup = Effect.fnUntraced(function* (
   return {
     layer,
     launches,
+    reports,
     workspaceRoot,
     stateDir,
     items,
@@ -215,7 +259,6 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
         concurrency: 1,
         paused: true,
         instructions: "Report changes.",
-        libraryName: "test",
       };
       yield* hubs.configure(coordinator, config);
       const draft = { key: "first", title: "First", prompt: "Implement first", modelSelection };
@@ -267,11 +310,10 @@ it.effect("keeps FIFO capacity and redelivers only the same durable launch for a
 );
 
 it.effect(
-  "keeps Hub state across service restarts and rejects stale document writes and symlinks",
+  "keeps tasks and documents across restarts, outside the checkout, and rejects stale writes",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const { layer, workspaceRoot } = yield* setup();
       const memory = { kind: "memory" } as const;
       const entry = { kind: "library", name: "conventions" } as const;
@@ -281,7 +323,6 @@ it.effect(
           concurrency: 8,
           paused: true,
           instructions: "",
-          libraryName: "test",
         });
         yield* hubs.task(coordinator, {
           action: "add",
@@ -356,22 +397,7 @@ it.effect(
             version: initial.entries[0]!.version!,
           })).text,
         ).toBe("Local convention");
-        expect(yield* fs.exists(path.join(workspaceRoot, ".git"))).toBe(false);
-        yield* fs.makeDirectory(path.join(workspaceRoot, ".t3-hubs/test/Library"), {
-          recursive: true,
-        });
-        yield* fs.symlink(
-          "/etc/hosts",
-          path.join(workspaceRoot, ".t3-hubs/test/Library/outside.md"),
-        );
-        expect(
-          yield* Effect.flip(
-            hubs.readDocuments(coordinator, {
-              action: "read",
-              document: { kind: "library", name: "outside" },
-            }),
-          ),
-        ).toMatchObject({ _tag: "HubError" });
+        expect(yield* fs.readDirectory(workspaceRoot)).toEqual([]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
 );
@@ -387,7 +413,6 @@ it.effect("nudges a quiet worker and resumes a fenced recovery after restart", (
         concurrency: 1,
         paused: false,
         instructions: "",
-        libraryName: "test",
       });
       yield* hubs.task(
         coordinator,
@@ -484,7 +509,6 @@ it.effect("leaves tool execution, pending approvals and user turns alone", () =>
         concurrency: 1,
         paused: false,
         instructions: "",
-        libraryName: "test",
       });
       yield* hubs.task(coordinator, {
         action: "add",
@@ -532,7 +556,6 @@ it.effect("recovers a worker that has a run but never finishes starting", () =>
         concurrency: 1,
         paused: false,
         instructions: "",
-        libraryName: "test",
       });
       yield* hubs.task(coordinator, {
         action: "add",
@@ -566,7 +589,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { layer, launches, coordinatorOverrides, dispatchLimits } = yield* setup();
-      const config = { concurrency: 1, paused: true, instructions: "", libraryName: "test" };
+      const config = { concurrency: 1, paused: true, instructions: "" };
       const task = { key: "bounded", title: "Bounded", prompt: "Review the queue", modelSelection };
       yield* Ref.set(coordinatorOverrides, narrowModes);
       yield* Effect.gen(function* () {
@@ -601,7 +624,6 @@ it.effect.each(["recorded", "legacy"] as const)(
           concurrency: 1,
           paused: false,
           instructions: "",
-          libraryName: "test",
         });
         const key = "protected";
         yield* hubs.task(
@@ -672,7 +694,7 @@ it.effect(
       const encode = Schema.encodeEffect(Schema.fromJsonString(HubTask));
       yield* Effect.gen(function* () {
         const hubs = yield* Hubs.HubService;
-        const config = { concurrency: 1, paused: true, instructions: "", libraryName: "test" };
+        const config = { concurrency: 1, paused: true, instructions: "" };
         yield* hubs.configure(coordinator, config);
         yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -740,4 +762,69 @@ it.effect(
         });
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
+);
+
+it.effect("opens one orchestrator per project and moves its tasks when the chat was deleted", () =>
+  Effect.gen(function* () {
+    const { layer, launches, coordinatorOverrides } = yield* setup(true);
+    yield* Effect.gen(function* () {
+      const hubs = yield* Hubs.HubService;
+      expect(yield* hubs.open(shell.projectId)).toBe(coordinator);
+      expect(yield* Queue.size(launches)).toBe(0);
+      yield* hubs.task(coordinator, {
+        action: "add",
+        task: { key: "kept", title: "Kept", prompt: "Review the queue", modelSelection },
+        enqueue: false,
+      });
+
+      yield* Ref.set(coordinatorOverrides, { deletedAt: yield* DateTime.now });
+      const replacement = yield* hubs.open(shell.projectId);
+      expect(replacement).not.toBe(coordinator);
+      const created = yield* Queue.take(launches);
+      expect(created).toMatchObject({ type: "thread.create", threadId: replacement });
+      expect(created).not.toHaveProperty("initialMessage");
+      const sql = yield* SqlClient.SqlClient;
+      expect(
+        yield* sql`SELECT coordinator_thread_id AS id, task_key AS key FROM coordinator_hub_tasks`,
+      ).toEqual([{ id: replacement, key: "kept" }]);
+      expect(yield* sql`SELECT thread_id AS id FROM coordinator_hubs`).toEqual([
+        { id: replacement },
+      ]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
+);
+
+it.effect("waits out worktree setup, then reports an agent's finished task once", () =>
+  Effect.gen(function* () {
+    const { layer, launches, reports, worker } = yield* setup(true, "preparing");
+    yield* Effect.gen(function* () {
+      const hubs = yield* Hubs.HubService;
+      yield* hubs.configure(coordinator, { concurrency: 1, paused: false, instructions: "" });
+      const task = { key: "slow", title: "Slow setup", prompt: "Review the queue", modelSelection };
+      yield* hubs.task(coordinator, { action: "add", task, enqueue: true }, broadModes);
+      expect(yield* Queue.take(launches)).toMatchObject({
+        initialMessage: { workspaceStrategy: { type: "worktree" } },
+      });
+      yield* TestClock.adjust("20 minutes");
+      expect(yield* Queue.size(launches)).toBe(0);
+
+      yield* Ref.update(worker, (run) => run && { ...run, status: "completed" as const });
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.takeAll(reports)).toMatchObject([
+        { threadId: coordinator, text: expect.stringContaining("(key slow) is now completed") },
+      ]);
+
+      yield* Ref.set(worker, null);
+      yield* hubs.task(coordinator, {
+        action: "add",
+        task: { ...task, key: "by-user" },
+        enqueue: true,
+      });
+      yield* Queue.take(launches);
+      yield* Ref.update(worker, (run) => run && { ...run, status: "completed" as const });
+      yield* TestClock.adjust("1 minute");
+      expect((yield* hubs.get(coordinator)).tasks[1]?.state).toBe("completed");
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),
 );
