@@ -37,6 +37,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -44,6 +45,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -530,25 +532,42 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     turn: ProviderAdapter.ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
+  options: {
+    readonly nextClaudeAccount?: ProviderInstanceId;
+    readonly wrapProjectionStore?: (store: ProjectionStoreV2Shape) => ProjectionStoreV2Shape;
+  } = {},
 ) {
-  const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
+  const { nextClaudeAccount, wrapProjectionStore } = options;
+  const driver = ProviderDriverKind.make(
+    nextClaudeAccount !== undefined
+      ? "claudeAgent"
+      : nativeGoals === undefined
+        ? "codex"
+        : "opencode",
+  );
+  const initialSelection = nextClaudeAccount === undefined ? runSelection : claudeSelection;
   const cwd = yield* checkpointWorkspace(name);
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
   const steered: string[] = [];
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
-  const capabilities = {
-    ...CodexProviderCapabilitiesV2,
-    turns: {
-      ...CodexProviderCapabilitiesV2.turns,
-      supportsActiveSteering: canSteer,
-      supportsSteeringByInterruptRestart: canRestart,
-      activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
-      ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
-    },
-  };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const capabilities =
+    nextClaudeAccount !== undefined
+      ? ClaudeProviderCapabilitiesV2
+      : {
+          ...CodexProviderCapabilitiesV2,
+          turns: {
+            ...CodexProviderCapabilitiesV2.turns,
+            supportsActiveSteering: canSteer,
+            supportsSteeringByInterruptRestart: canRestart,
+            activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
+            ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
+          },
+        };
+  const makeAdapter = (
+    instanceId: ProviderInstanceId,
+  ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
@@ -556,11 +575,15 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     openSession: (input) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
+        const sessionEvents =
+          instanceId === initialSelection.instanceId
+            ? events
+            : yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const turnUpdated = (
           turn: ProviderAdapter.ProviderAdapterV2TurnInput,
           status: "running" | "interrupted",
         ) =>
-          Queue.offer(events, {
+          Queue.offer(sessionEvents, {
             type: "provider_turn.updated",
             driver,
             providerTurn: {
@@ -594,16 +617,20 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             providerInstanceId: instanceId,
             status: "ready",
             cwd,
-            model: runSelection.model,
+            model: input.modelSelection.model,
             capabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
           },
-          events: Stream.fromQueue(events),
+          events: Stream.fromQueue(sessionEvents),
           ensureThread: ({ threadId }) =>
             Effect.succeed({
-              id: ProviderThreadId.make(`provider-thread:${threadId}`),
+              id: ProviderThreadId.make(
+                nextClaudeAccount === undefined
+                  ? `provider-thread:${threadId}`
+                  : `provider-thread:${threadId}:${instanceId}`,
+              ),
               driver,
               providerInstanceId: instanceId,
               providerSessionId: input.providerSessionId,
@@ -641,7 +668,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
                   (turn) =>
                     turnUpdated(turn, "interrupted").pipe(
                       Effect.andThen(
-                        Queue.offer(events, {
+                        Queue.offer(sessionEvents, {
                           type: "turn.terminal",
                           driver,
                           providerThreadId: turn.providerThread.id,
@@ -663,11 +690,18 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
           forkThread: () => Effect.die("unused"),
         };
       }),
-  };
+  });
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
-    ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
-    { runEffectWorker: false },
+    ProviderAdapterRegistry.layerFromAdapters([
+      makeAdapter(initialSelection.instanceId),
+      ...(nextClaudeAccount === undefined ? [] : [makeAdapter(nextClaudeAccount)]),
+      ...extraAdapters,
+    ]),
+    {
+      runEffectWorker: false,
+      ...(wrapProjectionStore === undefined ? {} : { wrapProjectionStore }),
+    },
   );
   const startFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -679,7 +713,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       threadId,
       projectId: ProjectId.make(`project:${name}`),
       title: "Steer with changed options",
-      modelSelection: runSelection,
+      modelSelection: initialSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
@@ -702,7 +736,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       messageId: MessageId.make("message:first"),
       text: "first",
       attachments: [],
-      modelSelection: runSelection,
+      modelSelection: initialSelection,
       dispatchMode: { type: "start_immediately" },
       createdBy: "user",
       creationSource: "web",
@@ -3549,17 +3583,18 @@ it.effect.each([false, true])(
 
 // regression: #32891 a restart that arrives after the turn ended is lost
 it.effect.each([
-  { status: "completed", settled: true },
-  { status: "completed", settled: false },
-  { status: "interrupted", settled: true },
-  { status: "interrupted", settled: false },
-  { status: "cancelled", settled: false },
+  { status: "completed", settled: true, switchModel: false },
+  { status: "completed", settled: false, switchModel: false },
+  { status: "interrupted", settled: true, switchModel: false },
+  { status: "interrupted", settled: false, switchModel: false },
+  { status: "cancelled", settled: false, switchModel: false },
+  { status: "completed", settled: true, switchModel: true },
 ] as const)(
-  "starts a restart that missed the turn ($status, run settled: $settled) as a new turn",
-  ({ status, settled: runSettled }) =>
+  "handles a restart that missed the turn ($status, run settled: $settled, switch model: $switchModel)",
+  ({ status, settled: runSettled, switchModel }) =>
     Effect.gen(function* () {
       const { events, started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
-        `restart-after-${status}-${runSettled ? "settled" : "unsettled"}`,
+        `restart-after-${status}-${runSettled ? "settled" : "unsettled"}-${switchModel}`,
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3611,6 +3646,7 @@ it.effect.each([
         });
         if (runSettled) yield* settleRun;
 
+        const modelSelection = switchModel ? composerSelection : runSelection;
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("restart"),
@@ -3618,8 +3654,12 @@ it.effect.each([
           messageId: MessageId.make("message:restart"),
           text: "restart",
           attachments: [],
-          modelSelection: runSelection,
-          dispatchMode: { type: "restart_active", targetRunId: first.runId },
+          modelSelection,
+          dispatchMode: {
+            type: "restart_active",
+            targetRunId: first.runId,
+            ...(switchModel ? { onStale: "set_model_selection" as const } : {}),
+          },
           createdBy: "user",
           creationSource: "web",
         });
@@ -3642,9 +3682,14 @@ it.effect.each([
         }
 
         assert.deepEqual(steered, []);
+        if (switchModel) {
+          const latest = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(latest.thread.modelSelection, modelSelection);
+          assert.isFalse(latest.messages.some((message) => message.id === "message:restart"));
+        }
         assert.deepEqual(
           started.map((turn) => turn.message.text),
-          ["first", "restart"],
+          switchModel ? ["first"] : ["first", "restart"],
         );
       }).pipe(Effect.provide(layer));
     }),
@@ -3986,6 +4031,157 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
       });
     }).pipe(Effect.provide(layer));
   }),
+);
+
+it.effect.each(["running", "settling", "compacting", "starting compaction"] as const)(
+  "switches the account of a $0 Claude turn",
+  (phase) =>
+    Effect.gen(function* () {
+      const nextAccount = ProviderInstanceId.make("claude-work");
+      const readCompaction = yield* Deferred.make<void>();
+      const resumeRestart = yield* Deferred.make<void>();
+      const { events, started, interrupted, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness(
+          `restart-with-claude-account-switch-${phase}`,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            nextClaudeAccount: nextAccount,
+            ...(phase === "starting compaction"
+              ? {
+                  wrapProjectionStore: (store) => ({
+                    ...store,
+                    getThreadRecords: (threadId, fields, filter) => {
+                      const read = store.getThreadRecords(threadId, fields, filter);
+                      if (!filter?.turnItemTypes?.includes("compaction")) return read;
+                      return read.pipe(
+                        Effect.tap(() =>
+                          Deferred.succeed(readCompaction, undefined).pipe(
+                            Effect.andThen(Deferred.await(resumeRestart)),
+                          ),
+                        ),
+                      );
+                    },
+                  }),
+                }
+              : {}),
+          },
+        );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const nextSelection = { ...claudeSelection, instanceId: nextAccount };
+        if (phase === "settling") {
+          const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+          const sink = yield* EventSink.EventSinkV2;
+          const afterSequence = yield* sink.latestSequence();
+          yield* Queue.offer(events, {
+            type: "provider_turn.updated",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+          });
+          yield* sink.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" &&
+                event.payload.id === turn.id &&
+                event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+        }
+        const writeCompaction = Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("event:claude-auto-compaction"),
+                type: "turn-item.updated",
+                threadId,
+                runId: first.runId,
+                nodeId: first.rootNodeId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make("item:claude-auto-compaction"),
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  threadId,
+                  runId: first.runId,
+                  nodeId: first.rootNodeId,
+                  providerThreadId: first.providerThread.id,
+                  providerTurnId: ProviderTurnId.make(`provider-turn:${first.attemptId}`),
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1_000,
+                  status: "running",
+                  title: null,
+                  startedAt: now,
+                  completedAt: null,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        });
+        if (phase === "compacting") yield* writeCompaction;
+        const commandId = CommandId.make("switch-account");
+        const restart = orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId,
+          threadId,
+          messageId: MessageId.make("continue-on-work"),
+          text: "Continue the current task.",
+          attachments: [],
+          modelSelection: nextSelection,
+          dispatchMode: {
+            type: "restart_active",
+            targetRunId: first.runId,
+            onStale: "set_model_selection",
+          },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        if (phase !== "running") {
+          if (phase === "starting compaction") {
+            const attempt = yield* Effect.forkScoped(Effect.flip(restart));
+            yield* Deferred.await(readCompaction);
+            yield* writeCompaction;
+            yield* Deferred.succeed(resumeRestart, undefined);
+            assert.instanceOf(yield* Fiber.join(attempt), Orchestrator.OrchestratorDispatchError);
+          } else {
+            const failure = yield* Effect.flip(restart);
+            assert.instanceOf(failure, Orchestrator.OrchestratorProviderSelectionBusyError);
+          }
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(projection.messages.some((message) => message.id === "continue-on-work"));
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+          assert.deepEqual(interrupted, []);
+          return;
+        }
+        yield* restart;
+        yield* worker.drain();
+
+        assert.deepEqual(interrupted, [ProviderTurnId.make(`provider-turn:${first.attemptId}`)]);
+        assert.deepEqual(
+          started.map((turn) => turn.modelSelection),
+          [claudeSelection, nextSelection],
+        );
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
+          nextSelection,
+        );
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect("starts a restart that stops the running turn ahead of an older held queue", () =>

@@ -8,6 +8,7 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
@@ -142,7 +143,10 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const projectKey = scopedProjectKey({ environmentId, projectId: thread.projectId });
+    const settings = getClientSettings();
+    if (settings.notificationMutedProjectKeys.includes(projectKey)) return;
+    const { notificationMode: mode, inAppNotificationsEnabled } = settings;
     const active = activeThread();
     const title =
       kind === "completion"
@@ -156,9 +160,15 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
+    const soundEnabled = (current: ClientSettings) =>
+      hasNotificationSound(current.notificationMode) &&
+      !current.disabledNotificationSounds.includes(kind) &&
+      !current.notificationMutedProjectKeys.includes(projectKey);
+    if (soundEnabled(settings)) {
+      void playNotificationSound(
+        kind,
+        () => soundEnabled(getClientSettings()),
+        settings.notificationSoundVolume,
       );
     }
     if (

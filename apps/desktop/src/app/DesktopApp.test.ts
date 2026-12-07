@@ -37,6 +37,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -88,11 +89,13 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
+  readonly openAsClient?: boolean;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
     const quitting = yield* Ref.make(false);
+    const localEnvironmentEnabled = yield* Ref.make(stub.localEnvironmentEnabled);
     const runApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
@@ -112,6 +115,12 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
+          showMessageBox: () =>
+            stub.openAsClient
+              ? stub
+                  .record("background-service-prompt")
+                  .pipe(Effect.as({ response: 0, checkboxChecked: false }))
+              : Effect.die("unexpected startup prompt"),
         } as unknown as ElectronDialog.ElectronDialog["Service"]),
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
           platform: "linux",
@@ -135,10 +144,14 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         }),
         Effect.provideService(DesktopAppSettings.DesktopAppSettings, {
           load: Effect.void,
-          get: Effect.succeed({
-            localEnvironmentEnabled: stub.localEnvironmentEnabled,
-            serverExposureMode: "local-only",
-          }),
+          get: Ref.get(localEnvironmentEnabled).pipe(
+            Effect.map((localEnvironmentEnabled) => ({
+              localEnvironmentEnabled,
+              serverExposureMode: "local-only",
+            })),
+          ),
+          setLocalEnvironmentEnabled: (enabled: boolean) =>
+            Ref.set(localEnvironmentEnabled, enabled),
         } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
           register: Effect.void,
@@ -337,10 +350,27 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
-it.effect(
-  "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",
-  () =>
+it.effect.each([false, true])(
+  "opens as a client and refreshes the CLI shim, background service owns the T3 home=%s",
+  (serviceOwnsHome) =>
     Effect.gen(function* () {
+      if (serviceOwnsHome) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const release = vi
+              .spyOn(DesktopHomeOwner, "awaitHomeOwnershipRelease")
+              .mockReturnValue(Effect.succeed(false));
+            const owner = vi
+              .spyOn(DesktopHomeOwner, "readLiveHomeOwner")
+              .mockReturnValue(Effect.succeedSome({ pid: 1, port: 3773, serviceManaged: true }));
+            return () => {
+              release.mockRestore();
+              owner.mockRestore();
+            };
+          }),
+          (restore) => Effect.sync(restore),
+        );
+      }
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-desktop-app-" });
@@ -363,9 +393,11 @@ it.effect(
       yield* fs.writeFileString(updatedAppImage, "", { mode: 0o755 });
       const windowStarted = yield* Deferred.make<void>();
       const activationStarted = yield* Deferred.make<void>();
+      const events: string[] = [];
 
       const app = yield* runStubbedDesktop({
-        localEnvironmentEnabled: false,
+        localEnvironmentEnabled: serviceOwnsHome,
+        openAsClient: serviceOwnsHome,
         activationStarted,
         environment: {
           path,
@@ -374,13 +406,18 @@ it.effect(
           appImagePath: Option.some(updatedAppImage),
         },
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
-        record: () => Effect.void,
+        record: (event) =>
+          Effect.sync(() => {
+            events.push(event);
+          }),
         windowStarted,
         registerLinuxUrlHandler: Effect.void,
       });
       yield* Deferred.await(windowStarted);
       yield* (yield* DesktopShutdown.DesktopShutdown).request;
       yield* Fiber.join(app);
+      assert.isFalse(events.includes("backend"));
+      assert.equal(events.includes("background-service-prompt"), serviceOwnsHome);
 
       const content = yield* fs.readFileString(launcher);
       assert.include(

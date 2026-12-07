@@ -136,5 +136,8 @@
   "8af79268f2349f4c": "Copiar dirección de correo",
   "a9f9254d458e49fe": "Copiar imagen",
   "9c1b20fbc881de5d": "Configuración de escritorio",
-  "1b14230874f19eb9": "Imágenes"
+  "1b14230874f19eb9": "Imágenes",
+  "63fc214d4cc38667": "¿Usar el servicio en segundo plano que está en ejecución?",
+  "686bb95e088429bc": "Abre la app como cliente y conéctate al servicio desde el selector de entornos. El servicio mantendrá tus agentes en ejecución después de cerrar la app.",
+  "e60693f132e5b399": "Abrir como cliente"
 }

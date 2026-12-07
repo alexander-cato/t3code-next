@@ -5,6 +5,7 @@ import {
   CALM_HOST_PRESSURE,
   type HostPressure,
   hostPressureCulprit,
+  hostPressureProcesses,
   hostPressureRanking,
 } from "./resourceTelemetry.ts";
 
@@ -34,5 +35,23 @@ describe("hostPressureRanking", () => {
     expect(hostPressureRanking(loaded({ memory: "severe", cpu: "elevated" }))).toBe("memory");
     expect(hostPressureRanking(loaded({ memory: "severe", cpu: "severe" }))).toBe("memory");
     expect(hostPressureRanking(loaded({ cpu: "elevated" }))).toBe("cpu");
+  });
+});
+
+describe("hostPressureProcesses", () => {
+  it("prefers the machine scan and falls back to the agents", () => {
+    const xcode = {
+      kind: "app",
+      name: "Xcode",
+      threadId: null,
+      processCount: 2,
+      memoryBytes: null,
+      cpuCores: 6,
+    } as const;
+    const names = (overrides: Partial<HostPressure>) =>
+      hostPressureProcesses(loaded(overrides)).map((process) => process.name);
+    expect(names({ cpu: "severe", heaviestProcesses: [xcode] })).toEqual(["Xcode"]);
+    expect(names({ cpu: "severe" })).toContain("codex");
+    expect(names({ disk: "severe", memory: "elevated" })).toEqual([]);
   });
 });

@@ -14,6 +14,10 @@ Customize T3 Code's theme, light/dark appearance, math rendering, motion, and cu
 
 Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.
 
+## Notification sounds
+
+On web and desktop, enable sound in **Thread notifications** to adjust the volume and choose separate audio files for completed threads and threads that need attention. To silence one project on that device, right-click its sidebar folder or open **Project settings** and choose **Mute project notifications**.
+
 ## Math
 
 Turn on **Settings → Appearance → Render math** (per device) to render LaTeX in messages and Markdown previews on web, desktop, and mobile.
@@ -24,7 +28,7 @@ Turn on **Settings → Appearance → Render math** (per device) to render LaTeX
 
 ## Window translucency
 
-On the desktop app for macOS and Windows 11, turn on **Settings → Appearance → Window translucency** to let the desktop show through the sidebar with the system blur. **Glass opacity** sets how solid it stays.
+On the desktop app for macOS and Windows 11, turn on **Settings → Appearance → Window translucency** to let the desktop show through the sidebar, chat, and workspace panels with the system blur. Adjust **Glass opacity** to change the tint across the window.
 
 ## Motion
 

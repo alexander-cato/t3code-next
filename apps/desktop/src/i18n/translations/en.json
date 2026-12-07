@@ -136,5 +136,8 @@
   "8af79268f2349f4c": "Copy Email Address",
   "a9f9254d458e49fe": "Copy Image",
   "9c1b20fbc881de5d": "Desktop config",
-  "1b14230874f19eb9": "Images"
+  "1b14230874f19eb9": "Images",
+  "63fc214d4cc38667": "Use the running background service?",
+  "686bb95e088429bc": "Open as a client and connect to the service from the environment picker. The service keeps your agents running after you quit the app.",
+  "e60693f132e5b399": "Open as client"
 }

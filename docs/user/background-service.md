@@ -20,6 +20,12 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 - Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
 - `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
+## Keep desktop agents running after you quit
+
+Quit the desktop app, then run `t3 service install` using the same T3 home. Reopen the desktop app and choose **Open as client** when prompted. Use `t3 pair` to connect the service from the environment picker the first time. The desktop reconnects using the saved connection when it reopens. You can quit the desktop while the service and its agent sessions keep running.
+
+To switch back, stop the service with `t3 service uninstall`, then turn on **Local environment** in the desktop settings.
+
 ## Local network access
 
 New services bind to localhost only. Run `t3 up --lan` (sets `T3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `t3 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`. Hosted `app.t3.codes` always uses T3 Connect.
@@ -59,9 +65,13 @@ mobile) says so: **Memory is slowing agents down** (this can happen before
 memory runs out), **Almost out of disk space** (where T3 Code keeps its data and
 worktrees), or **Machine overloaded** (work waiting for a CPU or for the disk).
 A machine that is merely busy shows nothing. With several machines in trouble,
-one notice covers them all. On Linux the warning names the agents using the most
-memory or CPU, and you can force stop one there to free the machine for the
-rest. Their threads also show a warning icon in the thread list.
+one notice covers them all.
+
+For memory and CPU, the notice names what is using the most on the whole
+machine: agents and terminals by thread, plus other apps and commands, and what
+to do about the largest. You can force stop an agent there; its thread also shows
+a warning icon in the thread list. Other apps have to be quit on the machine
+itself. Windows hosts show the warning without the list.
 
 ## Troubleshooting
 

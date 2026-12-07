@@ -87,7 +87,7 @@ function uniqueHighlights(items) {
   });
 }
 
-function highlightSection(title, source, items) {
+function highlightSection(source, items) {
   if (items.length === 0) return "";
   // Installed updaters discard headings but preserve each item's leading bold label.
   const bullets = items.map((text) =>
@@ -95,7 +95,7 @@ function highlightSection(title, source, items) {
       ? `- ${text.replace(/^\*\*/, `**${source}: `)}`
       : `- **${source}:** ${text}`,
   );
-  return `## ${title}\n\n${bullets.join("\n")}`;
+  return `## ${source}\n\n${bullets.join("\n")}`;
 }
 
 async function generateForkReleaseNotes({
@@ -231,29 +231,29 @@ async function generateForkReleaseNotes({
     MAX_HIGHLIGHTS,
   );
   const sections = [
-    highlightSection("Our changes", "Our fork", forkItems),
-    highlightSection("Upstream changes", "Upstream", upstreamItems),
+    highlightSection("CCode", forkItems),
+    highlightSection("T3 Code (Upstream)", upstreamItems),
   ].filter(Boolean);
-  const introduction = previousSha ? "" : "First fork release.\n\n";
+  const introduction = previousSha ? "" : "First CCode release.\n\n";
   const summary =
     sections.length > 0
       ? sections.join("\n\n")
       : previousSha
-        ? "No user-facing changes were identified since the previous fork release."
+        ? "No user-facing changes were identified since the previous CCode release."
         : "No user-facing highlights were identified for this build.";
   const forkUrl = `https://github.com/${fork.owner}/${fork.repo}`;
   const upstreamUrl = `https://github.com/${upstream.owner}/${upstream.repo}`;
   const links = [`[Source](${forkUrl}/tree/${currentSha})`];
   if (previousSha)
     links.push(
-      `[Full comparison with the previous fork release](${forkUrl}/compare/${previousSha}...${currentSha})`,
+      `[Full comparison with the previous CCode release](${forkUrl}/compare/${previousSha}...${currentSha})`,
     );
   if (newestIncluded) {
     links.push(
       `[Included upstream nightly ${newestIncluded.tag_name}](${upstreamUrl}/releases/tag/${encodeURIComponent(newestIncluded.tag_name)})`,
     );
     links.push(
-      `[Fork changes since the included upstream nightly](${forkUrl}/compare/${newestIncluded.sha}...${currentSha})`,
+      `[CCode changes since the included upstream nightly](${forkUrl}/compare/${newestIncluded.sha}...${currentSha})`,
     );
   }
   for (const nightly of incorporated) {

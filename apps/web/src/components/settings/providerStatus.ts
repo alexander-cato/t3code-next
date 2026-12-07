@@ -227,3 +227,11 @@ export function getProviderReinstallCommand(provider: ServerProvider | undefined
   }
   return advisory.updateCommand;
 }
+
+export function canInstallMissingProvider(provider: ServerProvider | undefined) {
+  return (
+    provider?.enabled === true &&
+    !provider.installed &&
+    provider.versionAdvisory?.canUpdate === true
+  );
+}

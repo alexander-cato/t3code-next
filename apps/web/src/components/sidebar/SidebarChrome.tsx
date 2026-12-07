@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { DesktopAppStageLabel } from "@t3tools/contracts";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { T, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { memo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -49,7 +49,6 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -338,6 +337,33 @@ function SidebarUtilityItem({
   );
 }
 
+/** A page that replaces the main view; the row stays selected while its page is open. */
+function SidebarDestination({
+  path,
+  icon,
+  label,
+  onClick,
+}: {
+  path: "/kanban" | "/pull-requests" | "/issues" | "/inbox" | "/scheduled-tasks";
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  const isActive = useLocation({ select: (location) => location.pathname === path });
+  return (
+    <SidebarMenuItem className="min-w-0">
+      <SidebarMenuButton
+        aria-current={isActive ? "page" : undefined}
+        isActive={isActive}
+        onClick={onClick}
+      >
+        {icon}
+        <span className="truncate">{label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
 export const SidebarDestinations = memo(function SidebarDestinations({
   onNewThread,
   newThreadDisabled,
@@ -348,9 +374,6 @@ export const SidebarDestinations = memo(function SidebarDestinations({
   const navigate = useNavigate();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
-  });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const closeMobileSidebar = () => {
@@ -379,10 +402,9 @@ export const SidebarDestinations = memo(function SidebarDestinations({
   };
   const handleScheduledTasksClick = () => {
     closeMobileSidebar();
-    void navigate({ to: "/settings/scheduled-tasks" });
+    void navigate({ to: "/scheduled-tasks" });
   };
 
-  if (isOnUtilityPage) return null;
   return (
     <SidebarMenu className="mx-2 mb-2 w-auto">
       <SidebarMenuItem className="min-w-0">
@@ -391,36 +413,36 @@ export const SidebarDestinations = memo(function SidebarDestinations({
           <span className="truncate">{gt("New thread")}</span>
         </SidebarMenuButton>
       </SidebarMenuItem>
-      <SidebarUtilityItem
-        showLabel
+      <SidebarDestination
+        path="/kanban"
         icon={<Columns3Icon />}
         label={gt("Kanban", { $context: "sidebar link to the board of threads" })}
         onClick={handleKanbanClick}
       />
       {pullRequestsSupported ? (
-        <SidebarUtilityItem
-          showLabel
+        <SidebarDestination
+          path="/pull-requests"
           icon={<PullRequestGlyph.pullRequest />}
           label={gt("Pull requests")}
           onClick={handlePullRequestsClick}
         />
       ) : null}
       {issuesSupported ? (
-        <SidebarUtilityItem
-          showLabel
+        <SidebarDestination
+          path="/issues"
           icon={<IssueGlyph.issue />}
           label={gt("Issues", { $context: "sidebar link to the list of issues" })}
           onClick={handleIssuesClick}
         />
       ) : null}
-      <SidebarUtilityItem
-        showLabel
+      <SidebarDestination
+        path="/inbox"
         icon={<InboxIcon />}
         label={gt("Inbox", { $context: "sidebar link to running, waiting and finished work" })}
         onClick={handleInboxClick}
       />
-      <SidebarUtilityItem
-        showLabel
+      <SidebarDestination
+        path="/scheduled-tasks"
         icon={<CalendarClockIcon />}
         label={gt("Scheduled tasks")}
         onClick={handleScheduledTasksClick}
@@ -431,12 +453,8 @@ export const SidebarDestinations = memo(function SidebarDestinations({
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
-  const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
-  });
   const closeMobileSidebar = () => {
     if (isMobile) setOpenMobile(false);
   };
@@ -450,37 +468,19 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
-  const handleBackClick = () => {
-    closeMobileSidebar();
-    void navigateToMainApp();
-  };
-
   return (
     <SidebarMenu className="flex-row items-center">
-      {isOnUtilityPage ? (
-        <SidebarMenuItem className="min-w-0 flex-1">
-          <SidebarMenuButton onClick={handleBackClick}>
-            <ArrowLeftIcon />
-            <span>
-              <T>Back</T>
-            </span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ) : (
-        <>
-          <SidebarUtilityItem
-            showLabel
-            icon={<SettingsIcon />}
-            label={gt("Settings")}
-            onClick={handleSettingsClick}
-          />
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
-          />
-        </>
-      )}
+      <SidebarUtilityItem
+        showLabel
+        icon={<SettingsIcon />}
+        label={gt("Settings")}
+        onClick={handleSettingsClick}
+      />
+      <SidebarUtilityItem
+        icon={<ChartNoAxesColumnIcon />}
+        label={gt("Usage")}
+        onClick={handleUsageClick}
+      />
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
     </SidebarMenu>
