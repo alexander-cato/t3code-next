@@ -31,6 +31,7 @@ import {
   exceededDispatchModeLimit,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -178,7 +179,12 @@ const setup = Effect.fnUntraced(function* (
               Effect.as({} as ThreadManagement.ThreadManagementSendResult),
             ),
         }),
+        Layer.mock(GitWorkflow.GitWorkflowService)({
+          resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+          resolveDefaultBranchName: () => Effect.succeed("trunk"),
+        }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          isNonGitProject: () => Effect.succeed(false),
           launch: ({ workspaceStrategy, initialMessage, threadId, ...input }) =>
             threadId === undefined
               ? Effect.die("Launches name their thread")
@@ -803,7 +809,7 @@ it.effect("waits out worktree setup, then reports an agent's finished task once"
       const task = { key: "slow", title: "Slow setup", prompt: "Review the queue", modelSelection };
       yield* hubs.task(coordinator, { action: "add", task, enqueue: true }, broadModes);
       expect(yield* Queue.take(launches)).toMatchObject({
-        initialMessage: { workspaceStrategy: { type: "worktree" } },
+        initialMessage: { workspaceStrategy: { type: "worktree", baseRef: "origin/trunk" } },
       });
       yield* TestClock.adjust("20 minutes");
       expect(yield* Queue.size(launches)).toBe(0);

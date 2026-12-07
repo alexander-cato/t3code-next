@@ -48,6 +48,7 @@ import {
   exceededDispatchModeLimit,
   type DispatchModes,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -184,6 +185,7 @@ const isHubError = Schema.is(HubError);
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const git = yield* GitWorkflow.GitWorkflowService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
@@ -236,6 +238,34 @@ const make = Effect.gen(function* () {
 
   const documents = (projectId: ProjectId, change: HubDocumentAction) =>
     HubDocuments.access(stateDir, projectId, change).pipe(Effect.provide(documentContext));
+
+  // The project folder may sit on a feature branch, so workers start from the default branch.
+  const workerWorkspace = Effect.fn("HubService.workerWorkspace")(function* (projectId: ProjectId) {
+    if (yield* launches.isNonGitProject(projectId)) {
+      // A plain folder can still hold repositories to check out; one that holds none is shared.
+      const workspaceStrategy = { type: "worktree", baseRef: "HEAD" } as const;
+      return yield* launches.checkWorktreeBase({ projectId, workspaceStrategy }).pipe(
+        Effect.as(workspaceStrategy),
+        Effect.orElseSucceed(() => ({ type: "root" }) as const),
+      );
+    }
+    const project = yield* projects.getById(projectId);
+    const cwd = Option.getOrUndefined(project)?.workspaceRoot;
+    if (cwd === undefined) return yield* new HubError({ message: "This project is unavailable." });
+    const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+    const branch =
+      remote === null
+        ? null
+        : yield* git.resolveDefaultBranchName(cwd, remote).pipe(Effect.orElseSucceed(() => null));
+    const { newWorktreesStartFromOrigin } = yield* projectDefaults(projectId);
+    return branch === null
+      ? ({ type: "worktree", baseRef: "HEAD", startFromOrigin: false } as const)
+      : ({
+          type: "worktree",
+          baseRef: `${remote}/${branch}`,
+          startFromOrigin: newWorktreesStartFromOrigin,
+        } as const);
+  });
 
   const projectDefaults = Effect.fn("HubService.projectDefaults")(function* (projectId: ProjectId) {
     const project = yield* projects.getById(projectId);
@@ -622,7 +652,7 @@ const make = Effect.gen(function* () {
     if (exceededDispatchModeLimit(limits, modes)) {
       return yield* new HubError({ message: modeBlockedMessage });
     }
-    const defaults = yield* projectDefaults(thread.projectId);
+    const workspaceStrategy = yield* workerWorkspace(thread.projectId);
     yield* launches
       .launch({
         commandId,
@@ -633,12 +663,7 @@ const make = Effect.gen(function* () {
         modelSelection: task.modelSelection,
         runtimeMode: modes.runtimeMode,
         interactionMode: modes.interactionMode,
-        // Workers run side by side, so each gets its own checkout.
-        workspaceStrategy: {
-          type: "worktree",
-          baseRef: thread.branch ?? "HEAD",
-          startFromOrigin: defaults.newWorktreesStartFromOrigin,
-        },
+        workspaceStrategy,
         createdBy: "agent",
         creationSource: "server",
         initialMessage: {
