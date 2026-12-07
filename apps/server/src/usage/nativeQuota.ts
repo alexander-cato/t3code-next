@@ -1,4 +1,8 @@
-import type { NativeQuotaProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
+import {
+  ForwardCompatibleArray,
+  type NativeQuotaProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -10,8 +14,10 @@ const minimaxResponse = Schema.Struct({
       model_name: Schema.NonEmptyString,
       current_interval_total_count: optionalNumber,
       current_interval_usage_count: optionalNumber,
+      current_interval_remaining_percent: optionalNumber,
       current_weekly_total_count: optionalNumber,
       current_weekly_usage_count: optionalNumber,
+      current_weekly_remaining_percent: optionalNumber,
       end_time: optionalNumber,
       weekly_end_time: optionalNumber,
     }),
@@ -32,13 +38,14 @@ const glmResponse = Schema.Struct({
 });
 const kimiQuota = Schema.Struct({
   limit: Schema.NumberFromString,
-  used: Schema.NumberFromString,
+  used: Schema.optional(Schema.NumberFromString),
+  remaining: Schema.optional(Schema.NumberFromString),
   resetTime: Schema.optional(Schema.String),
 });
 const kimiResponse = Schema.Struct({
-  usage: Schema.optional(kimiQuota),
+  usage: Schema.optional(Schema.Unknown),
   limits: Schema.optional(
-    Schema.Array(
+    ForwardCompatibleArray(
       Schema.Struct({
         window: Schema.Struct({ duration: Schema.Number, timeUnit: Schema.String }),
         detail: kimiQuota,
@@ -46,6 +53,7 @@ const kimiResponse = Schema.Struct({
     ),
   ),
 });
+const decodeKimiQuota = Schema.decodeUnknownOption(kimiQuota);
 
 function window(
   id: string,
@@ -79,6 +87,14 @@ function consumedFromRemaining(remaining: number | undefined, total: number | un
     : undefined;
 }
 
+function fromRemainingPercent(remaining: number | undefined) {
+  return remaining === undefined ? undefined : 100 - remaining;
+}
+
+function kimiUsedPercent(quota: typeof kimiQuota.Type) {
+  return percentage(quota.used, quota.limit) ?? consumedFromRemaining(quota.remaining, quota.limit);
+}
+
 export function readNativeQuota(provider: NativeQuotaProvider, payload: unknown) {
   switch (provider) {
     case "minimax": {
@@ -92,14 +108,15 @@ export function readNativeQuota(provider: NativeQuotaProvider, payload: unknown)
           consumedFromRemaining(
             item.current_interval_usage_count,
             item.current_interval_total_count,
-          ),
+          ) ?? fromRemainingPercent(item.current_interval_remaining_percent),
           item.end_time,
         ),
         ...window(
           `${item.model_name}-weekly`,
           "weekly",
           `${item.model_name} · Weekly`,
-          consumedFromRemaining(item.current_weekly_usage_count, item.current_weekly_total_count),
+          consumedFromRemaining(item.current_weekly_usage_count, item.current_weekly_total_count) ??
+            fromRemainingPercent(item.current_weekly_remaining_percent),
           item.weekly_end_time,
         ),
       ]);
@@ -123,23 +140,16 @@ export function readNativeQuota(provider: NativeQuotaProvider, payload: unknown)
     case "kimi": {
       const response = Schema.decodeUnknownOption(kimiResponse)(payload);
       if (Option.isNone(response)) return [];
-      const { usage, limits } = response.value;
+      const { limits } = response.value;
+      const usage = Option.getOrUndefined(decodeKimiQuota(response.value.usage));
       const session = limits?.find(
         ({ window }) => window.duration === 300 && window.timeUnit === "TIME_UNIT_MINUTE",
       )?.detail;
       return [
         ...(session
-          ? window(
-              "session",
-              "session",
-              "5h",
-              percentage(session.used, session.limit),
-              session.resetTime,
-            )
+          ? window("session", "session", "5h", kimiUsedPercent(session), session.resetTime)
           : []),
-        ...(usage
-          ? window("plan", "other", "Plan", percentage(usage.used, usage.limit), usage.resetTime)
-          : []),
+        ...(usage ? window("plan", "other", "Plan", kimiUsedPercent(usage), usage.resetTime) : []),
       ];
     }
   }

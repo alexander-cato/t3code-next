@@ -920,7 +920,11 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
 
   const dispatchMode =
     requestedMode === "restart" && input.restartRunId !== undefined
-      ? ({ type: "restart_active", targetRunId: input.restartRunId } as const)
+      ? ({
+          type: "restart_active",
+          targetRunId: input.restartRunId,
+          onStale: "set_model_selection",
+        } as const)
       : requestedMode === "queue"
         ? ({ type: "queue_after_active" } as const)
         : ({ type: "start_immediately" } as const);

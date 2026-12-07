@@ -3227,6 +3227,12 @@ export default function ChatView(props: ChatViewProps) {
         onProviderModelSelectStable(instanceId, model);
         return;
       }
+      const composer = useComposerDraftStore.getState();
+      const draft = activeThreadRef && composer.getComposerDraft(activeThreadRef);
+      const pendingPick =
+        draft?.modelSelectionExplicit && draft.activeProvider
+          ? draft.modelSelectionByProvider[draft.activeProvider]
+          : undefined;
       const modelSelection = { instanceId, model };
       const restartRunId = phase === "running" ? activeRuntime?.activeRunId : null;
       const result =
@@ -3252,7 +3258,9 @@ export default function ChatView(props: ChatViewProps) {
               environmentId,
               input: { threadId: activeThread.id, modelSelection },
             });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (result._tag === "Success" && activeThreadRef && pendingPick) {
+        composer.releaseModelSelection(activeThreadRef, pendingPick);
+      } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         setThreadError(
           activeThread.id,
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??

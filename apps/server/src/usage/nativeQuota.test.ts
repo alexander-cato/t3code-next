@@ -35,6 +35,43 @@ describe("readNativeQuota", () => {
     ]);
   });
 
+  it("reads MiniMax time-based quotas when the provider reports zero counts", () => {
+    expect(
+      readNativeQuota("minimax", {
+        model_remains: [
+          {
+            model_name: "general",
+            current_interval_total_count: 0,
+            current_interval_usage_count: 0,
+            current_interval_remaining_percent: 59,
+            current_weekly_remaining_percent: 0,
+          },
+        ],
+      }),
+    ).toMatchObject([
+      { id: "general-session", usedPercent: 41 },
+      { id: "general-weekly", usedPercent: 100 },
+    ]);
+  });
+
+  it("uses Kimi remaining counts and ignores a separate unreadable quota window", () => {
+    expect(
+      readNativeQuota("kimi", {
+        usage: { limit: "100", used: "100" },
+        limits: [
+          {
+            window: { duration: 300, timeUnit: "TIME_UNIT_MINUTE" },
+            detail: { limit: "100", remaining: "83" },
+          },
+          { window: { duration: 1, timeUnit: "TIME_UNIT_DAY" }, detail: { limit: "unavailable" } },
+        ],
+      }),
+    ).toMatchObject([
+      { kind: "session", usedPercent: 17 },
+      { kind: "other", usedPercent: 100 },
+    ]);
+  });
+
   it("distinguishes GLM weekly, five-hour, and MCP windows", () => {
     expect(
       readNativeQuota("glm", {

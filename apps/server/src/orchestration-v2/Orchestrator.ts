@@ -4589,7 +4589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
-  ) {
+  ): Effect.fn.Return<void, OrchestratorV2Error> {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -7998,15 +7998,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // The client may still show a running turn while its completion is being
       // projected. Preserve the submission as a new turn when steering is too late.
       if (
-        target !== undefined &&
-        (target.status === "completed" ||
-          (dispatchMode.type === "restart_active" && !isActiveRun(target)) ||
-          ((target.status === "running" || target.status === "waiting") &&
-            turn !== undefined &&
-            (turn.status === "completed" ||
-              (dispatchMode.type === "restart_active" &&
-                turn.status !== "pending" &&
-                turn.status !== "running"))))
+        (target === undefined &&
+          dispatchMode.type === "restart_active" &&
+          dispatchMode.onStale === "set_model_selection") ||
+        (target !== undefined &&
+          (target.status === "completed" ||
+            (dispatchMode.type === "restart_active" && !isActiveRun(target)) ||
+            ((target.status === "running" || target.status === "waiting") &&
+              turn !== undefined &&
+              (turn.status === "completed" ||
+                (dispatchMode.type === "restart_active" &&
+                  turn.status !== "pending" &&
+                  turn.status !== "running")))))
       ) {
         dispatchMode = { type: "start_immediately" };
       }
@@ -8381,6 +8384,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchMode = { type: "queue_after_active" };
         }
       }
+    }
+    if (
+      command.dispatchMode.type === "restart_active" &&
+      command.dispatchMode.onStale === "set_model_selection" &&
+      dispatchMode.type !== "restart_active" &&
+      command.modelSelection !== undefined
+    ) {
+      yield* dispatchThreadMutation(
+        {
+          type: "thread.model-selection.set",
+          commandId: command.commandId,
+          threadId: command.threadId,
+          modelSelection: command.modelSelection,
+        },
+        events,
+        effects,
+      );
+      return;
     }
     if (isDelegatedWorkerRestart(command) && dispatchMode.type !== "restart_active") {
       return yield* new OrchestratorDispatchError({

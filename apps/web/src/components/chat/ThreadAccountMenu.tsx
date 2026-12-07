@@ -1,4 +1,5 @@
 import type { ProviderInstanceId, ServerProviderUsageWindow } from "@t3tools/contracts";
+import { claudeQuotaWindowMatchesModel } from "@t3tools/shared/usageLimits";
 import { useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon, GaugeIcon } from "lucide-react";
 
@@ -15,6 +16,7 @@ function tightestWindow(entry: ProviderInstanceEntry, model: string | null, now:
   for (const window of limits.windows) {
     if (window.resetsAt && Date.parse(window.resetsAt) <= now) continue;
     if (model && window.modelIds && !window.modelIds.includes(model)) continue;
+    if (entry.driverKind === "claude" && !claudeQuotaWindowMatchesModel(window, model)) continue;
     if (model && window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) {
       continue;
     }

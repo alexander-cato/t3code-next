@@ -89,6 +89,17 @@ const playingUntil = new Map<string, number>();
 
 const customBuffers = new Map<NotificationSoundCategory, Promise<AudioBuffer | undefined>>();
 const MAX_SOUND_BYTES = 5 * 1024 * 1024;
+let soundChanges: BroadcastChannel | undefined;
+
+function notificationSoundChanges() {
+  if (!soundChanges && typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+    soundChanges = new BroadcastChannel("t3-notification-sounds");
+    soundChanges.onmessage = ({ data }) => {
+      if (data === "completion" || data === "input") customBuffers.delete(data);
+    };
+  }
+  return soundChanges;
+}
 
 function soundStore<T>(
   mode: IDBTransactionMode,
@@ -121,6 +132,7 @@ export async function setCustomNotificationSound(
   if (file === null) {
     await soundStore("readwrite", (store) => store.delete(kind));
     customBuffers.delete(kind);
+    notificationSoundChanges()?.postMessage(kind);
     return;
   }
   if (file.size > MAX_SOUND_BYTES) throw new Error("Notification sound exceeds 5 MiB.");
@@ -128,10 +140,12 @@ export async function setCustomNotificationSound(
   const decoded = await audioContext!.decodeAudioData(await file.arrayBuffer());
   await soundStore("readwrite", (store) => store.put(file, kind));
   customBuffers.set(kind, Promise.resolve(decoded));
+  notificationSoundChanges()?.postMessage(kind);
 }
 
 function customNotificationBuffer(context: AudioContext, kind: NotificationSoundCategory) {
   if (typeof indexedDB === "undefined") return undefined;
+  notificationSoundChanges();
   const cached = customBuffers.get(kind);
   if (cached) return cached;
   const pending = soundStore<Blob | undefined>("readonly", (store) => store.get(kind))

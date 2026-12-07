@@ -26,6 +26,7 @@ function account(name: string, usedPercent: number): ServerProvider {
         { id: "session", kind: "session", label: "5h", usedPercent: 10 },
         { id: "weekly", kind: "weekly", label: "Weekly", usedPercent },
         { id: "other-model", kind: "other", label: "Opus", usedPercent: 100, modelIds: ["opus"] },
+        { id: "seven_day_opus", kind: "weekly", label: "Weekly · Opus", usedPercent: 100 },
       ],
     },
   };

@@ -3549,17 +3549,18 @@ it.effect.each([false, true])(
 
 // regression: #32891 a restart that arrives after the turn ended is lost
 it.effect.each([
-  { status: "completed", settled: true },
-  { status: "completed", settled: false },
-  { status: "interrupted", settled: true },
-  { status: "interrupted", settled: false },
-  { status: "cancelled", settled: false },
+  { status: "completed", settled: true, switchModel: false },
+  { status: "completed", settled: false, switchModel: false },
+  { status: "interrupted", settled: true, switchModel: false },
+  { status: "interrupted", settled: false, switchModel: false },
+  { status: "cancelled", settled: false, switchModel: false },
+  { status: "completed", settled: true, switchModel: true },
 ] as const)(
-  "starts a restart that missed the turn ($status, run settled: $settled) as a new turn",
-  ({ status, settled: runSettled }) =>
+  "handles a restart that missed the turn ($status, run settled: $settled, switch model: $switchModel)",
+  ({ status, settled: runSettled, switchModel }) =>
     Effect.gen(function* () {
       const { events, started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
-        `restart-after-${status}-${runSettled ? "settled" : "unsettled"}`,
+        `restart-after-${status}-${runSettled ? "settled" : "unsettled"}-${switchModel}`,
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3611,6 +3612,7 @@ it.effect.each([
         });
         if (runSettled) yield* settleRun;
 
+        const modelSelection = switchModel ? composerSelection : runSelection;
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("restart"),
@@ -3618,8 +3620,12 @@ it.effect.each([
           messageId: MessageId.make("message:restart"),
           text: "restart",
           attachments: [],
-          modelSelection: runSelection,
-          dispatchMode: { type: "restart_active", targetRunId: first.runId },
+          modelSelection,
+          dispatchMode: {
+            type: "restart_active",
+            targetRunId: first.runId,
+            ...(switchModel ? { onStale: "set_model_selection" as const } : {}),
+          },
           createdBy: "user",
           creationSource: "web",
         });
@@ -3642,9 +3648,14 @@ it.effect.each([
         }
 
         assert.deepEqual(steered, []);
+        if (switchModel) {
+          const latest = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(latest.thread.modelSelection, modelSelection);
+          assert.isFalse(latest.messages.some((message) => message.id === "message:restart"));
+        }
         assert.deepEqual(
           started.map((turn) => turn.message.text),
-          ["first", "restart"],
+          switchModel ? ["first"] : ["first", "restart"],
         );
       }).pipe(Effect.provide(layer));
     }),
