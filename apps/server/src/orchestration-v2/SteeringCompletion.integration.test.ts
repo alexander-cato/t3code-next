@@ -4025,7 +4025,7 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
-it.effect.each(["running", "settling"] as const)(
+it.effect.each(["running", "settling", "compacting"] as const)(
   "switches the account of a $0 Claude turn",
   (phase) =>
     Effect.gen(function* () {
@@ -4068,6 +4068,40 @@ it.effect.each(["running", "settling"] as const)(
             Stream.runDrain,
           );
         }
+        if (phase === "compacting") {
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("event:claude-auto-compaction"),
+                type: "turn-item.updated",
+                threadId,
+                runId: first.runId,
+                nodeId: first.rootNodeId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make("item:claude-auto-compaction"),
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  threadId,
+                  runId: first.runId,
+                  nodeId: first.rootNodeId,
+                  providerThreadId: first.providerThread.id,
+                  providerTurnId: ProviderTurnId.make(`provider-turn:${first.attemptId}`),
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1_000,
+                  status: "running",
+                  title: null,
+                  startedAt: now,
+                  completedAt: null,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        }
         const restart = orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("switch-account"),
@@ -4084,7 +4118,7 @@ it.effect.each(["running", "settling"] as const)(
           createdBy: "user",
           creationSource: "web",
         });
-        if (phase === "settling") {
+        if (phase !== "running") {
           const failure = yield* Effect.flip(restart);
           assert.instanceOf(failure, Orchestrator.OrchestratorProviderSelectionBusyError);
           const projection = yield* orchestrator.getThreadProjection(threadId);

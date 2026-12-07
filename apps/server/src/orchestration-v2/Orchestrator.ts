@@ -8014,6 +8014,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection.messages.some(
             (message) => message.id === target.userMessageId && isNativeMaintenanceCommand(message),
           ) ||
+          (yield* projectionStore
+            .getThreadRecords(command.threadId, ["turnItems"], {
+              turnItemRunId: targetRunId,
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["running"],
+            })
+            .pipe(mapDispatchError(command))).turnItems.length > 0 ||
           (yield* stopReachedRun(command, command.threadId, targetRunId)))
       ) {
         yield* dispatchThreadMutation(
