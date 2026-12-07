@@ -485,6 +485,8 @@ import {
   HubTaskInput,
   HubTasksPage,
   HubTasksPageInput,
+  OrchestratorOpenInput,
+  OrchestratorOpenResult,
 } from "./hub.ts";
 import {
   ScheduledTaskDeleteInput,
@@ -744,6 +746,7 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  hubsOpen: "hubs.open",
   hubsSubscribe: "hubs.subscribe",
   hubsConfigure: "hubs.configure",
   hubsTask: "hubs.task",
@@ -2657,6 +2660,11 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
 
 const HubRpcError = Schema.Union([HubError, EnvironmentAuthorizationError]);
 
+const WsHubsOpenRpc = Rpc.make(WS_METHODS.hubsOpen, {
+  payload: OrchestratorOpenInput,
+  success: OrchestratorOpenResult,
+  error: HubRpcError,
+});
 const WsHubsSubscribeRpc = Rpc.make(WS_METHODS.hubsSubscribe, {
   payload: HubAddress,
   success: HubSnapshot,
@@ -2916,6 +2924,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsHubsOpenRpc,
   WsHubsSubscribeRpc,
   WsHubsConfigureRpc,
   WsHubsTaskRpc,

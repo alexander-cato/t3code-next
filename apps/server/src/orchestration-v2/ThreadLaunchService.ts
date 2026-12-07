@@ -70,6 +70,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { isHubWorkerThread } from "./workerHealth.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 
@@ -347,11 +348,17 @@ const make = Effect.gen(function* () {
       );
     const asker = yield* live(input.askedByAgent.threadId ?? threadId);
     // A thread that cannot be read might be below Full access, the one that asked included.
-    return TaskFolders.projectCommandsForAgent(
-      input.linkOrigin,
-      asker ?? { runtimeMode: "approval-required", interactionMode: "default" },
-      maxRuntimeMode,
-    );
+    const permission = (modes: typeof asker) =>
+      TaskFolders.projectCommandsForAgent(
+        input.linkOrigin,
+        modes ?? { runtimeMode: "approval-required", interactionMode: "default" },
+        maxRuntimeMode,
+      );
+    const asked = permission(asker);
+    // The orchestrator asks on behalf of whoever queued the task, whose limits the worker carries.
+    return asked === "permitted" && isHubWorkerThread(threadId)
+      ? permission(yield* live(threadId))
+      : asked;
   });
 
   // Who sent a run's message asked for the run; preparing it again asks for the same run.
@@ -555,7 +562,9 @@ const make = Effect.gen(function* () {
     remoteName: string | null,
   ) {
     if (remoteName !== null) {
-      const defaultBranch = yield* git.resolveDefaultBranchName(cwd, remoteName);
+      const defaultBranch =
+        (yield* git.resolveDefaultBranchName(cwd, remoteName)) ??
+        (yield* git.queryDefaultBranchName(cwd, remoteName).pipe(Effect.orElseSucceed(() => null)));
       if (defaultBranch !== null) {
         // Fetch freshens the default branch the way the recorded base would have been.
         const remoteBase = yield* git
@@ -761,6 +770,7 @@ const make = Effect.gen(function* () {
         const requestedBaseRef = input.workspaceStrategy.baseRef;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
+        let baseBranch = requestedBaseRef;
         const remote =
           input.workspaceStrategy.startFromOrigin === true && projectIsRepository
             ? yield* git
@@ -813,6 +823,7 @@ const make = Effect.gen(function* () {
           if (fallback !== null) {
             startRef = fallback.startRef;
             baseRefName = fallback.baseRefName;
+            baseBranch = baseRefName.replace(/^refs\/remotes\//, "");
             yield* setupTracker.update(threadId, (snapshot) => ({
               ...snapshot,
               baseRef: fallback.baseRefName,
@@ -916,7 +927,7 @@ const make = Effect.gen(function* () {
                   plan: taskPlan,
                   branch: branch!,
                   projectStart: { refName: startRef, baseRefName },
-                  baseBranch: input.workspaceStrategy.baseRef,
+                  baseBranch,
                   startFromOrigin: input.workspaceStrategy.startFromOrigin === true,
                   projectCommands: projectCommandsNow,
                   projectProgress: progress,

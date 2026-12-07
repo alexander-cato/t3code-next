@@ -77,6 +77,7 @@ import {
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
+  NetworkIcon,
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -135,6 +136,7 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
+import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -1325,6 +1327,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const openOrchestrator = useOpenOrchestrator();
+  const orchestratorSupported = (group: SidebarProjectSnapshot) =>
+    !group.isScratch &&
+    readEnvironmentScope(group.environmentId, AuthOrchestrationOperateScope) &&
+    serverConfigs.get(group.environmentId)?.environment.capabilities.projectOrchestrators === true;
+  const openProjectOrchestrator = useStableCallback((group: SidebarProjectSnapshot) => {
+    if (isMobile) setOpenMobile(false);
+    void openOrchestrator(scopeProjectRef(group.environmentId, group.id));
+  });
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1339,6 +1350,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt("New thread") },
+              ...(orchestratorSupported(group)
+                ? [{ id: "orchestrator", label: gt("Open orchestrator") }]
+                : []),
               { id: "copy-path", label: gt("Copy path") },
               {
                 id: "toggle-notifications",
@@ -1363,6 +1377,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "orchestrator":
+            openProjectOrchestrator(group);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3403,21 +3420,47 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   ) : null
                                 }
                                 settings={
-                                  <Button
-                                    size="icon-xs"
-                                    variant="ghost-muted"
-                                    tabIndex={-1}
-                                    aria-hidden="true"
-                                    title={gt("Project settings for {project}", {
-                                      project: project.displayName,
-                                    })}
-                                    onPointerDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                      void handleProjectSettings(event, project);
-                                    }}
-                                  >
-                                    <SettingsIcon className="size-3.5" />
-                                  </Button>
+                                  <>
+                                    {orchestratorSupported(project) ? (
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        tabIndex={-1}
+                                        aria-hidden="true"
+                                        title={gt("Open {project} orchestrator", {
+                                          project: project.displayName,
+                                        })}
+                                        onPointerDown={(event) => event.stopPropagation()}
+                                        onClick={(event) => {
+                                          event.preventDefault();
+                                          event.stopPropagation();
+                                          suppressNextScopeChangeRef.current = true;
+                                          dispatchProjectScopeMenu({
+                                            type: "open-changed",
+                                            open: false,
+                                          });
+                                          openProjectOrchestrator(project);
+                                        }}
+                                      >
+                                        <NetworkIcon className="size-3.5" />
+                                      </Button>
+                                    ) : null}
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost-muted"
+                                      tabIndex={-1}
+                                      aria-hidden="true"
+                                      title={gt("Project settings for {project}", {
+                                        project: project.displayName,
+                                      })}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onClick={(event) => {
+                                        void handleProjectSettings(event, project);
+                                      }}
+                                    >
+                                      <SettingsIcon className="size-3.5" />
+                                    </Button>
+                                  </>
                                 }
                               />
                             ) : (
@@ -3782,6 +3825,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               hiddenThreads={folder.hiddenThreads}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              onOpenOrchestrator={
+                                orchestratorSupported(folder.group)
+                                  ? openProjectOrchestrator
+                                  : undefined
+                              }
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

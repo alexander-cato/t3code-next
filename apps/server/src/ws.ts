@@ -2466,6 +2466,8 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.hubsOpen]: ({ projectId }) =>
+          hubs.open(projectId).pipe(Effect.map((threadId) => ({ threadId }))),
         [WS_METHODS.hubsSubscribe]: ({ coordinatorThreadId }) =>
           hubs.subscribe(coordinatorThreadId),
         [WS_METHODS.hubsConfigure]: ({ coordinatorThreadId, config }) =>

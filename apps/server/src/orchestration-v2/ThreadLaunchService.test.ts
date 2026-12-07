@@ -1629,6 +1629,7 @@ const withRealGitRepo = <A, E, R>(
           resolvePrimaryRemoteName: () => git.resolvePrimaryRemoteName(cwd),
           resolveDefaultBranchName: (_cwd, remoteName) =>
             git.resolveDefaultBranchName(cwd, remoteName),
+          queryDefaultBranchName: () => Effect.succeed(null),
           currentBranch: () =>
             command(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).pipe(
               Effect.map((result) => result.stdout.trim() || null),
@@ -1679,6 +1680,27 @@ it.effect("re-bases a stored base that no longer exists on the remote default br
       // Tasks saved before the base followed the default branch still record "main".
       yield* launchFromBase(harness(), "main");
       assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), remoteHead);
+    }),
+  ),
+);
+
+it.effect("asks the remote for its default branch when the clone has no record of it", () =>
+  withRealGitRepo(({ directory, cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      const remote = `${directory}/remote.git`;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "trunk"]);
+      const trunk = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(cwd, ["init", "--bare", remote]);
+      yield* command(cwd, ["remote", "add", "origin", remote]);
+      yield* command(cwd, ["push", "origin", "beta:trunk"]);
+      yield* command(cwd, ["update-ref", "-d", "refs/remotes/origin/trunk"]);
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "feature work"]);
+
+      yield* launchFromBase(
+        harness({ git: { queryDefaultBranchName: () => Effect.succeed("trunk") } }),
+        "origin/HEAD",
+      );
+      assert.equal((yield* command(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(), trunk);
     }),
   ),
 );
@@ -1743,6 +1765,37 @@ it.effect("fetches the origin base from the remote it already resolved", () => {
       refName: "main",
       remote: { remoteName: "origin", branchName: "main" },
     });
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("gives a layout command the base that replaced one that does not exist", () => {
+  let created: Deferred.Deferred<string | undefined> | null = null;
+  const harness = makeHarness({
+    hasCommit: () => Effect.succeed(false),
+    fetchWorktreeBaseCommit: () =>
+      Effect.succeed({ commitSha: "trunk-commit", remoteRefName: "origin/trunk" }),
+    git: {
+      resolveWorktreeBaseRemote: () => Effect.succeed(null),
+      resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+      resolveDefaultBranchName: () => Effect.succeed("trunk"),
+    },
+    taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+      plan: () => Effect.succeed({ projectIsRepository: true } as TaskFolders.TaskFolderPlan),
+      create: ({ baseBranch }) =>
+        Deferred.succeed(created!, baseBranch).pipe(Effect.andThen(Effect.never)),
+    }),
+  });
+  return Effect.gen(function* () {
+    created = yield* Deferred.make<string | undefined>();
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    yield* launches.launch(
+      launchInput({
+        command: "command:launch:layout-base",
+        thread: "thread:launch:layout-base",
+        workspace: { type: "worktree", baseRef: "origin/HEAD", startFromOrigin: true },
+      }),
+    );
+    assert.equal(yield* Deferred.await(created), "origin/trunk");
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -3584,6 +3637,26 @@ it.effect(
       assert.equal(harness.runSetup.mock.calls.length, 0);
 
       yield* launch("full", "full-access");
+      assert.equal(harness.runSetup.mock.calls.length, 1);
+
+      // The orchestrator is in Full access, but whoever queued this worker's task was not.
+      const worker = yield* launches.launch({
+        ...launchInput({
+          command: "launch:worker",
+          thread: "hub-worker:limited",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/worker" },
+        }),
+        runtimeMode: "approval-required",
+        initialMessage: {
+          text: "Start",
+          attachments: [],
+          senderThreadId: ThreadId.make("thread:full"),
+        },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* preparationSettled(worker.threadId);
       assert.equal(harness.runSetup.mock.calls.length, 1);
     }).pipe(Effect.provide(harness.layer));
   },
