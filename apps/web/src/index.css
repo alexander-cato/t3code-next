@@ -282,6 +282,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-code: var(--code-background);
   --color-foreground: var(--contrast-foreground);
   --color-background: var(--background);
+  --color-workspace: var(--workspace-pane-background, var(--background));
   --color-message: var(--message-surface);
   --color-message-foreground: var(--contrast-message-foreground);
   --color-message-action: var(--message-action);
@@ -1505,8 +1506,8 @@ html[data-theme-token-probe] *::after {
    roles explicit prevents the thread toolbar from falling back to the default
    dark-mode whites while preserving the same theme file across clients. */
 html[data-theme-id] [data-chat-header] {
-  background-color: var(--toolbar-background);
-  color: var(--contrast-toolbar-foreground);
+  background-color: var(--workspace-pane-background, var(--toolbar-background));
+  color: var(--workspace-header-foreground, var(--contrast-toolbar-foreground));
 }
 
 html[data-theme-id] [data-chat-header] [data-slot="button"],
@@ -2733,22 +2734,27 @@ code {
   outline: none;
 }
 
-/* Desktop draws the system blur behind the window (vibrancy, acrylic). The app chrome and
-   sidebar let it through by the glass opacity; content panes keep their own opaque surfaces. */
+/* Electron draws the native material behind the entire window. */
 html[data-window-translucency="true"],
 html[data-window-translucency="true"] body {
   /* Theme boot and syncBrowserChromeTheme set opaque inline colors on both elements. */
   background-color: transparent !important;
 }
 
-/* Menus need at least 40% glass to stay readable, but a 40% sidebar tint already hides the
-   material. Spread the slider's 40–100% over the whole tint so its low end shows the material. */
+/* Map the slider's 40–100% range to a 0–100% tint for the native material. */
+html[data-window-translucency="true"] {
+  --window-tint: calc((var(--glass-opacity) - 40%) * 5 / 3);
+}
+
 html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
-  background-color: color-mix(
-    in srgb,
-    var(--sidebar) calc((var(--glass-opacity) - 40%) * 5 / 3),
-    transparent
-  );
+  background-color: color-mix(in srgb, var(--sidebar) var(--window-tint), transparent);
+}
+
+/* Paint the workspace tint once so nested chat and tool panes cannot compound it. */
+html[data-window-translucency="true"] [data-slot="sidebar-inset"] {
+  --workspace-pane-background: transparent;
+  --workspace-header-foreground: var(--contrast-foreground);
+  background-color: color-mix(in srgb, var(--background) var(--window-tint), transparent);
 }
 
 /* A CSS backdrop filter over the transparent Electron canvas samples the native
