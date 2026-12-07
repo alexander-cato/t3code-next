@@ -4025,55 +4025,87 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
-it.effect("stops a live Claude turn and continues it on the selected account", () =>
-  Effect.gen(function* () {
-    const nextAccount = ProviderInstanceId.make("claude-work");
-    const { started, interrupted, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
-      "restart-with-claude-account-switch",
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      nextAccount,
-    );
-    yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const threadId = yield* startFirstTurn;
-      const first = started[0]!;
-      const nextSelection = { ...claudeSelection, instanceId: nextAccount };
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("switch-account"),
-        threadId,
-        messageId: MessageId.make("continue-on-work"),
-        text: "Continue the current task.",
-        attachments: [],
-        modelSelection: nextSelection,
-        dispatchMode: {
-          type: "restart_active",
-          targetRunId: first.runId,
-          onStale: "set_model_selection",
-        },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* worker.drain();
+it.effect.each(["running", "settling"] as const)(
+  "switches the account of a $0 Claude turn",
+  (phase) =>
+    Effect.gen(function* () {
+      const nextAccount = ProviderInstanceId.make("claude-work");
+      const { events, started, interrupted, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness(
+          `restart-with-claude-account-switch-${phase}`,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          nextAccount,
+        );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const nextSelection = { ...claudeSelection, instanceId: nextAccount };
+        if (phase === "settling") {
+          const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+          const sink = yield* EventSink.EventSinkV2;
+          const afterSequence = yield* sink.latestSequence();
+          yield* Queue.offer(events, {
+            type: "provider_turn.updated",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+          });
+          yield* sink.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" &&
+                event.payload.id === turn.id &&
+                event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+        }
+        const restart = orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("switch-account"),
+          threadId,
+          messageId: MessageId.make("continue-on-work"),
+          text: "Continue the current task.",
+          attachments: [],
+          modelSelection: nextSelection,
+          dispatchMode: {
+            type: "restart_active",
+            targetRunId: first.runId,
+            onStale: "set_model_selection",
+          },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        if (phase === "settling") {
+          const failure = yield* Effect.flip(restart);
+          assert.instanceOf(failure, Orchestrator.OrchestratorProviderSelectionBusyError);
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(projection.messages.some((message) => message.id === "continue-on-work"));
+          assert.deepEqual(interrupted, []);
+          return;
+        }
+        yield* restart;
+        yield* worker.drain();
 
-      assert.deepEqual(interrupted, [ProviderTurnId.make(`provider-turn:${first.attemptId}`)]);
-      assert.deepEqual(
-        started.map((turn) => turn.modelSelection),
-        [claudeSelection, nextSelection],
-      );
-      assert.deepEqual(
-        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
-        nextSelection,
-      );
-    }).pipe(Effect.provide(layer));
-  }),
+        assert.deepEqual(interrupted, [ProviderTurnId.make(`provider-turn:${first.attemptId}`)]);
+        assert.deepEqual(
+          started.map((turn) => turn.modelSelection),
+          [claudeSelection, nextSelection],
+        );
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
+          nextSelection,
+        );
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect("starts a restart that stops the running turn ahead of an older held queue", () =>

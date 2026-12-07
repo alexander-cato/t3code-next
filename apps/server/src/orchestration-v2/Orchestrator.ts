@@ -8011,6 +8011,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.modelSelection !== undefined &&
         (target === undefined ||
           targetEnded ||
+          projection.messages.some(
+            (message) => message.id === target.userMessageId && isNativeMaintenanceCommand(message),
+          ) ||
           (yield* stopReachedRun(command, command.threadId, targetRunId)))
       ) {
         yield* dispatchThreadMutation(

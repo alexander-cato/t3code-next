@@ -3218,6 +3218,8 @@ export default function ChatView(props: ChatViewProps) {
   const isClaudeAccount = selectedProvider === "claudeAgent";
   const restartAccountRunId =
     phase === "running" &&
+    canSteer &&
+    !isCompacting &&
     isClaudeAccount &&
     conversationProviderStatus?.driver === "claudeAgent" &&
     supportsProviderSwitchingViaHandoff
@@ -3236,12 +3238,17 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
       const composer = useComposerDraftStore.getState();
-      const draft = activeThreadRef && composer.getComposerDraft(activeThreadRef);
-      const pendingPick =
-        draft?.modelSelectionExplicit && draft.activeProvider
-          ? draft.modelSelectionByProvider[draft.activeProvider]
-          : undefined;
       const modelSelection = { instanceId, model };
+      // Keep the choice for the next send if the current turn is already settling.
+      if (activeThreadRef) {
+        composer.setModelSelection(activeThreadRef, modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      }
+      const pendingPick =
+        activeThreadRef &&
+        composer.getComposerDraft(activeThreadRef)?.modelSelectionByProvider[instanceId];
       const result =
         restartAccountRunId != null
           ? await startThreadTurn({
