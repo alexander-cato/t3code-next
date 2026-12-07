@@ -173,13 +173,20 @@ export function heaviestProcesses(input: {
     }));
 }
 
-function parseOwner(environment: string, inherited: string | undefined): ThreadOwner | null {
-  const value = new RegExp(`(?:^|[\\s\\0])${AGENT_THREAD_ENV}=([^\\s\\0]+)`).exec(environment)?.[1];
+/** `environment` holds NUL-separated entries on Linux; macOS `ps -E` joins them, after the arguments, with spaces. */
+export function parseOwner(
+  environment: string,
+  separator: "\0" | " ",
+  inherited: string | undefined,
+): ThreadOwner | null {
+  const entries = environment.split(separator);
+  const prefix = `${AGENT_THREAD_ENV}=`;
+  const value = entries.find((entry) => entry.startsWith(prefix))?.slice(prefix.length);
   // A server started by an agent passes that agent's thread on to everything it runs.
-  if (value === undefined || value === inherited) return null;
+  if (!value || value === inherited) return null;
   return {
     threadId: ThreadId.make(value),
-    kind: /(?:^|[\s\0])TERM_PROGRAM=t3code(?:[\s\0]|$)/.test(environment) ? "terminal" : "agent",
+    kind: entries.includes("TERM_PROGRAM=t3code") ? "terminal" : "agent",
   };
 }
 
@@ -234,7 +241,11 @@ export const makeScan = Effect.gen(function* () {
       const pids = level.flatMap((pid) => children.get(pid)?.map((row) => row.pid) ?? []);
       if (pids.length === 0) break;
       for (const [pid, text] of yield* readEnvironments(pids)) {
-        const owner = parseOwner(text, environment[AGENT_THREAD_ENV]);
+        const owner = parseOwner(
+          text,
+          platform === "linux" ? "\0" : " ",
+          environment[AGENT_THREAD_ENV],
+        );
         if (owner !== null) owners.set(pid, owner);
       }
       level = pids.filter((pid) => !owners.has(pid));

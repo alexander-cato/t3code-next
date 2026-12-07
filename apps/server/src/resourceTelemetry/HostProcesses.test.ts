@@ -18,6 +18,21 @@ const scan = (
 ): HostProcesses.ProcessScan => ({ at, rows, owners: new Map(owners) });
 
 describe("parsing", () => {
+  it("reads a thread only from its own environment entry", () => {
+    const threadId = ThreadId.make("thread-a");
+    expect(
+      HostProcesses.parseOwner(
+        "NOTE=see T3CODE_THREAD_ID=other\0T3CODE_THREAD_ID=thread-a\0TERM_PROGRAM=t3code\0",
+        "\0",
+        undefined,
+      ),
+    ).toEqual({ threadId, kind: "terminal" });
+    expect(
+      HostProcesses.parseOwner("codex exec HOME=/home/me T3CODE_THREAD_ID=thread-a", " ", "other"),
+    ).toEqual({ threadId, kind: "agent" });
+    expect(HostProcesses.parseOwner("T3CODE_THREAD_ID=thread-a", " ", "thread-a")).toBeNull();
+  });
+
   it.each([
     ["101:09.95", 6069.95],
     ["0:00.02", 0.02],
