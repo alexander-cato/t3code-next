@@ -56,6 +56,7 @@ it("paints one native material tint behind the sidebar and nested workspace pane
   const previousRootStyle = root.style.cssText;
   const previousBodyStyle = body.style.cssText;
   const previousSetting = root.dataset.windowTranslucency;
+  const previousTheme = root.dataset.themeId;
   const sidebar = document.createElement("div");
   sidebar.dataset.slot = "sidebar-inner";
   sidebar.className = "bg-sidebar";
@@ -64,10 +65,13 @@ it("paints one native material tint behind the sidebar and nested workspace pane
   content.dataset.slot = "sidebar-inset";
   const pane = document.createElement("section");
   pane.className = "bg-workspace";
+  const header = document.createElement("header");
+  header.dataset.chatHeader = "";
+  header.className = "bg-workspace";
   const control = document.createElement("button");
   control.className = "bg-background";
   pane.append(control);
-  content.append(pane);
+  content.append(header, pane);
   body.append(sidebar, content);
   const alpha = (element: HTMLElement) =>
     toRgb(getComputedStyle(element).backgroundColor)!.alpha ?? 1;
@@ -75,6 +79,10 @@ it("paints one native material tint behind the sidebar and nested workspace pane
     // Theme boot and browser chrome sync paint inline colors on both ancestors.
     root.style.backgroundColor = "white";
     body.style.backgroundColor = "white";
+    root.dataset.themeId = "test";
+    root.style.setProperty("--app-theme-canvas", "white");
+    root.style.setProperty("--app-theme-sidebar", "gray");
+    root.style.setProperty("--app-theme-toolbar", "navy");
     root.dataset.windowTranslucency = "true";
     for (const [opacity, tint] of [
       [40, 0],
@@ -88,11 +96,14 @@ it("paints one native material tint behind the sidebar and nested workspace pane
         tint,
         tint,
       ]);
-      expect([alpha(pane), alpha(control)]).toEqual([0, 1]);
+      expect([alpha(header), alpha(pane), alpha(control)]).toEqual([0, 0, 1]);
     }
     root.dataset.windowTranslucency = "false";
+    expect(getComputedStyle(header).backgroundColor).toBe("rgb(0, 0, 128)");
     expect([root, body, sidebar, content, pane].map(alpha)).toEqual([1, 1, 1, 1, 1]);
   } finally {
+    if (previousTheme === undefined) delete root.dataset.themeId;
+    else root.dataset.themeId = previousTheme;
     root.style.cssText = previousRootStyle;
     body.style.cssText = previousBodyStyle;
     if (previousSetting === undefined) delete root.dataset.windowTranslucency;

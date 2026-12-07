@@ -1506,8 +1506,8 @@ html[data-theme-token-probe] *::after {
    roles explicit prevents the thread toolbar from falling back to the default
    dark-mode whites while preserving the same theme file across clients. */
 html[data-theme-id] [data-chat-header] {
-  background-color: var(--toolbar-background);
-  color: var(--contrast-toolbar-foreground);
+  background-color: var(--workspace-pane-background, var(--toolbar-background));
+  color: var(--workspace-header-foreground, var(--contrast-toolbar-foreground));
 }
 
 html[data-theme-id] [data-chat-header] [data-slot="button"],
@@ -2753,11 +2753,8 @@ html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
 /* Paint the workspace tint once so nested chat and tool panes cannot compound it. */
 html[data-window-translucency="true"] [data-slot="sidebar-inset"] {
   --workspace-pane-background: transparent;
+  --workspace-header-foreground: var(--contrast-foreground);
   background-color: color-mix(in srgb, var(--background) var(--window-tint), transparent);
-}
-
-html[data-window-translucency="true"][data-theme-id] [data-chat-header] {
-  background-color: color-mix(in srgb, var(--toolbar-background) var(--window-tint), transparent);
 }
 
 /* A CSS backdrop filter over the transparent Electron canvas samples the native
