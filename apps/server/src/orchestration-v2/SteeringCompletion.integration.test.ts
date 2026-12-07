@@ -45,6 +45,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -531,8 +532,12 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     turn: ProviderAdapter.ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
-  nextClaudeAccount?: ProviderInstanceId,
+  options: {
+    readonly nextClaudeAccount?: ProviderInstanceId;
+    readonly wrapProjectionStore?: (store: ProjectionStoreV2Shape) => ProjectionStoreV2Shape;
+  } = {},
 ) {
+  const { nextClaudeAccount, wrapProjectionStore } = options;
   const driver = ProviderDriverKind.make(
     nextClaudeAccount !== undefined
       ? "claudeAgent"
@@ -693,7 +698,10 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       ...(nextClaudeAccount === undefined ? [] : [makeAdapter(nextClaudeAccount)]),
       ...extraAdapters,
     ]),
-    { runEffectWorker: false },
+    {
+      runEffectWorker: false,
+      ...(wrapProjectionStore === undefined ? {} : { wrapProjectionStore }),
+    },
   );
   const startFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4025,11 +4033,13 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
-it.effect.each(["running", "settling", "compacting"] as const)(
+it.effect.each(["running", "settling", "compacting", "starting compaction"] as const)(
   "switches the account of a $0 Claude turn",
   (phase) =>
     Effect.gen(function* () {
       const nextAccount = ProviderInstanceId.make("claude-work");
+      const readCompaction = yield* Deferred.make<void>();
+      const resumeRestart = yield* Deferred.make<void>();
       const { events, started, interrupted, layer, startFirstTurn } =
         yield* nextTurnSelectionHarness(
           `restart-with-claude-account-switch-${phase}`,
@@ -4040,7 +4050,27 @@ it.effect.each(["running", "settling", "compacting"] as const)(
           undefined,
           undefined,
           undefined,
-          nextAccount,
+          {
+            nextClaudeAccount: nextAccount,
+            ...(phase === "starting compaction"
+              ? {
+                  wrapProjectionStore: (store) => ({
+                    ...store,
+                    getThreadRecords: (threadId, fields, filter) => {
+                      const read = store.getThreadRecords(threadId, fields, filter);
+                      if (!filter?.turnItemTypes?.includes("compaction")) return read;
+                      return read.pipe(
+                        Effect.tap(() =>
+                          Deferred.succeed(readCompaction, undefined).pipe(
+                            Effect.andThen(Deferred.await(resumeRestart)),
+                          ),
+                        ),
+                      );
+                    },
+                  }),
+                }
+              : {}),
+          },
         );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4068,7 +4098,7 @@ it.effect.each(["running", "settling", "compacting"] as const)(
             Stream.runDrain,
           );
         }
-        if (phase === "compacting") {
+        const writeCompaction = Effect.gen(function* () {
           const sink = yield* EventSink.EventSinkV2;
           const now = yield* DateTime.now;
           yield* sink.write({
@@ -4101,10 +4131,12 @@ it.effect.each(["running", "settling", "compacting"] as const)(
               },
             ],
           });
-        }
+        });
+        if (phase === "compacting") yield* writeCompaction;
+        const commandId = CommandId.make("switch-account");
         const restart = orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("switch-account"),
+          commandId,
           threadId,
           messageId: MessageId.make("continue-on-work"),
           text: "Continue the current task.",
@@ -4119,10 +4151,20 @@ it.effect.each(["running", "settling", "compacting"] as const)(
           creationSource: "web",
         });
         if (phase !== "running") {
-          const failure = yield* Effect.flip(restart);
-          assert.instanceOf(failure, Orchestrator.OrchestratorProviderSelectionBusyError);
+          if (phase === "starting compaction") {
+            const attempt = yield* Effect.forkScoped(Effect.flip(restart));
+            yield* Deferred.await(readCompaction);
+            yield* writeCompaction;
+            yield* Deferred.succeed(resumeRestart, undefined);
+            assert.instanceOf(yield* Fiber.join(attempt), Orchestrator.OrchestratorDispatchError);
+          } else {
+            const failure = yield* Effect.flip(restart);
+            assert.instanceOf(failure, Orchestrator.OrchestratorProviderSelectionBusyError);
+          }
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.isFalse(projection.messages.some((message) => message.id === "continue-on-work"));
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
           assert.deepEqual(interrupted, []);
           return;
         }

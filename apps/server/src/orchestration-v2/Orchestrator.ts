@@ -17036,7 +17036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
-    expectedThreadSequence?: number,
+    observedThreadSequence?: number,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -17059,11 +17059,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
-    if (expectedThreadSequence !== undefined) {
+    if (observedThreadSequence !== undefined) {
       const sequence = yield* eventSink
         .latestSequence({ threadId: commandThreadId(command) })
         .pipe(mapDispatchError(command));
-      if (sequence !== expectedThreadSequence) {
+      if (sequence !== observedThreadSequence) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -17071,6 +17071,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    // Provider events can finish or compact the targeted turn while the restart is planned.
+    const expectedThreadSequence =
+      observedThreadSequence ??
+      (command.type === "message.dispatch" &&
+      command.dispatchMode.type === "restart_active" &&
+      command.dispatchMode.onStale === "set_model_selection"
+        ? yield* eventSink
+            .latestSequence({ threadId: command.threadId })
+            .pipe(mapDispatchError(command))
+        : undefined);
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
