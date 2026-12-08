@@ -933,8 +933,9 @@ export default function DiffPanel({
     ...(typedBaseRef.length === 0 && unlistedSelectedBaseRef !== null
       ? [unlistedSelectedBaseRef]
       : []),
-    ...(typedBaseRefItem !== null ? [typedBaseRefItem] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
+    // Last, so Enter picks the first matching branch.
+    ...(typedBaseRefItem !== null ? [typedBaseRefItem] : []),
   ];
   const {
     isPending: areFilePatchesPending,

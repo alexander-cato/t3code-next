@@ -257,6 +257,7 @@ function setup(
     environment: { platform: { os: "darwin" } },
     keybindings: [],
     settings: { providerInstances, projectSettingsOverrides: {} },
+    observability: {},
   }).pipe(Atom.keepAlive);
   state.installs.clear();
   state.auths.clear();

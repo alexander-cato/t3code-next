@@ -107,7 +107,7 @@ describe("buildThreadTerminalMenu", () => {
     expect(menu).not.toBeNull();
     expect(menuActionsFromAppBarItems(menu!.items).map((action) => action.id)).toEqual([
       "terminal-new",
-      "script-none",
+      "script-generate",
     ]);
   });
 });

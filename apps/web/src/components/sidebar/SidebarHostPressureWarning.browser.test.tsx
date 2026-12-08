@@ -99,7 +99,7 @@ describe("SidebarHostPressureWarning", () => {
     });
     await using screen = await render(<SidebarHostPressureWarning />);
     const pill = screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!;
-    expect(pill.textContent).toBe("Machine overloaded · Xcode 9 cores");
+    expect(pill.textContent).toBe("cups is overloaded · Xcode 9 cores");
 
     await act(() => pill.click());
     await vi.waitFor(() => {
@@ -133,6 +133,6 @@ describe("SidebarHostPressureWarning", () => {
     setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
     // The mocked configs are not reactive, so remount to read the new episode.
     await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded");
+    expect(screen.container.textContent).toBe("cups is overloaded · codex 2 cores");
   });
 });

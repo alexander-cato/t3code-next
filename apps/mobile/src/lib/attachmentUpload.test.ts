@@ -231,7 +231,11 @@ describe("prepareTurnAttachments", () => {
         url: `${origin}/api/attachments/upload/signed`,
         uri: fileBackedImage.fileUri,
         signal: expect.any(AbortSignal),
-        upload: { contentType: "image/png", maxBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES },
+        upload: {
+          contentType: "image/png",
+          maxBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+          onProgress: expect.any(Function),
+        },
       });
     }),
   );

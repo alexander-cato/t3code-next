@@ -155,7 +155,7 @@ interface StallLogOptions {
   readonly maxBytes: number;
 }
 
-export const layerWith = (
+const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings | undefined>, never, Scope.Scope>,
   stallLog: StallLogOptions,
 ) =>

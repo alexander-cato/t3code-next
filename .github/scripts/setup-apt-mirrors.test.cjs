@@ -17,13 +17,17 @@ test("replaces GitHub runner mirror lists with HTTPS fallbacks", () => {
       path.join(__dirname, "../actions/setup-apt-mirrors/action.yml"),
       "utf8",
     );
-    const script = action.split("run: |\n")[1].replace(/^        /gm, "");
+    const script = action
+      .split("run: |\n")[1]
+      .replace(/^        /gm, "")
+      .replace(". /etc/os-release", "VERSION_CODENAME=noble");
     const result = spawnSync(
       "bash",
       [
         "-c",
         `
       set -euo pipefail
+      curl() { return 0; }
       sudo() {
         local command="$1"; shift
         case "$command" in

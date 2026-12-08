@@ -424,6 +424,7 @@ it("never claims usage data is collected, and says when it is off", async () => 
   expect(pageText()).not.toContain("collects");
 
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    environment: { platform: { os: "darwin" } },
     settings: { providerInstances: {}, telemetryEnabled: true },
     observability: { telemetryBlockedBy: "environment" },
   });
@@ -534,7 +535,7 @@ it("starts Cursor sign-in inside Welcome and preserves the project selection", a
   await screen.getByRole("button", { name: "Sign in", exact: true }).click();
   expect(state.startProviderAuth).toHaveBeenCalledWith({
     environmentId: primaryId,
-    input: { instanceId },
+    input: { instanceId, callbackMode: "client" },
   });
   await act(async () =>
     appAtomRegistry.set(auth, AsyncResult.success({ phase: "waiting", flowId: "cursor-flow" })),

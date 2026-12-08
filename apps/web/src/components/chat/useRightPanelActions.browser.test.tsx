@@ -1,4 +1,9 @@
-import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ThreadId,
+  type DeviceServiceState,
+} from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -71,7 +76,7 @@ function Harness() {
     activeProject: null,
     activeRightPanelSurface: null,
     activePreviewState: previewState,
-    serverSettings: null,
+    serverSettings: { ...DEFAULT_SERVER_SETTINGS, deviceOnboardingCompleted: true },
     pullRequestPanelTarget: null,
     threadPanelPresentation: "inline",
     isServerThread: true,

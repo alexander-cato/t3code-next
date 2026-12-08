@@ -102,7 +102,7 @@ it("keeps the search query and results after opening a result", async () => {
     .toBeVisible();
   await page.getByRole("menuitem", { name: "current tab", exact: true }).click();
   localStorage.removeItem(storageKey);
-  window.dispatchEvent(new StorageEvent("storage", { key: storageKey, storageArea: localStorage }));
+  window.dispatchEvent(new StorageEvent("storage", { key: storageKey }));
   await expect.element(recent).not.toBeInTheDocument();
 
   const setItem = Storage.prototype.setItem;

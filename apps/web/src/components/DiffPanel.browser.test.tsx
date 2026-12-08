@@ -572,7 +572,7 @@ it("selects the first matching base ref on Enter after searching", async () => {
     </RegistryContext.Provider>,
   );
   await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
-  const searchInput = page.getByPlaceholder("Search refs...");
+  const searchInput = page.getByPlaceholder("Search refs or enter a commit...");
   await userEvent.type(searchInput, "orphan");
   await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
   await userEvent.keyboard("{Enter}");
