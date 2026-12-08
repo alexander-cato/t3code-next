@@ -1,4 +1,10 @@
-import { HubError, type HubDocumentAction, type HubDocumentResult } from "@t3tools/contracts";
+import {
+  HubError,
+  type HubDocument,
+  type HubDocumentAction,
+  type HubDocumentResult,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -7,7 +13,10 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const MAX_DOCUMENT_LENGTH = 16_384;
+const MEMORY_FILE = "MEMORY.md";
+
+const fileOf = (document: HubDocument) =>
+  document.kind === "memory" ? MEMORY_FILE : `${document.name}.md`;
 
 const digest = (text: string) =>
   Effect.promise(async () => {
@@ -15,19 +24,14 @@ const digest = (text: string) =>
     return Buffer.from(bytes).toString("hex");
   });
 
+/** A project's MEMORY.md and Library notes, versioned in the server's state, not the checkout. */
 export const access = Effect.fn("HubDocuments.access")(function* (
   stateDir: string,
-  workspace: string,
-  libraryName: string,
+  projectId: ProjectId,
   change: HubDocumentAction,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const base = [".t3-hubs", libraryName];
-  const memory = { kind: "memory" } as const;
-  const library = [...base, "Library"];
-  const workspaceRoot = yield* fs.realPath(workspace);
-  const libraryId = yield* digest(`${workspaceRoot}\0${libraryName}`);
   const stat = (file: string) =>
     fs.lstat(file).pipe(
       Effect.catchIf(
@@ -36,52 +40,7 @@ export const access = Effect.fn("HubDocuments.access")(function* (
       ),
     );
 
-  const directory = Effect.fn("HubDocuments.directory")(function* (
-    components: ReadonlyArray<string>,
-    create: boolean,
-  ) {
-    let current = workspaceRoot;
-    for (const component of components) {
-      current = path.join(current, component);
-      const info = yield* stat(current);
-      if (info === null && create) yield* fs.makeDirectory(current);
-      else if (info === null) return null;
-      else if (info.type !== "Directory") {
-        return yield* new HubError({
-          message: "A Hub document directory must be a regular directory.",
-        });
-      }
-    }
-    return current;
-  });
-
-  const read = Effect.fn("HubDocuments.read")(function* (
-    document: typeof memory | { readonly kind: "library"; readonly name: string },
-    create = false,
-  ) {
-    const components = document.kind === "memory" ? base : library;
-    const filename = document.kind === "memory" ? "MEMORY.md" : `${document.name}.md`;
-    const relative = [...components, filename].join("/");
-    const parent = yield* directory(components, create);
-    const filenamePath = parent === null ? null : path.join(parent, filename);
-    const info = filenamePath === null ? null : yield* stat(filenamePath);
-    if (info === null || filenamePath === null) {
-      return { entry: { document, path: relative, version: null }, text: "", parent, filenamePath };
-    }
-    if (info.type !== "File" || info.size > BigInt(MAX_DOCUMENT_LENGTH * 4)) {
-      return yield* new HubError({
-        message: "Hub documents must be regular Markdown files within the size limit.",
-      });
-    }
-    const text = yield* fs.readFileString(filenamePath);
-    if (text.length > MAX_DOCUMENT_LENGTH) {
-      return yield* new HubError({ message: "The Hub document exceeds the size limit." });
-    }
-    const version = yield* digest(text);
-    return { entry: { document, path: relative, version }, text, parent, filenamePath };
-  });
-
-  const repository = path.join(stateDir, "hub-libraries", libraryId);
+  const repository = path.join(stateDir, "project-libraries", yield* digest(projectId));
   const ref = "refs/heads/library";
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const [searchPath, systemRoot] = yield* Effect.all([
@@ -104,9 +63,9 @@ export const access = Effect.fn("HubDocuments.access")(function* (
               "-c",
               "core.hooksPath=/dev/null",
               "-c",
-              "user.name=T3 Code Hub",
+              "user.name=Project orchestrator",
               "-c",
-              "user.email=hub@t3.codes",
+              "user.email=orchestrator@localhost",
               ...args,
             ],
             {
@@ -142,11 +101,11 @@ export const access = Effect.fn("HubDocuments.access")(function* (
       }),
     ).pipe(Effect.timeout("15 seconds"));
     if (result.code !== 0 && result.code !== allowedExit) {
-      yield* Effect.logWarning("Hub Library Git command failed", {
+      yield* Effect.logWarning("project library Git command failed", {
         code: result.code,
         stderr: result.stderr,
       });
-      return yield* new HubError({ message: "Could not update the Hub Library repository." });
+      return yield* new HubError({ message: "Could not update the project library repository." });
     }
     return result;
   });
@@ -155,7 +114,7 @@ export const access = Effect.fn("HubDocuments.access")(function* (
     const existing = yield* stat(repository);
     if (existing?.type === "Directory") return;
     if (existing !== null)
-      return yield* new HubError({ message: "The Hub Library repository is invalid." });
+      return yield* new HubError({ message: "The project library repository is invalid." });
     const parent = path.dirname(repository);
     yield* fs.makeDirectory(parent, { recursive: true });
     yield* Effect.scoped(
@@ -182,7 +141,7 @@ export const access = Effect.fn("HubDocuments.access")(function* (
     const existing = yield* stat(repository);
     if (existing === null) return null;
     if (existing.type !== "Directory")
-      return yield* new HubError({ message: "The Hub Library repository is invalid." });
+      return yield* new HubError({ message: "The project library repository is invalid." });
     const result = yield* git(repository, ["rev-parse", "--verify", "--quiet", ref], undefined, 1);
     return result.code === 0 ? result.output.trim() : null;
   });
@@ -236,126 +195,61 @@ export const access = Effect.fn("HubDocuments.access")(function* (
     ])).output.trim();
   });
 
-  const currentLibrary = Effect.fn("HubDocuments.currentLibrary")(function* (
-    document: { readonly kind: "library"; readonly name: string },
-    filename: string,
-    commit: string | null,
-    includeText = true,
-  ) {
-    const [version] = commit === null ? [] : yield* versions(commit, filename, 1);
-    if (version === undefined) return { ...(yield* read(document)), committed: false };
-    return {
-      entry: { document, path: `Library/${filename}`, version },
-      text: includeText ? yield* readBlob(version, filename) : "",
-      committed: true,
-    };
-  });
-
-  const commit =
-    change.action !== "list" && change.document.kind === "memory" ? null : yield* head();
+  const commit = yield* head();
   if (change.action === "list") {
-    const root = yield* directory(library, false);
-    const names = new Set(root === null ? [] : yield* fs.readDirectory(root));
-    if (commit !== null) {
-      for (const name of (yield* git(repository, [
-        "ls-tree",
-        "--name-only",
-        "-z",
-        commit,
-      ])).output.split("\0")) {
-        names.add(name);
-      }
-    }
-    const entries = [(yield* read(memory)).entry];
-    for (const filename of [...names].sort()) {
-      if (!/^[a-z0-9][a-z0-9_-]{0,63}\.md$/.test(filename)) continue;
-      const document = { kind: "library", name: filename.slice(0, -3) } as const;
-      entries.push((yield* currentLibrary(document, filename, commit, false)).entry);
-    }
+    const names =
+      commit === null
+        ? []
+        : (yield* git(repository, ["ls-tree", "--name-only", "-z", commit])).output
+            .split("\0")
+            .filter((name) => name !== "" && name !== MEMORY_FILE);
+    const documents: ReadonlyArray<HubDocument> = [
+      { kind: "memory" },
+      ...names.sort().map((name) => ({ kind: "library" as const, name: name.slice(0, -3) })),
+    ];
+    const entries = yield* Effect.forEach(documents, (document) =>
+      (commit === null ? Effect.succeed([]) : versions(commit, fileOf(document), 1)).pipe(
+        Effect.map(([version]) => ({ document, path: fileOf(document), version: version ?? null })),
+      ),
+    );
     return { entries } satisfies HubDocumentResult;
   }
 
-  if (change.document.kind === "library") {
-    const document = change.document;
-    const filename = `${document.name}.md`;
-    const relative = `Library/${filename}`;
-    const entry = (version: string | null) => ({ document, path: relative, version });
-    if (change.action === "history" || (change.action === "read" && change.version !== undefined)) {
-      const history = commit === null ? [] : yield* versions(commit, filename);
-      if (change.action === "history") return { entries: history.map(entry) };
-      const version = change.version;
-      if (version === undefined || !history.includes(version)) {
-        return yield* new HubError({ message: "This Hub Library version is unavailable." });
-      }
-      return { entries: [entry(version)], text: yield* readBlob(version, filename) };
-    }
-
-    const current = yield* currentLibrary(document, filename, commit);
-    if (change.action === "read") return { entries: [current.entry], text: current.text };
-
-    const tracked = current.committed;
-    if (change.expectedVersion !== current.entry.version) {
-      if (commit !== null && tracked && change.text === current.text) {
-        const [, previous] = yield* versions(commit, filename, 2);
-        if (
-          (previous ?? null) === change.expectedVersion ||
-          (previous !== undefined &&
-            change.expectedVersion === (yield* digest(yield* readBlob(previous, filename))))
-        ) {
-          return { entries: [current.entry], text: current.text };
-        }
-      }
-      return yield* new HubError({
-        message: "The Hub document changed. Read its latest version before saving.",
-      });
-    }
-    if (tracked && current.text === change.text)
-      return { entries: [current.entry], text: current.text };
-
-    yield* ensureRepository();
-    const parent =
-      tracked || current.entry.version === null
-        ? commit
-        : yield* commitDocument(commit, filename, current.text);
-    const next =
-      parent !== commit && current.text === change.text && parent !== null
-        ? parent
-        : yield* commitDocument(parent, filename, change.text);
-    // The ref is the only published state. A crash before this point leaves unreachable objects.
-    const updated = yield* git(repository, ["update-ref", ref, next, commit ?? ""], undefined, 128);
-    if (updated.code !== 0) {
-      return yield* new HubError({
-        message: "The Hub Library changed. Read its latest version before saving.",
-      });
-    }
-    return { entries: [entry(next)], text: change.text };
-  }
-
+  const { document } = change;
+  const filename = fileOf(document);
+  const entry = (version: string | null) => ({ document, path: filename, version });
   if (change.action === "history" || (change.action === "read" && change.version !== undefined)) {
-    return yield* new HubError({ message: "Version history is available for Library notes." });
+    const history = commit === null ? [] : yield* versions(commit, filename);
+    if (change.action === "history") return { entries: history.map(entry) };
+    const version = change.version;
+    if (version === undefined || !history.includes(version)) {
+      return yield* new HubError({ message: "This version is unavailable." });
+    }
+    return { entries: [entry(version)], text: yield* readBlob(version, filename) };
   }
 
-  const { entry, text, parent, filenamePath } = yield* read(
-    change.document,
-    change.action === "write",
-  );
-  if (change.action === "read") return { entries: [entry], text };
-  if (change.expectedVersion !== entry.version) {
+  const [version, previous] = commit === null ? [] : yield* versions(commit, filename, 2);
+  const text = version === undefined ? "" : yield* readBlob(version, filename);
+  const current = { entries: [entry(version ?? null)], text };
+  if (change.action === "read") return current;
+
+  // Repeating the write that produced the current version succeeds, so a lost reply can be retried.
+  const unchanged = version !== undefined && text === change.text;
+  if (unchanged && [version, previous ?? null].includes(change.expectedVersion)) return current;
+  if (change.expectedVersion !== (version ?? null)) {
     return yield* new HubError({
-      message: "The Hub document changed. Read its latest version before saving.",
+      message: "The document changed. Read its latest version before saving.",
     });
   }
-  if (parent === null || filenamePath === null) {
-    return yield* new HubError({ message: "The Hub document directory was unavailable." });
+
+  yield* ensureRepository();
+  const next = yield* commitDocument(commit, filename, change.text);
+  // The ref is the only published state. A crash before this point leaves unreachable objects.
+  const updated = yield* git(repository, ["update-ref", ref, next, commit ?? ""], undefined, 128);
+  if (updated.code !== 0) {
+    return yield* new HubError({
+      message: "The library changed. Read its latest version before saving.",
+    });
   }
-  yield* Effect.scoped(
-    Effect.gen(function* () {
-      const temp = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: ".hub-" });
-      const draft = path.join(temp, "document.md");
-      yield* fs.writeFileString(draft, change.text);
-      yield* fs.rename(draft, filenamePath);
-    }),
-  );
-  const result = yield* read(change.document);
-  return { entries: [result.entry], text: result.text };
+  return { entries: [entry(next)], text: change.text };
 });

@@ -4,10 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   groupHubTasks,
   hubBusyWorkerCount,
-  hubFileNameFrom,
   hubTaskActions,
   hubTaskGroupNextCursor,
-  isHubFileName,
   unseenHubTasks,
 } from "./hubPresentation.ts";
 
@@ -95,22 +93,6 @@ describe("hubBusyWorkerCount", () => {
     expect(
       hubBusyWorkerCount([task("a", "working"), task("b", "dispatching"), task("c", "queued")]),
     ).toBe(2);
-  });
-});
-
-describe("hubFileNameFrom", () => {
-  it("turns a chat title into a library name the Hub accepts", () => {
-    expect(hubFileNameFrom("Release Prep: v2!")).toBe("release-prep-v2");
-    expect(hubFileNameFrom("Café notes")).toBe("cafe-notes");
-    expect(isHubFileName(hubFileNameFrom("x".repeat(200)))).toBe(true);
-    expect(hubFileNameFrom(`--${"A".repeat(63)} / B--`)).toBe("a".repeat(63));
-    expect(hubFileNameFrom(`--${"A".repeat(64)} / B--`)).toBe("a".repeat(64));
-  });
-
-  it("falls back when nothing usable is left", () => {
-    expect(hubFileNameFrom("🚀🚀")).toBe("hub");
-    expect(hubFileNameFrom("")).toBe("hub");
-    expect(hubFileNameFrom("--東京--", "project_notes")).toBe("project_notes");
   });
 });
 

@@ -2969,7 +2969,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ],
       },
       protocols: fork
-        ? [{ name: forkIdentity.baseName, schemes: [forkIdentity.scheme] }]
+        ? [
+            { name: forkIdentity.baseName, schemes: [forkIdentity.scheme] },
+            // Apple's browser passkey entitlement requires http/https in Info.plist.
+            {
+              name: "Web site URL",
+              schemes: ["http", "https"],
+              role: "Viewer",
+            },
+          ]
         : [
             {
               name: "T3 Code",

@@ -37,7 +37,7 @@ const SkillsReadTool = Tool.make("t3_skills_read", {
 const SkillsUpdateTool = Tool.make("t3_skills_update", {
   ...shared,
   description:
-    "Change the skill catalog, only when the user asks. Link or unlink a skill for a tool, install from a git URL (an unknown name returns the skills it offers), check for or apply updates, copy a tool's own skill into the catalog, delete, save/activate/delete scenarios, or turn on or run the catalog's git backup. Live full-access or default caller thread only.",
+    "Change the skill catalog, only when the user asks. Link or unlink skills for a tool, install from a git URL (an unknown name returns the skills it offers), check for or apply updates, copy a tool's own skill into the catalog, delete, save/activate/delete scenarios, or turn on or run the catalog's git backup. Live full-access or default caller thread only.",
   parameters: SkillLibraryMutation,
   success: SkillLibrarySnapshot,
 }).annotate(Tool.Destructive, true);

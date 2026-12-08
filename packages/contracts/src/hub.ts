@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, RunId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, ProjectId, RunId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 const HubTaskKey = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
@@ -9,7 +9,6 @@ const HubFileName = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,
 export const HubConfig = Schema.Struct({
   concurrency: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 })),
   instructions: HubMarkdown,
-  libraryName: HubFileName,
   paused: Schema.Boolean,
 });
 export type HubConfig = typeof HubConfig.Type;
@@ -42,6 +41,13 @@ export const HubTask = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type HubTask = typeof HubTask.Type;
+
+/** A project's one orchestrator chat, created the first time it is opened. */
+export const OrchestratorOpenInput = Schema.Struct({ projectId: ProjectId });
+export const OrchestratorOpenResult = Schema.Struct({ threadId: ThreadId });
+
+export const ORCHESTRATOR_THREAD_PREFIX = "orchestrator:";
+export const isOrchestratorThreadId = (id: string) => id.startsWith(ORCHESTRATOR_THREAD_PREFIX);
 
 export const HubAddress = Schema.Struct({ coordinatorThreadId: ThreadId });
 export type HubAddress = typeof HubAddress.Type;

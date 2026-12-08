@@ -395,19 +395,20 @@ const make = Effect.gen(function* () {
     );
 
   // Tools that are providers rescan in the background; the caller already has the new snapshot.
-  /** `updated` names a skill whose contents changed, so every tool linking it rescans too. */
+  /** `updated` names skills whose contents changed, so every tool linking them rescans too. */
   const refreshChangedProviders = Effect.fn("SkillLibrary.refreshChangedProviders")(function* (
     before: Scan,
     after: Scan,
-    updated?: SkillName,
+    updated?: ReadonlyArray<SkillName>,
   ) {
     const stateOf = (snapshot: Scan, target: SkillTargetId) =>
       JSON.stringify(snapshot.skills.map((skill) => [skill.name, skill.targets[target]]));
-    const updatedSkill = after.skills.find((skill) => skill.name === updated);
+    const updatedSkills =
+      updated === undefined ? [] : after.skills.filter((skill) => updated.includes(skill.name));
     const changed = after.targets.filter(
       (target) =>
         stateOf(before, target.id) !== stateOf(after, target.id) ||
-        updatedSkill?.targets[target.id] === "linked",
+        updatedSkills.some((skill) => skill.targets[target.id] === "linked"),
     );
     const drivers = new Set(changed.flatMap((target) => (target.driver ? [target.driver] : [])));
     const instances = new Set(changed.flatMap((target) => after.instances.get(target.id) ?? []));
@@ -656,25 +657,113 @@ const make = Effect.gen(function* () {
     yield* copyIntoCatalog(snapshot, from, name);
   });
 
-  const deleteSkill = Effect.fnUntraced(function* (snapshot: Scan, name: SkillName) {
-    const skill = yield* findSkill(snapshot, name);
-    if (!skill.catalogPath) return yield* notFound(name);
+  const removeCatalogCopy = Effect.fnUntraced(function* (
+    snapshot: Scan,
+    skill: SkillLibraryEntry & { catalogPath: string },
+  ) {
     for (const target of snapshot.targets) {
-      if (skill.targets[target.id] === "linked") yield* unlink(name, target);
+      if (skill.targets[target.id] === "linked") yield* unlink(skill.name, target);
     }
     yield* fileSystem
       .remove(skill.catalogPath, { recursive: true })
       .pipe(Effect.mapError(filesystemError(`Could not delete ${skill.catalogPath}`)));
-    updateChecks.delete(name);
-    const { [name]: _source, ...sources } = snapshot.manifest.sources;
-    const scenarios = Object.fromEntries(
-      Object.entries(snapshot.manifest.scenarios).map(([scenario, skills]) => {
-        const { [name]: _removed, ...rest } = skills;
-        return [scenario, rest];
-      }),
-    );
+    updateChecks.delete(skill.name);
+  });
+
+  const manifestWithout = (manifest: Scan["manifest"], names: ReadonlySet<SkillName>) => ({
+    ...manifest,
+    sources: Object.fromEntries(
+      Object.entries(manifest.sources).filter(([name]) => !names.has(name as SkillName)),
+    ),
+    scenarios: Object.fromEntries(
+      Object.entries(manifest.scenarios).map(([scenario, skills]) => [
+        scenario,
+        Object.fromEntries(
+          Object.entries(skills).filter(([name]) => !names.has(name as SkillName)),
+        ),
+      ]),
+    ),
+  });
+
+  const deleteSkill = Effect.fnUntraced(function* (snapshot: Scan, name: SkillName) {
+    const skill = yield* findSkill(snapshot, name);
+    if (!skill.catalogPath) return yield* notFound(name);
+    yield* removeCatalogCopy(snapshot, skill as SkillLibraryEntry & { catalogPath: string });
     if (snapshot.hasManifest) {
-      yield* saveManifest(snapshot.catalogDirectory, { ...snapshot.manifest, sources, scenarios });
+      yield* saveManifest(
+        snapshot.catalogDirectory,
+        manifestWithout(snapshot.manifest, new Set([name])),
+      );
+    }
+  });
+
+  /**
+   * Bulk delete skips names the catalog does not have instead of failing the whole batch, and
+   * writes the manifest once so a later delete cannot resurrect an earlier skill's entries.
+   */
+  const deleteMany = Effect.fnUntraced(function* (snapshot: Scan, names: ReadonlyArray<SkillName>) {
+    const deleted = new Set<SkillName>();
+    // A failure mid-batch still records the copies that went away; otherwise a retry would skip
+    // them while their source and scenario entries linger.
+    const saveDeleted = Effect.suspend(() =>
+      deleted.size > 0 && snapshot.hasManifest
+        ? saveManifest(snapshot.catalogDirectory, manifestWithout(snapshot.manifest, deleted))
+        : Effect.void,
+    );
+    yield* Effect.forEach(
+      new Set(names),
+      (name) => {
+        const skill = snapshot.skills.find(
+          (candidate) => candidate.name === name && candidate.catalogPath,
+        );
+        if (!skill) return Effect.void;
+        return removeCatalogCopy(
+          snapshot,
+          skill as SkillLibraryEntry & { catalogPath: string },
+        ).pipe(Effect.andThen(Effect.sync(() => deleted.add(name))));
+      },
+      { discard: true },
+    ).pipe(
+      Effect.tapError(() => saveDeleted),
+      Effect.andThen(saveDeleted),
+    );
+  });
+
+  /**
+   * Links or unlinks one target for several skills. Skills whose entry the tool owns
+   * (`external`) or the catalog lacks are skipped, like a toggle the UI cannot move. The active
+   * scenario records the batch in one manifest write.
+   */
+  const setTargets = Effect.fnUntraced(function* (
+    snapshot: Scan,
+    {
+      names,
+      target: targetId,
+      enabled,
+    }: { names: ReadonlyArray<SkillName>; target: SkillTargetId; enabled: boolean },
+  ) {
+    const target = yield* findTarget(snapshot, targetId);
+    const active = snapshot.manifest.activeScenario;
+    let edits = active === null ? undefined : (snapshot.manifest.scenarios[active] ?? {});
+    for (const name of new Set(names)) {
+      const skill = snapshot.skills.find((candidate) => candidate.name === name);
+      if (!skill) continue;
+      const state = skill.targets[target.id] ?? "off";
+      if (state === "external") continue;
+      if (enabled && state === "off") {
+        if (!skill.catalogPath) continue;
+        yield* link(snapshot, name, target);
+      }
+      if (!enabled && state === "linked") yield* unlink(name, target);
+      if (edits !== undefined) {
+        edits = withScenarioTarget(edits, name, target.id, enabled);
+      }
+    }
+    if (active !== null && edits !== undefined) {
+      yield* saveManifest(snapshot.catalogDirectory, {
+        ...snapshot.manifest,
+        scenarios: { ...snapshot.manifest.scenarios, [active]: edits },
+      });
     }
   });
 
@@ -770,61 +859,127 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** Stages the new copy beside the old and swaps it in, keeping the old copy on failure. */
+  const swapCatalogCopy = Effect.fnUntraced(function* (
+    snapshot: Scan,
+    name: SkillName,
+    catalogPath: string,
+    folder: string,
+  ) {
+    // Links point at this path, so the new copy is staged on the same filesystem and swapped
+    // in; the scope removes the staging folder whether or not that succeeds.
+    const staging = yield* fileSystem
+      .makeTempDirectoryScoped({ directory: snapshot.catalogDirectory, prefix: ".t3-update-" })
+      .pipe(Effect.mapError(filesystemError("Could not create a staging folder")));
+    const staged = path.join(staging, name);
+    yield* copySkill(folder, staged).pipe(
+      Effect.mapError(filesystemError(`Could not update ${catalogPath}`)),
+    );
+    // The swap cannot be cancelled halfway. The old copy waits outside the staging folder,
+    // so if it cannot be put back it survives for the user to recover.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const aside = yield* fileSystem
+          .makeTempDirectory({ directory: snapshot.catalogDirectory, prefix: ".t3-previous-" })
+          .pipe(Effect.mapError(filesystemError("Could not create a staging folder")));
+        const previous = path.join(aside, name);
+        const discardAside = fileSystem.remove(aside, { recursive: true }).pipe(Effect.ignore);
+        const movedAside = yield* Effect.exit(fileSystem.rename(catalogPath, previous));
+        if (Exit.isFailure(movedAside)) {
+          yield* discardAside;
+          return yield* fail("filesystem-error", `Could not update ${catalogPath}.`);
+        }
+        if (Exit.isSuccess(yield* Effect.exit(fileSystem.rename(staged, catalogPath)))) {
+          return yield* discardAside;
+        }
+        if (Exit.isFailure(yield* Effect.exit(fileSystem.rename(previous, catalogPath)))) {
+          return yield* fail(
+            "filesystem-error",
+            `Could not update ${catalogPath}. The previous copy is at ${previous}.`,
+          );
+        }
+        yield* discardAside;
+        return yield* fail("filesystem-error", `Could not update ${catalogPath}.`);
+      }),
+    );
+  });
+
+  const updateFromCheckout = Effect.fnUntraced(function* (
+    snapshot: Scan,
+    skill: SkillLibraryEntry & { readonly catalogPath: string; readonly source: SkillSource },
+    checkout: string,
+  ) {
+    const { catalogPath, source } = skill;
+    const folder = yield* sourceFolder(checkout, source.path);
+    if (!(yield* isSkillDirectory(folder))) {
+      return yield* fail(
+        "invalid-source",
+        `${source.repository} no longer has a SKILL.md at '${source.path ?? "."}'.`,
+      );
+    }
+    yield* swapCatalogCopy(snapshot, skill.name, catalogPath, folder);
+  });
+
   const update = Effect.fnUntraced(function* (snapshot: Scan, name: SkillName) {
     const skill = yield* findSkill(snapshot, name);
     if (!skill.catalogPath || !skill.source) {
       return yield* fail("invalid-source", `'${name}' has no source to update from.`);
     }
-    const { catalogPath, source } = skill;
+    const { source } = skill;
     yield* Effect.scoped(
-      Effect.gen(function* () {
-        const checkout = yield* cloneSource(source);
-        const folder = yield* sourceFolder(checkout, source.path);
-        if (!(yield* isSkillDirectory(folder))) {
-          return yield* fail(
-            "invalid-source",
-            `${source.repository} no longer has a SKILL.md at '${source.path ?? "."}'.`,
-          );
-        }
-        // Links point at this path, so the new copy is staged on the same filesystem and swapped
-        // in; the scope removes the staging folder whether or not that succeeds.
-        const staging = yield* fileSystem
-          .makeTempDirectoryScoped({ directory: snapshot.catalogDirectory, prefix: ".t3-update-" })
-          .pipe(Effect.mapError(filesystemError("Could not create a staging folder")));
-        const staged = path.join(staging, name);
-        yield* copySkill(folder, staged).pipe(
-          Effect.mapError(filesystemError(`Could not update ${catalogPath}`)),
-        );
-        // The swap cannot be cancelled halfway. The old copy waits outside the staging folder,
-        // so if it cannot be put back it survives for the user to recover.
-        yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            const aside = yield* fileSystem
-              .makeTempDirectory({ directory: snapshot.catalogDirectory, prefix: ".t3-previous-" })
-              .pipe(Effect.mapError(filesystemError("Could not create a staging folder")));
-            const previous = path.join(aside, name);
-            const discardAside = fileSystem.remove(aside, { recursive: true }).pipe(Effect.ignore);
-            const movedAside = yield* Effect.exit(fileSystem.rename(catalogPath, previous));
-            if (Exit.isFailure(movedAside)) {
-              yield* discardAside;
-              return yield* fail("filesystem-error", `Could not update ${catalogPath}.`);
-            }
-            if (Exit.isSuccess(yield* Effect.exit(fileSystem.rename(staged, catalogPath)))) {
-              return yield* discardAside;
-            }
-            if (Exit.isFailure(yield* Effect.exit(fileSystem.rename(previous, catalogPath)))) {
-              return yield* fail(
-                "filesystem-error",
-                `Could not update ${catalogPath}. The previous copy is at ${previous}.`,
-              );
-            }
-            yield* discardAside;
-            return yield* fail("filesystem-error", `Could not update ${catalogPath}.`);
-          }),
-        );
-      }),
+      cloneSource(source).pipe(
+        Effect.andThen((checkout) =>
+          updateFromCheckout(
+            snapshot,
+            skill as SkillLibraryEntry & { catalogPath: string; source: SkillSource },
+            checkout,
+          ),
+        ),
+      ),
     );
     updateChecks.set(name, { status: "current" });
+  });
+
+  /**
+   * Updates several skills, cloning each source once for all the skills it offers. A skill whose
+   * update fails keeps its copy and is marked so the row can say why; the rest still update.
+   */
+  const updateMany = Effect.fnUntraced(function* (snapshot: Scan, names: ReadonlyArray<SkillName>) {
+    const wanted = new Set<string>(names);
+    const groups = new Map<string, { source: SkillSource; skills: SkillLibraryEntry[] }>();
+    for (const skill of snapshot.skills) {
+      if (!wanted.has(skill.name) || !skill.catalogPath || !skill.source) continue;
+      const key = sourceKey(skill.source);
+      const group = groups.get(key) ?? { source: skill.source, skills: [] };
+      group.skills.push(skill);
+      groups.set(key, group);
+    }
+    const markError = (skills: ReadonlyArray<SkillLibraryEntry>, detail: string) =>
+      Effect.sync(() => {
+        for (const skill of skills) updateChecks.set(skill.name, { status: "error", detail });
+      });
+    yield* Effect.forEach(
+      groups.values(),
+      ({ source, skills }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const checkout = yield* cloneSource(source);
+            for (const skill of skills) {
+              yield* updateFromCheckout(
+                snapshot,
+                skill as SkillLibraryEntry & { catalogPath: string; source: SkillSource },
+                checkout,
+              ).pipe(
+                Effect.andThen(
+                  Effect.sync(() => updateChecks.set(skill.name, { status: "current" })),
+                ),
+                Effect.catch((error) => markError([skill], error.detail)),
+              );
+            }
+          }),
+        ).pipe(Effect.catch((error) => markError(skills, error.detail))),
+      { concurrency: 4, discard: true },
+    );
   });
 
   const checkUpdates = Effect.fn("SkillLibrary.checkUpdates")(function* (snapshot: Scan) {
@@ -968,6 +1123,12 @@ const make = Effect.gen(function* () {
         return checkUpdates(snapshot);
       case "update":
         return update(snapshot, mutation.name);
+      case "setTargets":
+        return setTargets(snapshot, mutation);
+      case "updateMany":
+        return updateMany(snapshot, mutation.names);
+      case "deleteMany":
+        return deleteMany(snapshot, mutation.names);
       case "activateScenario":
         return activateScenario(snapshot, mutation.name);
       case "saveScenario":
@@ -1038,7 +1199,11 @@ const make = Effect.gen(function* () {
       yield* refreshChangedProviders(
         before,
         after,
-        mutation._tag === "update" ? mutation.name : undefined,
+        mutation._tag === "update"
+          ? [mutation.name]
+          : mutation._tag === "updateMany"
+            ? mutation.names
+            : undefined,
       );
       if (after.backup?.enabled && changesCatalog(mutation)) yield* scheduleBackUp;
       return toSnapshot(after);

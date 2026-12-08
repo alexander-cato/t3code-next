@@ -6,6 +6,7 @@ import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
+  isOrchestratorThreadId,
   withMessageSenderNote,
   type CheckpointId,
   type MessageId,
@@ -55,7 +56,11 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import { isHubWorkerWork, legacyHubWorkerModeCeiling } from "./workerHealth.ts";
+import {
+  isHubWorkerWork,
+  legacyHubWorkerModeCeiling,
+  orchestratorInstructions,
+} from "./workerHealth.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -1381,7 +1386,7 @@ export const layer: Layer.Layer<
           : goal !== null && !nativeGoals
             ? portableGoalPrompt(goal)
             : undefined;
-      const messageText = withMessageSenderNote(
+      const sentText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
           text: portablePrompt ?? providerMessage.text,
@@ -1389,6 +1394,13 @@ export const layer: Layer.Layer<
         }),
       );
       const slashCommand = portablePrompt === undefined && isSlashCommandMessage(providerMessage);
+      const messageText =
+        isOrchestratorThreadId(projection.thread.id) &&
+        !slashCommand &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage)
+          ? `${sentText}\n\n${orchestratorInstructions}`
+          : sentText;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)

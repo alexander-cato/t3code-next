@@ -197,6 +197,17 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
               mutation: { _tag: "delete", name: skill.name },
             })
           }
+          onDeleteMany={(skills) =>
+            setConfirmation({
+              title: gt("Delete {count, plural, one {# skill} other {# skills}}?", {
+                count: skills.length,
+              }),
+              description: gt(
+                "This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.",
+              ),
+              mutation: { _tag: "deleteMany", names: skills.map((skill) => skill.name) },
+            })
+          }
         />
       </SettingsSection>
       {snapshot.backup === null ? null : (
@@ -346,14 +357,22 @@ function SkillList({
   disabled,
   run,
   onDelete,
+  onDeleteMany,
 }: {
   readonly snapshot: SkillLibrarySnapshot;
   readonly disabled: boolean;
   readonly run: Run;
   readonly onDelete: (skill: SkillLibraryEntry) => void;
+  readonly onDeleteMany: (skills: ReadonlyArray<SkillLibraryEntry>) => void;
 }) {
   const gt = useGT();
   const [filter, setFilter] = useState("");
+  const [picked, setPicked] = useState<ReadonlySet<SkillName>>(new Set());
+  if ([...picked].some((name) => !snapshot.skills.some((skill) => skill.name === name))) {
+    setPicked(
+      new Set([...picked].filter((name) => snapshot.skills.some((skill) => skill.name === name))),
+    );
+  }
   const needle = filter.trim().toLowerCase();
   const skills = needle
     ? snapshot.skills.filter(
@@ -363,6 +382,21 @@ function SkillList({
       )
     : snapshot.skills;
   const updates = snapshot.skills.filter((skill) => skill.update?.status === "available").length;
+  const selected = skills.filter((skill) => picked.has(skill.name));
+  const allFilteredPicked = skills.length > 0 && skills.every((skill) => picked.has(skill.name));
+  const updatable = selected.filter(
+    (skill) => skill.update !== undefined && skill.update.status !== "current",
+  );
+  const deletable = selected.filter((skill) => skill.catalogPath !== undefined);
+
+  const toggleAll = (checked: boolean) => {
+    const next = new Set(picked);
+    for (const skill of skills) {
+      if (checked) next.add(skill.name);
+      else next.delete(skill.name);
+    }
+    setPicked(next);
+  };
 
   return (
     <>
@@ -382,16 +416,81 @@ function SkillList({
               )
         }
         control={
-          <Input
-            size="sm"
-            type="search"
-            placeholder={gt("Filter skills")}
-            aria-label={gt("Filter skills")}
-            value={filter}
-            onChange={(event) => setFilter(event.currentTarget.value)}
-          />
+          <div className="flex items-center gap-3">
+            <Checkbox
+              checked={allFilteredPicked}
+              indeterminate={!allFilteredPicked && selected.length > 0}
+              disabled={disabled || skills.length === 0}
+              aria-label={gt("Select all skills")}
+              onCheckedChange={(checked) => toggleAll(Boolean(checked))}
+            />
+            <Input
+              size="sm"
+              type="search"
+              placeholder={gt("Filter skills")}
+              aria-label={gt("Filter skills")}
+              value={filter}
+              onChange={(event) => setFilter(event.currentTarget.value)}
+            />
+          </div>
         }
       />
+      {selected.length === 0 ? null : (
+        <SettingsRow
+          title={gt("{count, plural, one {# skill selected} other {# skills selected}}", {
+            count: selected.length,
+          })}
+          description={gt("Turn a tool on to link every selected skill into its skills folder.")}
+        >
+          <div className="flex flex-wrap items-center gap-1 pb-2">
+            {snapshot.targets.map((target) => (
+              <BulkTargetToggle
+                key={target.id}
+                selected={selected}
+                target={target}
+                disabled={disabled}
+                run={run}
+              />
+            ))}
+            {updatable.length > 0 ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={disabled}
+                onClick={() =>
+                  void run({
+                    _tag: "updateMany",
+                    names: updatable.map((skill) => skill.name),
+                  })
+                }
+              >
+                {gt("Update ({count})", { count: updatable.length })}
+              </Button>
+            ) : null}
+            {deletable.length > 0 ? (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt("Delete {count, plural, one {# skill} other {# skills}}", {
+                  count: deletable.length,
+                })}
+                disabled={disabled}
+                onClick={() => onDeleteMany(deletable)}
+              >
+                <Trash2Icon />
+              </Button>
+            ) : null}
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={disabled}
+              onClick={() => setPicked(new Set())}
+            >
+              {gt("Clear")}
+            </Button>
+          </div>
+        </SettingsRow>
+      )}
       {snapshot.skills.length === 0 ? (
         <SettingsRow
           title={gt("No skills yet")}
@@ -407,11 +506,58 @@ function SkillList({
             skill={skill}
             disabled={disabled}
             run={run}
+            selected={picked.has(skill.name)}
+            onSelectedChange={(selected) => {
+              const next = new Set(picked);
+              if (selected) next.add(skill.name);
+              else next.delete(skill.name);
+              setPicked(next);
+            }}
             onDelete={() => onDelete(skill)}
           />
         ))
       )}
     </>
+  );
+}
+
+function BulkTargetToggle({
+  selected,
+  target,
+  disabled,
+  run,
+}: {
+  readonly selected: ReadonlyArray<SkillLibraryEntry>;
+  readonly target: SkillTarget;
+  readonly disabled: boolean;
+  readonly run: Run;
+}) {
+  const gt = useGT();
+  // The same states a row's own toggle can move; entries the tool owns stay untouched.
+  const movable = selected.filter(
+    (skill) =>
+      skill.targets[target.id] === "linked" ||
+      (skill.targets[target.id] === "off" && skill.catalogPath !== undefined),
+  );
+  const allLinked =
+    movable.length > 0 && movable.every((skill) => skill.targets[target.id] === "linked");
+  return (
+    <Toggle
+      size="segmented"
+      variant="pill"
+      pressed={allLinked}
+      disabled={disabled || movable.length === 0}
+      aria-label={gt("Selected skills for {tool}", { tool: target.displayName })}
+      title={gt("Link the selected skills into {tool}'s folder", { tool: target.displayName })}
+      onPressedChange={(enabled) => {
+        const names = movable
+          .filter((skill) => (enabled ? skill.targets[target.id] === "off" : true))
+          .map((skill) => skill.name);
+        if (names.length > 0) void run({ _tag: "setTargets", names, target: target.id, enabled });
+      }}
+    >
+      {target.displayName}
+    </Toggle>
   );
 }
 
@@ -425,12 +571,16 @@ function SkillRow({
   skill,
   disabled,
   run,
+  selected,
+  onSelectedChange,
   onDelete,
 }: {
   readonly snapshot: SkillLibrarySnapshot;
   readonly skill: SkillLibraryEntry;
   readonly disabled: boolean;
   readonly run: Run;
+  readonly selected: boolean;
+  readonly onSelectedChange: (selected: boolean) => void;
   readonly onDelete: () => void;
 }) {
   const gt = useGT();
@@ -441,11 +591,26 @@ function SkillRow({
   if (skill.update?.status === "available")
     status = <Badge variant="info">{gt("Update available")}</Badge>;
   if (skill.update?.status === "error")
-    status = <Badge variant="warning">{gt("Update check failed")}</Badge>;
+    status = (
+      <>
+        <Badge variant="warning">{gt("Update failed")}</Badge>
+        {skill.update.detail ? ` ${skill.update.detail}` : null}
+      </>
+    );
 
   return (
     <SettingsRow
-      title={skill.name}
+      title={
+        <span className="flex items-center gap-2">
+          <Checkbox
+            checked={selected}
+            disabled={disabled}
+            aria-label={gt("Select {name}", { name: skill.name })}
+            onCheckedChange={(checked) => onSelectedChange(Boolean(checked))}
+          />
+          <span>{skill.name}</span>
+        </span>
+      }
       status={status}
       description={
         <>
@@ -457,7 +622,7 @@ function SkillRow({
       }
       control={
         <div className="flex items-center gap-1">
-          {skill.update?.status === "available" ? (
+          {skill.update !== undefined && skill.update.status !== "current" ? (
             <Button
               size="xs"
               variant="outline"
