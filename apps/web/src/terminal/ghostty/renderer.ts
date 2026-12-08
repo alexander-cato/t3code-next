@@ -265,10 +265,14 @@ export function renderGhosttySnapshot(options: {
     previousCursorY,
   } = options;
   const focused = options.focused ?? true;
-  const selectionBackground = options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND;
+  const reversedTranslucentTheme = options.transparentBackground === true && snapshot.reverseVideo;
+  const { r, g, b } = snapshot.foreground;
+  const selectionBackground = reversedTranslucentTheme
+    ? `rgba(${r}, ${g}, ${b}, 0.2)`
+    : (options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND);
   const hoveredLinkRange = options.hoveredLinkRange ?? null;
   const originY = options.originY ?? padding;
-  const transparentBackground = options.transparentBackground ?? false;
+  const transparentBackground = options.transparentBackground === true && !snapshot.reverseVideo;
   // Rows start on whole device pixels and clear the full canvas width, so repainting
   // a row replaces every pixel the last frame drew in it, including a cursor's edges.
   const transform = context.getTransform();
@@ -439,9 +443,14 @@ export function renderGhosttySnapshot(options: {
     const cells = snapshot.rowData[snapshot.cursorY]?.cells ?? [];
     const wide = isWideGlyph(cells, snapshot.cursorX);
     const width = wide ? metrics.width * 2 : metrics.width;
-    context.fillStyle = cssColor(snapshot.cursor);
+    const cursorColor = cssColor(
+      reversedTranslucentTheme && ghosttyColorsEqual(snapshot.cursor, snapshot.background)
+        ? snapshot.foreground
+        : snapshot.cursor,
+    );
+    context.fillStyle = cursorColor;
     if (!focused || snapshot.cursorStyle === 3) {
-      context.strokeStyle = cssColor(snapshot.cursor);
+      context.strokeStyle = cursorColor;
       context.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
     } else if (snapshot.cursorStyle === 0) {
       context.fillRect(left, top, 2, height);

@@ -2191,8 +2191,7 @@ export class GhosttyTerminalSurface {
       previousCursorY: this.renderedCursorY,
       focused: this.focused,
       hoveredLinkRange: this.hoveredLink?.range ?? null,
-      transparentBackground:
-        this.theme.transparentBackground === true && !this.snapshot.reverseVideo,
+      transparentBackground: this.theme.transparentBackground === true,
       ...(this.theme.selectionBackground !== undefined
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),
