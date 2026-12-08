@@ -37,11 +37,12 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
 }
 
 export function getDesktopUpdateReleaseUrl(
+  state: Pick<DesktopUpdateState, "earlyBuildVersion">,
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): string | null {
   const normalizedVersion = version?.trim();
-  if (!normalizedVersion) return null;
+  if (!normalizedVersion || normalizedVersion === state.earlyBuildVersion) return null;
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 

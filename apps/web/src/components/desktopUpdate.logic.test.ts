@@ -158,11 +158,17 @@ describe("desktop update UI helpers", () => {
       expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
         "https://github.com/pingdotgg/t3code/releases",
       );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
+      expect(getDesktopUpdateReleaseUrl({}, "1.2.3", repository)).toBe(
         "https://github.com/pingdotgg/t3code/releases/tag/v1.2.3",
       );
     },
   );
+
+  it("links no release page for an early build, which may not be published", () => {
+    const state = { earlyBuildVersion: "1.2.4" };
+    expect(getDesktopUpdateReleaseUrl(state, "1.2.4")).toBeNull();
+    expect(getDesktopUpdateReleaseUrl(state, "1.2.3")).not.toBeNull();
+  });
 });
 
 describe("canCheckForUpdate", () => {

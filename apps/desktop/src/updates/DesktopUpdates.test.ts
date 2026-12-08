@@ -1590,7 +1590,9 @@ describe("DesktopUpdates under a managed policy", () => {
           assert.deepEqual(harness.feedUrls(), [earlyFeed]);
           harness.emit("update-available", { version: nightly(101) });
           yield* flushCallbacks;
-          assert.equal((yield* updates.getState).availableVersion, nightly(101));
+          const offered = yield* updates.getState;
+          assert.equal(offered.availableVersion, nightly(101));
+          assert.equal(offered.earlyBuildVersion, nightly(101));
 
           yield* TestClock.adjust(Duration.minutes(10));
           assert.equal(harness.checkCount(), 2, "one build is announced once");

@@ -1217,15 +1217,16 @@ export const make = Effect.gen(function* () {
             state.channel,
             info.releaseDate,
           );
-          yield* setState(
-            reduceDesktopUpdateStateOnUpdateAvailable(
+          yield* setState({
+            ...reduceDesktopUpdateStateOnUpdateAvailable(
               state,
               info.version,
               checkedAt,
               releaseNotes,
               omittedReleaseCount,
             ),
-          );
+            ...((yield* Ref.get(usingEarlyFeedRef)) ? { earlyBuildVersion: info.version } : {}),
+          });
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
           yield* logUpdaterInfo("update available", {
             version: info.version,
