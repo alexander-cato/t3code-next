@@ -320,22 +320,26 @@ export function renderGhosttySnapshot(options: {
     while (backgroundStart < row.cells.length) {
       const first = row.cells[backgroundStart];
       if (!first) break;
+      const paintBackground =
+        first.hasBackground &&
+        (transparentBackground || !ghosttyColorsEqual(first.background, snapshot.background));
       let backgroundEnd = backgroundStart + 1;
       while (backgroundEnd < row.cells.length) {
         const next = row.cells[backgroundEnd];
         if (
           !next ||
           next.selected !== first.selected ||
+          (transparentBackground && next.hasBackground !== first.hasBackground) ||
           !ghosttyColorsEqual(next.background, first.background)
         ) {
           break;
         }
         backgroundEnd += 1;
       }
-      if (first.selected || !ghosttyColorsEqual(first.background, snapshot.background)) {
+      if (first.selected || paintBackground) {
         const left = padding + backgroundStart * metrics.width;
         const width = (backgroundEnd - backgroundStart) * metrics.width;
-        if (!ghosttyColorsEqual(first.background, snapshot.background)) {
+        if (paintBackground) {
           context.fillStyle = cssColor(first.background);
           context.fillRect(left, top, width, height);
         }

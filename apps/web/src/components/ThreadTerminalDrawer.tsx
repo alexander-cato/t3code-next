@@ -376,10 +376,12 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   );
   const rawTerminalBackground = themeStyles.getPropertyValue("--terminal-background");
   const transparentBackground = isTransparentCssColor(rawTerminalBackground);
-  const terminalBackground = normalizeComputedColor(
-    rawTerminalBackground,
-    readThemeColor(rootThemeStyles, "--terminal-background", background),
-  );
+  const terminalBackground = transparentBackground
+    ? readThemeColor(rootThemeStyles, "--background", background)
+    : normalizeComputedColor(
+        rawTerminalBackground,
+        readThemeColor(rootThemeStyles, "--terminal-background", background),
+      );
   const terminalForeground = readThemeColor(
     themeStyles,
     "--terminal-foreground",

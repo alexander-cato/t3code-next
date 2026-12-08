@@ -10,6 +10,7 @@ const blank: GhosttyCell = {
   wide: 0,
   foreground: { r: 0, g: 0, b: 0 },
   background,
+  hasBackground: false,
   bold: false,
   italic: false,
   invisible: false,
@@ -99,7 +100,11 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
       dirtyRows: new Set([1]),
       rowData: [
         {
-          cells: [blank, { ...blank, background: explicitFill }, blank],
+          cells: [
+            blank,
+            { ...blank, hasBackground: true },
+            { ...blank, background: explicitFill, hasBackground: true },
+          ],
           text: "",
           isWrapContinuation: false,
           wrapsToNext: false,
@@ -131,7 +136,8 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     // Padding and default-background cells stay transparent; explicit cell background paints opaque.
     expect(pixelAt(1, 1)[3]).toBe(0);
     expect(pixelAt(6, 12)[3]).toBe(0);
-    expect(pixelAt(15, 12)).toEqual([explicitFill.r, explicitFill.g, explicitFill.b, 255]);
+    expect(pixelAt(15, 12)).toEqual([255, 255, 255, 255]);
+    expect(pixelAt(23, 12)).toEqual([explicitFill.r, explicitFill.g, explicitFill.b, 255]);
     // Block cursor paints opaque on row 1, col 0.
     expect(pixelAt(6, 28)[3]).toBe(255);
 
@@ -146,6 +152,6 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
       transparentBackground: true,
     });
     expect(pixelAt(6, 28)[3]).toBe(0);
-    expect(pixelAt(15, 12)).toEqual([explicitFill.r, explicitFill.g, explicitFill.b, 255]);
+    expect(pixelAt(15, 12)).toEqual([255, 255, 255, 255]);
   });
 });

@@ -2881,9 +2881,19 @@ html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
 /* Paint the workspace tint once so nested chat and tool panes cannot compound it. */
 html[data-window-translucency="true"] [data-slot="sidebar-inset"] {
   --workspace-pane-background: transparent;
-  --terminal-background: transparent;
   --workspace-header-foreground: var(--contrast-foreground);
   background-color: color-mix(in srgb, var(--background) var(--window-tint), transparent);
+}
+
+/* Match terminal text to the workspace tint or the Appearance modal backing. */
+html[data-window-translucency="true"]
+  [data-slot="sidebar-inset"]
+  [data-thread-terminal-drawer][data-terminal-owner],
+html[data-window-translucency="true"] [data-terminal-font-preview] {
+  --terminal-background: transparent;
+  --terminal-foreground: var(--contrast-foreground);
+  --terminal-cursor: var(--contrast-foreground);
+  --terminal-selection-background: color-mix(in srgb, var(--contrast-foreground) 20%, transparent);
 }
 
 /* A CSS backdrop filter over the transparent Electron canvas samples the native
