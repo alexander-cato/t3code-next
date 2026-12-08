@@ -760,8 +760,11 @@ export function buildThreadListV2Items(input: {
     : null;
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
+  const searching = foldSearchQuery(input.searchQuery).length > 0;
   const partition = partitionThreadList({
-    threads: input.threads,
+    threads: searching
+      ? input.threads
+      : input.threads.filter((thread) => !isNestedInOrchestrators(thread, input.nestedThreadKeys)),
     now,
     environmentId: input.environmentId,
     scopedProjectKeys,
@@ -776,7 +779,7 @@ export function buildThreadListV2Items(input: {
     sortSettled: sortSettledThreadsReusingLast,
   });
 
-  if (foldSearchQuery(input.searchQuery).length > 0) {
+  if (searching) {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
