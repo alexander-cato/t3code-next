@@ -4,6 +4,7 @@ import {
   type EnvironmentCloudRelayConfigResult,
 } from "@t3tools/contracts";
 import {
+  isManagedEndpointProviderKind,
   RelayCloudEnvironmentHealthProofPayload,
   type RelayCloudEnvironmentHealthRequest,
   RelayCloudMintCredentialProofPayload,
@@ -625,7 +626,7 @@ const make = Effect.gen(function* () {
   ) {
     if (
       !isSupportedLinkProviderKind(request) ||
-      (transport && request.endpoint.providerKind !== "cloudflare_tunnel")
+      (transport && !isManagedEndpointProviderKind(request.endpoint.providerKind))
     ) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
@@ -692,7 +693,7 @@ const make = Effect.gen(function* () {
           ) {
             return null;
           }
-          const status = yield* endpointRuntime.applyConfig(input.config);
+          const status = yield* endpointRuntime.applyConfig(input.config, input.origin);
           if (status.status !== "running") {
             return yield* new CloudLinkEndpointUnavailableError({
               reason: "runtime-not-started",
@@ -755,7 +756,7 @@ const make = Effect.gen(function* () {
         ]);
         if (Option.isNone(runtimeBytes)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
-        if (config?.providerKind !== "cloudflare_tunnel" || config.transport !== transport)
+        if (!isManagedEndpointProviderKind(config?.providerKind) || config.transport !== transport)
           return false;
         // Require the relay-confirmed port unless falling back after the relay stayed unreachable.
         if (requireConfirmedOrigin) {
@@ -771,7 +772,7 @@ const make = Effect.gen(function* () {
             return false;
           }
         }
-        const status = yield* endpointRuntime.applyConfig(config);
+        const status = yield* endpointRuntime.applyConfig(config, parsedOrigin.origin);
         if (status.status !== "running") {
           return yield* new CloudLinkEndpointUnavailableError({
             reason: "runtime-not-started",
@@ -798,7 +799,7 @@ const make = Effect.gen(function* () {
       if (
         payload.endpointRuntime?.transport !== transport ||
         (payload.endpointRuntime !== null &&
-          payload.endpointRuntime.providerKind !== "cloudflare_tunnel")
+          !isManagedEndpointProviderKind(payload.endpointRuntime.providerKind))
       ) {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -864,7 +865,10 @@ const make = Effect.gen(function* () {
           endpointRuntimeStatus: { status: "disabled" },
         } satisfies EnvironmentCloudRelayConfigResult;
       }
-      const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(payload.endpointRuntime);
+      const endpointRuntimeStatus = yield* endpointRuntime.applyConfig(
+        payload.endpointRuntime,
+        options.confirmedOrigin,
+      );
       if (endpointRuntimeStatus.status !== "running") {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -927,13 +931,14 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
+      const managedProviderKind = challenge.providerKind ?? "cloudflare_tunnel";
       const proof = yield* makeCloudLinkProof({
         challenge: challenge.challenge,
         relayIssuer: relayUrl,
         endpoint: {
           httpBaseUrl: parsedOrigin.httpBaseUrl,
           wsBaseUrl: parsedOrigin.wsBaseUrl,
-          providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+          providerKind: managedTunnelsEnabled ? managedProviderKind : "manual",
         },
         origin: parsedOrigin.origin,
       });
@@ -1058,7 +1063,7 @@ const make = Effect.gen(function* () {
     }
 
     const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeConfig.value)));
-    if (config?.providerKind !== "cloudflare_tunnel") {
+    if (!isManagedEndpointProviderKind(config?.providerKind)) {
       return { status: "not_linked" as const };
     }
     if (config.transport !== transport) {
@@ -1186,7 +1191,7 @@ const make = Effect.gen(function* () {
       ),
     );
     if (
-      recovered.endpointRuntime.providerKind !== "cloudflare_tunnel" ||
+      !isManagedEndpointProviderKind(recovered.endpointRuntime.providerKind) ||
       recovered.endpointRuntime.transport !== transport
     ) {
       return yield* new CloudLinkInternalError({ operation: "unsupported-recovered-tunnel" });
@@ -1227,7 +1232,7 @@ const make = Effect.gen(function* () {
   const applyRelayConfig = Effect.fn("environment.cloud.relayConfig")(
     function* (payload: RelayEnvironmentConfigRequest) {
       const result = yield* applyCloudRelayConfig(payload, { replaceRevokedLink: true });
-      if (payload.endpointRuntime?.providerKind === "cloudflare_tunnel") {
+      if (isManagedEndpointProviderKind(payload.endpointRuntime?.providerKind)) {
         const address = httpServer.address;
         if (typeof address === "string" || !("port" in address)) {
           return yield* new CloudLinkInternalError({ operation: "resolve-server-origin" });

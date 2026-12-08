@@ -1,0 +1,35 @@
+services:
+  connect:
+    build:
+      context: ../..
+      dockerfile: infra/connect/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      CONNECT_HOST: 0.0.0.0
+      CONNECT_PORT: 8787
+      CONNECT_DATA_DIR: /data
+    volumes:
+      - connect_data:/data
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CONNECT_TLS_DIR:-./tls}:/run/connect-tls:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - connect
+
+volumes:
+  connect_data:
+  caddy_data:
+  caddy_config:

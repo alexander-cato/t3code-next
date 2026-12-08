@@ -1,4 +1,5 @@
 import {
+  DeviceActionUnavailableError,
   type DeviceActionInput,
   type DeviceCloseInput,
   type DeviceConfigureInput,
@@ -893,6 +894,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         deviceId: device.id,
         platform: device.platform,
         openedAt,
+        ...(device.previewMode ? { previewMode: device.previewMode } : {}),
       };
       yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
@@ -1000,14 +1002,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   ),
               )
             : [];
-          const ending = input.shutdown
-            ? state.sessions.filter((session) =>
-                closing.some(
+          const poweringOff = input.shutdown
+            ? closing.filter((session) => session.previewMode !== "screenshot")
+            : autoShutdown;
+          const ending = state.sessions.filter(
+            (session) =>
+              closing.includes(session) ||
+              (input.shutdown &&
+                poweringOff.some(
                   (closed) =>
                     closed.hostId === session.hostId && closed.deviceId === session.deviceId,
-                ),
-              )
-            : closing;
+                )),
+          );
           for (const session of ending) {
             const host = yield* resolveHost(session.hostId);
             const ready = yield* host.current;
@@ -1027,7 +1033,6 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               yield* ready.releaseAgentSession(name, session.deviceId);
             }
           }
-          const poweringOff = input.shutdown ? closing : autoShutdown;
           if (poweringOff.length > 0) {
             yield* releaseLaunchers(input.shutdown ? ending : autoShutdown);
             for (const session of poweringOff) {
@@ -1088,6 +1093,22 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const powerOff: DeviceService["Service"]["shutdown"] = Effect.fn("DeviceService.shutdown")(
     function* (input) {
       const host = yield* resolveHost(input.hostId);
+      const { state } = yield* SynchronizedRef.get(stateRef);
+      if (
+        findDevice(state, host.id, input.deviceId)?.previewMode === "screenshot" ||
+        state.sessions.some(
+          (session) =>
+            session.hostId === host.id &&
+            session.deviceId === input.deviceId &&
+            session.previewMode === "screenshot",
+        )
+      ) {
+        return yield* new DeviceActionUnavailableError({
+          operation: "shutdown",
+          platform: "ios",
+          reason: "unsupported",
+        });
+      }
       yield* publish((current) => ({
         ...current,
         sessions: current.sessions.filter(
@@ -1138,6 +1159,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const detail: DeviceService["Service"]["detail"] = Effect.fn("DeviceService.detail")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      if (device.previewMode === "screenshot")
+        return yield* new DeviceActionUnavailableError({
+          operation: "settings",
+          platform: device.platform,
+          reason: "unsupported",
+        });
       const read = yield* readDeviceDetail(ready, device.platform, device.id);
       return {
         hostId: ready.hostId,
@@ -1152,6 +1179,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const action: DeviceService["Service"]["action"] = Effect.fn("DeviceService.action")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      if (device.previewMode === "screenshot")
+        return yield* new DeviceActionUnavailableError({
+          operation: "settings",
+          platform: device.platform,
+          reason: "unsupported",
+        });
       yield* runDeviceAction(ready, device.platform, input);
       return yield* detail({ hostId: ready.hostId, deviceId: device.id });
     },

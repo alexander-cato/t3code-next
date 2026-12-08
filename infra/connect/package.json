@@ -1,0 +1,25 @@
+{
+  "name": "@t3tools/connect",
+  "private": true,
+  "bin": {
+    "t3-connect": "./src/cli.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node src/cli.ts start",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:",
+    "jose": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

@@ -402,16 +402,9 @@ export const linkEnvironmentToCloud: (input: {
     });
   }
   const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
-  const providerKind = managedTunnelsEnabled
-    ? MANAGED_ENDPOINT_PROVIDER_KIND
-    : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   // The environment only signs a proof for the loopback origin this request reaches it on.
   const endpoint = yield* preparedEndpoint(input.target);
-  if (managedTunnelsEnabled) {
-    yield* ensureRelayClientAvailable(input.target.environmentId);
-  }
-
   const challenge = yield* relayClient
     .createEnvironmentLinkChallenge({
       clerkToken: input.clerkToken,
@@ -432,6 +425,12 @@ export const linkEnvironmentToCloud: (input: {
         ),
       ),
     );
+  const providerKind = managedTunnelsEnabled
+    ? (challenge.providerKind ?? MANAGED_ENDPOINT_PROVIDER_KIND)
+    : PUBLISH_ONLY_PROVIDER_KIND;
+  if (managedTunnelsEnabled && providerKind === "cloudflare_tunnel") {
+    yield* ensureRelayClientAvailable(input.target.environmentId);
+  }
   const proof = yield* connectRequest(
     input.target,
     {

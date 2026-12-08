@@ -64,7 +64,9 @@ import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import * as HubService from "../hubs/HubService.ts";
+import * as OrchestratorBriefs from "../orchestrators/OrchestratorBriefs.ts";
+import * as OrchestratorService from "../orchestrators/OrchestratorService.ts";
+import * as OrchestratorStore from "../orchestrators/OrchestratorStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
@@ -80,7 +82,12 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.merge(ProjectStore.layer, TaskFolderStore.layer)),
 );
 
+const layerOrchestratorStoreProvided = OrchestratorStore.layer.pipe(
+  Layer.provide(ProjectionStore.layer),
+);
+
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(layerOrchestratorStoreProvided),
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(ProjectStore.layer),
 );
@@ -189,6 +196,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerOrchestratorStoreProvided,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -341,11 +349,16 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
-const layerHubsProvided = HubService.layer.pipe(
+const layerOrchestratorServiceProvided = Layer.merge(
+  OrchestratorService.layer,
+  OrchestratorBriefs.layer,
+).pipe(
   Layer.provide(
-    Layer.merge(layerThreadLaunchProvided, layerThreadManagementProvided).pipe(
-      Layer.provideMerge(layerProjectService),
-    ),
+    Layer.mergeAll(
+      layerOrchestratorStoreProvided,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
@@ -463,7 +476,7 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
-  layerHubsProvided,
+  layerOrchestratorServiceProvided,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,

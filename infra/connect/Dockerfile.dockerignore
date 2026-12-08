@@ -1,0 +1,12 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.pnpmfile.cjs
+!patches/**
+!infra/connect/package.json
+!infra/connect/src/**
+!packages/contracts/package.json
+!packages/contracts/src/**
+!packages/shared/package.json
+!packages/shared/src/**

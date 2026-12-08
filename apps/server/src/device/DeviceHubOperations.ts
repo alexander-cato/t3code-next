@@ -30,6 +30,31 @@ const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(versi
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
 trap 'rm -f "$f"' 0
 xcrun simctl io "$1" screenshot --type=png "$f" >/dev/null && base64 -i "$f"`;
+const PHYSICAL_IOS_SCREENSHOT = `d=$(mktemp -d -t t3-screenshot) || exit 1
+trap 'rm -f "$d/screen.png"; rmdir "$d"' 0
+xcrun devicectl device capture screenshot --device "$1" --destination "$d/screen.png" --quiet --timeout 15 && base64 -i "$d/screen.png"`;
+
+const CoreDeviceList = Schema.fromJsonString(
+  Schema.Struct({ result: Schema.Struct({ devices: Schema.Array(Schema.Unknown) }) }),
+);
+const decodeCoreDeviceList = Schema.decodeUnknownOption(CoreDeviceList);
+const decodePhysicalIosDevice = Schema.decodeUnknownOption(
+  Schema.Struct({
+    hardwareProperties: Schema.Struct({
+      platform: Schema.Literal("iOS"),
+      reality: Schema.Literal("physical"),
+      udid: Schema.NonEmptyString,
+    }),
+    deviceProperties: Schema.Struct({
+      name: Schema.NonEmptyString,
+      osVersionNumber: Schema.String,
+    }),
+    connectionProperties: Schema.Struct({
+      pairingState: Schema.Literal("paired"),
+      tunnelState: Schema.Literal("connected"),
+    }),
+  }),
+);
 
 const HubDevice = Schema.Struct({
   id: Schema.String,
@@ -82,6 +107,7 @@ export const makeDeviceHubOperations = (options: {
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
+  readonly iosHardwareAvailable?: Effect.Effect<boolean>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
   readonly avdsAvailable?: Effect.Effect<boolean>;
 }): DeviceOperations => {
@@ -200,6 +226,62 @@ export const makeDeviceHubOperations = (options: {
     }
     const hubList = listed.value;
     const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
+    if (yield* options.iosHardwareAvailable ?? options.platformAvailable("ios")) {
+      const inventory = yield* run(
+        "xcrun",
+        [
+          "devicectl",
+          "list",
+          "devices",
+          "--quiet",
+          "--timeout",
+          "5",
+          "--json-output",
+          "/dev/stdout",
+        ],
+        { timeoutMs: 8_000 },
+      );
+      const decoded = inventory.code === 0 ? decodeCoreDeviceList(inventory.stdout) : Option.none();
+      if (Option.isSome(decoded)) {
+        const connected: HostDevice[] = [];
+        for (const entry of decoded.value.result.devices) {
+          const phone = decodePhysicalIosDevice(entry);
+          if (Option.isNone(phone)) continue;
+          const { hardwareProperties, deviceProperties } = phone.value;
+          if (
+            devices.some(
+              (device) => device.id === hardwareProperties.udid && device.platform === "ios",
+            )
+          )
+            continue;
+          connected.push({
+            id: hardwareProperties.udid,
+            name: deviceProperties.name,
+            version: `iOS ${deviceProperties.osVersionNumber}`,
+            platform: "ios",
+            booted: true,
+            physical: true,
+            previewMode: "screenshot",
+          });
+        }
+        if (connected.length > 0) {
+          const capture = yield* run(
+            "xcrun",
+            ["devicectl", "help", "device", "capture", "screenshot"],
+            {
+              timeoutMs: 5_000,
+            },
+          );
+          // devicectl can return the parent command's help with a successful exit.
+          if (
+            capture.code === 0 &&
+            /^USAGE: devicectl device capture screenshot\b/m.test(capture.stdout)
+          ) {
+            devices.push(...connected);
+          }
+        }
+      }
+    }
     const androidAvailable = yield* options.platformAvailable("android");
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
@@ -302,7 +384,7 @@ export const makeDeviceHubOperations = (options: {
   });
 
   const attach: DeviceOperations["attach"] = (device) =>
-    device.platform === "ios"
+    device.platform === "ios" && !device.physical
       ? attachIosStream(device.id, "open").pipe(Effect.asVoid)
       : Effect.void;
 
@@ -374,57 +456,61 @@ export const makeDeviceHubOperations = (options: {
     },
   );
 
-  const defaultDisplayScreenshot = Effect.fn("DeviceHubOperations.defaultDisplayScreenshot")(
-    function* (udid: string) {
-      const capture = yield* run("sh", ["-c", DEFAULT_DISPLAY_SCREENSHOT, "sh", udid], {
-        timeoutMs: Duration.toMillis(SCREENSHOT_TIMEOUT),
-        maxOutputBytes: 64 * 1024 * 1024,
+  const captureIosScreenshot = Effect.fn("DeviceHubOperations.captureIosScreenshot")(function* (
+    udid: string,
+    script: string,
+  ) {
+    const capture = yield* run("sh", ["-c", script, "sh", udid], {
+      timeoutMs: Duration.toMillis(SCREENSHOT_TIMEOUT),
+      maxOutputBytes: 64 * 1024 * 1024,
+    });
+    if (capture.code !== 0) {
+      return yield* new DeviceOperationError({
+        operation: "screenshot",
+        reason: "command_failed",
+        exitCode: capture.code,
+        cause: capture.stderr.trim(),
       });
-      if (capture.code !== 0) {
-        return yield* new DeviceOperationError({
-          operation: "screenshot",
-          reason: "command_failed",
-          exitCode: capture.code,
-          cause: capture.stderr.trim(),
-        });
-      }
-      return new Uint8Array(Buffer.from(capture.stdout, "base64"));
-    },
-  );
+    }
+    return new Uint8Array(Buffer.from(capture.stdout, "base64"));
+  });
 
   const screenshot: DeviceOperations["screenshot"] = (device) =>
-    httpClient
-      .execute(
-        HttpClientRequest.post(
-          `${origin}${vendorPrefix(device.platform)}/api/screenshot?device=${encodeURIComponent(device.id)}`,
-        ),
-      )
-      .pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.arrayBuffer),
-        Effect.map((buffer) => new Uint8Array(buffer)),
-        Effect.scoped,
-        Effect.timeout(SCREENSHOT_TIMEOUT),
-        Effect.mapError(
-          (cause) =>
-            new DeviceOperationError({
-              operation: "screenshot",
-              reason:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-                  ? "hub_rejected"
-                  : "request_failed",
-              cause,
-            }),
-        ),
-        Effect.catchIf(
-          (error) =>
-            device.platform === "ios" &&
-            runsOnXcode26Runtime(device.version) &&
-            error.reason === "hub_rejected",
-          () => defaultDisplayScreenshot(device.id),
-        ),
-        Effect.withSpan("DeviceHubOperations.screenshot"),
-      );
+    device.previewMode === "screenshot"
+      ? captureIosScreenshot(device.id, PHYSICAL_IOS_SCREENSHOT)
+      : httpClient
+          .execute(
+            HttpClientRequest.post(
+              `${origin}${vendorPrefix(device.platform)}/api/screenshot?device=${encodeURIComponent(device.id)}`,
+            ),
+          )
+          .pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap((response) => response.arrayBuffer),
+            Effect.map((buffer) => new Uint8Array(buffer)),
+            Effect.scoped,
+            Effect.timeout(SCREENSHOT_TIMEOUT),
+            Effect.mapError(
+              (cause) =>
+                new DeviceOperationError({
+                  operation: "screenshot",
+                  reason:
+                    HttpClientError.isHttpClientError(cause) &&
+                    cause.reason._tag === "StatusCodeError"
+                      ? "hub_rejected"
+                      : "request_failed",
+                  cause,
+                }),
+            ),
+            Effect.catchIf(
+              (error) =>
+                device.platform === "ios" &&
+                runsOnXcode26Runtime(device.version) &&
+                error.reason === "hub_rejected",
+              () => captureIosScreenshot(device.id, DEFAULT_DISPLAY_SCREENSHOT),
+            ),
+            Effect.withSpan("DeviceHubOperations.screenshot"),
+          );
 
   return { list, boot, attach, shutdown, screenshot };
 };

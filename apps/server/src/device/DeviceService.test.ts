@@ -69,6 +69,85 @@ const minimalPng = Uint8Array.from([
   ...pngChunk("IEND", 0),
 ]);
 
+it.effect.each([true, false])(
+  "discovers physical iOS devices when screenshot support is present (supported: %s)",
+  (captureSupported) =>
+    Effect.gen(function* () {
+      const simulator = {
+        id: "simulator-id",
+        name: "iPhone Duo",
+        platform: "ios",
+        version: "iOS 27.1",
+        booted: true,
+        physical: false,
+      };
+      const hardware = (udid: string, platform: string, reality: string, tunnelState: string) => ({
+        hardwareProperties: { udid, platform, reality },
+        connectionProperties: { pairingState: "paired", tunnelState },
+        deviceProperties: { name: "Work iPhone Duo", osVersionNumber: "27.3" },
+      });
+      const operations = makeDeviceHubOperations({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        origin: "http://device.test",
+        http: HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ simulators: [simulator], emulators: [] }),
+            ),
+          ),
+        ),
+        run: (command, args) => {
+          expect(command).toBe("xcrun");
+          if (args[1] === "help") {
+            expect(args.slice(2)).toEqual(["device", "capture", "screenshot"]);
+            return Effect.succeed({
+              code: 0,
+              stdout: captureSupported
+                ? "USAGE: devicectl device capture screenshot --device <uuid>"
+                : "USAGE: devicectl device [--help] <subcommand>",
+              stderr: "",
+            });
+          }
+          expect(args.slice(0, 3)).toEqual(["devicectl", "list", "devices"]);
+          return Effect.succeed({
+            code: 0,
+            stderr: "",
+            stdout: JSON.stringify({
+              result: {
+                devices: [
+                  hardware("hardware-id", "iOS", "physical", "connected"),
+                  hardware("offline-id", "iOS", "physical", "unavailable"),
+                  hardware(simulator.id, "iOS", "simulated", "connected"),
+                  hardware("watch-id", "watchOS", "physical", "connected"),
+                ],
+              },
+            }),
+          });
+        },
+        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+      });
+      const { devices } = yield* operations.list;
+      if (!captureSupported) {
+        expect(devices).toEqual([simulator]);
+        return;
+      }
+      expect(devices).toEqual([
+        simulator,
+        {
+          id: "hardware-id",
+          name: "Work iPhone Duo",
+          platform: "ios",
+          version: "iOS 27.3",
+          booted: true,
+          physical: true,
+          previewMode: "screenshot",
+        },
+      ]);
+      yield* operations.attach(devices[1]!);
+    }),
+);
+
 it.effect.each([400, 500])(
   "retries a hub-rejected (%s) screenshot with simctl only on iOS 26 and older",
   (status) =>

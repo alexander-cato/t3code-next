@@ -130,6 +130,14 @@ vi.mock("../../state/atom-registry", async () => {
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
+vi.mock("../../state/orchestrators", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    orchestratorEnvironment: {
+      arrangementAtom: Atom.make({ nestedThreadKeys: new Set<string>() }),
+    },
+  };
+});
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
 vi.mock("../../state/thread-order", () => ({
   threadDropBusyAtom: "thread-drop-busy",

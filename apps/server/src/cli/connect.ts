@@ -7,7 +7,12 @@ import {
   type RelayClientInstallProgressEvent,
   type RelayClientInstallProgressStage,
 } from "@t3tools/contracts";
-import { RelayListEnvironmentsResponse, RelayOkResponse } from "@t3tools/contracts/relay";
+import {
+  isManagedEndpointProviderKind,
+  RelayAuthorizationServerMetadata,
+  RelayListEnvironmentsResponse,
+  RelayOkResponse,
+} from "@t3tools/contracts/relay";
 import {
   parseConnectTlsOrigin,
   readConnectTlsEnrollment,
@@ -577,6 +582,24 @@ function formatRelayClientReady(version: string): string {
   return `✓ Relay client ready · cloudflared ${version}`;
 }
 
+const resolveRelayManagedEndpointProvider = Effect.fn(
+  "cloud.cli.resolve_relay_managed_endpoint_provider",
+)(function* () {
+  const relayUrl = yield* relayUrlConfig.pipe(Effect.option);
+  if (Option.isNone(relayUrl)) {
+    return "cloudflare_tunnel" as const;
+  }
+  const httpClient = yield* HttpClient.HttpClient;
+  return yield* httpClient.get(`${relayUrl.value}/.well-known/oauth-authorization-server`).pipe(
+    Effect.flatMap(filterRelayResponse),
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayAuthorizationServerMetadata)),
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeout(Duration.seconds(5)),
+    Effect.map((metadata) => metadata.managed_endpoint_provider ?? ("cloudflare_tunnel" as const)),
+    Effect.orElseSucceed(() => "cloudflare_tunnel" as const),
+  );
+});
+
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
   readonly publishOnly?: boolean;
@@ -585,23 +608,32 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 }) {
   const publishOnly = options.publishOnly ?? false;
   if (!publishOnly) {
-    const relayClient = yield* RelayClient.RelayClient;
-    const installed = yield* acquireRelayClientForLink(
-      relayClient,
-      options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
-      options.installRelayClient === true
-        ? (event) =>
-            event.type === "progress" && event.stage === "downloading"
-              ? Console.log("Installing the T3 Connect relay client...")
-              : Effect.void
-        : reportRelayClientInstallProgress,
-    );
-    if (Option.isNone(installed)) {
-      yield* Console.log("T3 Connect setup cancelled. The relay client was not installed.");
-      return null;
-    }
-    if (options.installRelayClient !== true) {
-      yield* Console.log(formatRelayClientReady(installed.value.version));
+    const providerKind = yield* resolveRelayManagedEndpointProvider();
+    if (providerKind === "t3_relay") {
+      if (options.installRelayClient !== true) {
+        yield* Console.log("✓ Using built-in relay tunnel");
+      }
+    } else {
+      const relayClient = yield* RelayClient.RelayClient;
+      const installed = yield* acquireRelayClientForLink(
+        relayClient,
+        options.installRelayClient === true
+          ? () => Effect.succeed(true)
+          : confirmRelayClientInstall,
+        options.installRelayClient === true
+          ? (event) =>
+              event.type === "progress" && event.stage === "downloading"
+                ? Console.log("Installing the T3 Connect relay client...")
+                : Effect.void
+          : reportRelayClientInstallProgress,
+      );
+      if (Option.isNone(installed)) {
+        yield* Console.log("T3 Connect setup cancelled. The relay client was not installed.");
+        return null;
+      }
+      if (options.installRelayClient !== true) {
+        yield* Console.log(formatRelayClientReady(installed.value.version));
+      }
     }
   }
 
@@ -756,7 +788,7 @@ const connectForwardCommand = Command.make("forward", {
           if (
             matches.length !== 1 ||
             entry?.transport !== "pinned_tls" ||
-            entry.endpoint.providerKind !== "cloudflare_tunnel"
+            !isManagedEndpointProviderKind(entry.endpoint.providerKind)
           ) {
             return yield* new ConnectForwardError({
               message: "Managed discovery does not match this environment's local TLS enrollment.",

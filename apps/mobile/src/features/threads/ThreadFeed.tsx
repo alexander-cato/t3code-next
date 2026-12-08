@@ -419,6 +419,8 @@ export interface ThreadFeedProps {
   readonly contentSideInsets?: { readonly left: number; readonly right: number };
   readonly layoutVariant?: LayoutVariant;
   readonly usesAutomaticContentInsets?: boolean;
+  /** Height of a panel pinned below the bar, over the top of the feed. */
+  readonly topOverlayHeight?: number;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -3289,6 +3291,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
   const topContentInset = usesNativeAutomaticInsets ? 0 : columnTopInset;
   const anchorTopInset = usesNativeAutomaticInsets ? barInset : topContentInset;
+  const topOverlayHeight = props.topOverlayHeight ?? 0;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];
@@ -3956,7 +3959,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (!list) return;
     let cancelled = false;
     const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      index === -1
+        ? undefined
+        : list.scrollToIndex({
+            index,
+            viewPosition: 0.2,
+            viewOffset: topOverlayHeight,
+            animated: false,
+          });
     void Promise.resolve(positioning).then(() => {
       if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
     });
@@ -3983,7 +3993,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     presentedFeed,
     props.anchorMessageId,
     (entry) => (entry.type === "message" ? entry.id : null),
-    { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
+    { anchorOffset: anchorTopInset + topOverlayHeight + CHAT_LIST_ANCHOR_OFFSET },
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
   const terminalAssistantMessageIds = (() => {
@@ -4354,7 +4364,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         <ThreadFeedPlaceholder
           title={props.contentPresentation.title}
           detail={props.contentPresentation.detail}
-          topInset={topContentInset}
+          topInset={topContentInset + topOverlayHeight}
           bottomInset={bottomContentInset}
           horizontalPadding={horizontalPadding}
         />
@@ -4385,7 +4395,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             {...(Platform.OS === "ios" ? { ScrollViewComponent: ThreadFeedScrollView } : {})}
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustsScrollIndicatorInsets={usesNativeAutomaticInsets}
-            scrollIndicatorInsets={{ top: anchorTopInset, bottom: 0 }}
+            scrollIndicatorInsets={{ top: anchorTopInset + topOverlayHeight, bottom: 0 }}
             {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
             contentInsetEndAdjustment={props.contentInsetEndAdjustment}
             keyboardOffset={props.keyboardOffset}
@@ -4444,7 +4454,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
-                {usesNativeAutomaticInsets ? null : <View style={{ height: topContentInset }} />}
+                {usesNativeAutomaticInsets && topOverlayHeight === 0 ? null : (
+                  <View style={{ height: topContentInset + topOverlayHeight }} />
+                )}
                 {setupAnchorIndex < 0 && props.worktreeSetup ? (
                   <WorktreeSetupCard
                     key={props.threadId}
@@ -4499,7 +4511,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               detail={gt(
                 "Ask the agent to inspect the repo, run a command, or continue the active thread.",
               )}
-              topInset={topContentInset}
+              topInset={topContentInset + topOverlayHeight}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}
             />

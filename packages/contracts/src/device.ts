@@ -186,6 +186,7 @@ export const DeviceSummary = Schema.Struct({
   version: Schema.String,
   booted: Schema.Boolean,
   physical: Schema.Boolean,
+  previewMode: Schema.optional(Schema.Literal("screenshot")),
 });
 export type DeviceSummary = typeof DeviceSummary.Type;
 
@@ -253,6 +254,7 @@ export const DeviceSession = Schema.Struct({
   deviceId: DeviceId,
   platform: DevicePlatform,
   openedAt: Schema.String,
+  previewMode: Schema.optional(Schema.Literal("screenshot")),
 });
 export type DeviceSession = typeof DeviceSession.Type;
 

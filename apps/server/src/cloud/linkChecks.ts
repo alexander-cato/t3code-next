@@ -1,15 +1,16 @@
-import type {
-  RelayEnvironmentLinkProofPayload,
-  RelayLinkProofRequest,
-  RelayManagedEndpointOrigin,
-  RelayManagedEndpointRuntimeConfig,
+import {
+  isManagedEndpointProviderKind,
+  type RelayEnvironmentLinkProofPayload,
+  type RelayLinkProofRequest,
+  type RelayManagedEndpointOrigin,
+  type RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
 
 const CLOUD_PROOF_MAX_LIFETIME_SECONDS = 5 * 60;
 const CLOUD_PROOF_CLOCK_SKEW_SECONDS = 60;
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 
-function normalizeHostname(hostname: string): string {
+export function normalizeHostname(hostname: string): string {
   return hostname
     .trim()
     .toLowerCase()
@@ -57,7 +58,7 @@ export function isLoopbackEndpointOrigin(origin: RelayManagedEndpointOrigin): bo
 
 export function isSupportedLinkProviderKind(request: RelayLinkProofRequest): boolean {
   return (
-    request.endpoint.providerKind === "cloudflare_tunnel" ||
+    isManagedEndpointProviderKind(request.endpoint.providerKind) ||
     request.endpoint.providerKind === "manual"
   );
 }
@@ -65,7 +66,7 @@ export function isSupportedLinkProviderKind(request: RelayLinkProofRequest): boo
 export function linkProofScopes(
   request: RelayLinkProofRequest,
 ): RelayEnvironmentLinkProofPayload["scopes"] {
-  return request.endpoint.providerKind === "cloudflare_tunnel"
+  return isManagedEndpointProviderKind(request.endpoint.providerKind)
     ? ["agent_activity_notifications", "managed_tunnels"]
     : ["agent_activity_notifications"];
 }

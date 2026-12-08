@@ -179,7 +179,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Present only on a project's orchestrator chat. */
+  /** Present only on an orchestrator's chat. */
   onAddHub?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
@@ -365,7 +365,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Present only on a project's orchestrator chat. */
+  /** Present only on an orchestrator's chat. */
   onAddHub?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
@@ -458,10 +458,10 @@ function RightPanelEmptyState(props: {
     ...(props.onAddHub
       ? [
           {
-            label: msg("Workers", {
-              $context: "right panel tab for an orchestrator chat's workers",
+            label: msg("Orchestrator", {
+              $context: "right panel tab with a project's chats and shared files",
             }),
-            description: msg("Run tasks on parallel worker chats from this one."),
+            description: msg("See the project's chats and the files agents share."),
             icon: Network,
             shortcut: "H",
             available: true,
@@ -673,7 +673,9 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "hub":
       return resolve(
-        msg("Workers", { $context: "right panel tab for an orchestrator chat's workers" }),
+        msg("Orchestrator", {
+          $context: "right panel tab with a project's chats and shared files",
+        }),
       );
     case "notes":
       return resolve(
@@ -1397,8 +1399,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     ...(props.onAddHub
       ? [
           {
-            label: msg("Workers", {
-              $context: "right panel tab for an orchestrator chat's workers",
+            label: msg("Orchestrator", {
+              $context: "right panel tab with a project's chats and shared files",
             }),
             icon: Network,
             shortcut: "H",

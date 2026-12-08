@@ -1,9 +1,20 @@
 import { useAuth, useClerk } from "@clerk/react";
-import { MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
-import { msg, useMessages } from "gt-react";
+import { LogOutIcon, MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
+import { msg, T, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { signOutOidc, useOidcSnapshot } from "../../cloud/oidcAuth";
+import { cloudAuthProvider } from "../../cloud/publicConfig";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
@@ -32,9 +43,10 @@ export const T3_CONNECT_ACCOUNT_PAGES = [
 export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number]["url"];
 
 type PortalTargets = Readonly<Record<string, HTMLDivElement | undefined>>;
+type OidcAccountTab = "t3-connect" | "mobile-clients";
 
 /** Keep portals rendered while the modal can open; Clerk owns the custom-page DOM nodes. */
-export function useT3ConnectAccountPage(): {
+function useClerkConnectAccountPage(): {
   readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
   readonly portals: ReactNode;
 } {
@@ -70,3 +82,93 @@ export function useT3ConnectAccountPage(): {
 
   return { open: isSignedIn ? open : null, portals };
 }
+
+function useOidcConnectAccountPage(): {
+  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+  readonly portals: ReactNode;
+} {
+  const snapshot = useOidcSnapshot();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<OidcAccountTab>("t3-connect");
+
+  const open = (page: T3ConnectAccountPageUrl = "t3-connect") => {
+    setActiveTab(page === "mobile-clients" ? "mobile-clients" : "t3-connect");
+    setDialogOpen(true);
+  };
+
+  const signedInSnapshot = snapshot._tag === "SignedIn" ? snapshot : null;
+  const accountSummary = signedInSnapshot
+    ? signedInSnapshot.name &&
+      signedInSnapshot.email &&
+      signedInSnapshot.name !== signedInSnapshot.email
+      ? `${signedInSnapshot.name} (${signedInSnapshot.email})`
+      : (signedInSnapshot.email ?? signedInSnapshot.name ?? signedInSnapshot.accountId)
+    : null;
+
+  const portals = signedInSnapshot ? (
+    <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <DialogPopup className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            <T>T3 Connect Account</T>
+          </DialogTitle>
+          {accountSummary ? (
+            <p className="truncate text-xs text-muted-foreground">{accountSummary}</p>
+          ) : null}
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            <Button
+              size="sm"
+              variant={activeTab === "t3-connect" ? "secondary" : "ghost"}
+              onClick={() => setActiveTab("t3-connect")}
+            >
+              <ServerIcon className="size-3.5" />
+              <span>T3 Connect</span>
+            </Button>
+            <Button
+              size="sm"
+              variant={activeTab === "mobile-clients" ? "secondary" : "ghost"}
+              onClick={() => setActiveTab("mobile-clients")}
+            >
+              <SmartphoneIcon className="size-3.5" />
+              <span>
+                <T>Mobile clients</T>
+              </span>
+            </Button>
+          </div>
+        </DialogHeader>
+        <DialogPanel>
+          {activeTab === "mobile-clients" ? (
+            <MobileClientsUserProfilePage />
+          ) : (
+            <T3ConnectUserProfilePage />
+          )}
+        </DialogPanel>
+        <DialogFooter variant="bare">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setDialogOpen(false);
+              void signOutOidc();
+            }}
+          >
+            <LogOutIcon className="size-3.5" />
+            <span>
+              <T>Sign out</T>
+            </span>
+          </Button>
+          <Button variant="ghost" onClick={() => setDialogOpen(false)}>
+            <T>Close</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  ) : null;
+
+  return { open: signedInSnapshot ? open : null, portals };
+}
+
+// The provider is fixed per build, so every render calls the same hook.
+export const useT3ConnectAccountPage: () => {
+  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+  readonly portals: ReactNode;
+} = cloudAuthProvider() === "oidc" ? useOidcConnectAccountPage : useClerkConnectAccountPage;
