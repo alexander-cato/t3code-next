@@ -19,6 +19,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   IssueTrackerKind,
+  type LocalApi,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -40,6 +41,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { readLocalApi } from "../localApi";
 import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
@@ -49,6 +51,11 @@ import {
   useServerConfigs,
 } from "../state/entities";
 import { useEnvironmentIdentities } from "../state/environments";
+import {
+  useOrchestratorArrangement,
+  useOrchestratorEnvironmentIds,
+  useProjectStandings,
+} from "../state/orchestrators";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -65,6 +72,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/orchestrators", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
@@ -91,7 +99,7 @@ vi.mock("../commandPaletteBus", () => ({
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
-  SidebarDestinations: () => null,
+  SidebarDestinationRail: () => null,
 }));
 
 function project(id: string): Project {
@@ -1075,5 +1083,118 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+  });
+});
+
+describe("sidebar project orchestrator integration", () => {
+  it("hides inactive projects above threads in default mode and pins active orchestrators inside project folders", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const orchestratorThreadId = ThreadId.make("orchestrator:alpha");
+    const alphaThread = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("alpha-work"),
+      title: "Alpha thread",
+    });
+    const orchestratorShell = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: orchestratorThreadId,
+      title: "alpha orchestrator",
+    });
+    const betaThread = makeThreadFixture({
+      environmentId: beta.environmentId,
+      projectId: beta.id,
+      id: ThreadId.make("beta-work"),
+      title: "Beta thread",
+    });
+
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread, orchestratorShell, betaThread]);
+    vi.mocked(useOrchestratorEnvironmentIds).mockReturnValue([alpha.environmentId]);
+    vi.mocked(useProjectStandings).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(alpha.environmentId, alphaThread.id),
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: alphaThread,
+      defaultProjectRef: scopeProjectRef(alpha.environmentId, alpha.id),
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: scopeThreadRef(alpha.environmentId, alphaThread.id),
+    });
+
+    // Default mode with zero active orchestrators: no standalone Orchestrators/Projects dump.
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    vi.mocked(useOrchestratorArrangement).mockReturnValue({
+      orchestrators: [],
+      ownerByThreadKey: new Map(),
+      nestedThreadKeys: new Set(),
+    });
+    {
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
+      expect(screen.container.querySelector('section[aria-label="Orchestrators"]')).toBeNull();
+      expect(screen.container.querySelector('section[aria-label="Projects"]')).toBeNull();
+      const show = vi.fn<LocalApi["contextMenu"]["show"]>().mockResolvedValue(null);
+      vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
+      using _restore = { [Symbol.dispose]: () => vi.mocked(readLocalApi).mockRestore() };
+      await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+      await page.getByRole("combobox", { name: "Search projects" }).fill("alpha");
+      await userEvent.keyboard("{ArrowDown}{Shift>}{F10}{/Shift}");
+      await expect
+        .poll(() => show.mock.calls[0]?.[0])
+        .toContainEqual({
+          id: "open-orchestrator",
+          label: "Open orchestrator",
+        });
+      expect(show.mock.calls[0]?.[2]).toBe("keyboard");
+    }
+
+    // Folder mode with an active orchestrator on alpha: folder header action + pinned Orchestrator row.
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    vi.mocked(useOrchestratorArrangement).mockReturnValue({
+      orchestrators: [
+        {
+          environmentId: alpha.environmentId,
+          threadId: orchestratorThreadId,
+          projectId: alpha.id,
+          title: "alpha orchestrator",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          agents: [],
+          olderAgentCount: 0,
+          contextUpdatedAt: null,
+        },
+      ],
+      ownerByThreadKey: new Map(),
+      nestedThreadKeys: new Set([`${alpha.environmentId}:${orchestratorThreadId}`]),
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Open alpha orchestrator", exact: true }))
+      .toBeInTheDocument();
+    const pinnedOrchestrator = screen.getByTestId("sidebar-folder-orchestrator");
+    await expect.element(pinnedOrchestrator).toBeInTheDocument();
+    await pinnedOrchestrator.getByRole("button", { name: "Orchestrator" }).click();
+    expect(screen.router?.state.location.pathname).toContain(
+      encodeURIComponent(orchestratorThreadId),
+    );
   });
 });

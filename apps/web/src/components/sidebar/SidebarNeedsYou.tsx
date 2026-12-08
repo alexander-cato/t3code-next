@@ -32,6 +32,24 @@ import {
 } from "../ui/menu";
 
 /**
+ * Ranked threads waiting on the user, reused by both the inline needs-you menu and the Inbox rail badge.
+ */
+export function useNeedsYouQueue() {
+  const shells = useQuietThreadShells();
+  const hidden = useHiddenThreadKeys();
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const clockMs = useSnoozeWakeClock(shells);
+  return rankNeedsYou(
+    shells.filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id)))),
+    {
+      now: new Date(clockMs).toISOString(),
+      delegatedUnderParent,
+      workerAttention: delegatedWorkerAttentionByParent(shells),
+    },
+  );
+}
+
+/**
  * The threads waiting on the user, most urgent first: approvals, questions, guest requests,
  * stuck delegated workers (shown on their parent), ready plans, then failures. Hidden while
  * nothing waits.
@@ -40,19 +58,8 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
   const gt = useGT();
   const messages = useMessages();
   const router = useRouter();
-  const shells = useQuietThreadShells();
-  const hidden = useHiddenThreadKeys();
-  const delegatedUnderParent = useDelegatedUnderParent();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const clockMs = useSnoozeWakeClock(shells);
-  const queue = rankNeedsYou(
-    shells.filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id)))),
-    {
-      now: new Date(clockMs).toISOString(),
-      delegatedUnderParent,
-      workerAttention: delegatedWorkerAttentionByParent(shells),
-    },
-  );
+  const queue = useNeedsYouQueue();
   if (queue.length === 0) return null;
   const jumpShortcut = shortcutLabelForCommand(keybindings, "thread.nextNeedsYou");
   const canJump = nextNeedsYou(queue, routeThreadKey) !== null;
@@ -63,15 +70,15 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
           <button
             type="button"
             data-sidebar-needs-you
-            className="mt-1 flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
+            className="mt-1 flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
           />
         }
       >
-        <BellDotIcon className="size-4 shrink-0 text-warning" />
+        <BellDotIcon className="size-3.5 shrink-0 text-warning" />
         <span className="min-w-0 flex-1 truncate">
           {gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} thread needs you`, other: part`${{ count: queue.length }} threads need you` })}`}
         </span>
-        <ChevronDownIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
+        <ChevronDownIcon className="size-3 shrink-0 text-sidebar-muted-foreground" />
       </MenuTrigger>
       <MenuPopup side="bottom" align="start" className="min-w-64">
         <MenuItem disabled={!canJump} onClick={() => jumpToNextNeedsYou(router)}>

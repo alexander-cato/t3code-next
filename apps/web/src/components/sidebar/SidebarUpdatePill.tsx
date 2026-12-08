@@ -197,11 +197,16 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  return <SidebarUpdateControl />;
+export function SidebarUpdatePill({
+  placement = "footer",
+}: {
+  readonly placement?: "footer" | "rail";
+}) {
+  return <SidebarUpdateControl placement={placement} />;
 }
 
-function SidebarUpdateControl() {
+function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "rail" }) {
+  const popupSide = placement === "rail" ? "right" : "top";
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
@@ -458,7 +463,12 @@ function SidebarUpdateControl() {
             ? { status: "downloading", percent: state.downloadPercent }
             : { status: "waiting" };
       control = (
-        <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
+        <SidebarMenuItem
+          className={cn(
+            "@container/sidebar-update flex min-w-8",
+            placement === "footer" ? "ml-auto flex-1" : "shrink-0",
+          )}
+        >
           <SidebarUpdateCapsule
             run={run}
             current={everything.machines}
@@ -535,7 +545,7 @@ function SidebarUpdateControl() {
       );
 
       control = (
-        <SidebarMenuItem className="ml-auto shrink-0">
+        <SidebarMenuItem className={cn("shrink-0", placement === "footer" && "ml-auto")}>
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}
@@ -572,7 +582,7 @@ function SidebarUpdateControl() {
               {!showReleaseNotesPopover ? (
                 <TooltipPopup
                   align="center"
-                  side="top"
+                  side={popupSide}
                   variant={showUpdateDetails ? "glass" : "default"}
                 >
                   {idleTooltip?.detail ? (
@@ -600,7 +610,7 @@ function SidebarUpdateControl() {
                   }
                 }}
                 ref={releaseNotesPopupRef}
-                side="top"
+                side={popupSide}
                 tooltipStyle
               >
                 <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
