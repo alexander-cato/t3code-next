@@ -84,45 +84,51 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     expect(pixelsOffBackground(context)).toBe(0);
   });
 
-  it("keeps the cursor and selection visible over a reversed translucent theme", () => {
-    const context = scaledContext(scale);
-    const snapshot: GhosttySnapshot = {
-      cols: 3,
-      rows: 1,
-      foreground: blank.foreground,
-      background,
-      reverseVideo: true,
-      cursor: background,
-      cursorX: 0,
-      cursorY: 0,
-      cursorVisible: true,
-      cursorBlinking: false,
-      cursorStyle: 1,
-      dirtyRows: new Set([0]),
-      rowData: [
-        {
-          cells: [{ ...blank, text: "X" }, { ...blank, selected: true }, blank],
-          text: "X",
-          isWrapContinuation: false,
-          wrapsToNext: false,
-        },
-      ],
-    };
-    const pixelAt = (x: number) =>
-      Array.from(context.getImageData(Math.floor(x * scale), Math.floor(18 * scale), 1, 1).data);
-    renderGhosttySnapshot({
-      ...layout,
-      context,
-      snapshot,
-      forceFull: true,
-      cursorOn: true,
-      selectionBackground: "rgba(255, 255, 255, 0.2)",
-      transparentBackground: true,
-    });
-    expect(pixelAt(6)).toEqual([0, 0, 0, 255]);
-    expect(pixelAt(15)).toEqual([204, 204, 204, 255]);
-    expect(pixelAt(23)).toEqual([255, 255, 255, 255]);
-  });
+  it.each([false, true])(
+    "keeps reverse-video cursor and selection visible when cell inverse is %s",
+    (inverse) => {
+      const context = scaledContext(scale);
+      const cell = inverse
+        ? { ...blank, foreground: background, background: blank.foreground, hasBackground: true }
+        : blank;
+      const snapshot: GhosttySnapshot = {
+        cols: 3,
+        rows: 1,
+        foreground: blank.foreground,
+        background,
+        reverseVideo: true,
+        cursor: background,
+        cursorX: 0,
+        cursorY: 0,
+        cursorVisible: true,
+        cursorBlinking: false,
+        cursorStyle: 1,
+        dirtyRows: new Set([0]),
+        rowData: [
+          {
+            cells: [{ ...cell, text: "X" }, { ...cell, selected: true }, cell],
+            text: "X",
+            isWrapContinuation: false,
+            wrapsToNext: false,
+          },
+        ],
+      };
+      const pixelAt = (x: number) =>
+        Array.from(context.getImageData(Math.floor(x * scale), Math.floor(18 * scale), 1, 1).data);
+      renderGhosttySnapshot({
+        ...layout,
+        context,
+        snapshot,
+        forceFull: true,
+        cursorOn: true,
+        selectionBackground: "rgba(255, 255, 255, 0.2)",
+        transparentBackground: true,
+      });
+      expect(pixelAt(6)).toEqual(inverse ? [255, 255, 255, 255] : [0, 0, 0, 255]);
+      expect(pixelAt(15)).toEqual(inverse ? [51, 51, 51, 255] : [204, 204, 204, 255]);
+      expect(pixelAt(23)).toEqual(inverse ? [0, 0, 0, 255] : [255, 255, 255, 255]);
+    },
+  );
 
   it("clears default background cells to transparent while keeping explicit ANSI fills", () => {
     const context = scaledContext(scale);

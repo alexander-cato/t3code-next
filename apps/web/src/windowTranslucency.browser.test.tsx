@@ -183,7 +183,13 @@ it("backs the pending question and reply together in a translucent window", asyn
               Question
             </ComposerBanner.Root>
           )}
-          <div data-chat-composer-main-surface="true" data-testid="reply" className={composerMainSurfaceClassName()}>Reply</div>
+          <div
+            data-chat-composer-main-surface="true"
+            data-testid="reply"
+            className={composerMainSurfaceClassName()}
+          >
+            Reply
+          </div>
         </form>
       </ComposerSurface.Host>
     </ComposerSurface.Shell>

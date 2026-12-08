@@ -50,6 +50,25 @@ function cssColor(color: GhosttyColor): string {
   return `rgb(${color.r}, ${color.g}, ${color.b})`;
 }
 
+function relativeLuminance({ r, g, b }: GhosttyColor): number {
+  const linearize = (channel: number) => {
+    const normalized = channel / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function contrastRatio(left: number, right: number): number {
+  return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05);
+}
+
+function contrastingScreenColor(luminance: number, snapshot: GhosttySnapshot): GhosttyColor {
+  return contrastRatio(luminance, relativeLuminance(snapshot.foreground)) >=
+    contrastRatio(luminance, relativeLuminance(snapshot.background))
+    ? snapshot.foreground
+    : snapshot.background;
+}
+
 function sameTextStyle(left: GhosttyCell, right: GhosttyCell): boolean {
   // Selection only tints the background; splitting text runs shifts glyph spacing when advances differ from cell width.
   return (
@@ -266,10 +285,7 @@ export function renderGhosttySnapshot(options: {
   } = options;
   const focused = options.focused ?? true;
   const reversedTranslucentTheme = options.transparentBackground === true && snapshot.reverseVideo;
-  const { r, g, b } = snapshot.foreground;
-  const selectionBackground = reversedTranslucentTheme
-    ? `rgba(${r}, ${g}, ${b}, 0.2)`
-    : (options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND);
+  const selectionBackground = options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND;
   const hoveredLinkRange = options.hoveredLinkRange ?? null;
   const originY = options.originY ?? padding;
   const transparentBackground = options.transparentBackground === true && !snapshot.reverseVideo;
@@ -348,7 +364,13 @@ export function renderGhosttySnapshot(options: {
           context.fillRect(left, top, width, height);
         }
         if (first.selected) {
-          context.fillStyle = selectionBackground;
+          let fill = selectionBackground;
+          if (reversedTranslucentTheme) {
+            const backing = first.hasBackground ? first.background : snapshot.background;
+            const { r, g, b } = contrastingScreenColor(relativeLuminance(backing), snapshot);
+            fill = `rgba(${r}, ${g}, ${b}, 0.2)`;
+          }
+          context.fillStyle = fill;
           context.fillRect(left, top, width, height);
         }
       }
@@ -441,13 +463,19 @@ export function renderGhosttySnapshot(options: {
     const top = rowTop(snapshot.cursorY);
     const height = rowTop(snapshot.cursorY + 1) - top;
     const cells = snapshot.rowData[snapshot.cursorY]?.cells ?? [];
+    const cell = cells[snapshot.cursorX];
     const wide = isWideGlyph(cells, snapshot.cursorX);
     const width = wide ? metrics.width * 2 : metrics.width;
-    const cursorColor = cssColor(
-      reversedTranslucentTheme && ghosttyColorsEqual(snapshot.cursor, snapshot.background)
-        ? snapshot.foreground
-        : snapshot.cursor,
-    );
+    let cursor = snapshot.cursor;
+    let cursorText = snapshot.background;
+    if (reversedTranslucentTheme) {
+      cursorText = cell?.hasBackground ? cell.background : snapshot.background;
+      const luminance = relativeLuminance(cursorText);
+      if (contrastRatio(luminance, relativeLuminance(cursor)) < 3) {
+        cursor = contrastingScreenColor(luminance, snapshot);
+      }
+    }
+    const cursorColor = cssColor(cursor);
     context.fillStyle = cursorColor;
     if (!focused || snapshot.cursorStyle === 3) {
       context.strokeStyle = cursorColor;
@@ -457,16 +485,15 @@ export function renderGhosttySnapshot(options: {
     } else if (snapshot.cursorStyle === 2) {
       context.fillRect(left, top + height - 2, width, 2);
     } else {
-      const cell = cells[snapshot.cursorX];
       context.fillRect(left, top, width, height);
-      context.fillStyle = cssColor(snapshot.background);
+      context.fillStyle = cssColor(cursorText);
       if (cell?.text && !cell.invisible) {
         const powerlineShape = POWERLINE_SHAPES.get(cell.text);
         if (powerlineShape) {
           drawPowerlineShape(
             context,
             powerlineShape,
-            cssColor(snapshot.background),
+            cssColor(cursorText),
             left,
             top,
             metrics.width,
