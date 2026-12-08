@@ -53,7 +53,7 @@ const PlanetscaleDatabase = Effect.gen(function* () {
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
           name: "t3coderelay",
           region: { slug: "us-west" },
-          clusterSize: "PS_160",
+          clusterSize: "PS_320",
           migrations: { dir: schema.out, table: "relay_migrations" },
           replicas: 2,
         }).pipe(RemovalPolicy.retain())
@@ -79,8 +79,8 @@ const PlanetscaleDatabase = Effect.gen(function* () {
 
 export const RelayDatabase = Effect.gen(function* () {
   const externalId = yield* externalHyperdriveIdConfig;
+  const { stage } = yield* Alchemy.Stack;
   if (Option.isSome(externalId)) {
-    const { stage } = yield* Alchemy.Stack;
     if (stage === "prod") {
       return yield* Effect.fail(
         new Config.ConfigError(
@@ -101,9 +101,11 @@ export const RelayDatabase = Effect.gen(function* () {
 
   const { branch, database, runtimeRole } = yield* PlanetscaleDatabase;
   const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
+    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
+    // Its limit is soft: keep it under the cluster's max_connections (250 on prod).
     origin: runtimeRole.origin,
     caching: { disabled: true },
-    originConnectionLimit: 40,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 150 : 40,
   });
   return { hyperdrive, databaseName: database.name, databaseBranchName: branch?.name ?? "main" };
 });

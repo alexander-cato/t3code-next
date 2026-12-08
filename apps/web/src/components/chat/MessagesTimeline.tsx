@@ -89,10 +89,7 @@ import {
   type RememberedTimelinePosition,
   rememberTimelinePosition,
 } from "./timelineScrollAnchoring";
-import {
-  AssistantSelectionToolbar,
-  type AssistantSelectionDestinations,
-} from "./AssistantSelectionToolbar";
+import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
@@ -268,11 +265,12 @@ interface MessagesTimelineProps {
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
   /** Side and new chats a selection can go to besides the composer. */
-  selectionDestinations?: AssistantSelectionDestinations | undefined;
+  onNewChatWithAssistantText?: ((citation: AssistantCitation) => void) | undefined;
   onCiteAssistantText?: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  onAskAssistantTextInSideChat?: (citation: AssistantCitation) => void;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -412,7 +410,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
-  selectionDestinations,
+  onAskAssistantTextInSideChat,
+  onNewChatWithAssistantText,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -1727,14 +1726,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
             data-assistant-citation-viewport="true"
+            // Scopes the find ::highlight rules in index.css to a timeline that is searching.
+            data-thread-find-highlights={findActive ? "" : undefined}
           >
-            {(onCiteAssistantText || readFromHere) && citationThreadRef ? (
+            {(onCiteAssistantText ||
+              onAskAssistantTextInSideChat ||
+              onNewChatWithAssistantText ||
+              readFromHere) &&
+            citationThreadRef ? (
               <AssistantSelectionToolbar
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
+                {...(onAskAssistantTextInSideChat
+                  ? { onAskInSideChat: onAskAssistantTextInSideChat }
+                  : {})}
                 {...(readFromHere ? { readFromHere } : {})}
-                destinations={selectionDestinations}
+                onNewChat={onNewChatWithAssistantText}
               />
             ) : null}
             <LegendList<MessagesTimelineRow>

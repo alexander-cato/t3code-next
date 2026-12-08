@@ -1161,6 +1161,13 @@ export interface DesktopBridge {
     form: Readonly<Record<string, string>>,
   ) => Promise<{ readonly status: number; readonly body: unknown }>;
   hostComputerUse?: HostComputerUseBridge;
+  isCustomFrontend?: () => boolean;
+  restoreBundledFrontend?: () => Promise<void>;
+  readonly connectConfig?: {
+    readonly clerkPublishableKey: string;
+    readonly clerkJwtTemplate: string;
+    readonly relayUrl: string;
+  } | null;
   getAppBranding: () => DesktopAppBranding | null;
   /** macOS fork builds: the other fork build installed beside this one (its stage label), if any. */
   getForkBuildSwitchTarget?: () => Promise<DesktopAppStageLabel | null>;

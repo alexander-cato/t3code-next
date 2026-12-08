@@ -404,6 +404,7 @@ import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
+  keptProviderTurns,
   latestProviderTurnTokenUsage,
   promptCacheReadoutsByRun,
   shouldOfferResumeCompaction,
@@ -697,7 +698,7 @@ export default function ChatView(props: ChatViewProps) {
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
   const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
-    serverProjection?.providerTurns ?? [],
+    serverProjection ? keptProviderTurns(serverProjection) : [],
     serverProjection,
     activeProviderThread,
   );
@@ -3307,21 +3308,19 @@ export default function ChatView(props: ChatViewProps) {
   const openHubStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
   });
-  // A selection can open a side chat of this thread or a new chat in its project, quoting it there.
-  const sideChatSelectionStable = useStableCallback((citation: AssistantCitation) => {
-    void sideChat.open(undefined, { prompt: formatAssistantCitationForComposer(citation) });
-  });
+  // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
+  const askInSideChatStable = useStableCallback(
+    (citation: AssistantCitation) =>
+      void sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  );
+  // A selection can also open a new chat in the project, quoting it there.
   const newChatSelectionStable = useStableCallback((citation: AssistantCitation) => {
     if (activeProjectRef === null) return;
     void handleNewThread(activeProjectRef, {
       prompt: formatAssistantCitationForComposer(citation),
     });
   });
-  const selectionDestinations = {
-    onSideChat:
-      sideChat.available && sideChatDisabledReason === null ? sideChatSelectionStable : undefined,
-    onNewChat: activeProjectRef !== null ? newChatSelectionStable : undefined,
-  };
+  const newChatSelection = activeProjectRef !== null ? newChatSelectionStable : undefined;
   const exportThread = useThreadExport();
   const exportThreadStable = useStableCallback(() => {
     if (activeThreadRef) void exportThread(activeThreadRef);
@@ -4137,7 +4136,10 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
-                  selectionDestinations={selectionDestinations}
+                  {...(sideChat.available && sideChatDisabledReason === null
+                    ? { onAskAssistantTextInSideChat: askInSideChatStable }
+                    : {})}
+                  onNewChatWithAssistantText={newChatSelection}
                   onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }

@@ -6,7 +6,11 @@ import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";
 import { captureOidcCallback } from "./cloud/oidcAuth";
-import { cloudAuthProvider, hasCloudPublicConfig } from "./cloud/publicConfig";
+import {
+  cloudAuthProvider,
+  hasCloudPublicConfig,
+  resolveCloudPublicConfig,
+} from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
@@ -22,14 +26,15 @@ if (oidcEnabled) captureOidcCallback();
 
 const router = startAppServices();
 
-const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+const cloudConfig = resolveCloudPublicConfig();
+const { clerkPublishableKey } = cloudConfig;
 
 const app = <AppRoot router={router} />;
 
 // Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
 const managedAuthShellModule = oidcEnabled
   ? import("./cloud/OidcManagedAuthShell")
-  : clerkPublishableKey && hasCloudPublicConfig()
+  : hasCloudPublicConfig(cloudConfig)
     ? isElectron
       ? import("./components/clerk/ElectronManagedAuthShell")
       : import("./components/clerk/BrowserManagedAuthShell")

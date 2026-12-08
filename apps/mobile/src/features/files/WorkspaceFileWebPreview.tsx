@@ -17,6 +17,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
 import { readPinnedSvgImageDocument } from "../../lib/pinnedSvgAsset";
 import { isPinnedTlsAddress } from "../../native/pinnedTlsAddress";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -61,6 +62,15 @@ function PinnedSvgPreview({ uri }: { readonly uri: string }) {
       />
     </View>
   );
+}
+
+function isOtherSiteWebLink(url: string, documentUri: string): boolean {
+  try {
+    const target = new URL(url);
+    return /^https?:$/.test(target.protocol) && target.origin !== new URL(documentUri).origin;
+  } catch {
+    return false;
+  }
 }
 
 function DocumentWebPreview(props: { readonly uri: string }) {
@@ -120,6 +130,10 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           onShouldStartLoadWithRequest={(request) => {
             if (request.isTopFrame !== false && isPdfPreviewUri(request.url)) {
               setLinkedPdf(request.url);
+              return false;
+            }
+            if (request.isTopFrame !== false && isOtherSiteWebLink(request.url, props.uri)) {
+              void tryOpenWebLink(request.url, "file-preview");
               return false;
             }
             return true;

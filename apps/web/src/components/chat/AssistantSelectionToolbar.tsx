@@ -15,38 +15,39 @@ import {
 import {
   isSelectionRectVisible,
   observeSelectionActions,
-  resolveSelectionActionPosition,
-  type SelectionActionPoint,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
 import { Button } from "../ui/button";
 import { BackgroundThreadContext } from "./backgroundThread";
-
-/** Where else a selection can go: a side chat of this thread, or a new chat in its project. */
-export interface AssistantSelectionDestinations {
-  readonly onSideChat?: ((citation: AssistantCitation) => void) | undefined;
-  readonly onNewChat?: ((citation: AssistantCitation) => void) | undefined;
-}
 
 export function AssistantSelectionToolbar({
   viewport,
   threadRef,
   onCite,
-  destinations,
+  onAskInSideChat,
+  onNewChat,
   readFromHere,
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  /** Starts a side chat whose unsent draft cites the selection. */
+  onAskInSideChat?: (citation: AssistantCitation) => void;
+  /** Starts a new chat in the project whose unsent draft cites the selection. */
+  onNewChat?: ((citation: AssistantCitation) => void) | undefined;
   /** Reads a reply aloud from the start of the selection. */
   readFromHere?: {
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
-  destinations?: AssistantSelectionDestinations | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
-    position: SelectionActionPoint;
+    placement: Pick<
+      Parameters<typeof resolveSelectionToolbarPosition>[0],
+      "bounds" | "selection" | "anchorLeft"
+    >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -54,20 +55,29 @@ export function AssistantSelectionToolbar({
   const backgroundThread = use(BackgroundThreadContext);
   const gt = useGT();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const rect = toolbar.getBoundingClientRect();
-    toolbar.style.left = `${Math.max(8, Math.min(selection.position.x, window.innerWidth - rect.width - 8))}px`;
-    toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
-  }, [selection]);
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
+    // an earlier position near the right edge would wrap them sooner.
+    toolbar.style.left = "0px";
+    toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const position = resolveSelectionToolbarPosition({
+      ...selection.placement,
+      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
+      viewport,
+    });
+    toolbar.style.left = `${position.x}px`;
+    toolbar.style.top = `${position.y}px`;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (pointer: SelectionActionPoint | null) => {
+    const update = () => {
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -127,16 +137,6 @@ export function AssistantSelectionToolbar({
         clear();
         return;
       }
-      const rects = captured.range.getClientRects();
-      const pointerOnText =
-        pointer !== null &&
-        Array.from(rects).some(
-          (line) =>
-            pointer.x >= line.left - 8 &&
-            pointer.x <= line.right + 8 &&
-            pointer.y >= line.top - 8 &&
-            pointer.y <= line.bottom + 8,
-        );
       setSelection({
         sourceAnchor: { source: captured.source, range: captured.range, viewport },
         citation: {
@@ -145,12 +145,12 @@ export function AssistantSelectionToolbar({
           messageId: MessageId.make(messageId),
           ...captured.selector,
         },
-        position: resolveSelectionActionPosition({
+        placement: {
           bounds: viewportRect,
-          selectionRect: rects.item(rects.length - 1) ?? rect,
-          pointer: pointerOnText ? pointer : null,
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-        }),
+          selection: rect,
+          // The message's own edge, so every selection in it shows the actions in one column.
+          anchorLeft: captured.source.getBoundingClientRect().left,
+        },
       });
     };
     const actions = observeSelectionActions({
@@ -206,8 +206,8 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
-  const sendElsewhere = (send: ((citation: AssistantCitation) => void) | undefined) => {
-    if (tooLong || !send) return;
+  const sendTo = (send: (citation: AssistantCitation) => void) => {
+    if (tooLong) return;
     send(selection.citation);
     window.getSelection()?.removeAllRanges();
     dismiss();
@@ -220,16 +220,13 @@ export function AssistantSelectionToolbar({
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
-  const canSendElsewhere =
-    !tooLong && (destinations?.onSideChat !== undefined || destinations?.onNewChat !== undefined);
-  if (!onCite && !readable && !canSendElsewhere) return null;
+  if (!onCite && !onAskInSideChat && !onNewChat && !readable) return null;
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex max-w-[calc(100vw-1rem)] items-center gap-1"
-      style={{ left: selection.position.x, top: selection.position.y }}
+      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -242,45 +239,46 @@ export function AssistantSelectionToolbar({
       {onCite ? (
         <Button
           type="button"
-          size="xs"
-          variant="glass"
+          size="sm"
+          variant="ghost"
           disabled={tooLong}
           aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
           onClick={cite}
         >
-          <QuoteIcon aria-hidden="true" className="size-3.5" />
+          <QuoteIcon aria-hidden="true" />
           {tooLong
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
         </Button>
       ) : null}
-      {!tooLong && destinations?.onSideChat ? (
+      {onAskInSideChat ? (
         <Button
           type="button"
-          size="xs"
-          variant="glass"
-          aria-label={gt`Ask about the selection in a side chat`}
-          onClick={() => sendElsewhere(destinations.onSideChat)}
+          size="sm"
+          variant="ghost"
+          disabled={tooLong}
+          onClick={() => sendTo(onAskInSideChat)}
         >
-          <MessagesSquareIcon aria-hidden="true" className="size-3.5" />
-          {gt({ context: "button that sends the selected text to a new side chat" })`Side chat`}
+          <MessagesSquareIcon aria-hidden="true" />
+          {gt`Ask in side chat`}
         </Button>
       ) : null}
-      {!tooLong && destinations?.onNewChat ? (
+      {onNewChat ? (
         <Button
           type="button"
-          size="xs"
-          variant="glass"
+          size="sm"
+          variant="ghost"
+          disabled={tooLong}
           aria-label={gt`Start a new chat with the selection`}
-          onClick={() => sendElsewhere(destinations.onNewChat)}
+          onClick={() => sendTo(onNewChat)}
         >
-          <MessageSquarePlusIcon aria-hidden="true" className="size-3.5" />
+          <MessageSquarePlusIcon aria-hidden="true" />
           {gt({ context: "button that sends the selected text to a new chat" })`New chat`}
         </Button>
       ) : null}
       {readable ? (
-        <Button type="button" size="xs" variant="glass" onClick={read}>
-          <Volume2Icon aria-hidden="true" className="size-3.5" />
+        <Button type="button" size="sm" variant="ghost" onClick={read}>
+          <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
         </Button>
       ) : null}

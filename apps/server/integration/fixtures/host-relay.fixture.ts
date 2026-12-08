@@ -83,7 +83,7 @@ const run = Effect.gen(function* () {
         getEnvironmentId: Effect.succeed(environmentId),
         getDescriptor: Effect.succeed(descriptor),
       }),
-      Layer.mock(HostReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+      Layer.mock(HostReachability.ConnectReachability)({ latest: () => Effect.succeedNone }),
       Layer.mock(HostEndpoint.CloudManagedEndpointRuntime)({
         withLinkStateLock: (effect) => effect,
       }),

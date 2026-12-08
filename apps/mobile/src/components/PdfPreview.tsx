@@ -7,7 +7,13 @@ import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePre
 import { usePinnedAssetUri } from "../lib/usePinnedAssetUri";
 import { webViewDecelerationRate } from "../lib/webViewDecelerationRate";
 
-export function PdfPreview(props: { readonly uri: string }) {
+export interface PdfPreviewProps {
+  readonly uri: string;
+  /** Mints a fresh URL for Retry, since a reconnect can move the environment to a new address. */
+  readonly refreshUri?: () => Promise<string | null>;
+}
+
+export function PdfPreview(props: PdfPreviewProps) {
   const gt = useGT();
   const [error, setError] = useState<string | null>(null);
   const asset = usePinnedAssetUri(props.uri);
