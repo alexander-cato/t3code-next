@@ -4,37 +4,23 @@ import { NetworkIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
-import { useQuietThreadShell } from "../../state/entities";
 import { hubEnvironment } from "../../state/hubs";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "../ui/empty";
-import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { HubDocuments } from "./HubDocuments";
 import { HubTasks } from "./HubTasks";
-import {
-  defaultHubConfig,
-  hubBusyWorkerCount,
-  isHubFileName,
-} from "@t3tools/client-runtime/hub-presentation";
+import { hubBusyWorkerCount } from "@t3tools/client-runtime/hub-presentation";
 
 type HubView = "tasks" | "memory" | "library" | "settings";
 
 const CONCURRENCY_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
-/** A coordinator chat's Hub: its workers and to-dos, shared memory and library, and settings. */
+/** A project orchestrator's workers and to-dos, shared memory and library, and settings. */
 export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const messages = useMessages();
@@ -43,7 +29,6 @@ export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef })
     hubEnvironment.snapshot({ environmentId: threadRef.environmentId, input }),
     messages,
   );
-  const shell = useQuietThreadShell(threadRef);
   const [view, setView] = useState<HubView>("tasks");
 
   if (query.data === null) {
@@ -62,7 +47,11 @@ export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef })
 
   const snapshot = query.data;
   if (snapshot.config === null) {
-    return <HubSetup threadRef={threadRef} threadTitle={shell?.title ?? ""} />;
+    return (
+      <p className="p-6 text-center text-sm text-muted-foreground">
+        <T>Open the orchestrator from its project in the sidebar.</T>
+      </p>
+    );
   }
 
   return (
@@ -70,7 +59,7 @@ export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef })
       <HubHeader threadRef={threadRef} snapshot={snapshot} config={snapshot.config} />
       <div className="border-b border-border/60 px-3 pb-2">
         <ToggleGroup
-          aria-label={gt`Hub section`}
+          aria-label={gt`Orchestrator section`}
           className="w-full *:flex-1"
           value={[view]}
           onValueChange={(next) => {
@@ -101,7 +90,7 @@ export function HubPanel({ threadRef }: { readonly threadRef: ScopedThreadRef })
           <HubTasks threadRef={threadRef} snapshot={snapshot} />
         ) : view === "settings" ? (
           <div className="p-3">
-            <HubConfigForm threadRef={threadRef} initial={snapshot.config} mode="edit" />
+            <HubConfigForm threadRef={threadRef} initial={snapshot.config} />
           </div>
         ) : (
           <HubDocuments key={view} threadRef={threadRef} kind={view} />
@@ -147,7 +136,7 @@ function HubHeader({
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">
           {config.paused
-            ? gt`Hub paused`
+            ? gt`Workers paused`
             : gt`${{ busy }} of ${{ limit: config.concurrency }} workers busy`}
         </p>
         <p className="truncate text-xs text-muted-foreground">
@@ -170,48 +159,12 @@ function HubHeader({
   );
 }
 
-function HubSetup({
-  threadRef,
-  threadTitle,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly threadTitle: string;
-}) {
-  const [initial] = useState(() => defaultHubConfig(threadTitle));
-  return (
-    <div className="flex h-full flex-col overflow-y-auto p-3">
-      <Empty className="flex-none">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <NetworkIcon />
-          </EmptyMedia>
-          <EmptyTitle>
-            <T>Run this chat as a Hub</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>
-              A Hub hands tasks to up to 8 worker chats at once and queues the rest. Workers share
-              your instructions, a memory file and a library of notes. A worker that stalls is
-              nudged and retried, then waits on you.
-            </T>
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent className="w-full max-w-md text-left">
-          <HubConfigForm threadRef={threadRef} initial={initial} mode="create" />
-        </EmptyContent>
-      </Empty>
-    </div>
-  );
-}
-
 function HubConfigForm({
   threadRef,
   initial,
-  mode,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly initial: HubConfig;
-  readonly mode: "create" | "edit";
 }) {
   const gt = useGT();
   const canConfigure = useAtomValue(
@@ -220,14 +173,11 @@ function HubConfigForm({
   const configure = useAtomCommand(hubEnvironment.configure, { label: "hub configure" });
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
-  const nameValid = isHubFileName(draft.libraryName);
   const changed =
-    draft.concurrency !== initial.concurrency ||
-    draft.instructions !== initial.instructions ||
-    draft.libraryName !== initial.libraryName;
+    draft.concurrency !== initial.concurrency || draft.instructions !== initial.instructions;
 
   const submit = async () => {
-    if (!nameValid || saving) return;
+    if (saving) return;
     setSaving(true);
     await configure({
       environmentId: threadRef.environmentId,
@@ -285,45 +235,15 @@ function HubConfigForm({
           }
         />
       </div>
-      <div className="grid gap-1.5">
-        <Label htmlFor={`hub-library-${threadRef.threadId}`}>
-          <T>Library folder</T>
-        </Label>
-        <Input
-          id={`hub-library-${threadRef.threadId}`}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={64}
-          disabled={!canConfigure || saving}
-          aria-invalid={!nameValid}
-          value={draft.libraryName}
-          onChange={(event) =>
-            setDraft((current) => ({ ...current, libraryName: event.target.value.toLowerCase() }))
-          }
-        />
-        <p
-          className={
-            nameValid ? "text-xs text-muted-foreground" : "text-xs text-destructive-foreground"
-          }
-        >
-          {nameValid
-            ? gt`Memory is saved to .t3-hubs/${{ name: draft.libraryName }}/MEMORY.md in this chat's workspace. CCode keeps library notes and their history on this environment.`
-            : gt`Use lowercase letters, numbers, - and _, starting with a letter or number.`}
-        </p>
-      </div>
       <div className="flex justify-end">
-        <Button
-          type="submit"
-          size="sm"
-          disabled={!canConfigure || saving || !nameValid || (mode === "edit" && !changed)}
-        >
+        <Button type="submit" size="sm" disabled={!canConfigure || saving || !changed}>
           {saving ? <Spinner className="size-3" /> : null}
-          {mode === "create" ? gt`Start Hub` : gt`Save`}
+          {gt`Save`}
         </Button>
       </div>
       {!canConfigure ? (
         <p className="text-xs text-muted-foreground">
-          <T>This connection can't change this Hub.</T>
+          <T>This connection can't change the orchestrator.</T>
         </p>
       ) : null}
     </form>

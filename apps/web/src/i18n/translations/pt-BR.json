@@ -6804,7 +6804,7 @@
   "646a8bc95b317f8c": "Copiar thread",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
-  "f28be46bc3333f90": "Abrir Hub",
+  "6c9b800fd004e230": "Abrir orquestrador",
   "b7caf326e72be1c6": "Abrir notas da thread",
   "0693d8d83d5e54c2": "Exportar thread como ZIP",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
@@ -7865,7 +7865,7 @@
   "1764defd1d3b1deb": "Dispositivo",
   "c3117cc485d775d5": "Acompanhe um iOS Simulator ou Android Emulator.",
   "e00d3a5841d2ccdc": "Faça uma pergunta paralela enquanto esta thread continua trabalhando.",
-  "3fe678848f4ede14": "Hub",
+  "308550a392944d34": "Workers",
   "cd6c619d7aa9ef65": "Execute tarefas em chats de trabalho paralelos a partir deste.",
   "d5f1a5db0d83cf6d": "Notas",
   "38064176c611ed29": "Guarde notas, mensagens fixadas e [[links]] para outras threads.",
@@ -8068,6 +8068,7 @@
   "2a75a0477e58f02c": ["Projetos: ", ["projects"]],
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
+  "c82710ef0955d648": ["Abrir o orquestrador de ", ["project"]],
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
   "67869bdb794465ef": "Resultados da pesquisa de threads",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
@@ -9042,6 +9043,7 @@
     " Ele vai aparecer na barra lateral quando este cliente se atualizar."
   ],
   "74e74e529505fe4b": "O CCode não conseguiu adicionar o projeto.",
+  "f202abffe1671e7b": "Não foi possível abrir o orquestrador",
   "fb68ae7ea4686b5e": "Conecte o ambiente selecionado e tente novamente.",
   "12c17fc60b42a941": ["Conecte ", ["environment"], " e tente novamente."],
   "03a98c96b3759e56": [["title"], " no ambiente atual"],
@@ -9738,6 +9740,7 @@
     },
     " por meio de um ambiente vinculado."
   ],
+  "2e96a6b4384fb03d": "Orquestrador",
   "01b498bc46bc79d1": ["Pré-visualizar ", ["name"]],
   "8efcc803cb1c777c": "Pré-visualizar imagem",
   "83d23a73a0803165": "Áudio indisponível",
@@ -13105,13 +13108,13 @@
   "45f74ec6e5b69e70": "Notas que todo trabalhador pode ler e atualizar. A biblioteca guarda o histórico de cada alteração salva.",
   "de5935f0f4f0e5dd": "Ainda não há notas na biblioteca.",
   "e807fee27e5cd426": "Nova nota",
-  "4e4aa8bcba6013ea": "O que o Hub aprendeu. Os trabalhadores leem antes de começar e acrescentam enquanto trabalham.",
+  "af104176d46312ad": "O que o orquestrador e seus workers aprenderam sobre este projeto. Os workers leem antes de começar e acrescentam informações enquanto trabalham.",
   "32edf8a1689ee58c": "Ainda não há versões salvas.",
   "1abff57c0f5bbdfa": "Restaurar salva este texto como a versão mais recente. Nada se perde.",
   "040c4ff1f68297da": "Restaurar esta versão",
-  "c6fab0773d589a05": "Seção do Hub",
+  "b9052cef4eb9791b": "Seção do orquestrador",
   "b378fb430f197a7e": "Configurações",
-  "4168df75d8a84157": "Hub pausado",
+  "0bdc28fef409be7a": "Workers pausados",
   "298dbb36407623b2": [["busy"], " de ", ["limit"], " trabalhadores ocupados"],
   "9f26eddac653cb40": "Os trabalhadores em execução terminam. Nenhum novo começa até você retomar.",
   "2f92ac0669ba1953": [
@@ -13129,22 +13132,14 @@
   "5408a10864360e47": "Pausar",
   "cd9dc949978e9c47": "Trabalhadores simultâneos",
   "0c24e6a74c19dacf": "O que todo trabalhador deve saber: objetivos, convenções, o que evitar.",
-  "ff947401c992ee09": [
-    "A memória é salva em .t3-hubs/",
-    ["name"],
-    "/MEMORY.md, no espaço de trabalho deste chat. O CCode guarda as notas da biblioteca e o histórico delas neste ambiente."
-  ],
-  "efbb7f4078013cc6": "Iniciar Hub",
+  "d9173ec115a1af09": "Abra o orquestrador pelo projeto na barra lateral.",
   "fb976abe5b22bbe6": "Tarefas",
   "09cc0b4b5cb9b64b": "Memória",
   "1d829f40405b2c18": "Biblioteca",
-  "fec73bc2125d7a2a": "Executar este chat como Hub",
-  "435d03f212d5ccfa": "Um Hub distribui tarefas para até 8 chats de trabalho ao mesmo tempo e coloca o restante na fila. Os trabalhadores compartilham suas instruções, um arquivo de memória e uma biblioteca de notas. Um trabalhador travado é lembrado e reenviado, e depois aguarda você.",
   "196e067a23d9ae9d": "Trabalhadores simultâneos",
   "eb1e6410192cc8a9": "Ao reduzir, os trabalhadores em execução terminam antes que menos comecem.",
   "e78a12c45cf8674c": "Instruções compartilhadas",
-  "1d2e2f3068f6226c": "Pasta da biblioteca",
-  "8cbef86439310f20": "Esta conexão não pode alterar este Hub.",
+  "774ed270d1376673": "Esta conexão não pode alterar o orquestrador.",
   "47fdecb0b3a1d5c5": [["count"], "+"],
   "15747da49cad32a6": [
     [
@@ -13164,7 +13159,7 @@
   "a2fde1bdd2e2bb59": "Cancelar",
   "ca7beefc67c1d98b": "Adicionar à fila",
   "9f5028cc4b8fa000": "Adicionar tarefa",
-  "f2c4024b9b7b472e": "Ainda não há tarefas. Adicione uma aqui ou peça a este chat para planejar o trabalho: os agentes também podem adicionar e atualizar as tarefas do Hub.",
+  "3e8dfa4f1c6cad45": "Nenhuma tarefa ainda. Adicione uma aqui ou peça a este chat para planejar o trabalho: os agentes também podem adicionar e atualizar estas tarefas.",
   "1849d9853994699b": "Abrir chat do trabalhador",
   "58a56cb3f0905132": "Mostrar mais",
   "3ac8ed47fe50bd34": "Título",
@@ -20475,6 +20470,19 @@
     ["path"],
     ", seus links e seu lugar em todos os cenários. As cópias próprias das ferramentas são mantidas."
   ],
+  "0cc5b0165f7a1561": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ],
+    "?"
+  ],
+  "c72f7db6c174af39": "This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.",
   "763ae006ef61440a": "Backup",
   "51181343cc9cd0e2": "Fazendo backup…",
   "0f7f51d160ffa6e0": "Fazer backup agora",
@@ -20508,10 +20516,37 @@
     ]
   ],
   "4ff363ef09107bd0": "Ative uma ferramenta para vincular a cópia do catálogo à pasta de habilidades dela. Ferramentas bloqueadas têm a própria cópia, que o CCode não altera.",
+  "74bfea0a5365ec1c": "Select all skills",
   "b093ffe5d41c1019": "Filtrar habilidades",
+  "44c91a6f24ec5dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill selected"],
+        "other": [["count"], " skills selected"]
+      }
+    ]
+  ],
+  "cd4e06973d1335e8": "Turn a tool on to link every selected skill into its skills folder.",
+  "3d07ba403af219a4": ["Update (", ["count"], ")"],
+  "500e2e296a09a78d": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "3ec5fb24a1d31358": "Limpar",
   "e295489262c5a7be": "Nenhuma habilidade ainda",
   "13a206a8985d2a2c": "Instale habilidades de um repositório git ou adicione ao catálogo pastas com um SKILL.md.",
-  "ff98238d55935e08": "Falha ao verificar atualizações",
+  "ad7c015e9fdff67f": ["Selected skills for ", ["tool"]],
+  "fb7fbbf29cf2a8de": ["Link the selected skills into ", ["tool"], "'s folder"],
+  "98aa6e7833e2835c": ["Select ", ["name"]],
   "0dc7d3187b10869a": ["Copiar ", ["name"], " de ", ["tool"], " para o catálogo"],
   "6ebdc5623213bd66": ["Copiar de ", ["tool"], " para o catálogo"],
   "32a719850f082806": [["name"], " para ", ["tool"], " (cópia própria)"],

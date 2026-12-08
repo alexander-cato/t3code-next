@@ -157,6 +157,7 @@ import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
+import { useOpenOrchestrator } from "./useOpenOrchestrator";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -807,7 +808,7 @@ function ThreadRouteContent(
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
-  // Only a coordinator chat shows the button, so the header stays the same everywhere else.
+  const openOrchestrator = useOpenOrchestrator(selectedThread);
   const hub = useThreadHub(selectedThread?.environmentId ?? null, selectedThread?.id ?? null);
   const openHub =
     selectedThread && hub.data?.config != null
@@ -1496,6 +1497,7 @@ function ThreadRouteContent(
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
               onOpenHub={openHub}
+              onOpenOrchestrator={openOrchestrator}
             />
           )
         }

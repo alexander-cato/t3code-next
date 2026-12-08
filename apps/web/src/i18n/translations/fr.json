@@ -6849,7 +6849,7 @@
   "646a8bc95b317f8c": "Copier le fil",
   "a9d175e987c826db": "Associer une pull request au fil",
   "521642b9445bb6f1": "Afficher les éléments associés",
-  "f28be46bc3333f90": "Ouvrir le Hub",
+  "6c9b800fd004e230": "Ouvrir l’orchestrateur",
   "b7caf326e72be1c6": "Ouvrir les notes du fil",
   "0693d8d83d5e54c2": "Exporter le fil en ZIP",
   "ee6c5844f9bfa854": "Partager avec un invité",
@@ -7916,7 +7916,7 @@
   "1764defd1d3b1deb": "Appareil",
   "c3117cc485d775d5": "Regardez un simulateur iOS ou un émulateur Android.",
   "e00d3a5841d2ccdc": "Posez une question annexe pendant que ce fil continue de travailler.",
-  "3fe678848f4ede14": "Hub",
+  "308550a392944d34": "Workers",
   "cd6c619d7aa9ef65": "Exécutez des tâches dans des chats de travail parallèles depuis celui-ci.",
   "d5f1a5db0d83cf6d": "Notes",
   "38064176c611ed29": "Gardez des notes, des messages épinglés et des [[liens]] vers d’autres fils.",
@@ -8119,6 +8119,7 @@
   "2a75a0477e58f02c": ["Projets : ", ["projects"]],
   "985e9f1dac7c604e": "Rechercher des projets",
   "c5411f9b4e5753a8": "Rechercher des projets...",
+  "c82710ef0955d648": ["Ouvrir l’orchestrateur de ", ["project"]],
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
   "67869bdb794465ef": "Résultats de la recherche de fils",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
@@ -9061,6 +9062,7 @@
     " Il apparaîtra dans la barre latérale une fois ce client synchronisé."
   ],
   "74e74e529505fe4b": "CCode n’a pas pu ajouter le projet.",
+  "f202abffe1671e7b": "Impossible d’ouvrir l’orchestrateur",
   "fb68ae7ea4686b5e": "Connectez l’environnement sélectionné et réessayez.",
   "12c17fc60b42a941": ["Connectez ", ["environment"], " et réessayez."],
   "03a98c96b3759e56": [["title"], " sur l’environnement actuel"],
@@ -9764,6 +9766,7 @@
     },
     " via un environnement associé."
   ],
+  "2e96a6b4384fb03d": "Orchestrateur",
   "01b498bc46bc79d1": ["Aperçu de ", ["name"]],
   "8efcc803cb1c777c": "Aperçu de l’image",
   "83d23a73a0803165": "Audio indisponible",
@@ -13150,13 +13153,13 @@
   "45f74ec6e5b69e70": "Des notes que chaque worker peut lire et mettre à jour. La bibliothèque conserve l’historique de chaque modification enregistrée.",
   "de5935f0f4f0e5dd": "Aucune note dans la bibliothèque pour l’instant.",
   "e807fee27e5cd426": "Nouvelle note",
-  "4e4aa8bcba6013ea": "Ce que le Hub a appris. Les workers le lisent avant de commencer et le complètent au fil du travail.",
+  "af104176d46312ad": "Ce que l’orchestrateur et ses workers ont appris sur ce projet. Les workers le lisent avant de commencer et le complètent au fil du travail.",
   "32edf8a1689ee58c": "Aucune version enregistrée pour l’instant.",
   "1abff57c0f5bbdfa": "La restauration enregistre ce texte comme version la plus récente. Rien n’est perdu.",
   "040c4ff1f68297da": "Restaurer cette version",
-  "c6fab0773d589a05": "Section du Hub",
+  "b9052cef4eb9791b": "Section de l’orchestrateur",
   "b378fb430f197a7e": "Paramètres",
-  "4168df75d8a84157": "Hub en pause",
+  "0bdc28fef409be7a": "Workers en pause",
   "298dbb36407623b2": [["busy"], " workers occupés sur ", ["limit"]],
   "9f26eddac653cb40": "Les workers en cours terminent. Aucun nouveau ne démarre tant que vous n’avez pas repris.",
   "2f92ac0669ba1953": [
@@ -13174,22 +13177,14 @@
   "5408a10864360e47": "Mettre en pause",
   "cd9dc949978e9c47": "Workers simultanés",
   "0c24e6a74c19dacf": "Ce que chaque worker doit savoir : objectifs, conventions, ce qu’il faut éviter.",
-  "ff947401c992ee09": [
-    "La mémoire est enregistrée dans .t3-hubs/",
-    ["name"],
-    "/MEMORY.md, dans l’espace de travail de ce chat. CCode conserve les notes de bibliothèque et leur historique dans cet environnement."
-  ],
-  "efbb7f4078013cc6": "Démarrer le Hub",
+  "d9173ec115a1af09": "Ouvrez l’orchestrateur depuis son projet dans la barre latérale.",
   "fb976abe5b22bbe6": "Tâches",
   "09cc0b4b5cb9b64b": "Mémoire",
   "1d829f40405b2c18": "Bibliothèque",
-  "fec73bc2125d7a2a": "Utiliser ce chat comme Hub",
-  "435d03f212d5ccfa": "Un Hub confie des tâches à 8 chats de travail au maximum en même temps et met le reste en file d’attente. Les workers partagent vos instructions, un fichier de mémoire et une bibliothèque de notes. Un worker bloqué est relancé puis réessayé, puis il vous attend.",
   "196e067a23d9ae9d": "Workers simultanés",
   "eb1e6410192cc8a9": "En réduisant cette valeur, les workers en cours terminent avant que moins ne démarrent.",
   "e78a12c45cf8674c": "Instructions partagées",
-  "1d2e2f3068f6226c": "Dossier de la bibliothèque",
-  "8cbef86439310f20": "Cette connexion ne peut pas modifier ce Hub.",
+  "774ed270d1376673": "Cette connexion ne peut pas modifier l’orchestrateur.",
   "47fdecb0b3a1d5c5": [["count"], "+"],
   "15747da49cad32a6": [
     [
@@ -13209,7 +13204,7 @@
   "a2fde1bdd2e2bb59": "Annuler",
   "ca7beefc67c1d98b": "Ajouter à la file",
   "9f5028cc4b8fa000": "Ajouter une tâche",
-  "f2c4024b9b7b472e": "Aucune tâche pour l’instant. Ajoutez-en une ici, ou demandez à ce chat de planifier le travail : les agents peuvent aussi ajouter et mettre à jour les tâches du Hub.",
+  "3e8dfa4f1c6cad45": "Aucune tâche pour l’instant. Ajoutez-en une ici ou demandez à ce chat de planifier le travail : les agents peuvent aussi ajouter et modifier ces tâches.",
   "1849d9853994699b": "Ouvrir le chat du worker",
   "58a56cb3f0905132": "Afficher plus",
   "3ac8ed47fe50bd34": "Titre",
@@ -20564,6 +20559,19 @@
     ["path"],
     ", ses liens et sa place dans chaque scénario. Les copies propres aux outils sont conservées."
   ],
+  "0cc5b0165f7a1561": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ],
+    "?"
+  ],
+  "c72f7db6c174af39": "This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.",
   "763ae006ef61440a": "Sauvegarde",
   "51181343cc9cd0e2": "Sauvegarde…",
   "0f7f51d160ffa6e0": "Sauvegarder maintenant",
@@ -20603,10 +20611,37 @@
     ]
   ],
   "4ff363ef09107bd0": "Activez un outil pour lier la copie du catalogue dans son dossier de compétences. Les outils verrouillés ont leur propre copie, que CCode ne touche pas.",
+  "74bfea0a5365ec1c": "Select all skills",
   "b093ffe5d41c1019": "Filtrer les compétences",
+  "44c91a6f24ec5dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill selected"],
+        "other": [["count"], " skills selected"]
+      }
+    ]
+  ],
+  "cd4e06973d1335e8": "Turn a tool on to link every selected skill into its skills folder.",
+  "3d07ba403af219a4": ["Update (", ["count"], ")"],
+  "500e2e296a09a78d": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "3ec5fb24a1d31358": "Effacer",
   "e295489262c5a7be": "Aucune compétence pour l’instant",
   "13a206a8985d2a2c": "Installez des compétences depuis un dépôt git, ou ajoutez au catalogue des dossiers contenant un SKILL.md.",
-  "ff98238d55935e08": "Échec de la vérification des mises à jour",
+  "ad7c015e9fdff67f": ["Selected skills for ", ["tool"]],
+  "fb7fbbf29cf2a8de": ["Link the selected skills into ", ["tool"], "'s folder"],
+  "98aa6e7833e2835c": ["Select ", ["name"]],
   "0dc7d3187b10869a": ["Copier ", ["name"], " depuis ", ["tool"], " dans le catalogue"],
   "6ebdc5623213bd66": ["Copier depuis ", ["tool"], " dans le catalogue"],
   "32a719850f082806": [["name"], " pour ", ["tool"], " (sa propre copie)"],

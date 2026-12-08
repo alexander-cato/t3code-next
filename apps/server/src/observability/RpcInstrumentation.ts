@@ -135,6 +135,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workflowsGetDefinition]: "workflows",
   [WS_METHODS.workflowsSaveDefinition]: "workflows",
   [WS_METHODS.workflowsDeleteDefinition]: "workflows",
+  [WS_METHODS.hubsOpen]: "hubs",
   [WS_METHODS.hubsSubscribe]: "hubs",
   [WS_METHODS.hubsConfigure]: "hubs",
   [WS_METHODS.hubsTask]: "hubs",

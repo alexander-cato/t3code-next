@@ -208,6 +208,7 @@ import {
   isWindowsPlatform,
   newProjectId,
 } from "../lib/utils";
+import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   applyWslEnvironmentConfiguration,
@@ -909,6 +910,7 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId,
     currentProjectId,
   );
+  const openOrchestrator = useOpenOrchestrator();
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
@@ -1739,16 +1741,17 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
-    activeThread !== null &&
-    activeThread.lineage.relationshipToParent !== "subagent" &&
-    activeThread.lineage.sideChat !== true &&
-    activeThreadServerConfig?.environment.capabilities.hubs === true
+    currentProject &&
+    !isScratchProject(currentProject, scratchWorkspaceRootFor(currentProject.environmentId)) &&
+    readEnvironmentScope(currentProject.environmentId, AuthOrchestrationOperateScope) &&
+    environments.find((environment) => environment.environmentId === currentProject.environmentId)
+      ?.serverConfig?.environment.capabilities.projectOrchestrators === true
   ) {
-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
-      value: "action:open-thread-hub",
+      value: "action:open-orchestrator",
       searchTerms: [
+        "orchestrator",
         "hub",
         "workers",
         "coordinator",
@@ -1758,10 +1761,10 @@ function OpenCommandPaletteDialog(props: {
         "memory",
         "library",
       ],
-      title: gt`Open Hub`,
+      title: gt`Open orchestrator`,
       icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useRightPanelStore.getState().open(threadRef, "hub");
+        await openOrchestrator(scopeProjectRef(currentProject.environmentId, currentProject.id));
       },
     });
   }

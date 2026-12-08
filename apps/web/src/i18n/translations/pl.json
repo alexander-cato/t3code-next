@@ -7548,7 +7548,7 @@
   "646a8bc95b317f8c": "Skopiuj wątek",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
-  "f28be46bc3333f90": "Otwórz Hub",
+  "6c9b800fd004e230": "Otwórz orkiestratora",
   "b7caf326e72be1c6": "Otwórz notatki wątku",
   "0693d8d83d5e54c2": "Eksportuj wątek jako ZIP",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
@@ -8651,7 +8651,7 @@
   "1764defd1d3b1deb": "Urządzenie",
   "c3117cc485d775d5": "Oglądaj symulator iOS lub emulator Android.",
   "e00d3a5841d2ccdc": "Zadaj poboczne pytanie, podczas gdy ten wątek dalej pracuje.",
-  "3fe678848f4ede14": "Hub",
+  "308550a392944d34": "Workery",
   "cd6c619d7aa9ef65": "Uruchamiaj zadania w równoległych czatach roboczych z tego czatu.",
   "d5f1a5db0d83cf6d": "Notatki",
   "38064176c611ed29": "Przechowuj notatki, przypięte wiadomości i [[linki]] do innych wątków.",
@@ -8858,6 +8858,7 @@
   "2a75a0477e58f02c": ["Projekty: ", ["projects"]],
   "985e9f1dac7c604e": "Szukaj projektów",
   "c5411f9b4e5753a8": "Szukaj projektów...",
+  "c82710ef0955d648": ["Otwórz orkiestratora projektu ", ["project"]],
   "a39800db88f2d5c6": ["Ustawienia projektu dla ", ["project"]],
   "67869bdb794465ef": "Wyniki wyszukiwania wątków",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
@@ -9965,6 +9966,7 @@
     " Pojawi się na pasku bocznym, gdy ten klient nadrobi opóźnienie."
   ],
   "74e74e529505fe4b": "CCode nie mógł dodać projektu.",
+  "f202abffe1671e7b": "Nie udało się otworzyć orkiestratora",
   "fb68ae7ea4686b5e": "Połącz wybrane środowisko i spróbuj ponownie.",
   "12c17fc60b42a941": ["Połącz ", ["environment"], " i spróbuj ponownie."],
   "03a98c96b3759e56": [["title"], " na bieżącym środowisku"],
@@ -10691,6 +10693,7 @@
     },
     " przez powiązane środowisko."
   ],
+  "2e96a6b4384fb03d": "Orkiestrator",
   "01b498bc46bc79d1": ["Podgląd ", ["name"]],
   "8efcc803cb1c777c": "Podgląd obrazu",
   "83d23a73a0803165": "Dźwięk niedostępny",
@@ -14188,13 +14191,13 @@
   "45f74ec6e5b69e70": "Notatki, które każdy pracownik może czytać i aktualizować. Biblioteka przechowuje historię każdej zapisanej zmiany.",
   "de5935f0f4f0e5dd": "Brak notatek w bibliotece.",
   "e807fee27e5cd426": "Nowa notatka",
-  "4e4aa8bcba6013ea": "Czego nauczył się Hub. Pracownicy czytają to przed startem i uzupełniają w trakcie pracy.",
+  "af104176d46312ad": "Czego orkiestrator i jego workery dowiedzieli się o tym projekcie. Workery czytają to przed rozpoczęciem i uzupełniają w trakcie pracy.",
   "32edf8a1689ee58c": "Brak zapisanych wersji.",
   "1abff57c0f5bbdfa": "Przywrócenie zapisuje ten tekst jako najnowszą wersję. Nic nie przepada.",
   "040c4ff1f68297da": "Przywróć tę wersję",
-  "c6fab0773d589a05": "Sekcja Hub",
+  "b9052cef4eb9791b": "Sekcja orkiestratora",
   "b378fb430f197a7e": "Ustawienia",
-  "4168df75d8a84157": "Hub wstrzymany",
+  "0bdc28fef409be7a": "Workery wstrzymane",
   "298dbb36407623b2": ["Zajęci pracownicy: ", ["busy"], " z ", ["limit"]],
   "9f26eddac653cb40": "Działający pracownicy kończą pracę. Nowi nie wystartują, dopóki nie wznowisz.",
   "2f92ac0669ba1953": [
@@ -14214,22 +14217,14 @@
   "5408a10864360e47": "Wstrzymaj",
   "cd9dc949978e9c47": "Pracownicy naraz",
   "0c24e6a74c19dacf": "Co każdy pracownik powinien wiedzieć: cele, konwencje, czego unikać.",
-  "ff947401c992ee09": [
-    "Pamięć jest zapisywana w .t3-hubs/",
-    ["name"],
-    "/MEMORY.md w obszarze roboczym tego czatu. Notatki biblioteki i ich historię CCode przechowuje w tym środowisku."
-  ],
-  "efbb7f4078013cc6": "Uruchom Hub",
+  "d9173ec115a1af09": "Otwórz orkiestratora z jego projektu na pasku bocznym.",
   "fb976abe5b22bbe6": "Zadania",
   "09cc0b4b5cb9b64b": "Pamięć",
   "1d829f40405b2c18": "Biblioteka",
-  "fec73bc2125d7a2a": "Uruchom ten czat jako Hub",
-  "435d03f212d5ccfa": "Hub przydziela zadania maksymalnie 8 czatom roboczym naraz, a resztę ustawia w kolejce. Pracownicy dzielą Twoje instrukcje, plik pamięci i bibliotekę notatek. Zawieszony pracownik jest ponaglany i ponawiany, a potem czeka na Ciebie.",
   "196e067a23d9ae9d": "Pracownicy naraz",
   "eb1e6410192cc8a9": "Po zmniejszeniu działający pracownicy kończą, zanim wystartuje ich mniej.",
   "e78a12c45cf8674c": "Wspólne instrukcje",
-  "1d2e2f3068f6226c": "Folder biblioteki",
-  "8cbef86439310f20": "To połączenie nie może zmienić tego Huba.",
+  "774ed270d1376673": "To połączenie nie może zmieniać orkiestratora.",
   "47fdecb0b3a1d5c5": [["count"], "+"],
   "15747da49cad32a6": [
     [
@@ -14251,7 +14246,7 @@
   "a2fde1bdd2e2bb59": "Anuluj",
   "ca7beefc67c1d98b": "Dodaj do kolejki",
   "9f5028cc4b8fa000": "Dodaj zadanie",
-  "f2c4024b9b7b472e": "Brak zadań. Dodaj je tutaj lub poproś ten czat o zaplanowanie pracy: agenci też mogą dodawać i aktualizować zadania Huba.",
+  "3e8dfa4f1c6cad45": "Brak zadań. Dodaj je tutaj lub poproś ten czat o zaplanowanie pracy: agenci też mogą dodawać i aktualizować te zadania.",
   "1849d9853994699b": "Otwórz czat pracownika",
   "58a56cb3f0905132": "Pokaż więcej",
   "3ac8ed47fe50bd34": "Tytuł",
@@ -21943,6 +21938,19 @@
     ["path"],
     ", jej dowiązania i jej miejsce w każdym scenariuszu. Własne kopie narzędzi pozostają."
   ],
+  "0cc5b0165f7a1561": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ],
+    "?"
+  ],
+  "c72f7db6c174af39": "This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.",
   "763ae006ef61440a": "Kopia zapasowa",
   "51181343cc9cd0e2": "Tworzenie kopii zapasowej…",
   "0f7f51d160ffa6e0": "Utwórz kopię teraz",
@@ -21992,10 +22000,37 @@
     ]
   ],
   "4ff363ef09107bd0": "Włącz narzędzie, aby dowiązać kopię z katalogu do jego folderu umiejętności. Zablokowane narzędzia mają własną kopię, której CCode nie zmienia.",
+  "74bfea0a5365ec1c": "Select all skills",
   "b093ffe5d41c1019": "Filtruj umiejętności",
+  "44c91a6f24ec5dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill selected"],
+        "other": [["count"], " skills selected"]
+      }
+    ]
+  ],
+  "cd4e06973d1335e8": "Turn a tool on to link every selected skill into its skills folder.",
+  "3d07ba403af219a4": ["Update (", ["count"], ")"],
+  "500e2e296a09a78d": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "3ec5fb24a1d31358": "Wyczyść",
   "e295489262c5a7be": "Brak umiejętności",
   "13a206a8985d2a2c": "Zainstaluj umiejętności z repozytorium git albo dodaj do katalogu foldery z plikiem SKILL.md.",
-  "ff98238d55935e08": "Sprawdzanie aktualizacji nie powiodło się",
+  "ad7c015e9fdff67f": ["Selected skills for ", ["tool"]],
+  "fb7fbbf29cf2a8de": ["Link the selected skills into ", ["tool"], "'s folder"],
+  "98aa6e7833e2835c": ["Select ", ["name"]],
   "0dc7d3187b10869a": ["Skopiuj ", ["name"], " z ", ["tool"], " do katalogu"],
   "6ebdc5623213bd66": ["Skopiuj z ", ["tool"], " do katalogu"],
   "32a719850f082806": [["name"], " dla ", ["tool"], " (własna kopia)"],

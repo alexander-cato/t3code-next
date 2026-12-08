@@ -140,6 +140,11 @@ export class GitWorkflowService extends Context.Service<
       cwd: string,
       remoteName: string,
     ) => Effect.Effect<string | null, GitCommandError>;
+    /** Asks the remote itself, for a clone that has no local record of its default branch. */
+    readonly queryDefaultBranchName: (
+      cwd: string,
+      remoteName: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -549,6 +554,23 @@ export const make = Effect.gen(function* () {
       function (cwd, remoteName) {
         return ensureGitCommand("GitWorkflowService.resolveDefaultBranchName", cwd).pipe(
           Effect.andThen(git.resolveDefaultBranchName(cwd, remoteName)),
+        );
+      },
+    ),
+    queryDefaultBranchName: Effect.fn("GitWorkflowService.queryDefaultBranchName")(
+      function (cwd, remoteName) {
+        return ensureGitCommand("GitWorkflowService.queryDefaultBranchName", cwd).pipe(
+          Effect.andThen(
+            git.execute({
+              operation: "GitWorkflowService.queryDefaultBranchName",
+              cwd,
+              args: ["ls-remote", "--symref", "--", remoteName, "HEAD"],
+              timeoutMs: 20_000,
+            }),
+          ),
+          Effect.map(
+            ({ stdout }) => /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(stdout)?.[1] ?? null,
+          ),
         );
       },
     ),

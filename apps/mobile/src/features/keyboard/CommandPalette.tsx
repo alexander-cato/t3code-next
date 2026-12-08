@@ -83,7 +83,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
-import { useHubsSupported } from "../../state/hubs";
+import { useOpenOrchestrator } from "../threads/useOpenOrchestrator";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -307,7 +307,7 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
-  const hubsSupported = useHubsSupported(activeThreadRef?.environmentId ?? null);
+  const openOrchestrator = useOpenOrchestrator(activeThread);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -452,17 +452,21 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
-      if (
-        hubsSupported &&
-        activeThread?.lineage.relationshipToParent !== "subagent" &&
-        activeThread?.lineage.sideChat !== true
-      ) {
+      if (openOrchestrator) {
         actions.push({
-          key: "openHub",
+          key: "openOrchestrator",
           kind: "action",
-          title: gt`Open Hub`,
-          searchTerms: ["hub", "workers", "coordinator", "parallel", "queue", "todo"],
-          run: () => navigation.navigate("ThreadHub", activeThreadRef),
+          title: gt`Open orchestrator`,
+          searchTerms: [
+            "orchestrator",
+            "hub",
+            "workers",
+            "coordinator",
+            "parallel",
+            "queue",
+            "todo",
+          ],
+          run: openOrchestrator,
         });
       }
       if (canShareWithGuest) {
@@ -570,7 +574,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
-    hubsSupported,
+    openOrchestrator,
     canMoveThreads,
     canMoveWorkspace,
     navigation,

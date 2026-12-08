@@ -20,7 +20,7 @@ function sameDocument(left: HubDocument, right: HubDocument): boolean {
   return left.name === right.name;
 }
 
-/** The Hub's MEMORY.md and versioned Library notes. */
+/** The project's versioned MEMORY.md and Library notes. */
 export function HubDocuments({
   threadRef,
   kind,
@@ -214,12 +214,8 @@ function HubDocumentEditor({
         ) : null}
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-sm">{title}</p>
-          {/* A saved Library note lives in the Hub's own history, not at a workspace path. */}
-          {document.kind === "memory" && entry?.path ? (
-            <p className="truncate font-mono text-xs text-muted-foreground">{entry.path}</p>
-          ) : null}
         </div>
-        {document.kind === "library" && entry?.version ? (
+        {entry?.version ? (
           <Button
             size="xs"
             variant="ghost"
@@ -248,7 +244,8 @@ function HubDocumentEditor({
       {document.kind === "memory" ? (
         <p className="text-xs text-muted-foreground">
           <T>
-            What the Hub has learned. Workers read it before they start and add to it as they go.
+            What the orchestrator and its workers have learned about this project. Workers read it
+            before they start and add to it as they go.
           </T>
         </p>
       ) : null}

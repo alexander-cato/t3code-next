@@ -6868,7 +6868,7 @@
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
-  "f28be46bc3333f90": "Hub öffnen",
+  "6c9b800fd004e230": "Orchestrator öffnen",
   "b7caf326e72be1c6": "Thread-Notizen öffnen",
   "0693d8d83d5e54c2": "Thread als ZIP exportieren",
   "ee6c5844f9bfa854": "Mit Gast teilen",
@@ -7924,7 +7924,7 @@
   "1764defd1d3b1deb": "Gerät",
   "c3117cc485d775d5": "Einen iOS-Simulator oder Android-Emulator ansehen.",
   "e00d3a5841d2ccdc": "Stelle eine Nebenfrage, während dieser Thread weiterarbeitet.",
-  "3fe678848f4ede14": "Hub",
+  "308550a392944d34": "Worker",
   "cd6c619d7aa9ef65": "Führe Aufgaben von hier aus in parallelen Worker-Chats aus.",
   "d5f1a5db0d83cf6d": "Notizen",
   "38064176c611ed29": "Notizen, angeheftete Nachrichten und [[Links]] zu anderen Threads behalten.",
@@ -8127,6 +8127,7 @@
   "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
+  "c82710ef0955d648": ["Orchestrator von ", ["project"], " öffnen"],
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
   "67869bdb794465ef": "Suchergebnisse für Threads",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
@@ -9090,6 +9091,7 @@
     " Es erscheint in der Seitenleiste, sobald dieser Client aufgeholt hat."
   ],
   "74e74e529505fe4b": "CCode konnte das Projekt nicht hinzufügen.",
+  "f202abffe1671e7b": "Orchestrator konnte nicht geöffnet werden",
   "fb68ae7ea4686b5e": "Verbinde die ausgewählte Umgebung und versuche es erneut.",
   "12c17fc60b42a941": ["Verbinde ", ["environment"], " und versuche es erneut."],
   "03a98c96b3759e56": [["title"], " in der aktuellen Umgebung"],
@@ -9785,6 +9787,7 @@
     },
     " über eine verknüpfte Umgebung gestartet."
   ],
+  "2e96a6b4384fb03d": "Orchestrator",
   "01b498bc46bc79d1": ["Vorschau von ", ["name"]],
   "8efcc803cb1c777c": "Bildvorschau",
   "83d23a73a0803165": "Audio nicht verfügbar",
@@ -13198,13 +13201,13 @@
   "45f74ec6e5b69e70": "Notizen, die jeder Worker lesen und aktualisieren kann. Die Bibliothek bewahrt jede gespeicherte Änderung auf.",
   "de5935f0f4f0e5dd": "Noch keine Notizen in der Bibliothek.",
   "e807fee27e5cd426": "Neue Notiz",
-  "4e4aa8bcba6013ea": "Was der Hub gelernt hat. Worker lesen es vor dem Start und ergänzen es unterwegs.",
+  "af104176d46312ad": "Was der Orchestrator und seine Worker über dieses Projekt gelernt haben. Worker lesen es vor dem Start und ergänzen es während der Arbeit.",
   "32edf8a1689ee58c": "Noch keine gespeicherten Versionen.",
   "1abff57c0f5bbdfa": "Beim Wiederherstellen wird dieser Text als neueste Version gespeichert. Nichts geht verloren.",
   "040c4ff1f68297da": "Diese Version wiederherstellen",
-  "c6fab0773d589a05": "Hub-Bereich",
+  "b9052cef4eb9791b": "Orchestrator-Bereich",
   "b378fb430f197a7e": "Einstellungen",
-  "4168df75d8a84157": "Hub pausiert",
+  "0bdc28fef409be7a": "Worker pausiert",
   "298dbb36407623b2": [["busy"], " von ", ["limit"], " Workern beschäftigt"],
   "9f26eddac653cb40": "Laufende Worker arbeiten zu Ende. Neue starten erst, wenn du fortsetzt.",
   "2f92ac0669ba1953": [
@@ -13222,22 +13225,14 @@
   "5408a10864360e47": "Pausieren",
   "cd9dc949978e9c47": "Worker gleichzeitig",
   "0c24e6a74c19dacf": "Was jeder Worker wissen sollte: Ziele, Konventionen, was zu vermeiden ist.",
-  "ff947401c992ee09": [
-    "Das Gedächtnis wird in .t3-hubs/",
-    ["name"],
-    "/MEMORY.md im Arbeitsbereich dieses Chats gespeichert. Bibliotheksnotizen und ihren Verlauf bewahrt CCode in dieser Umgebung auf."
-  ],
-  "efbb7f4078013cc6": "Hub starten",
+  "d9173ec115a1af09": "Öffne den Orchestrator über sein Projekt in der Seitenleiste.",
   "fb976abe5b22bbe6": "Aufgaben",
   "09cc0b4b5cb9b64b": "Arbeitsspeicher",
   "1d829f40405b2c18": "Bibliothek",
-  "fec73bc2125d7a2a": "Diesen Chat als Hub ausführen",
-  "435d03f212d5ccfa": "Ein Hub verteilt Aufgaben auf bis zu 8 Worker-Chats gleichzeitig und stellt den Rest in die Warteschlange. Worker teilen deine Anweisungen, eine Gedächtnisdatei und eine Bibliothek mit Notizen. Ein hängender Worker wird angestoßen und neu versucht und wartet dann auf dich.",
   "196e067a23d9ae9d": "Worker gleichzeitig",
   "eb1e6410192cc8a9": "Beim Verringern arbeiten laufende Worker zu Ende, bevor weniger starten.",
   "e78a12c45cf8674c": "Gemeinsame Anweisungen",
-  "1d2e2f3068f6226c": "Bibliotheksordner",
-  "8cbef86439310f20": "Diese Verbindung kann diesen Hub nicht ändern.",
+  "774ed270d1376673": "Diese Verbindung kann den Orchestrator nicht ändern.",
   "47fdecb0b3a1d5c5": [["count"], "+"],
   "15747da49cad32a6": [
     [
@@ -13257,7 +13252,7 @@
   "a2fde1bdd2e2bb59": "Abbrechen",
   "ca7beefc67c1d98b": "Zur Warteschlange hinzufügen",
   "9f5028cc4b8fa000": "Aufgabe hinzufügen",
-  "f2c4024b9b7b472e": "Noch keine Aufgaben. Füge hier eine hinzu oder bitte diesen Chat, die Arbeit zu planen: Agenten können die Aufgaben des Hubs ebenfalls anlegen und aktualisieren.",
+  "3e8dfa4f1c6cad45": "Noch keine Aufgaben. Füge hier eine hinzu oder bitte diesen Chat, die Arbeit zu planen: Agenten können diese Aufgaben ebenfalls hinzufügen und aktualisieren.",
   "1849d9853994699b": "Worker-Chat öffnen",
   "58a56cb3f0905132": "Mehr anzeigen",
   "3ac8ed47fe50bd34": "Titel",
@@ -20527,6 +20522,19 @@
     ["path"],
     ", die zugehörigen Verknüpfungen und sein Platz in jedem Szenario gelöscht. Die eigenen Kopien der Tools bleiben erhalten."
   ],
+  "0cc5b0165f7a1561": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ],
+    "?"
+  ],
+  "c72f7db6c174af39": "This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.",
   "763ae006ef61440a": "Sicherung",
   "51181343cc9cd0e2": "Wird gesichert…",
   "0f7f51d160ffa6e0": "Jetzt sichern",
@@ -20566,10 +20574,37 @@
     ]
   ],
   "4ff363ef09107bd0": "Schalte ein Tool ein, um die Katalogkopie in seinen Skills-Ordner zu verknüpfen. Gesperrte Tools haben eine eigene Kopie, die CCode nicht anrührt.",
+  "74bfea0a5365ec1c": "Select all skills",
   "b093ffe5d41c1019": "Skills filtern",
+  "44c91a6f24ec5dc4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill selected"],
+        "other": [["count"], " skills selected"]
+      }
+    ]
+  ],
+  "cd4e06973d1335e8": "Turn a tool on to link every selected skill into its skills folder.",
+  "3d07ba403af219a4": ["Update (", ["count"], ")"],
+  "500e2e296a09a78d": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " skill"],
+        "other": [["count"], " skills"]
+      }
+    ]
+  ],
+  "3ec5fb24a1d31358": "Löschen",
   "e295489262c5a7be": "Noch keine Skills",
   "13a206a8985d2a2c": "Installiere Skills aus einem Git-Repository oder lege Ordner mit einer SKILL.md im Katalog ab.",
-  "ff98238d55935e08": "Update-Prüfung fehlgeschlagen",
+  "ad7c015e9fdff67f": ["Selected skills for ", ["tool"]],
+  "fb7fbbf29cf2a8de": ["Link the selected skills into ", ["tool"], "'s folder"],
+  "98aa6e7833e2835c": ["Select ", ["name"]],
   "0dc7d3187b10869a": [["name"], " aus ", ["tool"], " in den Katalog kopieren"],
   "6ebdc5623213bd66": ["Aus ", ["tool"], " in den Katalog kopieren"],
   "32a719850f082806": [["name"], " für ", ["tool"], " (eigene Kopie)"],

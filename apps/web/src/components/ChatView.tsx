@@ -53,6 +53,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -60,7 +61,7 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import { isOrchestratorThreadId, type UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -3297,14 +3298,26 @@ export default function ChatView(props: ChatViewProps) {
     disabledReason: sideChatDisabledReason,
     start: openSideChatStable,
   });
-  // A Hub coordinates from a top-level chat; workers and side chats do not run their own.
   const hubsOffered =
     !embedded &&
     isServerThread &&
     canOperateThread &&
-    activeThread?.lineage.sideChat !== true &&
-    !isSubagentThread &&
-    serverConfig?.environment.capabilities.hubs === true;
+    activeThread !== undefined &&
+    isOrchestratorThreadId(activeThread.id) &&
+    serverConfig?.environment.capabilities.projectOrchestrators === true;
+  const orchestratorOffered =
+    activeProject !== null &&
+    !activeProject.isScratch &&
+    canOperateThread &&
+    activeThread !== undefined &&
+    !isOrchestratorThreadId(activeThread.id) &&
+    serverConfig?.environment.capabilities.projectOrchestrators === true;
+  const openOrchestrator = useOpenOrchestrator();
+  const openOrchestratorStable = useStableCallback(() => {
+    if (activeProject) {
+      void openOrchestrator(scopeProjectRef(activeProject.environmentId, activeProject.id));
+    }
+  });
   const openHubStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
   });
@@ -4045,6 +4058,7 @@ export default function ChatView(props: ChatViewProps) {
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
+              {...(orchestratorOffered ? { onOpenOrchestrator: openOrchestratorStable } : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
               accountControl={
                 selectedProviderEntry && !showProviderSubagentBar ? (

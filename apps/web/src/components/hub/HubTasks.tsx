@@ -121,7 +121,7 @@ export function HubTasks({
         <p className="text-sm text-muted-foreground">
           <T>
             No tasks yet. Add one here, or ask this chat to plan the work: agents can add and update
-            the Hub's tasks too.
+            these tasks too.
           </T>
         </p>
       ) : null}

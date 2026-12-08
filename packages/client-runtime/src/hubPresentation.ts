@@ -1,4 +1,4 @@
-import type { HubConfig, HubSnapshot, HubTask, HubTaskBucket } from "@t3tools/contracts";
+import type { HubSnapshot, HubTask, HubTaskBucket } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -169,29 +169,6 @@ const HUB_FILE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export function isHubFileName(name: string): boolean {
   return HUB_FILE_NAME.test(name);
-}
-
-/** A file name the Hub accepts, from a title such as the coordinator chat's. */
-export function hubFileNameFrom(title: string, fallback = "hub"): string {
-  const normalized = title
-    .normalize("NFKD")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-");
-  const start = normalized.startsWith("-") ? 1 : 0;
-  const truncated = normalized.slice(start, start + 64);
-  const slug = truncated.endsWith("-") ? truncated.slice(0, -1) : truncated;
-  return isHubFileName(slug) ? slug : fallback;
-}
-
-const DEFAULT_HUB_CONCURRENCY = 3;
-
-export function defaultHubConfig(threadTitle: string): HubConfig {
-  return {
-    concurrency: DEFAULT_HUB_CONCURRENCY,
-    instructions: "",
-    libraryName: hubFileNameFrom(threadTitle),
-    paused: false,
-  };
 }
 
 const BUCKET_OF_GROUP: Record<HubTaskGroupId, HubTaskBucket> = {

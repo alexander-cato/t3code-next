@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, NetworkIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -29,6 +29,7 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -65,6 +66,8 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
+  /** Absent in the orchestrator chat itself and where the project has none. */
+  onOpenOrchestrator?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   accountControl?: ReactNode;
 }
@@ -91,6 +94,7 @@ export const ChatHeader = memo(function ChatHeader({
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
+  onOpenOrchestrator,
   onFindInThread,
   accountControl,
 }: ChatHeaderProps) {
@@ -431,6 +435,19 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {onOpenOrchestrator ? (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-label={gt`Open orchestrator`}
+          onClick={onOpenOrchestrator}
+        >
+          <NetworkIcon aria-hidden />
+          <span className="max-sm:hidden">
+            <T>Orchestrator</T>
+          </span>
+        </Button>
+      ) : null}
       {accountControl}
     </div>
   );
