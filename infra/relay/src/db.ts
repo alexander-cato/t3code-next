@@ -102,10 +102,11 @@ export const RelayDatabase = Effect.gen(function* () {
   const { branch, database, runtimeRole } = yield* PlanetscaleDatabase;
   const hyperdrive = yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
     // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
-    // Its limit is soft: keep it under the cluster's max_connections (250 on prod).
+    // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
+    // as backends grow: 150 cost ~10 points of CPU, while about 54 were busy at peak.
     origin: runtimeRole.origin,
     caching: { disabled: true },
-    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 150 : 40,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 80 : 40,
   });
   return { hyperdrive, databaseName: database.name, databaseBranchName: branch?.name ?? "main" };
 });

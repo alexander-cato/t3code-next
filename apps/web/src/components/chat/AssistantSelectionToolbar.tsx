@@ -32,8 +32,8 @@ export function AssistantSelectionToolbar({
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
-  /** Starts a side chat whose unsent draft cites the selection. */
-  onAskInSideChat?: (citation: AssistantCitation) => void;
+  /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
+  onAskInSideChat?: (citation: AssistantCitation) => boolean;
   /** Starts a new chat in the project whose unsent draft cites the selection. */
   onNewChat?: ((citation: AssistantCitation) => void) | undefined;
   /** Reads a reply aloud from the start of the selection. */
@@ -206,9 +206,8 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
-  const sendTo = (send: (citation: AssistantCitation) => void) => {
-    if (tooLong) return;
-    send(selection.citation);
+  const sendTo = (send: (citation: AssistantCitation) => boolean | void) => {
+    if (tooLong || send(selection.citation) === false) return;
     window.getSelection()?.removeAllRanges();
     dismiss();
   };

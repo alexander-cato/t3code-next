@@ -44,8 +44,8 @@ import { isVirtualMachineOpeningLocally } from "../vm/virtualMachinePanelSession
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
- * over chat, focusing an existing panel tab when the reveal is forced, or as
- * a panel tab when floating previews are off.
+ * over chat unless the open panel already has the tab, focusing an existing
+ * panel tab when the reveal is forced, or as a panel tab when floating previews are off.
  */
 export function revealServerTabs(
   threadRef: ScopedThreadRef,
@@ -59,14 +59,13 @@ export function revealServerTabs(
       continue;
     }
     const force = session.revealRequest?.force === true;
-    const surface = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-      );
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    const surface = panel?.surfaces.find(
+      (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
+    );
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
-    } else if (!surface) {
+    } else if (!surface || !panel?.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
     }
   }
