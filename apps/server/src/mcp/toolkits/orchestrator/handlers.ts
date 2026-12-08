@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { isOrchestratorThreadId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -25,6 +25,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      if (input.target?.environmentId === undefined) yield* refuseInOrchestrator(scope);
       return yield* service.delegateTask(scope, input);
     }),
   ),
@@ -151,6 +152,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      yield* refuseInOrchestrator(scope);
       return yield* service.createThreads(scope, input);
     }),
   ),
@@ -279,5 +281,17 @@ const handlers = {
       }),
   ),
 } satisfies McpToolAccess.Handlers<typeof OrchestratorToolkit.tools>;
+
+/** These start threads its orchestrator would not list, in the checkout the user has open. */
+const refuseInOrchestrator = (scope: McpInvocationContext.McpInvocationScope) =>
+  scope.thread !== undefined && isOrchestratorThreadId(scope.thread.threadId)
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "An orchestrator starts its agents with t3_thread_launch, so they join it and work in their own worktree.",
+        }),
+      )
+    : Effect.void;
 
 export const layer = McpToolAccess.toLayer(OrchestratorToolkit, handlers);

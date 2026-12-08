@@ -17,6 +17,7 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
+import type { OrchestratorHeaderControls } from "../orchestrators/useOrchestratorActions";
 import type { ThreadInspectorMode } from "./thread-inspector-navigation";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import {
@@ -35,10 +36,7 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-  /** Present on a project's orchestrator chat. */
-  readonly onOpenHub?: (() => void) | undefined;
-  /** Present on a project's other chats. */
-  readonly onOpenOrchestrator?: (() => void) | undefined;
+  readonly orchestrator?: OrchestratorHeaderControls;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -52,18 +50,8 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const onOpenOrchestration = props.onOpenHub ?? props.onOpenOrchestrator;
   const actions: AppBarAction[] = [
-    ...(onOpenOrchestration
-      ? [
-          {
-            accessibilityLabel: props.onOpenHub ? gt`Open workers` : gt`Open orchestrator`,
-            icon: "point.3.connected.trianglepath.dotted",
-            separateBackground: false,
-            onPress: onOpenOrchestration,
-          } satisfies AppBarAction,
-        ]
-      : []),
+    ...(props.orchestrator?.action ? [props.orchestrator.action] : []),
     ...(props.hasThreadCwd
       ? [
           {
@@ -100,13 +88,15 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu, devicesMenu].filter(
+  // An orchestrator leaves commits and commands to its agents, and its title needs the room.
+  const workMenus = props.orchestrator?.title === undefined ? [gitMenu, terminalMenu] : [];
+  const menus = [...workMenus, devicesMenu, props.orchestrator?.menu ?? null].filter(
     (menu): menu is AppBarMenu => menu !== null,
   );
 
   return (
     <AppBar
-      title={props.title}
+      title={props.orchestrator?.title ?? props.title}
       subtitle={props.subtitle}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}

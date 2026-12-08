@@ -23,6 +23,14 @@ vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   return { environmentServerConfigsAtom: Atom.make(new Map()).pipe(Atom.keepAlive) };
 });
+vi.mock("./orchestrators", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    orchestratorEnvironment: {
+      arrangementAtom: Atom.make({ nestedThreadKeys: new Set<string>() }),
+    },
+  };
+});
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
   return { queuedThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive) };

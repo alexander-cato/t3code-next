@@ -102,7 +102,7 @@ export type RightPanelSurface =
       detailTab?: PullRequestDetailTab;
     }
   | { id: "pull-requests"; kind: "pull-requests" }
-  /** The coordinator chat's Hub: workers, to-dos, memory and library. */
+  /** An orchestrator's agents and shared files. Saved state keeps the old "hub" name. */
   | { id: "hub"; kind: "hub" }
   /** The thread's notes, pinned messages and backlinks. */
   | { id: "notes"; kind: "notes" }

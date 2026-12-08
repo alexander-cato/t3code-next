@@ -278,6 +278,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const textGeneration = {
     predictNextPrompt: (value) =>
       protect("predictNextPrompt", nativeGeneration.predictNextPrompt(value)),
+    generateBrief: (value) => protect("generateBrief", nativeGeneration.generateBrief(value)),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

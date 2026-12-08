@@ -167,7 +167,7 @@ const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
  */
 const deviceSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
 
-function hasLiveSession(
+function hasStreamSession(
   state: DeviceServiceState,
   threadId: ThreadId,
   target: { readonly hostId: string; readonly deviceId: string },
@@ -176,7 +176,8 @@ function hasLiveSession(
     (session) =>
       session.threadId === threadId &&
       session.hostId === target.hostId &&
-      session.deviceId === target.deviceId,
+      session.deviceId === target.deviceId &&
+      session.previewMode !== "screenshot",
   );
 }
 
@@ -206,7 +207,10 @@ export function applyDeviceSnapshot(
   for (const [threadKey, entry] of Object.entries(miniPlayer.byThreadKey)) {
     if (entry.source.kind !== "device") continue;
     const ref = parseScopedThreadKey(threadKey);
-    if (ref?.environmentId === environmentId && !hasLiveSession(state, ref.threadId, entry.source))
+    if (
+      ref?.environmentId === environmentId &&
+      !hasStreamSession(state, ref.threadId, entry.source)
+    )
       miniPlayer.close(ref);
   }
 
@@ -222,7 +226,7 @@ export function applyDeviceSnapshot(
       platform: device.platform,
       name: device.name,
     };
-    if (options.autoShowFloatingPreview) {
+    if (options.autoShowFloatingPreview && session.previewMode !== "screenshot") {
       usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "device", ...target });
       continue;
     }
@@ -249,7 +253,7 @@ function floatDeviceSurface(
   source: Extract<PreviewMiniPlayerSource, { kind: "device" }>,
   state: DeviceServiceState | null,
 ): void {
-  if (state !== null && !hasLiveSession(state, threadRef.threadId, source)) return;
+  if (state !== null && !hasStreamSession(state, threadRef.threadId, source)) return;
   usePreviewMiniPlayerStore.getState().open(threadRef, source);
 }
 

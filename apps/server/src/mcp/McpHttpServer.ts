@@ -99,8 +99,8 @@ import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
 import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
-import { HubToolkit } from "./toolkits/hub/tools.ts";
-import * as HubHandlers from "./toolkits/hub/handlers.ts";
+import { OrchestratorAgentsToolkit } from "./toolkits/orchestratorAgents/tools.ts";
+import * as OrchestratorAgentsHandlers from "./toolkits/orchestratorAgents/handlers.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
@@ -1638,7 +1638,10 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
-const layerHubToolkit = toolkitRegistration(HubToolkit, HubHandlers.layer);
+const layerOrchestratorAgentsToolkit = toolkitRegistration(
+  OrchestratorAgentsToolkit,
+  OrchestratorAgentsHandlers.layer,
+);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
@@ -1754,7 +1757,7 @@ export const layerTools = Layer.mergeAll(
   toolkitRegistration(ConnectorToolkit, ConnectorHandlers.layer),
   layerOrchestratorToolkit,
   layerThreadToolkit,
-  layerHubToolkit,
+  layerOrchestratorAgentsToolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

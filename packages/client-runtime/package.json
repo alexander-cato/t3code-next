@@ -776,9 +776,9 @@
       "types": "./src/previewWebMcp.ts",
       "default": "./src/previewWebMcp.ts"
     },
-    "./hub-presentation": {
-      "types": "./src/hubPresentation.ts",
-      "default": "./src/hubPresentation.ts"
+    "./orchestrator-presentation": {
+      "types": "./src/orchestratorPresentation.ts",
+      "default": "./src/orchestratorPresentation.ts"
     },
     "./issue-list": {
       "types": "./src/issueList.ts",
@@ -828,9 +828,9 @@
       "types": "./src/state/virtualMachines.ts",
       "default": "./src/state/virtualMachines.ts"
     },
-    "./state/hubs": {
-      "types": "./src/state/hubs.ts",
-      "default": "./src/state/hubs.ts"
+    "./state/orchestrators": {
+      "types": "./src/state/orchestrators.ts",
+      "default": "./src/state/orchestrators.ts"
     }
   },
   "scripts": {

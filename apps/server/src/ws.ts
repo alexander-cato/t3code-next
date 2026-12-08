@@ -161,7 +161,8 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
-import * as Hubs from "./hubs/HubService.ts";
+import { OrchestratorBriefs } from "./orchestrators/OrchestratorBriefs.ts";
+import { OrchestratorService } from "./orchestrators/OrchestratorService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2049,7 +2050,8 @@ export const layerWsRpc = (
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const hubs = yield* Hubs.HubService;
+      const orchestrators = yield* OrchestratorService;
+      const orchestratorBriefs = yield* OrchestratorBriefs;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -3175,20 +3177,16 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
-        [WS_METHODS.hubsOpen]: ({ projectId }) =>
-          hubs.open(projectId).pipe(Effect.map((threadId) => ({ threadId }))),
-        [WS_METHODS.hubsSubscribe]: ({ coordinatorThreadId }) =>
-          hubs.subscribe(coordinatorThreadId),
-        [WS_METHODS.hubsConfigure]: ({ coordinatorThreadId, config }) =>
-          hubs.configure(coordinatorThreadId, config),
-        [WS_METHODS.hubsTask]: ({ coordinatorThreadId, change }) =>
-          hubs.task(coordinatorThreadId, change),
-        [WS_METHODS.hubsTasksPage]: ({ coordinatorThreadId, ...page }) =>
-          hubs.tasksPage(coordinatorThreadId, page),
-        [WS_METHODS.hubsReadDocuments]: ({ coordinatorThreadId, change }) =>
-          hubs.readDocuments(coordinatorThreadId, change),
-        [WS_METHODS.hubsWriteDocument]: ({ coordinatorThreadId, change }) =>
-          hubs.writeDocument(coordinatorThreadId, change),
+        [WS_METHODS.orchestratorsSubscribe]: () => orchestrators.subscribe,
+        [WS_METHODS.orchestratorsOpen]: ({ projectId }) =>
+          orchestrators.open(projectId).pipe(Effect.map((threadId) => ({ threadId }))),
+        [WS_METHODS.orchestratorsBrief]: ({ projectId }) => orchestratorBriefs.watch(projectId),
+        [WS_METHODS.orchestratorsSetAgent]: (input) => orchestrators.setAgent(input),
+        [WS_METHODS.orchestratorsContext]: ({ orchestratorThreadId }) =>
+          orchestrators.context(orchestratorThreadId),
+        [WS_METHODS.orchestratorsReadFile]: ({ orchestratorThreadId, path }) =>
+          orchestrators.readFile(orchestratorThreadId, path),
+        [WS_METHODS.orchestratorsWriteFile]: (input) => orchestrators.writeFile(input),
         [WS_METHODS.threadNotesSubscribe]: (input) =>
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(

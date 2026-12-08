@@ -226,6 +226,7 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   const candidates = state.devices.filter(
     (device) =>
       device.hostId === hostId &&
+      device.previewMode !== "screenshot" &&
       (input.platform === undefined || device.platform === input.platform),
   );
   if (candidates.length === 0) {

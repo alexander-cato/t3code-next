@@ -124,7 +124,8 @@ import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import { McpConnectors } from "../src/mcpConnectors/McpConnectors.ts";
-import { HubService } from "../src/hubs/HubService.ts";
+import { OrchestratorBriefs } from "../src/orchestrators/OrchestratorBriefs.ts";
+import { OrchestratorService } from "../src/orchestrators/OrchestratorService.ts";
 import * as JsDebugger from "../src/jsDebugger/JsDebugger.ts";
 import * as SkillLibrary from "../src/provider/SkillLibrary.ts";
 import * as ThreadNotes from "../src/threadNotes/ThreadNotes.ts";
@@ -1344,7 +1345,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(McpAppRequests.McpAppRequests)({}),
         Layer.mock(McpSignIn.McpSignIn)({}),
         Layer.mock(McpConnectors)({}),
-        Layer.mock(HubService)({}),
+        Layer.merge(Layer.mock(OrchestratorService)({}), Layer.mock(OrchestratorBriefs)({})),
         Layer.mock(JsDebugger.JsDebugger)({}),
         Layer.mock(SkillLibrary.SkillLibrary)({}),
         Layer.mock(ThreadNotes.ThreadNotes)({}),

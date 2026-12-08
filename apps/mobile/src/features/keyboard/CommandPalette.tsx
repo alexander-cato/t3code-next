@@ -10,7 +10,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { isOrchestratorThreadId, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -83,7 +83,9 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
-import { useOpenOrchestrator } from "../threads/useOpenOrchestrator";
+import { useOpenOrchestrator } from "../orchestrators/useOrchestratorActions";
+import { ORCHESTRATOR_SYMBOL } from "../orchestrators/projectStatus";
+import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -107,6 +109,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
+  openOrchestrator: ORCHESTRATOR_SYMBOL,
 };
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
@@ -307,7 +310,8 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
-  const openOrchestrator = useOpenOrchestrator(activeThread);
+  const openOrchestrator = useOpenOrchestrator();
+  const { projects: orchestratorProjects } = useOrchestratorList();
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -452,21 +456,22 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
-      if (openOrchestrator) {
+      if (
+        activeProject &&
+        orchestratorProjects.includes(activeProject) &&
+        !isOrchestratorThreadId(activeThreadRef.threadId)
+      ) {
         actions.push({
           key: "openOrchestrator",
           kind: "action",
           title: gt`Open orchestrator`,
-          searchTerms: [
-            "orchestrator",
-            "hub",
-            "workers",
-            "coordinator",
-            "parallel",
-            "queue",
-            "todo",
-          ],
-          run: openOrchestrator,
+          detail: activeProject.title,
+          searchTerms: ["orchestrator", "agents", "status"],
+          run: () =>
+            void openOrchestrator({
+              environmentId: activeProject.environmentId,
+              projectId: activeProject.id,
+            }),
         });
       }
       if (canShareWithGuest) {
@@ -534,6 +539,18 @@ export function CommandPalette(props: {
             }),
         };
       });
+    const orchestratorItems: CommandPaletteItem[] = sidebarOrderedProjects
+      .filter((project) => orchestratorProjects.includes(project))
+      .map((project) => ({
+        key: `orchestrator:${scopedProjectKey(project.environmentId, project.id)}`,
+        kind: "project",
+        project,
+        title: project.title,
+        detail: gt`Orchestrator · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
+        searchTerms: ["orchestrator", "agents", "status"],
+        run: () =>
+          void openOrchestrator({ environmentId: project.environmentId, projectId: project.id }),
+      }));
     const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
       const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
       const environment =
@@ -566,7 +583,7 @@ export function CommandPalette(props: {
         (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     );
-    return [...actions, ...projectItems, ...threadItems];
+    return [...actions, ...projectItems, ...orchestratorItems, ...threadItems];
   }, [
     selectTab,
     activeThread,
@@ -577,6 +594,7 @@ export function CommandPalette(props: {
     openOrchestrator,
     canMoveThreads,
     canMoveWorkspace,
+    orchestratorProjects,
     navigation,
     projects,
     sidebarOrderedProjects,

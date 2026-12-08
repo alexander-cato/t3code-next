@@ -92,6 +92,7 @@ import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
+import { useOrchestratorThreadMenu } from "../orchestrators/useOrchestratorActions";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -1069,12 +1070,21 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+/** The row look shared with the orchestrator rows above the threads. */
+export function useThreadListV2RowAppearance(sidebarPane: boolean, selected: boolean) {
+  return getThreadListV2RowAppearance(useUniwindTheme(), sidebarPane, selected);
+}
+
+const NESTED_ROW_STYLE = { paddingLeft: 20 };
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: ThreadListV2Variant;
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
+  /** Indented under its orchestrator. */
+  readonly nested?: boolean;
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
@@ -1460,6 +1470,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const { items: orchestratorMenuItems, onAction: handleOrchestratorAction } =
+    useOrchestratorThreadMenu(thread, props.project);
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {
@@ -1487,8 +1499,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
+      ...orchestratorMenuItems,
     ],
     [
+      orchestratorMenuItems,
       canTurnIntoProject,
       gt,
       m,
@@ -1656,6 +1670,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onStartMultiSelect?.(thread);
         return;
       }
+      handleOrchestratorAction(nativeEvent.event);
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -1744,6 +1759,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       m,
       onNewThreadOnBranch,
       onStartMultiSelect,
+      handleOrchestratorAction,
       thread,
       navigation,
       handleArchive,
@@ -2270,10 +2286,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     );
 
   if (props.preview || selectionMode || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={props.nested ? NESTED_ROW_STYLE : undefined}>
+        <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>
+      </View>
+    );
 
   return (
-    <View collapsable={false}>
+    <View collapsable={false} style={props.nested ? NESTED_ROW_STYLE : undefined}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}

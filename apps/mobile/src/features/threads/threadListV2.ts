@@ -56,6 +56,12 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
+import {
+  isNestedInOrchestrators,
+  isOrchestratorSectionItem,
+  orchestratorSectionItemsAreEqual,
+  type OrchestratorSectionListItem,
+} from "../orchestrators/orchestratorSectionItems";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -346,12 +352,14 @@ export function getThreadListV2OrderedSection(input: {
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  readonly nestedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const threads = visible.filter((thread) => {
+    if (isNestedInOrchestrators(thread, input.nestedThreadKeys)) return false;
     const snoozed =
       (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
       effectiveSnoozed(thread, { now: input.now });
@@ -415,6 +423,8 @@ export interface ThreadListV2ThreadListItem {
   readonly reorderSupported: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  /** Listed under its orchestrator. */
+  readonly agent?: boolean;
 }
 
 export interface ThreadListV2PendingListItem {
@@ -457,7 +467,8 @@ export type ThreadListV2ListItem =
   | ThreadListV2ProjectFolderMoreListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
-  | ThreadListV2SettledShelfListItem;
+  | ThreadListV2SettledShelfListItem
+  | OrchestratorSectionListItem;
 
 export function isThreadListV2ListItem(value: {
   readonly type: string;
@@ -469,7 +480,8 @@ export function isThreadListV2ListItem(value: {
     value.type === "v2-project-folder-more" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-snoozed-shelf" ||
-    value.type === "v2-settled-shelf"
+    value.type === "v2-settled-shelf" ||
+    isOrchestratorSectionItem(value)
   );
 }
 
@@ -529,6 +541,11 @@ export function threadListV2ListItemsAreEqual(
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
+    case "v2-orchestrators":
+    case "v2-orchestrator":
+    case "v2-orchestrators-more":
+    case "v2-threads-header":
+      return orchestratorSectionItemsAreEqual(previous, item);
   }
 }
 
@@ -714,6 +731,8 @@ export function buildThreadListV2Items(input: {
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
   /** Settled threads in scope that are not local (older settled threads not loaded). */
   readonly unloadedSettledCount?: number;
+  /** Threads listed under Orchestrators; a search still finds them here. */
+  readonly nestedThreadKeys?: ReadonlySet<string>;
 }): ThreadListV2Layout {
   const now = input.now;
   const pending =

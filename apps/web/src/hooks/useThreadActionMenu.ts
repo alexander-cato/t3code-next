@@ -11,6 +11,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  isOrchestratorThreadId,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -45,6 +46,7 @@ import {
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
+import { readOrchestratorMenu, runOrchestratorMenuAction } from "../orchestratorActions";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -166,6 +168,8 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      isOrchestrator: isOrchestratorThreadId(thread.id),
+      orchestrators: readOrchestratorMenu([threadRef]),
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -182,6 +186,7 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
+      if (runOrchestratorMenuAction(action, [threadRef])) return;
       if (action.startsWith("snooze:")) {
         const preset =
           action === "snooze:custom"

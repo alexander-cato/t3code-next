@@ -17,6 +17,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { orchestratorEnvironment } from "../../state/orchestrators";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -885,6 +886,8 @@ export function useThreadListActions(): {
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
+      nestedThreadKeys: appAtomRegistry.get(orchestratorEnvironment.arrangementAtom)
+        .nestedThreadKeys,
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,

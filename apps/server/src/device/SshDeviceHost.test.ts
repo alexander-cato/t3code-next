@@ -362,7 +362,7 @@ it.effect("lists Android devices without probing the host again once it reports 
               : JSON.stringify({
                   nodePath: "/node",
                   platforms: [
-                    { platform: "ios", available: true },
+                    { platform: "ios", available: false },
                     { platform: "android", available: androidInstalled },
                   ],
                   hubPort: 1234,

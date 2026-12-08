@@ -20,7 +20,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { deriveThreadArrangementSizing } from "../../lib/layout";
+import { useOrchestratorArrangement } from "../../state/orchestrators";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { isNestedInOrchestrators } from "../orchestrators/orchestratorSectionItems";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   steadyNavigationThreadShellsAtom,
@@ -203,6 +205,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   const holdingRows = useAtomValue(steadyShellsHoldingAtom);
   const { moveThread } = useThreadListActions();
   const { workingShelfEnabled, boringSidebarEnabled } = useThreadListV2ShelfPreferences();
+  const { nestedThreadKeys } = useOrchestratorArrangement();
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(
@@ -222,12 +225,16 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       pendingOrder,
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
+      nestedThreadKeys,
     };
     const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
     const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+      (thread) =>
+        thread.archivedAt === null &&
+        !visible.has(keyOf(thread)) &&
+        !isNestedInOrchestrators(thread, nestedThreadKeys),
     );
     return {
       pinned,
@@ -247,6 +254,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     pendingOrder,
     workingShelfEnabled,
     boringSidebarEnabled,
+    nestedThreadKeys,
   ]);
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);

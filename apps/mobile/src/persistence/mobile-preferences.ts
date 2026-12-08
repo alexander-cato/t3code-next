@@ -184,6 +184,10 @@ export interface Preferences {
     readonly provider: ProviderInstanceId;
     readonly model: string;
   }>;
+  /** `environment:project` keys of the projects whose agents the thread list shows. */
+  readonly expandedOrchestrators?: readonly string[];
+  readonly orchestratorsCollapsed?: boolean;
+  readonly orchestratorBriefCollapsed?: boolean;
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
@@ -285,6 +289,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
+    expandedOrchestrators?: readonly string[];
+    orchestratorsCollapsed?: boolean;
+    orchestratorBriefCollapsed?: boolean;
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
@@ -478,6 +485,17 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         typeof favorite.model === "string" &&
         favorite.model.trim().length > 0,
     );
+  }
+  if (Array.isArray(parsed.expandedOrchestrators)) {
+    preferences.expandedOrchestrators = parsed.expandedOrchestrators.filter(
+      (key): key is string => typeof key === "string",
+    );
+  }
+  if (typeof parsed.orchestratorsCollapsed === "boolean") {
+    preferences.orchestratorsCollapsed = parsed.orchestratorsCollapsed;
+  }
+  if (typeof parsed.orchestratorBriefCollapsed === "boolean") {
+    preferences.orchestratorBriefCollapsed = parsed.orchestratorBriefCollapsed;
   }
   if (typeof parsed.threadListSettledShelfExpanded === "boolean") {
     preferences.threadListSettledShelfExpanded = parsed.threadListSettledShelfExpanded;

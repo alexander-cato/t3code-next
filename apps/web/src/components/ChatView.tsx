@@ -53,7 +53,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
-import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
+import { OrchestratorStanding } from "./orchestrator/OrchestratorStanding";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
@@ -3298,26 +3298,12 @@ export default function ChatView(props: ChatViewProps) {
     disabledReason: sideChatDisabledReason,
     start: openSideChatStable,
   });
-  const hubsOffered =
+  const isOrchestratorChat =
     !embedded &&
     isServerThread &&
-    canOperateThread &&
     activeThread !== undefined &&
     isOrchestratorThreadId(activeThread.id) &&
-    serverConfig?.environment.capabilities.projectOrchestrators === true;
-  const orchestratorOffered =
-    activeProject !== null &&
-    !activeProject.isScratch &&
-    canOperateThread &&
-    activeThread !== undefined &&
-    !isOrchestratorThreadId(activeThread.id) &&
-    serverConfig?.environment.capabilities.projectOrchestrators === true;
-  const openOrchestrator = useOpenOrchestrator();
-  const openOrchestratorStable = useStableCallback(() => {
-    if (activeProject) {
-      void openOrchestrator(scopeProjectRef(activeProject.environmentId, activeProject.id));
-    }
-  });
+    serverConfig?.environment.capabilities.orchestrators === true;
   const openHubStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
   });
@@ -4058,7 +4044,6 @@ export default function ChatView(props: ChatViewProps) {
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
-              {...(orchestratorOffered ? { onOpenOrchestrator: openOrchestratorStable } : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
               accountControl={
                 selectedProviderEntry && !showProviderSubagentBar ? (
@@ -4110,6 +4095,9 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
+            {isOrchestratorChat && activeThreadRef && activeProjectRef ? (
+              <OrchestratorStanding threadRef={activeThreadRef} projectRef={activeProjectRef} />
+            ) : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
               providerStatus={visibleProviderStatus}
@@ -4806,7 +4794,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          onAddHub={hubsOffered ? openHubStable : undefined}
+          onAddHub={isOrchestratorChat ? openHubStable : undefined}
           onAddNotes={notesOffered ? openNotesStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

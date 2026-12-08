@@ -479,6 +479,9 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
+        iosHardwareAvailable: Effect.sync(() =>
+          summary.platforms.some((p) => p.platform === "ios" && p.available),
+        ),
         // Keep probing negative reports so tooling installed after connecting is still found.
         platformAvailable: (platform) =>
           Effect.suspend(() =>

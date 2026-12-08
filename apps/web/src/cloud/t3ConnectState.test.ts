@@ -1,7 +1,7 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cloudChangeReplacesLink } from "./t3ConnectState";
+import { cloudChangeReplacesLink, isManagedTunnelActive, t3ConnectMcpUrl } from "./t3ConnectState";
 
 function linkState(input: {
   readonly linked: boolean;
@@ -60,5 +60,22 @@ describe("cloudChangeReplacesLink", () => {
     expect(
       cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
     ).toBe(expected);
+  });
+});
+
+describe("t3_relay managed endpoint support", () => {
+  it("treats t3_relay as an active managed tunnel for status and MCP URL", () => {
+    expect(isManagedTunnelActive(linkState({ linked: true, tunnel: true }), "t3_relay")).toBe(true);
+    expect(
+      t3ConnectMcpUrl({
+        thisMachine: false,
+        tunnelHostname: undefined,
+        relayEndpoint: {
+          httpBaseUrl: "https://0123456789abcdef.tunnels.example.test",
+          wsBaseUrl: "wss://0123456789abcdef.tunnels.example.test",
+          providerKind: "t3_relay",
+        },
+      }),
+    ).toBe("https://0123456789abcdef.tunnels.example.test/mcp");
   });
 });

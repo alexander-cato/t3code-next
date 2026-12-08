@@ -1,11 +1,12 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  isOrchestratorThreadId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -16,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, NetworkIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -29,7 +30,6 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -52,6 +52,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ThreadOrchestratorButton } from "../orchestrator/ThreadOrchestratorButton";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -66,8 +67,6 @@ interface ChatHeaderProps {
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
-  /** Absent in the orchestrator chat itself and where the project has none. */
-  onOpenOrchestrator?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   accountControl?: ReactNode;
 }
@@ -85,7 +84,7 @@ function resolveRenameCommit(input: {
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
-  activeThreadTitle,
+  activeThreadTitle: threadTitle,
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
@@ -94,11 +93,12 @@ export const ChatHeader = memo(function ChatHeader({
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
-  onOpenOrchestrator,
   onFindInThread,
   accountControl,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const isOrchestrator = isOrchestratorThreadId(activeThreadId);
+  const activeThreadTitle = isOrchestrator ? gt`Orchestrator` : threadTitle;
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -184,6 +184,7 @@ export const ChatHeader = memo(function ChatHeader({
   const startRename = () => {
     if (
       !isServerThread ||
+      isOrchestrator ||
       !readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)
     )
       return;
@@ -435,18 +436,11 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-      {onOpenOrchestrator ? (
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          aria-label={gt`Open orchestrator`}
-          onClick={onOpenOrchestrator}
-        >
-          <NetworkIcon aria-hidden />
-          <span className="max-sm:hidden">
-            <T>Orchestrator</T>
-          </span>
-        </Button>
+      {isServerThread && !isOrchestrator && activeProject && !activeProject.isScratch ? (
+        <ThreadOrchestratorButton
+          threadRef={activeThreadRef}
+          projectRef={scopeProjectRef(activeProject.environmentId, activeProject.id)}
+        />
       ) : null}
       {accountControl}
     </div>

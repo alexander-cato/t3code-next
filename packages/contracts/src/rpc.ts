@@ -500,18 +500,20 @@ import {
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
 import {
-  HubAddress,
-  HubConfigureInput,
-  HubDocumentInput,
-  HubDocumentResult,
-  HubError,
-  HubSnapshot,
-  HubTaskInput,
-  HubTasksPage,
-  HubTasksPageInput,
+  OrchestratorContextInput,
+  OrchestratorContextResult,
+  OrchestratorBrief,
+  OrchestratorBriefInput,
+  OrchestratorError,
+  OrchestratorFileContent,
+  OrchestratorList,
   OrchestratorOpenInput,
   OrchestratorOpenResult,
-} from "./hub.ts";
+  OrchestratorReadFileInput,
+  OrchestratorSetAgentInput,
+  OrchestratorWriteFileInput,
+  OrchestratorWriteFileResult,
+} from "./orchestrators.ts";
 import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
@@ -781,13 +783,13 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
-  hubsOpen: "hubs.open",
-  hubsSubscribe: "hubs.subscribe",
-  hubsConfigure: "hubs.configure",
-  hubsTask: "hubs.task",
-  hubsTasksPage: "hubs.tasksPage",
-  hubsReadDocuments: "hubs.readDocuments",
-  hubsWriteDocument: "hubs.writeDocument",
+  orchestratorsSubscribe: "orchestrators.subscribe",
+  orchestratorsOpen: "orchestrators.open",
+  orchestratorsBrief: "orchestrators.brief",
+  orchestratorsSetAgent: "orchestrators.setAgent",
+  orchestratorsContext: "orchestrators.context",
+  orchestratorsReadFile: "orchestrators.readFile",
+  orchestratorsWriteFile: "orchestrators.writeFile",
   threadNotesSubscribe: "threadNotes.subscribe",
   threadNotesSetBody: "threadNotes.setBody",
   threadNotesPin: "threadNotes.pin",
@@ -2833,43 +2835,44 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
-const HubRpcError = Schema.Union([HubError, EnvironmentAuthorizationError]);
+const OrchestratorRpcError = Schema.Union([OrchestratorError, EnvironmentAuthorizationError]);
 
-const WsHubsOpenRpc = Rpc.make(WS_METHODS.hubsOpen, {
-  payload: OrchestratorOpenInput,
-  success: OrchestratorOpenResult,
-  error: HubRpcError,
-});
-const WsHubsSubscribeRpc = Rpc.make(WS_METHODS.hubsSubscribe, {
-  payload: HubAddress,
-  success: HubSnapshot,
-  error: HubRpcError,
+const WsOrchestratorsSubscribeRpc = Rpc.make(WS_METHODS.orchestratorsSubscribe, {
+  payload: Schema.Struct({}),
+  success: OrchestratorList,
+  error: OrchestratorRpcError,
   stream: true,
 });
-const WsHubsConfigureRpc = Rpc.make(WS_METHODS.hubsConfigure, {
-  payload: HubConfigureInput,
-  success: HubSnapshot,
-  error: HubRpcError,
+const WsOrchestratorsOpenRpc = Rpc.make(WS_METHODS.orchestratorsOpen, {
+  payload: OrchestratorOpenInput,
+  success: OrchestratorOpenResult,
+  error: OrchestratorRpcError,
 });
-const WsHubsTaskRpc = Rpc.make(WS_METHODS.hubsTask, {
-  payload: HubTaskInput,
-  success: HubSnapshot,
-  error: HubRpcError,
+const WsOrchestratorsBriefRpc = Rpc.make(WS_METHODS.orchestratorsBrief, {
+  payload: OrchestratorBriefInput,
+  success: OrchestratorBrief,
+  error: OrchestratorRpcError,
+  stream: true,
 });
-const WsHubsTasksPageRpc = Rpc.make(WS_METHODS.hubsTasksPage, {
-  payload: HubTasksPageInput,
-  success: HubTasksPage,
-  error: HubRpcError,
+const WsOrchestratorsSetAgentRpc = Rpc.make(WS_METHODS.orchestratorsSetAgent, {
+  payload: OrchestratorSetAgentInput,
+  success: Schema.Void,
+  error: OrchestratorRpcError,
 });
-const WsHubsReadDocumentsRpc = Rpc.make(WS_METHODS.hubsReadDocuments, {
-  payload: HubDocumentInput,
-  success: HubDocumentResult,
-  error: HubRpcError,
+const WsOrchestratorsContextRpc = Rpc.make(WS_METHODS.orchestratorsContext, {
+  payload: OrchestratorContextInput,
+  success: OrchestratorContextResult,
+  error: OrchestratorRpcError,
 });
-const WsHubsWriteDocumentRpc = Rpc.make(WS_METHODS.hubsWriteDocument, {
-  payload: HubDocumentInput,
-  success: HubDocumentResult,
-  error: HubRpcError,
+const WsOrchestratorsReadFileRpc = Rpc.make(WS_METHODS.orchestratorsReadFile, {
+  payload: OrchestratorReadFileInput,
+  success: OrchestratorFileContent,
+  error: OrchestratorRpcError,
+});
+const WsOrchestratorsWriteFileRpc = Rpc.make(WS_METHODS.orchestratorsWriteFile, {
+  payload: OrchestratorWriteFileInput,
+  success: OrchestratorWriteFileResult,
+  error: OrchestratorRpcError,
 });
 
 const ThreadNotesRpcError = Schema.Union([ThreadNotesError, EnvironmentAuthorizationError]);
@@ -3104,13 +3107,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
-  WsHubsOpenRpc,
-  WsHubsSubscribeRpc,
-  WsHubsConfigureRpc,
-  WsHubsTaskRpc,
-  WsHubsTasksPageRpc,
-  WsHubsReadDocumentsRpc,
-  WsHubsWriteDocumentRpc,
+  WsOrchestratorsSubscribeRpc,
+  WsOrchestratorsOpenRpc,
+  WsOrchestratorsBriefRpc,
+  WsOrchestratorsSetAgentRpc,
+  WsOrchestratorsContextRpc,
+  WsOrchestratorsReadFileRpc,
+  WsOrchestratorsWriteFileRpc,
   WsThreadNotesSubscribeRpc,
   WsThreadNotesSetBodyRpc,
   WsThreadNotesPinRpc,

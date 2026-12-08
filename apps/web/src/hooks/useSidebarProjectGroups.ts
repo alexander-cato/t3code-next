@@ -1,3 +1,4 @@
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 
 import { orderItemsByPreferredIds, sortSidebarV2ProjectGroups } from "../components/Sidebar.logic";
@@ -45,5 +46,13 @@ export function useSidebarProjectGroups() {
     },
     resolve,
   );
-  return sortSidebarV2ProjectGroups(unsortedGroups, threads, sortOrder, delegatedUnderParent);
+  return sortSidebarV2ProjectGroups(
+    unsortedGroups,
+    // Opening a project's orchestrator for the first time creates its chat, which is no activity.
+    threads.filter(
+      (thread) => thread.latestUserMessageAt !== null || !isOrchestratorThreadId(thread.id),
+    ),
+    sortOrder,
+    delegatedUnderParent,
+  );
 }

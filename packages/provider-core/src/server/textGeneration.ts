@@ -126,6 +126,13 @@ export interface ProviderTextGeneration {
     readonly assistantText: string;
   }) => Effect.Effect<string, TextGenerationError>;
 
+  readonly generateBrief?: (input: {
+    readonly cwd: string;
+    readonly modelSelection: ModelSelection;
+    readonly projectId?: ProjectId | undefined;
+    readonly prompt: string;
+  }) => Effect.Effect<string, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

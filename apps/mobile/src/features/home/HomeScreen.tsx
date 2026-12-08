@@ -67,6 +67,9 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "../threads/useThreadListV2";
+import { OrchestratorSectionRow } from "../orchestrators/OrchestratorListRows";
+import { isOrchestratorSectionItem } from "../orchestrators/orchestratorSectionItems";
+import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
@@ -520,6 +523,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    orchestrators: useOrchestratorList(),
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -705,6 +709,17 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (isOrchestratorSectionItem(item)) {
+      return (
+        <OrchestratorSectionRow
+          item={item}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          selectedThreadKey={selectedThreadKey}
+          onArchive={props.onArchiveThread}
+          onDelete={handleDeleteThread}
+        />
+      );
+    }
     const thread = item.item.thread;
     const threadKey = scopedThreadKey(thread.environmentId, thread.id);
     const rowPermissions =
@@ -712,6 +727,7 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <ThreadListV2Row
         rowLayout={rowLayout}
+        nested={item.agent}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={threadKey === selectedThreadKey}
         selectionMode={selectionMode}

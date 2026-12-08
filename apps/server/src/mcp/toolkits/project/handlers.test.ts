@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -55,6 +56,10 @@ const clientLaunchHarness = (input: {
   readonly overrideModel?: ModelSelection;
   readonly overrideScripts?: readonly ProjectScript[];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
+  readonly joined?: Array<{
+    readonly threadId: ThreadId;
+    readonly orchestratorThreadId: ThreadId;
+  }>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
@@ -145,6 +150,7 @@ const clientLaunchHarness = (input: {
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
       checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+      isNonGitProject: () => Effect.succeed(false),
       launch: (launch) => {
         input.launched.push(launch);
         if (input.refusedByCeiling) {
@@ -193,6 +199,13 @@ const clientLaunchHarness = (input: {
       workspaceScanDirectory: Effect.succeed,
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
+    Layer.mock(OrchestratorService)({
+      launchAgent: (agent, launch) =>
+        Effect.suspend(() => {
+          input.joined?.push(agent);
+          return launch;
+        }),
+    }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
@@ -649,6 +662,88 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
     // Without a key every launch is new.
     expect(ids[3]).not.toEqual(ids[4]);
   }),
+);
+
+it.effect("an orchestrator's agent joins it, in a worktree from the remote's default branch", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-agent-" });
+    const orchestratorThreadId = ThreadId.make("orchestrator:launching");
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const joined: Array<{
+      readonly threadId: ThreadId;
+      readonly orchestratorThreadId: ThreadId;
+    }> = [];
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "auto",
+      launched,
+      joined,
+      workspaceRoot: repo,
+      callerThread: {
+        id: orchestratorThreadId,
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:orchestrator",
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
+    yield* git.execute({ operation: "test.setupRepo", cwd: repo, args: ["init", "-b", "feature"] });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const launch = (workspaceStrategy?: { readonly type: "root" }) =>
+      toolkit
+        .handle("t3_thread_launch", {
+          projectId,
+          title: "Fix login",
+          modelSelection,
+          ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    yield* launch();
+    yield* git.execute({
+      operation: "test.commit",
+      cwd: repo,
+      args: ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+    });
+    yield* launch();
+    yield* git.execute({
+      operation: "test.addRemote",
+      cwd: repo,
+      args: ["remote", "add", "origin", repo],
+    });
+    yield* launch();
+    for (const args of [
+      ["update-ref", "refs/remotes/origin/trunk", "HEAD"],
+      ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+    ]) {
+      yield* git.execute({ operation: "test.setupRemote", cwd: repo, args });
+    }
+    yield* launch();
+    yield* launch({ type: "root" });
+
+    expect(launched.map((input) => input.workspaceStrategy)).toMatchObject([
+      // No commit to branch from yet.
+      { type: "root" },
+      { type: "worktree", baseRef: "HEAD", startFromOrigin: false },
+      // Not recorded in this clone, so the remote says it.
+      { type: "worktree", baseRef: "origin/feature" },
+      { type: "worktree", baseRef: "origin/trunk" },
+      { type: "root" },
+    ]);
+    expect(joined).toEqual(launched.map(({ threadId }) => ({ threadId, orchestratorThreadId })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>

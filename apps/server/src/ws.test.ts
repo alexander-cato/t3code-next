@@ -1,5 +1,6 @@
 import { McpConnectors } from "./mcpConnectors/McpConnectors.ts";
-import { HubService } from "./hubs/HubService.ts";
+import { OrchestratorBriefs } from "./orchestrators/OrchestratorBriefs.ts";
+import { OrchestratorService } from "./orchestrators/OrchestratorService.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -1644,8 +1645,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(McpAppRequests.McpAppRequests)({}),
   Layer.mock(McpSignIn.McpSignIn)({}),
   Layer.mock(McpConnectors)({}),
-  Layer.mock(HubService)({}),
   Layer.mock(AgentMcpServers.AgentMcpServers)({}),
+  Layer.merge(Layer.mock(OrchestratorService)({}), Layer.mock(OrchestratorBriefs)({})),
   Layer.mock(ModelManifest.ModelManifest)({}),
   Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),

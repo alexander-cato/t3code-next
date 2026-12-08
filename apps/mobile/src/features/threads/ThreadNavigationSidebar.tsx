@@ -59,6 +59,8 @@ import {
   useThreadListV2,
   useThreadListV2SnoozePresets,
 } from "./useThreadListV2";
+import { OrchestratorSectionRow } from "../orchestrators/OrchestratorListRows";
+import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "./threadMessageJump";
@@ -390,6 +392,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    orchestrators: useOrchestratorList(),
   });
   const visibleThreads = threadListV2Items.flatMap((item) =>
     item.type === "v2-thread" ? [item.item.thread] : [],
@@ -587,6 +590,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             multiSelected={selectedThreadKeys.has(threadKey)}
             onStartMultiSelect={startSelection}
             onToggleMultiSelect={toggleSelection}
+            nested={item.agent}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}
@@ -680,6 +684,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
+      case "v2-orchestrators":
+      case "v2-orchestrator":
+      case "v2-orchestrators-more":
+      case "v2-threads-header":
+        return (
+          <OrchestratorSectionRow
+            item={item}
+            pane="sidebar"
+            selectedThreadKey={activeNewTask ? null : selectedThreadKey}
+            onArchive={archiveThread}
+            onDelete={confirmDeleteThread}
+          />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader

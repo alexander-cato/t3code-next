@@ -1,13 +1,13 @@
 import { UserButton, useAuth } from "@clerk/react";
-import { T, useMessages } from "gt-react";
-import { LogInIcon, LogOutIcon, RotateCwIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { LogInIcon, RotateCwIcon, UserIcon } from "lucide-react";
 
 import { useCloudAuth } from "../../cloud/cloudAuth";
-import { signOutOidc, useOidcSnapshot } from "../../cloud/oidcAuth";
+import { useOidcSnapshot } from "../../cloud/oidcAuth";
 import { cloudAuthProvider, hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
-import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
+import { T3_CONNECT_ACCOUNT_PAGES, useT3ConnectAccountPage } from "./T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 
 export function T3ConnectSidebarSignIn() {
@@ -26,25 +26,28 @@ export function T3ConnectSidebarAvatar() {
   );
 }
 
-/** OIDC accounts have no hosted profile UI, so the footer only offers sign-out. */
 function OidcT3ConnectSidebarAccount() {
   const snapshot = useOidcSnapshot();
+  const accountPage = useT3ConnectAccountPage();
+  const gt = useGT();
   if (snapshot._tag !== "SignedIn") return null;
 
+  const accountLabel = snapshot.name ?? snapshot.email ?? gt`T3 Connect account`;
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <SidebarMenuButton
-          onClick={() => void signOutOidc()}
-          title={snapshot.email ?? snapshot.name ?? undefined}
-        >
-          <LogOutIcon />
-          <span>
-            <T>Sign out of T3 Connect</T>
-          </span>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    </SidebarMenu>
+    <>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            onClick={() => accountPage.open?.("t3-connect")}
+            title={snapshot.email ?? snapshot.name ?? undefined}
+          >
+            <UserIcon />
+            <span className="truncate">{accountLabel}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+      {accountPage.portals}
+    </>
   );
 }
 

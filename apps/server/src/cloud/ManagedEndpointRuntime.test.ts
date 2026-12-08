@@ -31,6 +31,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
+import { RELAY_URL_SECRET } from "./config.ts";
 
 const layerRelayClientAvailable = Layer.succeed(
   RelayClient.RelayClient,
@@ -1129,6 +1130,50 @@ describe("CloudManagedEndpointRuntime", () => {
       yield* Deferred.await(pinnedAttempted);
       expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
       expect(olderKilled).toBe(false);
+    }),
+  );
+
+  it.effect("runs built-in t3_relay connector without spawning cloudflared", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make(() => Effect.die("unused"));
+      const secretStore = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: (name) =>
+          name === RELAY_URL_SECRET
+            ? Effect.succeedSome(new TextEncoder().encode("https://relay.example.test"))
+            : Effect.succeedNone,
+        set: () => Effect.void,
+      });
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        spawner,
+        layerRelayClientAvailable,
+        unusedHttpClient,
+        secretStore,
+      );
+
+      const started = yield* runtime.applyConfig(
+        {
+          providerKind: "t3_relay",
+          connectorToken: "connector-secret",
+          tunnelId: "tun-1",
+          tunnelName: "t3relay-0123456789abcdef",
+        },
+        { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      );
+      expect(started).toMatchObject({
+        status: "running",
+        providerKind: "t3_relay",
+        tunnelId: "tun-1",
+        tunnelName: "t3relay-0123456789abcdef",
+      });
+      expect(yield* runtime.inspectConnector).toMatchObject({
+        providerKind: "t3_relay",
+        origin: "http://127.0.0.1:3773",
+        readyConnections: 0,
+        protocol: null,
+      });
+
+      expect(yield* runtime.applyConfig(null)).toEqual({ status: "disabled" });
+      expect(yield* runtime.inspectConnector).toBeNull();
     }),
   );
 });

@@ -1,0 +1,5 @@
+# Replace these hostnames and supply a certificate covering both names.
+connect.example.com, *.tunnels.connect.example.com {
+	tls /run/connect-tls/fullchain.pem /run/connect-tls/privkey.pem
+	reverse_proxy connect:8787
+}

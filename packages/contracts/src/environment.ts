@@ -108,8 +108,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issues: Schema.optionalKey(Schema.Boolean),
   /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
   sideChats: Schema.optionalKey(Schema.Boolean),
-  /** Answers `hubs.open`: each project has one orchestrator chat that runs worker chats. */
-  projectOrchestrators: Schema.optionalKey(Schema.Boolean),
+  /** Answers `orchestrators.*`: one coordinator chat per project, whose agents are ordinary chats. */
+  orchestrators: Schema.optionalKey(Schema.Boolean),
   /** Thread notes, pinned messages, daily recaps, and the side chat model and idle expiry settings. */
   threadNotes: Schema.optionalKey(Schema.Boolean),
   vcsBranchStatus: Schema.optionalKey(Schema.Boolean),

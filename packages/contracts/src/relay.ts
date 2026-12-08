@@ -173,6 +173,12 @@ export const RelayManagedEndpointProviderKind = Schema.Literals([
 ]);
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
 
+export function isManagedEndpointProviderKind(
+  providerKind: RelayManagedEndpointProviderKind | undefined,
+): providerKind is "cloudflare_tunnel" | "t3_relay" {
+  return providerKind === "cloudflare_tunnel" || providerKind === "t3_relay";
+}
+
 export const RelayManagedEndpoint = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,
   wsBaseUrl: TrimmedNonEmptyString,
@@ -333,6 +339,7 @@ export type RelayEnvironmentLinkChallengeRequest = typeof RelayEnvironmentLinkCh
 export const RelayEnvironmentLinkChallengeResponse = Schema.Struct({
   challenge: TrimmedNonEmptyString,
   expiresAt: TrimmedNonEmptyString,
+  providerKind: Schema.optionalKey(RelayManagedEndpointProviderKind),
 });
 export type RelayEnvironmentLinkChallengeResponse =
   typeof RelayEnvironmentLinkChallengeResponse.Type;
@@ -845,6 +852,7 @@ export const RelayAuthorizationServerMetadata = Schema.Struct({
   token_endpoint_auth_methods_supported: Schema.Array(Schema.Literal("none")),
   dpop_signing_alg_values_supported: Schema.Array(Schema.Literal("ES256")),
   scopes_supported: Schema.Array(RelayDpopAccessTokenScope),
+  managed_endpoint_provider: Schema.optionalKey(RelayManagedEndpointProviderKind),
 });
 
 export const RelayProtectedResourceMetadata = Schema.Struct({

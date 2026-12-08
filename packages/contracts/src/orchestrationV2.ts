@@ -914,13 +914,6 @@ export const OrchestrationV2Run = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   providerThreadId: Schema.NullOr(ProviderThreadId),
-  /** Hub launch authorization carried across the provider effect and server restarts. */
-  hubWorkerModeCeiling: Schema.optional(
-    Schema.Struct({
-      runtimeMode: RuntimeMode,
-      interactionMode: ProviderInteractionMode,
-    }),
-  ),
   userMessageId: MessageId,
   rootNodeId: Schema.NullOr(NodeId),
   activeAttemptId: Schema.NullOr(RunAttemptId),

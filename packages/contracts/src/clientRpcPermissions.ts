@@ -105,10 +105,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 
   // Starts an agent session on this environment that can read its logs and database.
   [WS_METHODS.serverPrepareTriage]: AuthOrchestrationOperateScope,
-  [WS_METHODS.hubsOpen]: AuthOrchestrationOperateScope,
-  [WS_METHODS.hubsConfigure]: AuthOrchestrationOperateScope,
-  [WS_METHODS.hubsTask]: AuthOrchestrationOperateScope,
-  [WS_METHODS.hubsWriteDocument]: AuthFilesystemWriteScope,
+  [WS_METHODS.orchestratorsOpen]: AuthOrchestrationOperateScope,
+  // Watching a brief has a model write it.
+  [WS_METHODS.orchestratorsBrief]: AuthOrchestrationOperateScope,
+  [WS_METHODS.orchestratorsSetAgent]: AuthOrchestrationOperateScope,
+  [WS_METHODS.orchestratorsWriteFile]: AuthFilesystemWriteScope,
   [WS_METHODS.threadNotesSetBody]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesPin]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesUnpin]: AuthOrchestrationOperateScope,

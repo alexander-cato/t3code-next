@@ -101,4 +101,17 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("offers an orchestrator no rename, and pin, settle and snooze only to undo them", () => {
+    const ids = (overrides: Partial<ThreadActionMenuState>) =>
+      buildThreadActionMenuItems({ ...baseState, isOrchestrator: true, ...overrides }).map(
+        (item) => item.id,
+      );
+    const offered = ids({});
+    for (const id of ["pin", "settle", "snooze", "auto-settle", "rename", "regenerate-title"])
+      expect(offered).not.toContain(id);
+    expect(ids({ isPinned: true, isSettled: true, isSnoozed: true })).toEqual(
+      expect.arrayContaining(["unpin", "unsettle", "unsnooze"]),
+    );
+  });
 });

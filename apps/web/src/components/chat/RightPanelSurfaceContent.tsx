@@ -37,7 +37,7 @@ import {
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
-import { HubPanel } from "../hub/HubPanel";
+import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
 
 const PreviewPanel = lazy(() =>
@@ -287,7 +287,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
         </Suspense>
       );
     case "hub":
-      return <HubPanel threadRef={threadRef} />;
+      return <OrchestratorPanel threadRef={threadRef} />;
     case "notes":
       return <ThreadNotesPanel threadRef={threadRef} />;
     case "thread":

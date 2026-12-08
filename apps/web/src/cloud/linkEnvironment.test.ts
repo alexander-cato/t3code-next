@@ -26,7 +26,7 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
-import { readCloudLinkState } from "./linkEnvironment";
+import { linkEnvironmentToCloud, readCloudLinkState } from "./linkEnvironment";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -77,13 +77,16 @@ function layerRelay() {
 function layerRegistry(options?: {
   readonly status?: { readonly status: "available"; readonly version: string };
   readonly installEvents?: ReadonlyArray<RelayClientInstallProgressEvent>;
+  readonly onCloudGetRelayClientStatus?: () => void;
 }) {
   return Layer.effect(
     EnvironmentRegistry.EnvironmentRegistry,
     Effect.gen(function* () {
       const client = {
-        [WS_METHODS.cloudGetRelayClientStatus]: () =>
-          Effect.succeed(options?.status ?? { status: "available", version: "2026.6.0" }),
+        [WS_METHODS.cloudGetRelayClientStatus]: () => {
+          options?.onCloudGetRelayClientStatus?.();
+          return Effect.succeed(options?.status ?? { status: "available", version: "2026.6.0" });
+        },
         [WS_METHODS.cloudInstallRelayClient]: () =>
           Stream.fromIterable(options?.installEvents ?? []),
       } as unknown as RpcSession["client"];
@@ -239,5 +242,88 @@ describe("web cloud link environment client", () => {
         expect(request.headers.get("authorization")).toBe(`Bearer ${token}`);
       }
     }),
+  );
+
+  it.effect(
+    "skips cloudflared availability checks when the relay challenge specifies t3_relay",
+    () =>
+      Effect.gen(function* () {
+        let getRelayClientStatusCalls = 0;
+        let linkProofProviderKind: string | undefined;
+        const requestedUrls: Array<string> = [];
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          requestedUrls.push(url);
+          if (url === "https://relay.example.test/v1/client/environment-link-challenges") {
+            return Response.json({
+              challenge: "challenge-1",
+              expiresAt: "2027-01-01T00:00:00.000Z",
+              providerKind: "t3_relay",
+            });
+          }
+          if (url === "http://127.0.0.1:3000/api/connect/link-proof") {
+            const payload = JSON.parse(String(init?.body)) as {
+              endpoint?: { providerKind?: string };
+            };
+            linkProofProviderKind = payload.endpoint?.providerKind;
+            return Response.json("signed-link-proof");
+          }
+          if (url === "https://relay.example.test/v1/client/environment-links") {
+            return Response.json({
+              ok: true,
+              cloudUserId: "user-1",
+              environmentId: "environment-1",
+              endpoint: {
+                httpBaseUrl: "https://0123456789abcdef.tunnels.example.test",
+                wsBaseUrl: "wss://0123456789abcdef.tunnels.example.test",
+                providerKind: "t3_relay",
+              },
+              endpointRuntime: {
+                providerKind: "t3_relay",
+                connectorToken: "connector-token",
+                tunnelId: "tun-1",
+                tunnelName: "t3relay-0123456789abcdef",
+              },
+              relayIssuer: "https://relay.example.test",
+              environmentCredential: "env-credential",
+              cloudMintPublicKey: "mint-public-key",
+            });
+          }
+          if (url === "http://127.0.0.1:3000/api/connect/relay-config") {
+            return Response.json({ ok: true, endpointRuntimeStatus: { status: "running" } });
+          }
+          throw new Error(`Unexpected request URL: ${url}`);
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        vi.stubGlobal("window", {
+          location: { origin: "t3code://app" },
+          desktopBridge: {
+            getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
+          } as unknown as DesktopBridge,
+        });
+
+        yield* withServices(
+          linkEnvironmentToCloud({
+            target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+            clerkToken: "clerk-token",
+            mode: "managed",
+          }),
+          {
+            onCloudGetRelayClientStatus: () => {
+              getRelayClientStatusCalls += 1;
+            },
+          },
+        );
+
+        expect(getRelayClientStatusCalls).toBe(0);
+        expect(relayClientInstallDialog.requestConfirmation).not.toHaveBeenCalled();
+        expect(linkProofProviderKind).toBe("t3_relay");
+        expect(requestedUrls).toEqual([
+          "https://relay.example.test/v1/client/environment-link-challenges",
+          "http://127.0.0.1:3000/api/connect/link-proof",
+          "https://relay.example.test/v1/client/environment-links",
+          "http://127.0.0.1:3000/api/connect/relay-config",
+        ]);
+      }),
   );
 });

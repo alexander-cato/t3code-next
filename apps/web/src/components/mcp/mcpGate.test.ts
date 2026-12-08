@@ -60,7 +60,7 @@ describe("resolveMcpGate", () => {
     const away = { ...saved, connected: false };
     const listed = (
       availability: "checking" | "online" | "offline" | "error",
-      providerKind: "cloudflare_tunnel" | "manual" = "cloudflare_tunnel",
+      providerKind: "cloudflare_tunnel" | "t3_relay" | "manual" = "cloudflare_tunnel",
     ) => ({
       ...away,
       relay: {
@@ -70,6 +70,23 @@ describe("resolveMcpGate", () => {
       } as const,
     });
     expect(resolveMcpGate(listed("checking")).kind).toBe("checking");
+    expect(resolveMcpGate(listed("checking", "t3_relay")).kind).toBe("checking");
+    expect(resolveMcpGate(listed("offline", "t3_relay"))).toEqual({
+      kind: "disconnected",
+      relay: "offline",
+    });
+    expect(
+      resolveMcpGate({
+        ...saved,
+        relay: {
+          status: "listed",
+          endpoint: { ...savedTunnel, providerKind: "t3_relay" },
+        },
+      }),
+    ).toEqual({
+      kind: "open",
+      mcpUrl: "https://prod-b2.t3coderelay.com/mcp",
+    });
     expect(resolveMcpGate(listed("offline"))).toEqual({ kind: "disconnected", relay: "offline" });
     expect(resolveMcpGate(listed("error"))).toEqual({ kind: "disconnected", relay: "failed" });
     // T3 Connect refuses to check a publish-only link, so that failure says nothing.

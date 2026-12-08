@@ -152,12 +152,11 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useThreadHub } from "../../state/hubs";
 import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
-import { useOpenOrchestrator } from "./useOpenOrchestrator";
+import { useOrchestratorHeaderControls } from "../orchestrators/useOrchestratorActions";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -808,16 +807,7 @@ function ThreadRouteContent(
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
-  const openOrchestrator = useOpenOrchestrator(selectedThread);
-  const hub = useThreadHub(selectedThread?.environmentId ?? null, selectedThread?.id ?? null);
-  const openHub =
-    selectedThread && hub.data?.config != null
-      ? () =>
-          navigation.navigate("ThreadHub", {
-            environmentId: selectedThread.environmentId,
-            threadId: selectedThread.id,
-          })
-      : undefined;
+  const orchestratorControls = useOrchestratorHeaderControls(selectedThread, selectedThreadProject);
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
   const mergeBackTargetThreadId = resolveMergeBackTargetThreadId(selectedThreadDetail);
   const mergeBackRun =
@@ -1496,8 +1486,7 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
-              onOpenHub={openHub}
-              onOpenOrchestrator={openOrchestrator}
+              orchestrator={orchestratorControls}
             />
           )
         }

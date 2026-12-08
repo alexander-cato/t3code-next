@@ -145,3 +145,9 @@ Unsigned `dev:desktop` cannot exercise passkeys. For renderer HMR with passkeys,
 VITE_DEV_SERVER_URL=http://127.0.0.1:5733 T3CODE_PORT=13773 \
   "/Applications/T3 Code (Alpha).app/Contents/MacOS/T3 Code (Alpha)"
 ```
+
+## Self-hosted all-in-one server (`infra/connect`)
+
+For personal deployments without Cloudflare, Clerk, or external databases, `infra/connect` runs the control plane, built-in OIDC provider, built-in WebSocket reverse tunnel (`t3_relay`), webhook holding, and optional APNs/FCM push delivery in a single Node 26 process backed by `node:sqlite`.
+
+See [`infra/connect/README.md`](../../infra/connect/README.md) for deployment steps, reverse-proxy wildcard TLS configuration, and user management commands (`user create`, `invite create`, `env-snippet`). Clients built with the printed `T3CODE_RELAY_URL` and `T3CODE_OIDC_*` variables automatically use the built-in relay tunnel when `/.well-known/oauth-authorization-server` advertises `managed_endpoint_provider: "t3_relay"`.

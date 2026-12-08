@@ -115,13 +115,7 @@ import {
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
-import {
-  isDelegatedWorkerNudge,
-  isDelegatedWorkerRestart,
-  isHubWorkerWork,
-  isWorkerNudge,
-  legacyHubWorkerModeCeiling,
-} from "./workerHealth.ts";
+import { isDelegatedWorkerNudge, isDelegatedWorkerRestart } from "./workerHealth.ts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -3844,7 +3838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      const workerNudge = isWorkerNudge({ threadId, messageId: message.id });
+      const workerNudge = isDelegatedWorkerNudge({ threadId, messageId: message.id });
       // An automatic status request is only useful in its original turn.
       if (workerNudge || (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))) {
         const now = yield* DateTime.now;
@@ -7229,7 +7223,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
     if (
-      isWorkerNudge({ threadId: input.command.threadId, messageId: input.messageId }) &&
+      isDelegatedWorkerNudge({ threadId: input.command.threadId, messageId: input.messageId }) &&
       (steeringPolicy !== "active_steering" ||
         session.providerSession.capabilities.turns.activeSteeringInterruptsTools === true)
     ) {
@@ -7958,12 +7952,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const hubWorkerModeCeiling =
-      isHubWorkerWork(command) &&
-      command.createdBy === "agent" &&
-      command.creationSource === "server"
-        ? ((yield* DispatchModeLimit) ?? legacyHubWorkerModeCeiling)
-        : undefined;
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,
@@ -8801,7 +8789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "The delegated worker no longer supports a same-run restart.",
       });
     }
-    if (isWorkerNudge(command) && dispatchMode.type !== "steer_active") {
+    if (isDelegatedWorkerNudge(command) && dispatchMode.type !== "steer_active") {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -9072,14 +9060,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) + 1;
       }
       const run: OrchestrationV2Run = {
-        ...(hubWorkerModeCeiling === undefined
-          ? {}
-          : {
-              hubWorkerModeCeiling: {
-                runtimeMode: hubWorkerModeCeiling.runtimeMode,
-                interactionMode: hubWorkerModeCeiling.interactionMode,
-              },
-            }),
         id: runId,
         threadId: command.threadId,
         ordinal,
@@ -9527,14 +9507,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 mapDispatchError(command),
               );
       const run: OrchestrationV2Run = {
-        ...(hubWorkerModeCeiling === undefined
-          ? {}
-          : {
-              hubWorkerModeCeiling: {
-                runtimeMode: hubWorkerModeCeiling.runtimeMode,
-                interactionMode: hubWorkerModeCeiling.interactionMode,
-              },
-            }),
         id: runId,
         threadId: command.threadId,
         ordinal,
