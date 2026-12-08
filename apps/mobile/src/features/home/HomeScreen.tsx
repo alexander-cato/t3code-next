@@ -64,6 +64,9 @@ import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
 import { useThreadListV2 } from "../threads/useThreadListV2";
+import { OrchestratorSectionRow } from "../orchestrators/OrchestratorListRows";
+import { isOrchestratorSectionItem } from "../orchestrators/orchestratorSectionItems";
+import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
@@ -440,6 +443,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    orchestrators: useOrchestratorList(),
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -528,9 +532,21 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (isOrchestratorSectionItem(item)) {
+      return (
+        <OrchestratorSectionRow
+          item={item}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+          selectedThreadKey={selectedThreadKey}
+          onArchive={props.onArchiveThread}
+          onDelete={handleDeleteThread}
+        />
+      );
+    }
     const thread = item.item.thread;
     return (
       <ThreadListV2Row
+        nested={item.agent}
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
         fullSwipeWidth={fullSwipeWidth}
@@ -617,7 +633,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
-    threadListV2Layout.settledCount > 0;
+    threadListV2Layout.settledCount > 0 ||
+    // Projects list their orchestrators before they have any threads.
+    threadListV2Items.length > 0;
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit

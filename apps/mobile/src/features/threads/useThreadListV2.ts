@@ -1,3 +1,7 @@
+import {
+  nestedThreadKeysIn,
+  projectStandingKey,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
@@ -14,6 +18,11 @@ import {
   threadListV2LayoutTime,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
+import {
+  buildOrchestratorListItems,
+  withOrchestratorItems,
+  type OrchestratorListInput,
+} from "../orchestrators/orchestratorListItems";
 
 /**
  * Screens' select handlers read the content-only key set; a fresh one per list rebuild gave
@@ -66,8 +75,19 @@ export function useThreadListV2(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  readonly orchestrators?: OrchestratorListInput;
 }) {
   const { threads, workingShelfEnabled } = input;
+  const arrangement = input.orchestrators?.arrangement;
+  const nestedThreadKeys = useMemo(
+    () =>
+      arrangement &&
+      nestedThreadKeysIn(
+        arrangement,
+        input.projectRefs == null ? null : new Set(input.projectRefs.map(projectStandingKey)),
+      ),
+    [arrangement, input.projectRefs],
+  );
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -98,6 +118,7 @@ export function useThreadListV2(input: {
           settlementEnvironmentIds: input.settlementEnvironmentIds,
           snoozeEnvironmentIds: input.snoozeEnvironmentIds,
           queuedThreadKeys: input.queuedThreadKeys,
+          nestedThreadKeys,
         }),
       });
     return new Map([
@@ -113,6 +134,7 @@ export function useThreadListV2(input: {
     input.settlementEnvironmentIds,
     input.snoozeEnvironmentIds,
     input.queuedThreadKeys,
+    nestedThreadKeys,
     workingShelfEnabled,
   ]);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
@@ -154,6 +176,7 @@ export function useThreadListV2(input: {
         settledShelfExpanded: input.settledShelfExpanded,
         selectedThreadKey: input.selectedThreadKey,
         isListedSettled: isListed,
+        nestedThreadKeys,
         unloadedSettledCount: unloadedCount(
           threads.filter(
             (thread) =>
@@ -186,6 +209,7 @@ export function useThreadListV2(input: {
       input.settledShelfExpanded,
       input.selectedThreadKey,
       isListed,
+      nestedThreadKeys,
       unloadedCount,
       scopes,
     ],
@@ -210,7 +234,7 @@ export function useThreadListV2(input: {
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
-  const items = useMemo(
+  const threadItems = useMemo(
     () =>
       buildThreadListV2ListItems({
         items: layout.items,
@@ -242,6 +266,45 @@ export function useThreadListV2(input: {
       input.queuedThreadKeys,
       moveAvailability,
       input.shelfPreferencesLoaded,
+    ],
+  );
+  const searching = input.searchQuery.trim().length > 0;
+  const items = useMemo(
+    () =>
+      input.orchestrators === undefined || searching
+        ? threadItems
+        : withOrchestratorItems(
+            buildOrchestratorListItems({
+              orchestrators: input.orchestrators,
+              threads,
+              environmentId: input.environmentId,
+              projectRefs: input.projectRefs,
+              selectedThreadKey: input.selectedThreadKey,
+              now: layoutTime,
+              agentRows: (agents) =>
+                buildThreadListV2ListItems({
+                  items: agents,
+                  pendingTasks: [],
+                  snoozeLabelNow: `${input.now.slice(0, 16)}:00.000Z`,
+                  snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+                  queuedThreadKeys: input.queuedThreadKeys,
+                  resolve: keepMarked,
+                }),
+            }),
+            threadItems,
+          ),
+    [
+      threadItems,
+      searching,
+      input.orchestrators,
+      threads,
+      input.environmentId,
+      input.projectRefs,
+      input.selectedThreadKey,
+      layoutTime,
+      input.now,
+      input.snoozeEnvironmentIds,
+      input.queuedThreadKeys,
     ],
   );
   return { layout, items, contentOnlyThreadKeys, olderSettledShelf };

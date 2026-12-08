@@ -233,6 +233,8 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { useOrchestratorsSupported } from "../../state/orchestrators";
+import { OrchestratorPanel, showsOrchestratorPanel } from "../orchestrators/OrchestratorPanel";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -1174,6 +1176,11 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
+  const orchestratorsSupported = useOrchestratorsSupported(props.selectedThread.environmentId);
+  const showsPanel =
+    !props.draftMode && orchestratorsSupported && showsOrchestratorPanel(props.selectedThread);
+  const [measuredPanelHeight, setMeasuredPanelHeight] = useState(0);
+  const panelHeight = showsPanel ? measuredPanelHeight : 0;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
@@ -1683,6 +1690,7 @@ function ThreadDetailBody(
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                  topOverlayHeight={panelHeight}
                   onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
                   onIsAtEndChange={setIsAtEnd}
                   skills={selectedProviderSkills}
@@ -1697,13 +1705,25 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
+      {showContent && showsPanel ? (
+        <OrchestratorPanel
+          key={`panel:${selectedThreadKey}`}
+          thread={props.selectedThread}
+          headerHeight={navigationHeaderHeight}
+          screenHeight={screenAreaHeight}
+          keyboardHeight={liveKeyboardHeight}
+          contentMaxWidth={contentMaxWidth}
+          sideInsets={controlInsets}
+          onHeightChange={setMeasuredPanelHeight}
+        />
+      ) : null}
       {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
+          top={navigationHeaderHeight + panelHeight + 8}
           onOpen={openBrowserPreview}
         />
       ) : null}

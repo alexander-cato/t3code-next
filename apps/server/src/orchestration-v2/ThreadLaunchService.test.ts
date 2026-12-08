@@ -3638,26 +3638,6 @@ it.effect(
 
       yield* launch("full", "full-access");
       assert.equal(harness.runSetup.mock.calls.length, 1);
-
-      // The orchestrator is in Full access, but whoever queued this worker's task was not.
-      const worker = yield* launches.launch({
-        ...launchInput({
-          command: "launch:worker",
-          thread: "hub-worker:limited",
-          message: "Start",
-          workspace: { type: "worktree", baseRef: "main", branch: "feature/worker" },
-        }),
-        runtimeMode: "approval-required",
-        initialMessage: {
-          text: "Start",
-          attachments: [],
-          senderThreadId: ThreadId.make("thread:full"),
-        },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-      yield* preparationSettled(worker.threadId);
-      assert.equal(harness.runSetup.mock.calls.length, 1);
     }).pipe(Effect.provide(harness.layer));
   },
 );

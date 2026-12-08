@@ -6,7 +6,6 @@ import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
-  isOrchestratorThreadId,
   withMessageSenderNote,
   type CheckpointId,
   type MessageId,
@@ -44,6 +43,7 @@ import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterV2.ts";
+import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -55,12 +55,6 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
-import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import {
-  isHubWorkerWork,
-  legacyHubWorkerModeCeiling,
-  orchestratorInstructions,
-} from "./workerHealth.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -445,6 +439,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const orchestrators = yield* Effect.serviceOption(OrchestratorStore);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -856,29 +851,6 @@ export const layer: Layer.Layer<
           });
         },
       );
-
-      if (
-        message.createdBy === "agent" &&
-        message.creationSource === "server" &&
-        isHubWorkerWork({ threadId, messageId: message.id }) &&
-        exceededDispatchModeLimit(
-          run.hubWorkerModeCeiling ?? legacyHubWorkerModeCeiling,
-          projection.thread,
-        )
-      ) {
-        const detail =
-          "The worker's modes changed before its Hub task could start. Lower its modes before starting new work.";
-        yield* settleStartFailure({
-          signal: "hub-worker-mode-above-ceiling",
-          title: "Worker mode is above the Hub task limit",
-          error: new ProviderAdapter.ProviderAdapterProtocolError({
-            driver: providerThread.driver,
-            detail,
-          }),
-          message: detail,
-        });
-        return;
-      }
 
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
@@ -1394,13 +1366,18 @@ export const layer: Layer.Layer<
         }),
       );
       const slashCommand = portablePrompt === undefined && isSlashCommandMessage(providerMessage);
+      const orchestratorNote =
+        slashCommand || goalCommand || isProviderCommand(providerMessage)
+          ? undefined
+          : Option.isSome(orchestrators)
+            ? yield* orchestrators.value.turnNote(projection.thread.id)
+            : undefined;
       const messageText =
-        isOrchestratorThreadId(projection.thread.id) &&
-        !slashCommand &&
-        !goalCommand &&
-        !isProviderCommand(providerMessage)
-          ? `${sentText}\n\n${orchestratorInstructions}`
-          : sentText;
+        orchestratorNote === undefined
+          ? sentText
+          : `${sentText}
+
+${orchestratorNote}`;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)

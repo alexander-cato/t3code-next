@@ -67,6 +67,9 @@ const githubAvailable = {
   ],
 };
 
+vi.mock("./CommandPaletteOrchestrators", () => ({
+  useCommandPaletteOrchestratorItems: () => [],
+}));
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
   useAtomValue: (atom: unknown) =>

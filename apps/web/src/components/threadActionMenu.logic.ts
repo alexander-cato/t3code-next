@@ -3,8 +3,14 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import {
+  buildOrchestratorMenuItems,
+  type OrchestratorMenuId,
+  type OrchestratorMenuState,
+} from "./threadOrchestratorMenu.logic";
 
 export type ThreadActionMenuId =
+  | OrchestratorMenuId
   | "find"
   | "open-in-new-tab"
   | "open-in-split"
@@ -129,6 +135,9 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** An orchestrator keeps its name and sidebar row, so it can only undo a pin, settle or snooze. */
+  readonly isOrchestrator?: boolean;
+  readonly orchestrators?: OrchestratorMenuState | null;
   /** Where the menu opens a thread other than the shown one, it can open it as a tab or a split pane. */
   readonly workspace?: {
     readonly canOpenInNewTab: boolean;
@@ -203,14 +212,14 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.pinning
+    ...(state.supports.pinning && (!state.isOrchestrator || state.isPinned)
       ? [
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
-    ...(state.supports.settlement
+    ...(state.supports.settlement && (!state.isOrchestrator || state.isSettled)
       ? [
           state.isSettled
             ? {
@@ -221,7 +230,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
         ]
       : []),
-    ...(state.supports.snooze
+    ...(state.supports.snooze && (!state.isOrchestrator || state.isSnoozed)
       ? [
           state.isSnoozed
             ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
@@ -245,14 +254,19 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    {
-      id: "rename",
-      label: resolve(msg("Rename thread")),
-      icon: "pencil",
-      disabled: state.canRename === false,
-      separatorBefore: true,
-    },
-    ...(state.supports.titleRegeneration
+    ...buildOrchestratorMenuItems(state.orchestrators, resolve),
+    ...(state.isOrchestrator
+      ? []
+      : [
+          {
+            id: "rename" as const,
+            label: resolve(msg("Rename thread")),
+            icon: "pencil",
+            disabled: state.canRename === false,
+            separatorBefore: true,
+          },
+        ]),
+    ...(state.supports.titleRegeneration && !state.isOrchestrator
       ? [
           {
             id: "regenerate-title" as const,
@@ -291,7 +305,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.autoSettleOptOut
+    ...(state.supports.autoSettleOptOut && !state.isOrchestrator
       ? [
           {
             id: "auto-settle" as const,

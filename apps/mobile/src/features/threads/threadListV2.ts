@@ -40,6 +40,12 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
+import {
+  isNestedInOrchestrators,
+  isOrchestratorSectionItem,
+  orchestratorSectionItemsAreEqual,
+  type OrchestratorSectionListItem,
+} from "../orchestrators/orchestratorSectionItems";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -380,10 +386,12 @@ export function getThreadListV2OrderedSection(input: {
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  readonly nestedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const threads = input.threads.filter((thread) => {
     if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
+    if (isNestedInOrchestrators(thread, input.nestedThreadKeys)) return false;
     if (
       (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
@@ -448,6 +456,8 @@ export interface ThreadListV2ThreadListItem {
   readonly hasQueuedMessages: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  /** Listed under its orchestrator. */
+  readonly agent?: boolean;
 }
 
 export interface ThreadListV2PendingListItem {
@@ -488,7 +498,8 @@ export type ThreadListV2ListItem =
   | ThreadListV2PendingListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
-  | ThreadListV2SettledShelfListItem;
+  | ThreadListV2SettledShelfListItem
+  | OrchestratorSectionListItem;
 
 export function isThreadListV2ListItem(value: {
   readonly type: string;
@@ -498,7 +509,8 @@ export function isThreadListV2ListItem(value: {
     value.type === "v2-pending" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-snoozed-shelf" ||
-    value.type === "v2-settled-shelf"
+    value.type === "v2-settled-shelf" ||
+    isOrchestratorSectionItem(value)
   );
 }
 
@@ -554,6 +566,11 @@ export function threadListV2ListItemsAreEqual(
         previous.expanded === item.expanded &&
         previous.disabled === item.disabled
       );
+    case "v2-orchestrators":
+    case "v2-orchestrator":
+    case "v2-orchestrators-more":
+    case "v2-threads-header":
+      return orchestratorSectionItemsAreEqual(previous, item);
   }
 }
 
@@ -739,6 +756,8 @@ export function buildThreadListV2Items(input: {
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
   /** Settled threads in scope that are not local (older settled threads not loaded). */
   readonly unloadedSettledCount?: number;
+  /** Threads listed under Orchestrators; a search still finds them here. */
+  readonly nestedThreadKeys?: ReadonlySet<string>;
 }): ThreadListV2Layout {
   const now = input.now;
   const pending =
@@ -771,7 +790,8 @@ export function buildThreadListV2Items(input: {
       thread.archivedAt === null &&
       isListedThreadLineage(thread.lineage) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
-      (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+      (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
+      (query.length > 0 || !isNestedInOrchestrators(thread, input.nestedThreadKeys)),
   );
   // The same matches as the command palette, typo fallback included. Only
   // listed threads are ranked: a hidden exact match must not turn typos off.

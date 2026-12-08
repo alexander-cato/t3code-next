@@ -2,7 +2,18 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isOrchestratorThreadId,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
+import { nestedThreadKeysIn } from "@t3tools/client-runtime/orchestrator-presentation";
+// Orchestrators key threads their own way; the sidebar's keys are scopedThreadKey.
+import { threadKey as orchestratorThreadKey } from "@t3tools/client-runtime/state/entities";
+import { readOrchestratorMenu, runOrchestratorMenuAction } from "../orchestratorActions";
+import { useOrchestratorArrangement } from "../state/orchestrators";
+import { SidebarOrchestrators, useSidebarOrchestrators } from "./sidebar/SidebarOrchestrators";
+import { buildOrchestratorMenuItems } from "./threadOrchestratorMenu.logic";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -77,7 +88,6 @@ import {
   ChevronDownIcon,
   FolderIcon,
   FolderPlusIcon,
-  NetworkIcon,
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -136,7 +146,6 @@ import {
   useAcknowledgeThreadWoke,
   useThreadActions,
 } from "../hooks/useThreadActions";
-import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -392,6 +401,8 @@ interface SidebarThreadPartitionInput {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
+  /** By `threadKey`: listed in the Orchestrators section instead, unless pinned or snoozed. */
+  readonly nestedThreadKeys: ReadonlySet<string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -462,6 +473,7 @@ function useSidebarThreads(input: {
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly nestedThreadKeys: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
@@ -477,6 +489,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     threads,
     delegatedUnderParent,
+    nestedThreadKeys,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
@@ -526,6 +539,7 @@ function useSidebarThreads(input: {
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
+    nestedThreadKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -624,6 +638,7 @@ function useSidebarThreads(input: {
       ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
+      ...partition.nestedThreads,
     ],
     settledVisibleCount,
     settledCount,
@@ -696,6 +711,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
   const settled: EnvironmentThreadShell[] = [];
+  const nested: EnvironmentThreadShell[] = [];
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({
     threads: visible,
     serverConfigs,
@@ -727,13 +743,19 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
-      (section === "snoozed"
-        ? snoozed
-        : section === "settled"
-          ? settled
-          : section === "pinned"
-            ? pinned
-            : inbox(thread)
+      (section !== "pinned" &&
+      (section !== "snoozed" || isOrchestratorThreadId(thread.id)) &&
+      input.nestedThreadKeys.has(
+        orchestratorThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      )
+        ? nested
+        : section === "snoozed"
+          ? snoozed
+          : section === "settled"
+            ? settled
+            : section === "pinned"
+              ? pinned
+              : inbox(thread)
       ).push(thread);
     }
   }
@@ -770,6 +792,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         firstValidTimestampMs(right.snoozedUntil ?? null),
     ),
     settledThreads: sortSettledThreads(settled),
+    nestedThreads: nested,
     visibleThreads: visible,
     snoozeNow: preciseNow,
   };
@@ -980,6 +1003,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
+  const orchestratorArrangement = useOrchestratorArrangement();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -1199,7 +1223,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     isSearching: isSearchingThreads,
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
-    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+    findThread: (key) => {
+      // An agent is listed under its orchestrator unless the scope hides that one's project.
+      const ref = parseScopedThreadKey(key);
+      const nestedKey = ref && orchestratorThreadKey(ref);
+      const owner =
+        nestedKey &&
+        nestedThreadKeysIn(orchestratorArrangement, chosenScopeProjectKeys).has(nestedKey)
+          ? orchestratorArrangement.ownerByThreadKey.get(nestedKey)
+          : undefined;
+      const listedKey = owner
+        ? scopedThreadKey(scopeThreadRef(owner.environmentId, owner.threadId))
+        : key;
+      return threads.find((candidate) => threadShellKey(candidate) === listedKey);
+    },
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
@@ -1327,15 +1364,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
-  const openOrchestrator = useOpenOrchestrator();
-  const orchestratorSupported = (group: SidebarProjectSnapshot) =>
-    !group.isScratch &&
-    readEnvironmentScope(group.environmentId, AuthOrchestrationOperateScope) &&
-    serverConfigs.get(group.environmentId)?.environment.capabilities.projectOrchestrators === true;
-  const openProjectOrchestrator = useStableCallback((group: SidebarProjectSnapshot) => {
-    if (isMobile) setOpenMobile(false);
-    void openOrchestrator(scopeProjectRef(group.environmentId, group.id));
-  });
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1350,9 +1378,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt("New thread") },
-              ...(orchestratorSupported(group)
-                ? [{ id: "orchestrator", label: gt("Open orchestrator") }]
-                : []),
               { id: "copy-path", label: gt("Copy path") },
               {
                 id: "toggle-notifications",
@@ -1377,9 +1402,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
-            return;
-          case "orchestrator":
-            openProjectOrchestrator(group);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -1449,6 +1471,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     optimisticDrop,
     threads: listedThreads,
     delegatedUnderParent,
+    nestedThreadKeys: nestedThreadKeysIn(orchestratorArrangement, scopedProjectKeys),
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
@@ -1550,6 +1573,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  const orchestratorSection = useSidebarOrchestrators({
+    projectGroups,
+    scopedProjectKeys,
+    openThreadKey: routeRowThreadKey,
+  });
+  // Previous and next also walk the section above; a pinned row keeps its place below.
+  const traversalRowKeys = [
+    ...orchestratorSection.threadKeys.filter((key) => !threadByKey.has(key)),
+    ...orderedRowKeys,
+  ];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -1728,6 +1761,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
           ) ?? null);
     const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
+    const threadRef = currentIndex === -1 ? parseScopedThreadKey(threadKey) : null;
+    const owner =
+      threadRef && orchestratorArrangement.ownerByThreadKey.get(orchestratorThreadKey(threadRef));
+    if (owner) return () => navigateToThread(scopeThreadRef(owner.environmentId, owner.threadId));
     return nextThread
       ? () => navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
       : shell
@@ -2446,6 +2483,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const thread = threadByKeyRef.current.get(threadKey);
         return thread ? [thread] : [];
       });
+      const selectedRefs = selectedThreads.map((thread) =>
+        scopeThreadRef(thread.environmentId, thread.id),
+      );
       const settlingThreads = selectedThreads.filter(
         (thread) => thread.settledOverride !== "settled",
       );
@@ -2516,6 +2556,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   },
                 ]
               : []),
+            ...buildOrchestratorMenuItems(
+              canOperateThreads(selectedThreads) ? readOrchestratorMenu(selectedRefs) : null,
+              messages,
+            ),
             ...(titleRegenerationMenuItem
               ? [
                   {
@@ -2565,6 +2609,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value))
       )
         return;
+      if (clicked.value && runOrchestratorMenuAction(clicked.value, selectedRefs)) {
+        clearSelection();
+        return;
+      }
       if (clicked.value?.startsWith("snooze:")) {
         const preset =
           clicked.value === "snooze:custom"
@@ -2778,7 +2826,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey) ??
+          // The Orchestrators section lists agents from projects outside the scope.
+          readThreadShell(threadRef);
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??
@@ -2789,8 +2839,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
-        const isSettled = settledThreadKeysRef.current.has(threadKey);
-        const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
+        const listedAsSnoozed = snoozedThreadKeysRef.current.has(threadKey);
+        const isNested =
+          !listedAsSnoozed &&
+          orchestratorArrangement.nestedThreadKeys.has(orchestratorThreadKey(threadRef));
+        const isSettled = isNested
+          ? thread.settledOverride === "settled"
+          : settledThreadKeysRef.current.has(threadKey);
+        const isSnoozed =
+          listedAsSnoozed ||
+          (isNested && effectiveSnoozed(thread, { now: new Date().toISOString() }));
         const isPinned = thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
@@ -2834,7 +2892,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              canRename: !fromSearch,
+              // The Orchestrators section has no title editor.
+              canRename: !fromSearch && (!isNested || isPinned),
+              isOrchestrator: isOrchestratorThreadId(thread.id),
+              orchestrators: readOrchestratorMenu([threadRef]),
               workspace: {
                 canOpenInNewTab: routeThreadKey !== threadKey,
                 canOpenInSplit: routeThreadKey !== null && routeThreadKey !== threadKey,
@@ -2858,6 +2919,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
         )
           return;
+        if (runOrchestratorMenuAction(clicked.value, [threadRef])) return;
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3095,20 +3157,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
-        const targetThread = threadByKey.get(targetRowKey);
-        if (targetDraftId === undefined && !targetThread) return false;
+        const targetThreadRef = parseScopedThreadKey(targetRowKey);
+        if (targetDraftId === undefined && !targetThreadRef) return false;
         event.preventDefault();
         event.stopPropagation();
         if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
-        else if (targetThread)
-          navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
+        else if (targetThreadRef) navigateToThread(targetThreadRef);
         return true;
       };
       const traversalDirection = threadTraversalDirectionFromCommand(command);
       if (traversalDirection !== null) {
         navigateToRowKey(
           resolveAdjacentThreadId({
-            threadIds: orderedRowKeys,
+            threadIds: traversalRowKeys,
             currentThreadId: routeRowKey,
             direction: traversalDirection,
           }),
@@ -3129,7 +3190,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
-    threadByKey,
+    traversalRowKeys,
   ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
@@ -3420,47 +3481,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   ) : null
                                 }
                                 settings={
-                                  <>
-                                    {orchestratorSupported(project) ? (
-                                      <Button
-                                        size="icon-xs"
-                                        variant="ghost-muted"
-                                        tabIndex={-1}
-                                        aria-hidden="true"
-                                        title={gt("Open {project} orchestrator", {
-                                          project: project.displayName,
-                                        })}
-                                        onPointerDown={(event) => event.stopPropagation()}
-                                        onClick={(event) => {
-                                          event.preventDefault();
-                                          event.stopPropagation();
-                                          suppressNextScopeChangeRef.current = true;
-                                          dispatchProjectScopeMenu({
-                                            type: "open-changed",
-                                            open: false,
-                                          });
-                                          openProjectOrchestrator(project);
-                                        }}
-                                      >
-                                        <NetworkIcon className="size-3.5" />
-                                      </Button>
-                                    ) : null}
-                                    <Button
-                                      size="icon-xs"
-                                      variant="ghost-muted"
-                                      tabIndex={-1}
-                                      aria-hidden="true"
-                                      title={gt("Project settings for {project}", {
-                                        project: project.displayName,
-                                      })}
-                                      onPointerDown={(event) => event.stopPropagation()}
-                                      onClick={(event) => {
-                                        void handleProjectSettings(event, project);
-                                      }}
-                                    >
-                                      <SettingsIcon className="size-3.5" />
-                                    </Button>
-                                  </>
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost-muted"
+                                    tabIndex={-1}
+                                    aria-hidden="true"
+                                    title={gt("Project settings for {project}", {
+                                      project: project.displayName,
+                                    })}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onClick={(event) => {
+                                      void handleProjectSettings(event, project);
+                                    }}
+                                  >
+                                    <SettingsIcon className="size-3.5" />
+                                  </Button>
                                 }
                               />
                             ) : (
@@ -3578,6 +3613,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </p>
             )
           ) : null}
+          {isSearchingThreads ? null : (
+            <SidebarOrchestrators
+              section={orchestratorSection}
+              openThreadKey={routeRowThreadKey}
+              revealRef={revealActiveRow}
+              onNavigate={navigateToThread}
+              onThreadContextMenu={handleThreadContextMenu}
+              onProjectContextMenu={handleProjectFolderContextMenu}
+            />
+          )}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
           !hasProjectFolders &&
@@ -3825,11 +3870,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               hiddenThreads={folder.hiddenThreads}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
-                              onOpenOrchestrator={
-                                orchestratorSupported(folder.group)
-                                  ? openProjectOrchestrator
-                                  : undefined
-                              }
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );

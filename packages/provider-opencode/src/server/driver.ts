@@ -243,6 +243,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.predictNextPrompt?.(input) ?? Effect.succeed(""),
         v2: v2.predictNextPrompt?.(input) ?? Effect.succeed(""),
       }),
+    generateBrief: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.generateBrief?.(input) ?? Effect.succeed(""),
+        v2: v2.generateBrief?.(input) ?? Effect.succeed(""),
+      }),
     generateTranscriptionPostProcessing: (input) =>
       byOpenCodeRuntime(resolve, {
         v1: v1.generateTranscriptionPostProcessing(input),

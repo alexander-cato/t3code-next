@@ -82,7 +82,6 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
-  NetworkIcon,
   NotebookPenIcon,
   DownloadIcon,
   InboxIcon,
@@ -204,7 +203,7 @@ import {
   isWindowsPlatform,
   newProjectId,
 } from "../lib/utils";
-import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
+import { useCommandPaletteOrchestratorItems } from "./CommandPaletteOrchestrators";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   applyWslEnvironmentConfiguration,
@@ -850,7 +849,7 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId,
     currentProjectId,
   );
-  const openOrchestrator = useOpenOrchestrator();
+  const orchestratorItems = useCommandPaletteOrchestratorItems(currentProject ?? null);
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
@@ -1664,34 +1663,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
-    currentProject &&
-    !isScratchProject(currentProject, scratchWorkspaceRootFor(currentProject.environmentId)) &&
-    readEnvironmentScope(currentProject.environmentId, AuthOrchestrationOperateScope) &&
-    environments.find((environment) => environment.environmentId === currentProject.environmentId)
-      ?.serverConfig?.environment.capabilities.projectOrchestrators === true
-  ) {
-    actionItems.push({
-      kind: "action",
-      value: "action:open-orchestrator",
-      searchTerms: [
-        "orchestrator",
-        "hub",
-        "workers",
-        "coordinator",
-        "parallel",
-        "queue",
-        "todo",
-        "memory",
-        "library",
-      ],
-      title: gt("Open orchestrator"),
-      icon: <NetworkIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await openOrchestrator(scopeProjectRef(currentProject.environmentId, currentProject.id));
-      },
-    });
-  }
+  actionItems.push(...orchestratorItems);
 
   if (activeThread !== null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);

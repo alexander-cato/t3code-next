@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -140,6 +141,7 @@ export const layerFromProjectStore: Layer.Layer<
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+    const orchestrators = yield* Effect.serviceOption(OrchestratorStore);
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
@@ -190,12 +192,23 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const sharedRoots = Option.isSome(orchestrators)
+          ? yield* orchestrators.value.sharedRoots(input.thread.id)
+          : [];
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
-          ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...((workspace === undefined || workspace.folders.length === 0) &&
+          sharedRoots.length === 0
+            ? {}
+            : {
+                workspace: {
+                  folders: workspace?.folders ?? [],
+                  extraRoots: [...(workspace?.extraRoots ?? []), ...sharedRoots],
+                },
+              }),
         });
       }),
     });

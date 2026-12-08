@@ -1,0 +1,80 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import type { ThreadId } from "@t3tools/contracts";
+
+import type { ProjectStatus } from "./projectStatus";
+
+export interface OrchestratorsHeaderListItem {
+  readonly type: "v2-orchestrators";
+  readonly key: "v2-orchestrators";
+  readonly collapsed: boolean;
+  /** Chats in the listed projects that need the user. */
+  readonly needsYouCount: number;
+}
+
+/** A project's orchestrator, whether or not its chat exists yet. */
+export interface OrchestratorListItem extends ProjectStatus {
+  readonly type: "v2-orchestrator";
+  readonly key: string;
+  readonly project: EnvironmentProject;
+  /** Another listed project has the same name. */
+  readonly showsEnvironment: boolean;
+  readonly threadId: ThreadId | null;
+  /** Set when there is no state to show instead. */
+  readonly lastActiveAt: string | null;
+  readonly hasAgents: boolean;
+  readonly expanded: boolean;
+}
+
+/** With nothing hidden it offers to show fewer projects. */
+export interface OrchestratorsMoreListItem {
+  readonly type: "v2-orchestrators-more";
+  readonly key: "v2-orchestrators-more";
+  readonly hiddenCount: number;
+}
+
+/** Separates the threads below from the orchestrators above. */
+export interface ThreadsHeaderListItem {
+  readonly type: "v2-threads-header";
+  readonly key: "v2-threads-header";
+}
+
+export type OrchestratorSectionListItem =
+  | OrchestratorsHeaderListItem
+  | OrchestratorListItem
+  | OrchestratorsMoreListItem
+  | ThreadsHeaderListItem;
+
+export function isOrchestratorSectionItem<Item extends { readonly type: string }>(
+  item: Item,
+): item is Extract<Item, OrchestratorSectionListItem> {
+  return item.type.startsWith("v2-orchestrator") || item.type === "v2-threads-header";
+}
+
+export function orchestratorSectionItemsAreEqual(
+  previous: { readonly type: string },
+  item: OrchestratorSectionListItem,
+): boolean {
+  return (
+    previous.type === item.type &&
+    Object.entries(item).every(
+      ([field, value]) => (previous as unknown as Record<string, unknown>)[field] === value,
+    )
+  );
+}
+
+/** Orchestrators and their open agents are listed under Orchestrators; pinned ones also stay in Pinned. */
+export function isNestedInOrchestrators(
+  thread: Pick<EnvironmentThreadShell, "environmentId" | "id" | "pinnedAt">,
+  nestedThreadKeys: ReadonlySet<string> | undefined,
+): boolean {
+  return (
+    nestedThreadKeys !== undefined &&
+    nestedThreadKeys.size > 0 &&
+    thread.pinnedAt == null &&
+    nestedThreadKeys.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))
+  );
+}

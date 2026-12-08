@@ -11,6 +11,7 @@ import {
   nextSnoozeWakeAfter,
 } from "../features/threads/threadListV2";
 import { appAtomRegistry } from "./atom-registry";
+import { orchestratorEnvironment } from "./orchestrators";
 import { environmentServerConfigsAtom } from "./server";
 import { steadyNavigationThreadShellsAtom } from "./threads";
 import { queuedThreadKeysAtom } from "./use-thread-outbox";
@@ -73,6 +74,8 @@ export function beginPendingThreadOrder(pending: PendingThreadOrder) {
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
+      nestedThreadKeys: appAtomRegistry.get(orchestratorEnvironment.arrangementAtom)
+        .nestedThreadKeys,
     });
     const next = reconcilePendingThreadOrder(current, ordered);
     if (next === null) {

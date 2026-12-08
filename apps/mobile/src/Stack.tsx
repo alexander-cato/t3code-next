@@ -73,7 +73,8 @@ import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
-import { ThreadHubSheet } from "./features/threads/ThreadHubSheet";
+import { OrchestratorFileSheet } from "./features/orchestrators/OrchestratorFileSheet";
+import { ThreadOrchestratorSheet } from "./features/orchestrators/ThreadOrchestratorSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
   FullscreenThreadRouteScreen,
@@ -835,10 +836,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
       linking: `${THREAD_LINKING_PREFIX}/notes`,
       options: sheetRoute({ detent: 0.8, androidFit: true }),
     }),
-    ThreadHub: createNativeStackScreen({
-      screen: ThreadHubSheet,
-      linking: `${THREAD_LINKING_PREFIX}/hub`,
+    ThreadOrchestrator: createNativeStackScreen({
+      screen: ThreadOrchestratorSheet,
+      linking: `${THREAD_LINKING_PREFIX}/orchestrator`,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.9 }),
+    }),
+    OrchestratorFile: createNativeStackScreen({
+      screen: OrchestratorFileSheet,
+      options: sheetRoute({ header: "solid", detent: 0.9, android: "fullScreen" }),
     }),
     GitCommit: createNativeStackScreen({
       screen: GitCommitSheet,
