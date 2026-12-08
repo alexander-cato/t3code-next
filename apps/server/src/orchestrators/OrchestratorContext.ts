@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
+
 import {
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
   OrchestratorError,
@@ -13,11 +16,7 @@ import * as Path from "effect/Path";
 const MAX_FILES = 500;
 const MAX_FILE_BYTES = ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS * 4;
 
-export const digest = (text: string) =>
-  Effect.promise(async () => {
-    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return Buffer.from(bytes).toString("hex");
-  });
+export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 const orNull = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.orElseSucceed(() => null));
@@ -90,7 +89,7 @@ const read = Effect.fn("OrchestratorContext.read")(function* (file: string) {
   if (text.includes("\0")) {
     return yield* new OrchestratorError({ message: "This file is not text." });
   }
-  return { text, version: yield* digest(text) } satisfies OrchestratorFileContent;
+  return { text, version: digest(text) } satisfies OrchestratorFileContent;
 });
 
 export const readFile = Effect.fn("OrchestratorContext.readFile")(function* (
@@ -126,5 +125,5 @@ export const writeFile = Effect.fn("OrchestratorContext.writeFile")(function* (
   }
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file, change.text);
-  return { version: yield* digest(change.text) };
+  return { version: digest(change.text) };
 });
