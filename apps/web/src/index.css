@@ -2915,6 +2915,16 @@ html[data-window-translucency="true"] .surface-glass:not([data-slot="composer-co
   background-color: var(--background);
 }
 
+/* A pending question and its reply need backing over the scrolling timeline. */
+html[data-window-translucency="true"] [data-chat-composer-top-drawer]::before,
+html[data-window-translucency="true"]
+  [data-chat-composer-form]:has([data-chat-composer-top-drawer])
+  [data-chat-composer-main-surface] {
+  background-color: var(--chat-composer-attached-surface, var(--chat-composer-glass-surface));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* Keep the bare context row transparent over the single workspace tint, and mask
    scrolling timeline rows out before they reach it. */
 html[data-window-translucency="true"] [data-slot="composer-context-strip"] {
