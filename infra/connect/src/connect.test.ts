@@ -134,6 +134,12 @@ async function createMockEnvironmentUpstream(input: {
         return;
       }
 
+      if (req.method === "GET" && url.pathname === "/incomplete") {
+        res.writeHead(200, { "content-length": "100" });
+        res.end("partial body");
+        return;
+      }
+
       if (req.method === "POST" && url.pathname === "/api/t3-connect/health") {
         const { proof } = JSON.parse(rawBody) as { proof: string };
         if (!cloudMintPublicKey) {
@@ -260,7 +266,7 @@ async function createMockEnvironmentUpstream(input: {
 
   const port = await new Promise<number>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, "::1", () => {
       const addr = server.address() as NodeNet.AddressInfo;
       resolve(addr.port);
     });
@@ -322,7 +328,7 @@ async function connectTestTunnel(options: {
       tunnelId: options.tunnelId,
       ...(options.transport ? { transport: options.transport } : {}),
     },
-    origin: { localHttpHost: "127.0.0.1", localHttpPort: options.upstreamPort },
+    origin: { localHttpHost: "[::1]", localHttpPort: options.upstreamPort },
     onConnected: resolveReady,
   });
   return {
@@ -353,6 +359,11 @@ describe("self-hosted Connect server end-to-end", () => {
       "<html><body>T3 Web</body></html>",
     );
     await NodeFSP.writeFile(NodePath.join(webDistDir, "assets", "app.js"), "console.log('ok');");
+    await NodeFSP.writeFile(NodePath.join(tmpDir, "private.txt"), "private fixture");
+    await NodeFSP.symlink(
+      NodePath.join(tmpDir, "private.txt"),
+      NodePath.join(webDistDir, "assets", "private.txt"),
+    );
 
     const apnsSent: Array<ApnsPushDispatch> = [];
     const fcmSent: Array<FcmDispatchInput> = [];
@@ -363,6 +374,7 @@ describe("self-hosted Connect server end-to-end", () => {
       CONNECT_PUBLIC_URL: "http://127.0.0.1",
       CONNECT_TUNNEL_BASE_DOMAIN: "tunnels.connect.test",
       CONNECT_DATA_DIR: tmpDir,
+      CONNECT_ALLOWED_WEB_ORIGINS: "https://app.connect.test",
       CONNECT_HOSTED_APP_HOST: "app.connect.test",
       CONNECT_WEB_DIST_DIR: webDistDir,
     });
@@ -395,6 +407,20 @@ describe("self-hosted Connect server end-to-end", () => {
       const healthRes = await fetch(`${baseUrl}/health`);
       expect(healthRes.status).toBe(200);
       expect(await healthRes.json()).toEqual({ ok: true, service: "relay" });
+
+      const preflight = await fetch(`${baseUrl}/v1/environments`, {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://app.connect.test",
+          "access-control-request-method": "GET",
+          "access-control-request-headers": "authorization,b3,traceparent",
+        },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.connect.test");
+      expect(preflight.headers.get("access-control-allow-headers")?.split(", ")).toEqual(
+        expect.arrayContaining(["authorization", "b3", "traceparent"]),
+      );
 
       const authServerMeta = (await (
         await fetch(`${baseUrl}/.well-known/oauth-authorization-server`)
@@ -447,10 +473,15 @@ describe("self-hosted Connect server end-to-end", () => {
       const codeVerifier = "verifier-secret-string-for-pkce-check-0123456789";
       const codeChallenge = sha256Base64Url(codeVerifier);
       const redirectUri = "http://127.0.0.1:41234/oidc/callback";
-      const authRes = await fetch(
-        `${baseUrl}/oauth/authorize?response_type=code&client_id=t3-connect-web&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256&scope=${encodeURIComponent("openid profile email offline_access")}&state=xyz&nonce=n1`,
-        { headers: { cookie: jar.headerValue() }, redirect: "manual" },
-      );
+      const authorizeUrl = `${baseUrl}/oauth/authorize?response_type=code&client_id=t3-connect-web&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256&scope=${encodeURIComponent("openid profile email offline_access")}&state=xyz&nonce=n1`;
+      const authorizeOptions = {
+        headers: { cookie: jar.headerValue() },
+        redirect: "manual",
+      } as const;
+      const forcedLogin = await fetch(`${authorizeUrl}&prompt=login`, authorizeOptions);
+      expect(forcedLogin.status).toBe(200);
+      expect(await forcedLogin.text()).toContain('type="password"');
+      const authRes = await fetch(authorizeUrl, authorizeOptions);
       expect(authRes.status).toBe(302);
       const redirectLocation = new URL(authRes.headers.get("location")!);
       expect(redirectLocation.searchParams.get("state")).toBe("xyz");
@@ -490,38 +521,25 @@ describe("self-hosted Connect server end-to-end", () => {
       const expectedAccountId = oidcSubjectAccountId(baseUrl, userinfo.sub);
 
       // Refresh rotation + reuse detection
-      const refreshRes1 = await fetch(`${baseUrl}/oauth/token`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "refresh_token",
-          refresh_token: tokens1.refresh_token,
-          client_id: "t3-connect-web",
-        }),
-      });
-      expect(refreshRes1.status).toBe(200);
-      const tokens2 = (await refreshRes1.json()) as { refresh_token: string; access_token: string };
-
-      const replayRes = await fetch(`${baseUrl}/oauth/token`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "refresh_token",
-          refresh_token: tokens1.refresh_token,
-          client_id: "t3-connect-web",
-        }),
-      });
-      expect(replayRes.status).toBe(400);
+      const refresh = (refreshToken: string) =>
+        fetch(`${baseUrl}/oauth/token`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: refreshToken,
+            client_id: "t3-connect-web",
+          }),
+        });
+      const concurrentRefreshes = await Promise.all([
+        refresh(tokens1.refresh_token),
+        refresh(tokens1.refresh_token),
+      ]);
+      expect(concurrentRefreshes.map(({ status }) => status).sort()).toEqual([200, 400]);
+      const rotated = concurrentRefreshes.find((response) => response.ok)!;
+      const tokens2 = (await rotated.json()) as { refresh_token: string; access_token: string };
       // Family invalidated: even tokens2.refresh_token must now fail.
-      const revokedFamilyRes = await fetch(`${baseUrl}/oauth/token`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "refresh_token",
-          refresh_token: tokens2.refresh_token,
-          client_id: "t3-connect-web",
-        }),
-      });
+      const revokedFamilyRes = await refresh(tokens2.refresh_token);
       expect(revokedFamilyRes.status).toBe(400);
 
       // RFC 8628 Device code flow
@@ -671,11 +689,11 @@ describe("self-hosted Connect server end-to-end", () => {
         environmentId: envId,
         environmentPublicKey: mockEnv.publicKeyPem,
         endpoint: {
-          httpBaseUrl: `http://127.0.0.1:${mockEnv.port}`,
-          wsBaseUrl: `ws://127.0.0.1:${mockEnv.port}`,
+          httpBaseUrl: `http://[::1]:${mockEnv.port}`,
+          wsBaseUrl: `ws://[::1]:${mockEnv.port}`,
           providerKind: "t3_relay",
         },
-        origin: { localHttpHost: "127.0.0.1", localHttpPort: mockEnv.port },
+        origin: { localHttpHost: "[::1]", localHttpPort: mockEnv.port },
         scopes: ["agent_activity_notifications", "managed_tunnels"],
       });
 
@@ -786,6 +804,20 @@ describe("self-hosted Connect server end-to-end", () => {
         proto: "https",
         body: "hello",
       });
+
+      const incomplete = await new Promise<boolean>((resolve, reject) => {
+        const request = NodeHttp.get(
+          `${baseUrl}/incomplete`,
+          { headers: { host: tunnelHostname } },
+          (response) => {
+            response.on("error", () => {});
+            response.on("close", () => resolve(response.complete));
+            response.resume();
+          },
+        );
+        request.on("error", reject);
+      });
+      expect(incomplete).toBe(false);
 
       const streamResult = await new Promise<string>((resolve, reject) => {
         const req = NodeHttp.get(
@@ -1022,7 +1054,7 @@ describe("self-hosted Connect server end-to-end", () => {
 
       // 8. Tunnel recovery + pinned_tls 426 enforcement
       const recoverOrigin = {
-        localHttpHost: "127.0.0.1",
+        localHttpHost: "[::1]",
         localHttpPort: mockEnv.port,
         transport: "pinned_tls" as const,
       };
@@ -1106,13 +1138,13 @@ describe("self-hosted Connect server end-to-end", () => {
       expect(pinnedTlsWsMessage).toBe(`ws-echo:${RELAY_PINNED_TLS_PATH}:tls-hello`);
 
       // 9. Hosted web asset serving + path traversal guard
-      const webIndexStatus = await new Promise<{ status: number; body: string }>(
-        (resolve, reject) => {
+      const getHostedAsset = (path: string) =>
+        new Promise<{ status: number; body: string; cache?: string }>((resolve, reject) => {
           const req = NodeHttp.get(
             {
               host: "127.0.0.1",
               port: bound.port,
-              path: "/",
+              path,
               headers: { host: "app.connect.test" },
             },
             (res) => {
@@ -1122,15 +1154,24 @@ describe("self-hosted Connect server end-to-end", () => {
                 resolve({
                   status: res.statusCode ?? 0,
                   body: Buffer.concat(chunks).toString("utf8"),
+                  ...(res.headers["cache-control"] ? { cache: res.headers["cache-control"] } : {}),
                 }),
               );
             },
           );
           req.on("error", reject);
-        },
-      );
+        });
+      const webIndexStatus = await getHostedAsset("/");
       expect(webIndexStatus.status).toBe(200);
       expect(webIndexStatus.body).toContain("T3 Web");
+      expect(await getHostedAsset("/assets/app.js")).toMatchObject({
+        body: "console.log('ok');",
+        cache: "public, max-age=31536000, immutable",
+      });
+      expect(await getHostedAsset("/assets/private.txt")).toMatchObject({
+        body: webIndexStatus.body,
+        cache: "no-cache",
+      });
 
       const traversalStatus = await new Promise<number>((resolve, reject) => {
         const req = NodeHttp.get(
@@ -1191,7 +1232,104 @@ describe("self-hosted Connect server end-to-end", () => {
       expect(limitedLogin.status).toBe(429);
       expect(limitedLogin.headers.get("retry-after")).toBe("60");
 
-      expect(server.db.deleteUserByEmail("alice@example.test")).toBe(true);
+      const buildLinkWithoutActivity = async (managedTunnelsEnabled: boolean) => {
+        const capabilities = {
+          notificationsEnabled: false,
+          liveActivitiesEnabled: false,
+          managedTunnelsEnabled,
+        };
+        const linkChallenge = server.environments.createLinkChallenge(
+          expectedAccountId,
+          capabilities,
+        );
+        const proof = await mockEnv.signProof(RELAY_LINK_PROOF_TYP, {
+          challenge: linkChallenge.challenge,
+          descriptor: {
+            environmentId: envId,
+            label: "Workstation",
+            platform: { os: "darwin", arch: "arm64" },
+            serverVersion: "0.0.0-test",
+            capabilities: { mcpApprovalCodes: true },
+          },
+          environmentId: envId,
+          environmentPublicKey: mockEnv.publicKeyPem,
+          endpoint: {
+            httpBaseUrl: `http://[::1]:${mockEnv.port}`,
+            wsBaseUrl: `ws://[::1]:${mockEnv.port}`,
+            providerKind: linkChallenge.providerKind,
+          },
+          origin: recoverOrigin,
+          scopes: managedTunnelsEnabled ? ["managed_tunnels"] : [],
+        });
+        return { proof, ...capabilities };
+      };
+      const linkWithoutActivity = async (managedTunnelsEnabled: boolean) => {
+        const response = await fetch(`${baseUrl}/v1/client/environment-links`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${oidcBearer}`, "content-type": "application/json" },
+          body: JSON.stringify(await buildLinkWithoutActivity(managedTunnelsEnabled)),
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as {
+          endpointRuntime: typeof linkBody.endpointRuntime | null;
+        };
+      };
+      expect((await linkWithoutActivity(false)).endpointRuntime).toBeNull();
+      expect(server.db.getAllocationByEnvironment(envId)?.connector_token_hash).toBeNull();
+      expect(server.tunnelHub.getActiveTunnelCount()).toBe(0);
+      expect(
+        server.environments.listEnvironments(expectedAccountId).environments[0],
+      ).not.toHaveProperty("transport");
+      await tunnel.close();
+      const pinnedLink = await linkWithoutActivity(true);
+      expect(pinnedLink.endpointRuntime).toMatchObject({ transport: "pinned_tls" });
+      tunnel = await connectTestTunnel({
+        server,
+        serverPort: bound.port,
+        connectorToken: pinnedLink.endpointRuntime!.connectorToken,
+        tunnelId: pinnedLink.endpointRuntime!.tunnelId,
+        transport: "pinned_tls",
+        upstreamPort: mockEnv.port,
+      });
+
+      const pendingEnrollment = await buildLinkWithoutActivity(true);
+      const registrationInput = {
+        cloudUserId: expectedAccountId,
+        tunnelId: pinnedLink.endpointRuntime!.tunnelId,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: mockEnv.port },
+      };
+      const pendingRegistration = {
+        ...registrationInput,
+        proof: await mockEnv.signProof(RELAY_MANAGED_TUNNEL_RECOVERY_TYP, {
+          ...registrationInput,
+          action: "register",
+          environmentId: envId,
+        }),
+      };
+      const pinnedLinkRow = server.db.getEnvironmentLinkForUser(expectedAccountId, envId)!;
+      const replacementKey = NodeCrypto.generateKeyPairSync("ed25519").publicKey.export({
+        format: "pem",
+        type: "spki",
+      });
+      server.db.upsertEnvironmentLink({
+        ...pinnedLinkRow,
+        environment_public_key: replacementKey.toString(),
+      });
+      await expect(
+        server.environments.registerManagedEndpointRecovery(
+          envId,
+          mockEnv.publicKeyPem,
+          pendingRegistration,
+        ),
+      ).rejects.toMatchObject({ kind: "auth_invalid" });
+      expect(server.db.getAllocationByEnvironment(envId)?.origin_json).toContain("pinned_tls");
+      expect(server.db.deleteUserByEmail("alice@example.test", baseUrl, TEST_NOW_ISO)).toBe(true);
+      await expect(
+        server.environments.linkEnvironment(expectedAccountId, pendingEnrollment, userinfo.sub),
+      ).rejects.toMatchObject({ kind: "auth_invalid" });
+      expect(server.db.listEnvironmentLinksForUser(expectedAccountId)).toEqual([]);
+      expect(server.db.getAllocationByEnvironment(envId)?.connector_token_hash).toBeNull();
+      expect(server.tunnelHub.isTunnelConnected(pinnedLink.endpointRuntime!.tunnelId)).toBe(false);
       const deletedUserInfo = await fetch(`${baseUrl}/oauth/userinfo`, {
         headers: { authorization: `Bearer ${oidcBearer}` },
       });
@@ -1215,6 +1353,52 @@ describe("self-hosted Connect server end-to-end", () => {
       await mockEnv.close();
       await server.close();
       await NodeFSP.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires an external OIDC access token scoped to Connect", async () => {
+    const { publicKey, privateKey } = await jose.generateKeyPair("ES256");
+    const jwk = { ...(await jose.exportJWK(publicKey)), kid: "test" };
+    let issuer: string;
+    const oidcStub = NodeHttp.createServer((request, response) => {
+      const body = request.url === "/jwks" ? { keys: [jwk] } : { jwks_uri: `${issuer}/jwks` };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => oidcStub.listen(0, "127.0.0.1", resolve));
+    issuer = `http://127.0.0.1:${(oidcStub.address() as NodeNet.AddressInfo).port}`;
+    const env = { CONNECT_DB_PATH: ":memory:", CONNECT_EXTERNAL_OIDC_ISSUER: issuer };
+    expect(() => loadConnectConfig(env)).toThrow("CONNECT_EXTERNAL_OIDC_AUDIENCE");
+    const server = await createConnectServer(
+      loadConnectConfig({
+        ...env,
+        CONNECT_EXTERNAL_OIDC_AUDIENCE: "t3-connect",
+      }),
+    );
+    try {
+      const tokenFor = (typ: string, audience: string, exp?: number) =>
+        new jose.SignJWT(exp === undefined ? {} : { exp })
+          .setProtectedHeader({ alg: "ES256", kid: "test", typ })
+          .setIssuer(issuer)
+          .setAudience(audience)
+          .setSubject("alice")
+          .setIssuedAt(TEST_NOW_SEC)
+          .sign(privateKey);
+      const expires = TEST_NOW_SEC + 60;
+      const accessToken = await tokenFor("at+jwt", "t3-connect", expires);
+      expect(await server.crypto.verifyClientBearerToken(accessToken)).toMatchObject({
+        subject: "alice",
+      });
+      for (const token of [
+        await tokenFor("JWT", "t3-connect", expires),
+        await tokenFor("at+jwt", "another-app", expires),
+        await tokenFor("at+jwt", "t3-connect"),
+      ]) {
+        expect(await server.crypto.verifyClientBearerToken(token)).toBeNull();
+      }
+    } finally {
+      await server.close();
+      await new Promise<void>((resolve) => oidcStub.close(() => resolve()));
     }
   });
 

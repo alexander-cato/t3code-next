@@ -25,6 +25,7 @@ import {
   RelayMobileRegistrationScope,
 } from "@t3tools/contracts/relay";
 import { normalizeRelayIssuer } from "@t3tools/shared/relayJwt";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -41,6 +42,10 @@ import { ConnectServiceError, type EnvironmentService } from "./EnvironmentServi
 import type { HookService } from "./HookService.ts";
 import type { PushService } from "./PushService.ts";
 import { type RelayCrypto, sha256Hex } from "./RelayCrypto.ts";
+
+const LocalConnectUserId = Context.Reference<string | undefined>("connect/LocalConnectUserId", {
+  defaultValue: () => undefined,
+});
 
 export interface RelayApiDeps {
   readonly config: ConnectConfig;
@@ -214,6 +219,10 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
             userId: principal.accountId,
             token,
           }),
+          Effect.provideService(
+            LocalConnectUserId,
+            principal.mode === "builtin_oidc" ? principal.subject : undefined,
+          ),
         );
       }),
     })),
@@ -418,8 +427,9 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
       .handle("linkEnvironment", ({ payload }) =>
         Effect.gen(function* () {
           const principal = yield* RelayClientPrincipal;
+          const localUserId = yield* LocalConnectUserId;
           return yield* Effect.tryPromise({
-            try: () => deps.environments.linkEnvironment(principal.userId, payload),
+            try: () => deps.environments.linkEnvironment(principal.userId, payload, localUserId),
             catch: mapEnvironmentLinkError,
           });
         }),

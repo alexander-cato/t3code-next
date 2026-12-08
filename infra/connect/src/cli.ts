@@ -173,7 +173,7 @@ async function runCli(argv: ReadonlyArray<string>): Promise<void> {
 
       if (sub === "delete") {
         const email = (parseFlag(flags, "email") ?? (await promptLine("Email: "))).toLowerCase();
-        const deleted = db.deleteUserByEmail(email);
+        const deleted = db.deleteUserByEmail(email, config.publicUrl, new Date().toISOString());
         if (!deleted) throw new Error(`User not found: ${email}`);
         console.log(`Deleted user ${email}`);
         return;

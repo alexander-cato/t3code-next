@@ -82,7 +82,7 @@ function applyCorsHeaders(
   headers.set("access-control-allow-credentials", "true");
   headers.set(
     "access-control-allow-headers",
-    "authorization, content-type, dpop, x-t3-relay-delivery",
+    "authorization, b3, content-type, dpop, traceparent, x-t3-relay-delivery",
   );
   headers.set("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   headers.append("vary", "Origin");
@@ -107,8 +107,21 @@ function readNodeRequestBody(req: NodeHttp.IncomingMessage): Promise<Buffer | nu
   });
 }
 
+async function indexHostedWebAssets(webDistDir: string): Promise<ReadonlyMap<string, string>> {
+  const files = await NodeFSP.readdir(webDistDir, { recursive: true, withFileTypes: true });
+  return new Map(
+    files
+      .filter((file) => file.isFile())
+      .map((file) => {
+        const path = NodePath.join(file.parentPath, file.name);
+        const relativePath = NodePath.relative(webDistDir, path).split(NodePath.sep).join("/");
+        return [relativePath, path];
+      }),
+  );
+}
+
 async function serveHostedWebAsset(
-  webDistDir: string,
+  assets: ReadonlyMap<string, string>,
   req: NodeHttp.IncomingMessage,
   res: NodeHttp.ServerResponse,
 ): Promise<void> {
@@ -127,26 +140,15 @@ async function serveHostedWebAsset(
     return;
   }
 
-  const rootResolved = NodePath.resolve(webDistDir);
-  const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/u, "");
-  let targetPath = NodePath.resolve(rootResolved, relPath);
-  if (targetPath !== rootResolved && !targetPath.startsWith(rootResolved + NodePath.sep)) {
+  if (pathname.split(/[\\/]/u).includes("..")) {
     res.writeHead(403);
     res.end("Forbidden");
     return;
   }
 
-  const readRegularFile = async (filePath: string) => {
-    const stat = await NodeFSP.stat(filePath).catch(() => null);
-    if (!stat || !stat.isFile()) return null;
-    return filePath;
-  };
-
-  let fileToServe = await readRegularFile(targetPath);
-  if (!fileToServe) {
-    targetPath = NodePath.join(rootResolved, "index.html");
-    fileToServe = await readRegularFile(targetPath);
-  }
+  const relativePath = pathname.replace(/^\/+/u, "");
+  const requestedAsset = assets.get(relativePath);
+  const fileToServe = requestedAsset ?? assets.get("index.html");
   if (!fileToServe) {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("Not Found");
@@ -155,7 +157,7 @@ async function serveHostedWebAsset(
 
   const ext = NodePath.extname(fileToServe).toLowerCase();
   const contentType = CONTENT_TYPES.get(ext) ?? "application/octet-stream";
-  const isImmutableAsset = pathname.startsWith("/assets/");
+  const isImmutableAsset = requestedAsset !== undefined && relativePath.startsWith("assets/");
   const body = await NodeFSP.readFile(fileToServe);
   res.writeHead(200, {
     "content-type": contentType,
@@ -190,6 +192,10 @@ export async function createConnectServer(
     readonly pushTransport?: PushTransport;
   },
 ): Promise<ConnectServerHandle> {
+  const hostedAssets =
+    config.hostedAppHost && config.webDistDir
+      ? await indexHostedWebAssets(config.webDistDir)
+      : null;
   const db = new ConnectDatabase(config.dbPath);
   const crypto = await RelayCrypto.create(config, db);
 
@@ -230,8 +236,8 @@ export async function createConnectServer(
         return;
       }
 
-      if (config.hostedAppHost && config.webDistDir && hostname === config.hostedAppHost) {
-        await serveHostedWebAsset(config.webDistDir, req, res);
+      if (hostedAssets && hostname === config.hostedAppHost) {
+        await serveHostedWebAsset(hostedAssets, req, res);
         return;
       }
 
@@ -318,16 +324,20 @@ export async function createConnectServer(
   });
 
   server.on("upgrade", (req, socket, head) => {
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    } catch {
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     const hostname = extractRequestHostname(req);
     if (isTunnelSubdomain(hostname, config.tunnelBaseDomain)) {
-      tunnelHub.handleTunnelUpgrade(req, socket, head, hostname);
+      tunnelHub.handleTunnelUpgrade(req, socket, head, hostname, pathname);
       return;
     }
 
-    if (
-      hostname === publicHostname &&
-      new URL(req.url ?? "/", "http://localhost").pathname === "/v1/tunnel/connect"
-    ) {
+    if (hostname === publicHostname && pathname === "/v1/tunnel/connect") {
       tunnelHub.handleAgentConnect(req, socket, head);
       return;
     }

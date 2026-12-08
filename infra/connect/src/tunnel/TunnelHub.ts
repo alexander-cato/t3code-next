@@ -43,6 +43,7 @@ interface ActiveTunnelEntry {
   readonly mux: RelayTunnelMux;
   readonly ws: WebSocket;
   readonly connectedAt: string;
+  readonly tokenHash: string;
 }
 
 function parseAllocationOrigin(
@@ -90,12 +91,19 @@ export class TunnelHub {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   private readonly activeByTunnelId = new Map<string, ActiveTunnelEntry>();
   private readonly onTunnelConnected?: (environmentId: string) => void;
+  private readonly checkRevocations: ReturnType<typeof setInterval>;
 
   constructor(options: {
     readonly db: ConnectDatabase;
     readonly onTunnelConnected?: (environmentId: string) => void;
   }) {
     this.db = options.db;
+    // Account management runs in a separate process and can revoke an idle tunnel.
+    this.checkRevocations = setInterval(() => {
+      for (const tunnelId of this.activeByTunnelId.keys()) {
+        this.getActiveTunnel(this.db.getAllocationByTunnelId(tunnelId), tunnelId);
+      }
+    }, 5_000).unref();
     if (options.onTunnelConnected) {
       this.onTunnelConnected = options.onTunnelConnected;
     }
@@ -106,8 +114,16 @@ export class TunnelHub {
   }
 
   isTunnelConnected(tunnelId: string): boolean {
+    return this.getActiveTunnel(this.db.getAllocationByTunnelId(tunnelId), tunnelId) !== undefined;
+  }
+
+  private getActiveTunnel(allocation: ManagedEndpointAllocationRow | undefined, tunnelId: string) {
     const entry = this.activeByTunnelId.get(tunnelId);
-    return entry !== undefined && entry.mux.isOpen;
+    if (entry && entry.tokenHash !== allocation?.connector_token_hash) {
+      this.disconnectTunnel(tunnelId);
+      return undefined;
+    }
+    return entry?.mux.isOpen ? entry : undefined;
   }
 
   disconnectTunnel(tunnelId: string): void {
@@ -118,6 +134,7 @@ export class TunnelHub {
   }
 
   closeAll(): void {
+    clearInterval(this.checkRevocations);
     for (const entry of this.activeByTunnelId.values()) {
       entry.mux.close(1001, "Server shutting down");
     }
@@ -186,6 +203,7 @@ export class TunnelHub {
         mux,
         ws,
         connectedAt: nowIso,
+        tokenHash,
       };
       this.activeByTunnelId.set(allocation.tunnel_id, entry);
       this.db.updateAllocationReadyAt(allocation.tunnel_id, nowIso, nowIso);
@@ -213,8 +231,8 @@ export class TunnelHub {
       return;
     }
 
-    const active = this.activeByTunnelId.get(allocation.tunnel_id);
-    if (!active || !active.mux.isOpen) {
+    const active = this.getActiveTunnel(allocation, allocation.tunnel_id);
+    if (!active) {
       writeJson(res, 530, { status: 530, error: "tunnel_offline" });
       return;
     }
@@ -245,6 +263,8 @@ export class TunnelHub {
         createConnection: () => stream as unknown as NodeNet.Socket,
       },
       (proxyRes) => {
+        proxyRes.on("error", () => res.destroy());
+        proxyRes.on("aborted", () => res.destroy());
         if (!res.headersSent) {
           res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
         }
@@ -281,6 +301,7 @@ export class TunnelHub {
     socket: NodeStream.Duplex,
     head: Buffer,
     hostname: string,
+    pathname: string,
   ): void {
     const allocation = this.db.getAllocationByHostname(hostname.toLowerCase());
     if (!allocation) {
@@ -288,7 +309,6 @@ export class TunnelHub {
       return;
     }
     const origin = parseAllocationOrigin(allocation);
-    const pathname = new URL(req.url ?? "/", "https://tunnel.local").pathname;
     if (origin?.transport === "pinned_tls" && pathname !== RELAY_PINNED_TLS_PATH) {
       writeSocketHttpError(
         socket,
@@ -298,8 +318,8 @@ export class TunnelHub {
       return;
     }
 
-    const active = this.activeByTunnelId.get(allocation.tunnel_id);
-    if (!active || !active.mux.isOpen) {
+    const active = this.getActiveTunnel(allocation, allocation.tunnel_id);
+    if (!active) {
       writeSocketHttpError(socket, "530 Origin Unreachable", "Tunnel connector is offline");
       return;
     }
@@ -371,8 +391,8 @@ export class TunnelHub {
     if (allocation && parseAllocationOrigin(allocation)?.transport === "pinned_tls") {
       return { ok: false, reason: "offline", message: "Tunnel requires pinned TLS" };
     }
-    const active = this.activeByTunnelId.get(tunnelId);
-    if (!active || !active.mux.isOpen) {
+    const active = this.getActiveTunnel(allocation, tunnelId);
+    if (!active) {
       return { ok: false, reason: "offline", message: "Tunnel connector is offline" };
     }
     const stream = active.mux.openStream();

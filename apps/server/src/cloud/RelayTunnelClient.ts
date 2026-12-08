@@ -13,7 +13,7 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 
-import { isLoopbackEndpointOrigin } from "./linkChecks.ts";
+import { isLoopbackEndpointOrigin, normalizeHostname } from "./linkChecks.ts";
 
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 30_000;
@@ -57,9 +57,8 @@ function tunnelWebSocketUrl(relayUrl: string): string {
 }
 
 function originUrlString(origin: RelayManagedEndpointOrigin): string {
-  const host = origin.localHttpHost.includes(":")
-    ? `[${origin.localHttpHost}]`
-    : origin.localHttpHost;
+  const hostname = normalizeHostname(origin.localHttpHost);
+  const host = hostname.includes(":") ? `[${hostname}]` : hostname;
   return `http://${host}:${origin.localHttpPort}`;
 }
 
@@ -120,7 +119,7 @@ export function connectRelayTunnel(options: ConnectRelayTunnelOptions): RelayTun
       return;
     }
     const localSocket = NodeNet.createConnection({
-      host: options.origin.localHttpHost,
+      host: normalizeHostname(options.origin.localHttpHost),
       port: options.origin.localHttpPort,
       allowHalfOpen: true,
     });

@@ -51,7 +51,7 @@ import { RelayCrypto, randomHex, randomOpaqueToken, sha256Hex } from "./RelayCry
 
 const LINK_CHALLENGE_TTL_MS = 10 * 60 * 1_000;
 const RELAY_PROOF_TTL_SEC = 120;
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 
 type NonEmptyString = typeof TrimmedNonEmptyString.Type;
 
@@ -203,6 +203,7 @@ export class EnvironmentService {
   async linkEnvironment(
     userId: string,
     request: RelayEnvironmentLinkRequest,
+    localUserId: string | undefined,
   ): Promise<RelayEnvironmentLinkResponse> {
     let unverifiedClaims: jose.JWTPayload;
     let protectedHeader: jose.ProtectedHeaderParameters;
@@ -300,7 +301,8 @@ export class EnvironmentService {
     }
     const scopeSet = new Set(proof.scopes);
     if (
-      !scopeSet.has("agent_activity_notifications") ||
+      ((request.notificationsEnabled || request.liveActivitiesEnabled) &&
+        !scopeSet.has("agent_activity_notifications")) ||
       (managedTunnelsEnabled && !scopeSet.has("managed_tunnels"))
     ) {
       throw new ConnectServiceError({
@@ -309,81 +311,109 @@ export class EnvironmentService {
       });
     }
 
-    const existingLink = this.db.getEnvironmentLinkForUser(userId, proof.environmentId);
-    if (
-      this.db
-        .listEnvironmentLinksByEnvironment(proof.environmentId)
-        .some((link) => link.environment_public_key.trim() !== proof.environmentPublicKey.trim())
-    ) {
-      throw new ConnectServiceError({
-        kind: "link_proof_invalid",
-        reason: "environment_key_mismatch",
+    const { endpoint, endpointRuntime, environmentCredential, disconnectedTunnelId } =
+      this.db.transaction(() => {
+        if (
+          !this.config.externalOidcIssuer &&
+          (!localUserId || !this.db.findUserById(localUserId))
+        ) {
+          throw new ConnectServiceError({ kind: "auth_invalid", reason: "invalid_bearer" });
+        }
+
+        const existingLink = this.db.getEnvironmentLinkForUser(userId, proof.environmentId);
+        if (
+          this.db
+            .listEnvironmentLinksByEnvironment(proof.environmentId)
+            .some(
+              (link) => link.environment_public_key.trim() !== proof.environmentPublicKey.trim(),
+            )
+        ) {
+          throw new ConnectServiceError({
+            kind: "link_proof_invalid",
+            reason: "environment_key_mismatch",
+          });
+        }
+        if (
+          managedTunnelsEnabled &&
+          !LOOPBACK_HOSTS.has(proof.origin.localHttpHost.toLowerCase())
+        ) {
+          throw new ConnectServiceError({
+            kind: "link_proof_invalid",
+            reason: "origin_not_allowed",
+          });
+        }
+
+        let endpoint: RelayManagedEndpoint;
+        let endpointRuntime: RelayManagedEndpointRuntimeConfig | null = null;
+        let disconnectedTunnelId: string | undefined;
+
+        if (managedTunnelsEnabled) {
+          const existingAlloc = this.db.getAllocationByEnvironment(proof.environmentId);
+          const endpointKey = existingAlloc?.endpoint_key ?? randomHex(8);
+          const tunnelId = existingAlloc?.tunnel_id ?? NodeCrypto.randomUUID();
+          const tunnelName = existingAlloc?.tunnel_name ?? `t3relay-${endpointKey}`;
+          const hostname =
+            existingAlloc?.hostname ?? `${endpointKey}.${this.config.tunnelBaseDomain}`;
+          const connectorToken = randomOpaqueToken(32);
+
+          disconnectedTunnelId = tunnelId;
+          this.db.upsertAllocation({
+            environment_id: proof.environmentId,
+            endpoint_key: endpointKey,
+            tunnel_id: tunnelId,
+            tunnel_name: tunnelName,
+            hostname,
+            connector_token_hash: sha256Hex(connectorToken),
+            origin_json: JSON.stringify(proof.origin),
+            ready_at: null,
+            created_at: existingAlloc?.created_at ?? nowIso,
+            updated_at: nowIso,
+          });
+
+          endpoint = {
+            httpBaseUrl: `https://${hostname}`,
+            wsBaseUrl: `wss://${hostname}`,
+            providerKind: "t3_relay",
+          };
+          endpointRuntime = {
+            providerKind: "t3_relay",
+            connectorToken,
+            tunnelId,
+            tunnelName,
+            ...(proof.origin.transport === "pinned_tls"
+              ? { transport: "pinned_tls" as const }
+              : {}),
+          };
+        } else {
+          endpoint = proof.endpoint;
+          endpointRuntime = null;
+        }
+
+        const environmentCredential = randomOpaqueToken(32);
+        this.db.upsertEnvironmentLink({
+          user_id: userId,
+          environment_id: proof.environmentId,
+          environment_public_key: proof.environmentPublicKey,
+          credential_hash: sha256Hex(environmentCredential),
+          label: proof.descriptor.label,
+          http_base_url: endpoint.httpBaseUrl,
+          ws_base_url: endpoint.wsBaseUrl,
+          provider_kind: endpoint.providerKind,
+          notifications_enabled: request.notificationsEnabled ? 1 : 0,
+          live_activities_enabled: request.liveActivitiesEnabled ? 1 : 0,
+          hold_webhooks_while_offline: existingLink?.hold_webhooks_while_offline ?? 0,
+          linked_at: nowIso,
+        });
+        if (!managedTunnelsEnabled) {
+          disconnectedTunnelId = this.db.clearUnownedAllocationConnector(
+            proof.environmentId,
+            nowIso,
+          );
+        }
+
+        return { endpoint, endpointRuntime, environmentCredential, disconnectedTunnelId };
       });
-    }
-    if (managedTunnelsEnabled && !LOOPBACK_HOSTS.has(proof.origin.localHttpHost.toLowerCase())) {
-      throw new ConnectServiceError({
-        kind: "link_proof_invalid",
-        reason: "origin_not_allowed",
-      });
-    }
-
-    let endpoint: RelayManagedEndpoint;
-    let endpointRuntime: RelayManagedEndpointRuntimeConfig | null = null;
-
-    if (managedTunnelsEnabled) {
-      const existingAlloc = this.db.getAllocationByEnvironment(proof.environmentId);
-      const endpointKey = existingAlloc?.endpoint_key ?? randomHex(8);
-      const tunnelId = existingAlloc?.tunnel_id ?? NodeCrypto.randomUUID();
-      const tunnelName = existingAlloc?.tunnel_name ?? `t3relay-${endpointKey}`;
-      const hostname = existingAlloc?.hostname ?? `${endpointKey}.${this.config.tunnelBaseDomain}`;
-      const connectorToken = randomOpaqueToken(32);
-
-      this.tunnelHub.disconnectTunnel(tunnelId);
-      this.db.upsertAllocation({
-        environment_id: proof.environmentId,
-        endpoint_key: endpointKey,
-        tunnel_id: tunnelId,
-        tunnel_name: tunnelName,
-        hostname,
-        connector_token_hash: sha256Hex(connectorToken),
-        origin_json: JSON.stringify(proof.origin),
-        ready_at: null,
-        created_at: existingAlloc?.created_at ?? nowIso,
-        updated_at: nowIso,
-      });
-
-      endpoint = {
-        httpBaseUrl: `https://${hostname}`,
-        wsBaseUrl: `wss://${hostname}`,
-        providerKind: "t3_relay",
-      };
-      endpointRuntime = {
-        providerKind: "t3_relay",
-        connectorToken,
-        tunnelId,
-        tunnelName,
-        ...(proof.origin.transport === "pinned_tls" ? { transport: "pinned_tls" as const } : {}),
-      };
-    } else {
-      endpoint = proof.endpoint;
-      endpointRuntime = null;
-    }
-
-    const environmentCredential = randomOpaqueToken(32);
-    this.db.upsertEnvironmentLink({
-      user_id: userId,
-      environment_id: proof.environmentId,
-      environment_public_key: proof.environmentPublicKey,
-      credential_hash: sha256Hex(environmentCredential),
-      label: proof.descriptor.label,
-      http_base_url: endpoint.httpBaseUrl,
-      ws_base_url: endpoint.wsBaseUrl,
-      provider_kind: endpoint.providerKind,
-      notifications_enabled: request.notificationsEnabled ? 1 : 0,
-      live_activities_enabled: request.liveActivitiesEnabled ? 1 : 0,
-      hold_webhooks_while_offline: existingLink?.hold_webhooks_while_offline ?? 0,
-      linked_at: nowIso,
-    });
+    if (disconnectedTunnelId) this.tunnelHub.disconnectTunnel(disconnectedTunnelId);
 
     return {
       ok: true,
@@ -400,7 +430,9 @@ export class EnvironmentService {
   listEnvironments(userId: string): RelayListEnvironmentsResponse {
     const links = this.db.listEnvironmentLinksForUser(userId);
     const environments: Array<RelayClientEnvironmentRecord> = links.map((link) => {
-      const allocation = this.db.getAllocationByEnvironment(link.environment_id);
+      const allocation = isManagedEndpointProviderKind(toProviderKind(link.provider_kind))
+        ? this.db.getAllocationByEnvironment(link.environment_id)
+        : undefined;
       const origin = allocation ? parseOriginJson(allocation.origin_json) : null;
       const endpoint = formatEndpointFromAllocation(
         link.provider_kind,
@@ -420,15 +452,11 @@ export class EnvironmentService {
   }
 
   unlinkEnvironment(userId: string, environmentId: string): RelayOkResponse {
-    this.db.deleteEnvironmentLink(userId, environmentId);
-    const remainingLinks = this.db.listEnvironmentLinksByEnvironment(environmentId);
-    if (remainingLinks.length === 0) {
-      const allocation = this.db.getAllocationByEnvironment(environmentId);
-      if (allocation) {
-        this.tunnelHub.disconnectTunnel(allocation.tunnel_id);
-        this.db.clearAllocationConnector(environmentId, new Date().toISOString());
-      }
-    }
+    const tunnelId = this.db.transaction(() => {
+      this.db.deleteEnvironmentLink(userId, environmentId);
+      return this.db.clearUnownedAllocationConnector(environmentId, new Date().toISOString());
+    });
+    if (tunnelId) this.tunnelHub.disconnectTunnel(tunnelId);
     return { ok: true };
   }
 
@@ -476,23 +504,28 @@ export class EnvironmentService {
         reason: "not_authorized",
       });
     }
-    const link = this.db.getEnvironmentLinkForUser(request.cloudUserId, environmentId);
-    const allocation = this.db.getAllocationByEnvironment(environmentId);
-    if (
-      !link ||
-      !isManagedEndpointProviderKind(toProviderKind(link.provider_kind)) ||
-      !allocation ||
-      allocation.tunnel_id !== request.tunnelId ||
-      allocation.connector_token_hash === null
-    ) {
-      return { status: "recovery_required" };
-    }
-    this.db.updateAllocationOrigin(
-      environmentId,
-      JSON.stringify(request.origin),
-      new Date().toISOString(),
-    );
-    return { status: "ready" };
+    return this.db.transaction(() => {
+      const link = this.db.getEnvironmentLinkForUser(request.cloudUserId, environmentId);
+      const allocation = this.db.getAllocationByEnvironment(environmentId);
+      if (
+        !link ||
+        !isManagedEndpointProviderKind(toProviderKind(link.provider_kind)) ||
+        !allocation ||
+        allocation.tunnel_id !== request.tunnelId ||
+        allocation.connector_token_hash === null
+      ) {
+        return { status: "recovery_required" };
+      }
+      if (link.environment_public_key !== environmentPublicKey) {
+        throw new ConnectServiceError({ kind: "auth_invalid", reason: "not_authorized" });
+      }
+      this.db.updateAllocationOrigin(
+        environmentId,
+        JSON.stringify(request.origin),
+        new Date().toISOString(),
+      );
+      return { status: "ready" };
+    });
   }
 
   async recoverManagedEndpoint(
@@ -525,20 +558,7 @@ export class EnvironmentService {
         reason: "not_authorized",
       });
     }
-    const link = this.db.getEnvironmentLinkForUser(request.cloudUserId, environmentId);
-    const allocation = this.db.getAllocationByEnvironment(environmentId);
     if (
-      !link ||
-      !isManagedEndpointProviderKind(toProviderKind(link.provider_kind)) ||
-      !allocation
-    ) {
-      throw new ConnectServiceError({
-        kind: "connect_not_authorized",
-        reason: "managed_endpoint_allocation_not_found",
-      });
-    }
-    if (
-      link.environment_public_key !== environmentPublicKey ||
       !LOOPBACK_HOSTS.has(request.origin.localHttpHost.toLowerCase()) ||
       !this.db.consumeDpopJti(
         `recovery:${environmentId}:${payload.jti}`,
@@ -551,9 +571,27 @@ export class EnvironmentService {
 
     const nowIso = new Date().toISOString();
     const connectorToken = randomOpaqueToken(32);
+    const allocation = this.db.transaction(() => {
+      const link = this.db.getEnvironmentLinkForUser(request.cloudUserId, environmentId);
+      const existingAllocation = this.db.getAllocationByEnvironment(environmentId);
+      if (
+        !link ||
+        !isManagedEndpointProviderKind(toProviderKind(link.provider_kind)) ||
+        !existingAllocation
+      ) {
+        throw new ConnectServiceError({
+          kind: "connect_not_authorized",
+          reason: "managed_endpoint_allocation_not_found",
+        });
+      }
+      if (link.environment_public_key !== environmentPublicKey) {
+        throw new ConnectServiceError({ kind: "auth_invalid", reason: "not_authorized" });
+      }
+      this.db.rotateAllocationConnectorTokenHash(environmentId, sha256Hex(connectorToken), nowIso);
+      this.db.updateAllocationOrigin(environmentId, JSON.stringify(request.origin), nowIso);
+      return existingAllocation;
+    });
     this.tunnelHub.disconnectTunnel(allocation.tunnel_id);
-    this.db.rotateAllocationConnectorTokenHash(environmentId, sha256Hex(connectorToken), nowIso);
-    this.db.updateAllocationOrigin(environmentId, JSON.stringify(request.origin), nowIso);
 
     return {
       endpoint: managedEndpointForHostname(allocation.hostname),

@@ -312,13 +312,32 @@ export class RelayCrypto {
     externalIssuer: string,
   ): Promise<VerifiedClientPrincipal | null> {
     try {
+      const audience = this.config.externalOidcAudience;
+      if (!audience) return null;
       const jwks = await this.getExternalJwksResolver(externalIssuer);
-      const { payload } = await jose.jwtVerify(token, jwks, {
+      const { payload, protectedHeader } = await jose.jwtVerify(token, jwks, {
         issuer: [externalIssuer, `${externalIssuer}/`],
-        ...(this.config.externalOidcAudience ? { audience: this.config.externalOidcAudience } : {}),
-        clockTolerance: 30,
+        audience,
+        algorithms: [
+          "RS256",
+          "RS384",
+          "RS512",
+          "PS256",
+          "PS384",
+          "PS512",
+          "ES256",
+          "ES384",
+          "ES512",
+          "EdDSA",
+        ],
+        requiredClaims: ["sub", "iat", "exp"],
       });
-      if (typeof payload.sub !== "string" || payload.sub.length === 0) {
+      const tokenType = protectedHeader.typ?.toLowerCase();
+      const isAccessToken =
+        tokenType === "at+jwt" ||
+        tokenType === "application/at+jwt" ||
+        (tokenType === "jwt" && payload.typ === "Bearer");
+      if (!isAccessToken || typeof payload.sub !== "string" || !payload.sub) {
         return null;
       }
       const normalizedIssuer = normalizeRelayIssuer(

@@ -4,7 +4,7 @@ import * as jose from "jose";
 import * as NodeCrypto from "node:crypto";
 
 import type { ConnectConfig } from "../config.ts";
-import type { ConnectDatabase, UserRow } from "../db.ts";
+import type { ConnectDatabase, OidcRefreshTokenRow, UserRow } from "../db.ts";
 import {
   hashPassword,
   randomOpaqueToken,
@@ -98,6 +98,7 @@ interface AuthorizeParams {
   readonly codeChallenge: string;
   readonly state: string;
   readonly nonce: string;
+  readonly prompt: string;
 }
 
 function readAuthorizeParams(params: URLSearchParams): AuthorizeParams | null {
@@ -122,6 +123,7 @@ function readAuthorizeParams(params: URLSearchParams): AuthorizeParams | null {
     codeChallenge,
     state: params.get("state") ?? "",
     nonce: params.get("nonce") ?? "",
+    prompt: params.get("prompt") ?? "",
   };
 }
 
@@ -151,6 +153,7 @@ function authorizeQueryString(params: AuthorizeParams | null): string {
   });
   if (params.state) sp.set("state", params.state);
   if (params.nonce) sp.set("nonce", params.nonce);
+  if (params.prompt) sp.set("prompt", params.prompt);
   return sp.toString();
 }
 
@@ -564,7 +567,7 @@ export class OidcProvider {
     }
 
     const user = this.readAuthenticatedSessionUser(request);
-    if (!user) {
+    if (!user || authParams.prompt.split(/\s+/u).includes("login")) {
       return this.renderLoginForm({ authorize: authParams });
     }
     return this.redirectWithAuthorizationCode(user, authParams);
@@ -604,6 +607,7 @@ export class OidcProvider {
     if (
       user &&
       authorize &&
+      !authorize.prompt.split(/\s+/u).includes("login") &&
       this.isAllowedClientId(authorize.clientId) &&
       this.isAllowedRedirectUri(authorize.redirectUri)
     ) {
@@ -874,8 +878,8 @@ export class OidcProvider {
     readonly clientId: string;
     readonly scope: string;
     readonly nonce?: string | null;
-    readonly familyId?: string;
-  }) {
+    readonly previousRefreshToken?: OidcRefreshTokenRow;
+  }): Promise<Response> {
     const nowSec = Math.floor(Date.now() / 1_000);
     const accessToken = await new jose.SignJWT({
       scope: input.scope,
@@ -910,25 +914,33 @@ export class OidcProvider {
 
     const rawRefreshToken = randomOpaqueToken(32);
     const refreshTokenHash = sha256Hex(rawRefreshToken);
-    this.db.insertOidcRefreshToken({
+    const refreshRow: OidcRefreshTokenRow = {
       token_hash: refreshTokenHash,
-      family_id: input.familyId ?? NodeCrypto.randomUUID(),
+      family_id: input.previousRefreshToken?.family_id ?? NodeCrypto.randomUUID(),
       user_id: input.user.id,
       client_id: input.clientId,
       scope: input.scope,
       expires_at: new Date(Date.now() + REFRESH_TOKEN_TTL_MS).toISOString(),
       revoked_at: null,
       replaced_by_hash: null,
-    });
+    };
+    if (input.previousRefreshToken) {
+      const nowIso = new Date().toISOString();
+      if (!this.db.replaceOidcRefreshToken(input.previousRefreshToken, refreshRow, nowIso)) {
+        return oauthErrorResponse("invalid_grant", "Refresh token is no longer active");
+      }
+    } else {
+      this.db.insertOidcRefreshToken(refreshRow);
+    }
 
-    return {
+    return jsonResponse({
       access_token: accessToken,
       token_type: "Bearer",
       expires_in: ACCESS_TOKEN_TTL_SEC,
       refresh_token: rawRefreshToken,
       scope: input.scope,
       ...(idToken !== undefined ? { id_token: idToken } : {}),
-    };
+    });
   }
 
   private async readFormOrJsonParams(request: Request): Promise<Record<string, string>> {
@@ -978,14 +990,12 @@ export class OidcProvider {
       if (!user) {
         return oauthErrorResponse("invalid_grant", "User account no longer exists");
       }
-      return jsonResponse(
-        await this.mintUserTokens({
-          user,
-          clientId: row.client_id,
-          scope: row.scope,
-          nonce: row.nonce,
-        }),
-      );
+      return this.mintUserTokens({
+        user,
+        clientId: row.client_id,
+        scope: row.scope,
+        nonce: row.nonce,
+      });
     }
 
     if (grantType === "refresh_token") {
@@ -1014,14 +1024,12 @@ export class OidcProvider {
       if (!user) {
         return oauthErrorResponse("invalid_grant", "User account no longer exists");
       }
-      const nextTokens = await this.mintUserTokens({
+      return this.mintUserTokens({
         user,
         clientId: row.client_id,
         scope: row.scope,
-        familyId: row.family_id,
+        previousRefreshToken: row,
       });
-      this.db.markRefreshTokenReplaced(tokenHash, sha256Hex(nextTokens.refresh_token), nowIso);
-      return jsonResponse(nextTokens);
     }
 
     if (grantType === "urn:ietf:params:oauth:grant-type:device_code") {
@@ -1052,13 +1060,7 @@ export class OidcProvider {
         return oauthErrorResponse("invalid_grant", "User account no longer exists");
       }
       this.db.consumeOidcDeviceCode(row.device_code_hash);
-      return jsonResponse(
-        await this.mintUserTokens({
-          user,
-          clientId: row.client_id,
-          scope: row.scope,
-        }),
-      );
+      return this.mintUserTokens({ user, clientId: row.client_id, scope: row.scope });
     }
 
     return oauthErrorResponse(

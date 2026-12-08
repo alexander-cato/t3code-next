@@ -98,6 +98,11 @@ export function loadConnectConfig(
     ? normalizeRelayIssuer(externalIssuerRaw)
     : undefined;
   const externalOidcAudience = trimNonEmpty(env.CONNECT_EXTERNAL_OIDC_AUDIENCE);
+  if ((externalOidcIssuer === undefined) !== (externalOidcAudience === undefined)) {
+    throw new Error(
+      "Set CONNECT_EXTERNAL_OIDC_ISSUER and CONNECT_EXTERNAL_OIDC_AUDIENCE together.",
+    );
+  }
   const allowRegistration = trimNonEmpty(env.CONNECT_ALLOW_REGISTRATION)?.toLowerCase() === "true";
   const extraOidcClientIds = parseCommaList(env.CONNECT_EXTRA_OIDC_CLIENT_IDS);
 

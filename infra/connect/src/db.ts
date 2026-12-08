@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Uses Node built-in node:sqlite and node:fs for zero-dependency persistence.
+import { oidcSubjectAccountId } from "@t3tools/shared/oidc";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -392,9 +393,19 @@ export class ConnectDatabase {
     return Number(result.changes) > 0;
   }
 
-  deleteUserByEmail(email: string): boolean {
-    const result = this.raw.prepare("DELETE FROM users WHERE email = ?").run(email.toLowerCase());
-    return Number(result.changes) > 0;
+  deleteUserByEmail(email: string, issuer: string, nowIso: string): boolean {
+    return this.transaction(() => {
+      const user = this.findUserByEmail(email);
+      if (!user) return false;
+      const accountId = oidcSubjectAccountId(issuer, user.id);
+      const links = this.listEnvironmentLinksForUser(accountId);
+      this.raw.prepare("DELETE FROM environment_links WHERE user_id = ?").run(accountId);
+      for (const link of links) {
+        this.clearUnownedAllocationConnector(link.environment_id, nowIso);
+      }
+      this.raw.prepare("DELETE FROM users WHERE id = ?").run(user.id);
+      return true;
+    });
   }
 
   createInvite(row: InviteRow): void {
@@ -522,12 +533,27 @@ export class ConnectDatabase {
       .run(nowIso, familyId);
   }
 
-  markRefreshTokenReplaced(tokenHash: string, replacedByHash: string, nowIso: string): void {
-    this.raw
-      .prepare(
-        "UPDATE oidc_refresh_tokens SET revoked_at = ?, replaced_by_hash = ? WHERE token_hash = ?",
-      )
-      .run(nowIso, replacedByHash, tokenHash);
+  replaceOidcRefreshToken(
+    previous: OidcRefreshTokenRow,
+    next: OidcRefreshTokenRow,
+    nowIso: string,
+  ): boolean {
+    return this.transaction(() => {
+      const result = this.raw
+        .prepare(
+          `UPDATE oidc_refresh_tokens SET revoked_at = ?, replaced_by_hash = ?
+           WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
+        )
+        .run(nowIso, next.token_hash, previous.token_hash, nowIso);
+      if (Number(result.changes) === 0) {
+        if (this.findOidcRefreshToken(previous.token_hash)?.revoked_at) {
+          this.revokeRefreshTokenFamily(previous.family_id, nowIso);
+        }
+        return false;
+      }
+      this.insertOidcRefreshToken(next);
+      return true;
+    });
   }
 
   revokeOidcRefreshToken(tokenHash: string, nowIso: string): void {
@@ -876,6 +902,19 @@ export class ConnectDatabase {
         "UPDATE managed_endpoint_allocations SET connector_token_hash = NULL, ready_at = NULL, updated_at = ? WHERE environment_id = ?",
       )
       .run(updatedAt, environmentId);
+  }
+
+  clearUnownedAllocationConnector(environmentId: string, updatedAt: string): string | undefined {
+    const row = this.raw
+      .prepare(
+        `UPDATE managed_endpoint_allocations
+         SET connector_token_hash = NULL, ready_at = NULL, updated_at = ?
+         WHERE environment_id = ? AND connector_token_hash IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM environment_links WHERE environment_id = ? AND provider_kind = 't3_relay'
+         ) RETURNING tunnel_id`,
+      )
+      .get(updatedAt, environmentId, environmentId) as { tunnel_id: string } | undefined;
+    return row?.tunnel_id;
   }
 
   upsertMobileDevice(row: MobileDeviceRow): void {
