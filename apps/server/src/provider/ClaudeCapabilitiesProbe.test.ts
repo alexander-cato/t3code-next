@@ -93,7 +93,7 @@ it.effect("keeps slash commands whose argument hint Claude Code sends as an arra
     );
     assert.deepEqual(
       snapshot.slashCommands.map((command) => command.name),
-      ["compact", "review", "mem:backup-setup"],
+      ["compact", "review", "mem:backup-setup", "design", "slides"],
     );
     assert.strictEqual(snapshot.slashCommandsPending, false);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

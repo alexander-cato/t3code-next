@@ -40,6 +40,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopEarlyBuilds from "./DesktopEarlyBuilds.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
@@ -67,6 +68,7 @@ const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
+const EARLY_BUILD_POLL_INTERVAL = "1 minute";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
@@ -130,7 +132,7 @@ export class DesktopUpdateChannelPersistenceError extends Schema.TaggedError<Des
 export class DesktopUpdatePollerError extends Schema.TaggedError<DesktopUpdatePollerError>()(
   "DesktopUpdatePollerError",
   {
-    poller: Schema.Literals(["startup", "poll", "resume"]),
+    poller: Schema.Literals(["startup", "poll", "resume", "early-build"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -400,6 +402,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const earlyBuilds = yield* DesktopEarlyBuilds.DesktopEarlyBuilds;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -411,6 +414,8 @@ export const make = Effect.gen(function* () {
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
+  const usingEarlyFeedRef = yield* Ref.make(false);
+  const announcedEarlyBuildRef = yield* Ref.make(Option.none<string>());
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
@@ -595,13 +600,58 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  // The flag is shared updater state, so callers flip it only while holding a reservation.
+  // Like the mock feed, a local folder never replaces an administrator's update source.
+  const findEarlyBuild = Effect.gen(function* () {
+    if (mockUpdates || policy.message !== null) return Option.none<DesktopEarlyBuilds.EarlyBuild>();
+    const state = yield* Ref.get(updateStateRef);
+    const found = yield* earlyBuilds.find;
+    if (Option.isNone(found)) return found;
+    const { version } = found.value;
+    const retained = state.downloadedVersion ?? state.availableVersion;
+    return (yield* offerable(version, state)) &&
+      compareSemverVersions(version, environment.appVersion) > 0 &&
+      (retained === null || compareSemverVersions(version, retained) >= 0)
+      ? found
+      : Option.none<DesktopEarlyBuilds.EarlyBuild>();
+  });
+
+  const usePublicFeed = Effect.gen(function* () {
+    if (!(yield* Ref.getAndSet(usingEarlyFeedRef, false))) return;
+    const publicFeed = yield* Ref.get(appUpdateYmlConfigRef);
+    if (Option.isSome(publicFeed)) {
+      yield* electronUpdater.setFeedURL(
+        publicFeed.value as unknown as ElectronUpdater.ElectronUpdaterFeedUrl,
+      );
+    }
+  });
+
+  const checkEarlyBuild = Effect.gen(function* () {
+    const earlyBuild = yield* findEarlyBuild;
+    if (Option.isNone(earlyBuild)) return false;
+    yield* Ref.set(usingEarlyFeedRef, true);
+    yield* electronUpdater.setFeedURL({ provider: "generic", url: earlyBuild.value.feedUrl });
+    return yield* electronUpdater.checkForUpdates.pipe(
+      Effect.as(true),
+      Effect.catchTags({
+        ElectronUpdaterCheckForUpdatesError: (error) =>
+          logUpdaterWarning("could not check the early build; using the public feed", {
+            errorTag: error._tag,
+            cause: describeUpdateErrorCause(error.cause),
+          }).pipe(Effect.as(false)),
+      }),
+    );
+  });
+
+  // The feed and the flag are shared updater state, so callers hold a reservation.
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
-    return yield* electronUpdater.checkForUpdates.pipe(
+    return yield* checkEarlyBuild.pipe(
+      Effect.flatMap((checked) =>
+        checked ? Effect.void : usePublicFeed.pipe(Effect.andThen(electronUpdater.checkForUpdates)),
+      ),
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
     );
   });
@@ -744,8 +794,10 @@ export const make = Effect.gen(function* () {
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
+      // The early-build folder has no block map of the running build to diff against.
       yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
+        isArm64HostRunningIntelBuild(environment.runtimeInfo) ||
+          (yield* Ref.get(usingEarlyFeedRef)),
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
@@ -1134,6 +1186,18 @@ export const make = Effect.gen(function* () {
     if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
   });
 
+  // Checks each early build once, so one that fails to load does not retry every minute.
+  const announceEarlyBuild = Effect.gen(function* () {
+    const earlyBuild = yield* findEarlyBuild;
+    if (Option.isNone(earlyBuild)) return;
+    const { version } = earlyBuild.value;
+    const announced = yield* Ref.get(announcedEarlyBuildRef);
+    if (Option.isSome(announced) && announced.value === version) return;
+    if (yield* checkForUpdates("early-build")) {
+      yield* Ref.set(announcedEarlyBuildRef, Option.some(version));
+    }
+  });
+
   const forkPoller = (
     poller: DesktopUpdatePollerError["poller"],
     schedule: (poll: Effect.Effect<void>) => Effect.Effect<unknown>,
@@ -1172,6 +1236,12 @@ export const make = Effect.gen(function* () {
         Effect.forever,
       ),
     );
+    yield* forkPoller("early-build", () =>
+      Effect.sleep(EARLY_BUILD_POLL_INTERVAL).pipe(
+        Effect.andThen(announceEarlyBuild),
+        Effect.forever,
+      ),
+    );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
@@ -1201,15 +1271,16 @@ export const make = Effect.gen(function* () {
             state.channel,
             info.releaseDate,
           );
-          yield* setState(
-            reduceDesktopUpdateStateOnUpdateAvailable(
+          yield* setState({
+            ...reduceDesktopUpdateStateOnUpdateAvailable(
               state,
               info.version,
               checkedAt,
               releaseNotes,
               omittedReleaseCount,
             ),
-          );
+            ...((yield* Ref.get(usingEarlyFeedRef)) ? { earlyBuildVersion: info.version } : {}),
+          });
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
           yield* logUpdaterInfo("update available", {
             version: info.version,

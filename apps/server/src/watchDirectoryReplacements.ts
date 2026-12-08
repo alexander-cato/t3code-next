@@ -49,6 +49,7 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
     });
   const identity = () => {
     try {
+      // oxlint-disable-next-line t3code/no-sync-filesystem -- The native watch callback compares one path's identity before it queues an event.
       const info = NodeFS.statSync(path, { bigint: true });
       return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
     } catch {

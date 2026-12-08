@@ -29,6 +29,7 @@ vi.mock(import("./server"), async (original) => ({
       [
         EnvironmentId.make("device-loading"),
         {
+          environment: { capabilities: {} },
           settings: {
             enableDeviceSupport: true,
             enableAgentDeviceAccess: true,

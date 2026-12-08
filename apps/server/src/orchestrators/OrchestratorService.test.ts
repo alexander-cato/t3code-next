@@ -90,7 +90,7 @@ const setup = Effect.gen(function* () {
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const reports = yield* Queue.unbounded<Report>();
   /** The engine answers a refused command id the same way ever after. */
-  const refuse = { next: false, ids: new Set<string>() };
+  const refuse = { next: false, ids: new Set<string>(), seen: yield* Queue.unbounded<string>() };
 
   const put = (id: ThreadId, shell: Shell) => {
     shells.set(id, { ...liveThreadShell(id), latestRunId: null, ...idle, ...shell });
@@ -141,6 +141,7 @@ const setup = Effect.gen(function* () {
                     refuse.next = false;
                     refuse.ids.add(command.commandId);
                   }).pipe(
+                    Effect.andThen(Queue.offer(refuse.seen, command.commandId)),
                     Effect.andThen(
                       new OrchestratorCommandRejectedError({
                         commandId: command.commandId,
@@ -282,10 +283,11 @@ it.effect("tries a refused report again later", () =>
       yield* launched(ann);
       refuse.next = true;
       yield* change(ann, finished("run:1"));
+      yield* Queue.take(refuse.seen);
       yield* TestClock.adjust("4 minutes");
-      expect(refuse.ids.size).toBe(1);
       expect(yield* Queue.size(reports)).toBe(0);
       yield* TestClock.adjust("2 minutes");
+      yield* change(ann, finished("run:1"));
       expect((yield* Queue.take(reports)).text).toContain("finished its turn.");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),

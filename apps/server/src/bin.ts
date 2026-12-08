@@ -57,6 +57,7 @@ if (
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
     // `ps -ww -o args=` keep the full command line for SSH tunnel checks and monitors.
     try {
+      // oxlint-disable-next-line t3code/no-sync-filesystem -- Names the process before the server runtime starts.
       NodeFS.writeFileSync("/proc/self/comm", "t3");
     } catch {}
   }

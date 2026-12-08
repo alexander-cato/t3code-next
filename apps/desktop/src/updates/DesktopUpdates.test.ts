@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -802,5 +803,134 @@ describe("DesktopUpdates under a managed policy", () => {
         assert.equal(harness.checkCount(), 1);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  describe("early builds", () => {
+    const nightly = (build: number) => `0.1.14-nightly.20261208.${build}`;
+    const earlyFeed = { provider: "generic", url: "http://127.0.0.1:5151" } as const;
+    const publicFeed = {
+      provider: "github",
+      owner: "alexander-cato",
+      repo: "t3code-next",
+    } as const;
+    const earlyHarness = (
+      earlyBuild: { version: string | undefined },
+      options: Parameters<typeof makeHarness>[0] = {},
+    ) =>
+      makeHarness({
+        appVersion: nightly(100),
+        savedChannel: "nightly",
+        appUpdateYml: "provider: github\nowner: alexander-cato\nrepo: t3code-next\n",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        earlyBuild: Effect.sync(() =>
+          Option.map(Option.fromUndefinedOr(earlyBuild.version), (version) => ({
+            version,
+            feedUrl: earlyFeed.url,
+          })),
+        ),
+        ...options,
+      });
+
+    it.effect("offers a delivered build within a minute, then returns to the public feed", () => {
+      const earlyBuild: { version: string | undefined } = { version: undefined };
+      const harness = earlyHarness(earlyBuild);
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* TestClock.adjust(Duration.seconds(30));
+          assert.equal(harness.checkCount(), 1);
+          assert.deepEqual(harness.feedUrls(), []);
+          harness.emit("update-not-available");
+
+          earlyBuild.version = nightly(101);
+          yield* TestClock.adjust(Duration.minutes(1));
+          assert.equal(harness.checkCount(), 2);
+          assert.deepEqual(harness.feedUrls(), [earlyFeed]);
+          harness.emit("update-available", { version: nightly(101) });
+          yield* flushCallbacks;
+          const offered = yield* updates.getState;
+          assert.equal(offered.availableVersion, nightly(101));
+          assert.equal(offered.earlyBuildVersion, nightly(101));
+
+          yield* TestClock.adjust(Duration.minutes(10));
+          assert.equal(harness.checkCount(), 2, "one build is announced once");
+
+          earlyBuild.version = undefined;
+          yield* updates.check("menu");
+          assert.deepEqual(harness.feedUrls(), [earlyFeed, publicFeed]);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    });
+
+    it.effect("falls back to the public feed when the early build cannot be checked", () => {
+      let checks = 0;
+      const harness = earlyHarness(
+        { version: nightly(101) },
+        {
+          checkForUpdates: Effect.suspend(() =>
+            ++checks === 1
+              ? Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    channel: "nightly",
+                    cause: new Error("unreadable manifest"),
+                  }),
+                )
+              : Effect.void,
+          ),
+        },
+      );
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("menu");
+          assert.equal(harness.checkCount(), 2);
+          assert.deepEqual(harness.feedUrls(), [earlyFeed, publicFeed]);
+          assert.notEqual((yield* updates.getState).status, "error");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    });
+
+    it.effect("keeps a newer public offer over an older early build", () => {
+      const harness = earlyHarness({ version: nightly(101) });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-available", { version: nightly(102) });
+          yield* flushCallbacks;
+          yield* updates.check("menu");
+          assert.deepEqual(harness.feedUrls(), []);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    });
+
+    it.effect.each([
+      { name: "the installed build", version: nightly(100), options: {} },
+      {
+        name: "a nightly on the Stable track",
+        version: nightly(101),
+        options: { appVersion: "0.1.13", savedChannel: "latest" as const },
+      },
+      {
+        name: "a build on a managed machine",
+        version: nightly(101),
+        options: {
+          policy: { ...DesktopUpdatePolicy.unmanagedUpdatePolicy, message: "Managed by Acme." },
+        },
+      },
+    ])("ignores $name", ({ version, options }) => {
+      const harness = earlyHarness({ version }, options);
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("menu");
+          assert.equal(harness.checkCount(), 1);
+          assert.deepEqual(harness.feedUrls(), []);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    });
   });
 });

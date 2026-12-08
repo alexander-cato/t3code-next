@@ -4,6 +4,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -88,5 +89,11 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+
+  it("links no release page for an early build, which may not be published", () => {
+    const state = { earlyBuildVersion: "1.2.4" };
+    expect(getDesktopUpdateReleaseUrl(state, "1.2.4")).toBeNull();
+    expect(getDesktopUpdateReleaseUrl(state, "1.2.3")).not.toBeNull();
   });
 });
