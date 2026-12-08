@@ -368,6 +368,9 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
           try: () =>
             deps.crypto.signDpopAccessToken({
               userId: subjectPrincipal.accountId,
+              ...(subjectPrincipal.mode === "builtin_oidc"
+                ? { localUserId: subjectPrincipal.subject }
+                : {}),
               jkt: dpopResult.proof.jkt,
               scope: grantedScope,
               ttlSec,

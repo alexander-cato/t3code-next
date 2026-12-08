@@ -476,6 +476,11 @@ describe("self-hosted Connect server end-to-end", () => {
       expect(tokens1.access_token).toBeTruthy();
       expect(tokens1.id_token).toBeTruthy();
 
+      const idTokenUserInfo = await fetch(`${baseUrl}/oauth/userinfo`, {
+        headers: { authorization: `Bearer ${tokens1.id_token}` },
+      });
+      expect(idTokenUserInfo.status).toBe(401);
+
       const userinfo = (await (
         await fetch(`${baseUrl}/oauth/userinfo`, {
           headers: { authorization: `Bearer ${tokens1.access_token}` },
@@ -1143,6 +1148,25 @@ describe("self-hosted Connect server end-to-end", () => {
         req.on("error", reject);
       });
       expect(traversalStatus).toBe(403);
+
+      expect(server.db.deleteUserByEmail("alice@example.test")).toBe(true);
+      const deletedUserInfo = await fetch(`${baseUrl}/oauth/userinfo`, {
+        headers: { authorization: `Bearer ${oidcBearer}` },
+      });
+      expect(deletedUserInfo.status).toBe(401);
+      const deletedUserStatusUrl = `${baseUrl}/v1/environments/${envId}/status`;
+      const deletedUserStatus = await fetch(deletedUserStatusUrl, {
+        method: "POST",
+        headers: {
+          authorization: `DPoP ${dpopToken}`,
+          dpop: await signDpopProof({
+            method: "POST",
+            url: deletedUserStatusUrl,
+            accessToken: dpopToken,
+          }),
+        },
+      });
+      expect(deletedUserStatus.status).toBe(401);
 
       await tunnel.close();
     } finally {

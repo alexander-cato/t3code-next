@@ -847,7 +847,7 @@ export class OidcProvider {
       email: input.user.email,
       name: input.user.name,
     })
-      .setProtectedHeader({ alg: "EdDSA", typ: "JWT", kid: this.crypto.oidcSigningKey.kid })
+      .setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: this.crypto.oidcSigningKey.kid })
       .setIssuer(this.config.publicUrl)
       .setAudience(this.config.publicUrl)
       .setSubject(input.user.id)

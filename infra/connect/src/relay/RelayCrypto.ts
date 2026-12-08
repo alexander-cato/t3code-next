@@ -129,6 +129,7 @@ export class RelayCrypto {
 
   async signDpopAccessToken(input: {
     readonly userId: string;
+    readonly localUserId?: string;
     readonly jkt: string;
     readonly scope: string;
     readonly ttlSec?: number;
@@ -138,6 +139,7 @@ export class RelayCrypto {
     return new jose.SignJWT({
       scope: input.scope,
       cnf: { jkt: input.jkt },
+      ...(input.localUserId ? { local_user_id: input.localUserId } : {}),
     })
       .setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: this.dpopAccessKey.kid })
       .setIssuer(this.config.publicUrl)
@@ -153,11 +155,19 @@ export class RelayCrypto {
     try {
       const { payload } = await jose.jwtVerify(token, this.dpopAccessKey.publicKey, {
         algorithms: ["EdDSA"],
+        typ: "at+jwt",
         issuer: this.config.publicUrl,
         audience: this.config.publicUrl,
+        requiredClaims: ["sub", "exp"],
         clockTolerance: 30,
       });
       if (typeof payload.sub !== "string" || payload.sub.length === 0) {
+        return null;
+      }
+      if (
+        !this.config.externalOidcIssuer &&
+        (typeof payload.local_user_id !== "string" || !this.db.findUserById(payload.local_user_id))
+      ) {
         return null;
       }
       if (typeof payload.scope !== "string") {
@@ -270,10 +280,13 @@ export class RelayCrypto {
     try {
       const { payload } = await jose.jwtVerify(token, this.oidcSigningKey.publicKey, {
         algorithms: ["EdDSA"],
+        typ: "at+jwt",
         issuer: this.config.publicUrl,
+        audience: this.config.publicUrl,
+        requiredClaims: ["sub", "exp"],
         clockTolerance: 30,
       });
-      if (typeof payload.sub !== "string" || payload.sub.length === 0) {
+      if (typeof payload.sub !== "string" || !this.db.findUserById(payload.sub)) {
         return null;
       }
       const issuer = normalizeRelayIssuer(this.config.publicUrl);
