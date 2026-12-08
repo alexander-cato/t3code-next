@@ -3,7 +3,7 @@ import {
   type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { msg } from "gt-react-native";
+import { msg, part, plural, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 
@@ -17,40 +17,38 @@ export type ProjectChatState = (typeof PROJECT_CHAT_STATES)[number];
 export const PROJECT_CHAT_STATE_COPY: Record<
   ProjectChatState,
   {
-    readonly label: string;
-    readonly count: (count: number) => string;
+    readonly label: string | Msg;
+    readonly count: (count: number) => string | Msg;
     readonly icon: AppSymbolName;
     readonly className: string;
   }
 > = {
   "needs-you": {
-    label: msg("Needs you", { $context: "state of a project's chats" }),
+    label: msg({ context: "state of a project's chats" })`Needs you`,
     count: (count) =>
-      msg("{count, plural, one {{count} needs you} other {{count} need you}}", { count }),
+      msg`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`,
     icon: "questionmark.bubble",
     className: "text-warning-foreground",
   },
   failed: {
-    label: msg("Failed", { $context: "state of a project's chats" }),
-    count: (count) =>
-      msg("{count} failed", { count, $context: "how many of a project's chats failed" }),
+    label: msg({ context: "state of a project's chats" })`Failed`,
+    count: (count) => msg({ context: "how many of a project's chats failed" })`${{ count }} failed`,
     icon: "exclamationmark.circle",
     className: "text-danger-foreground",
   },
   working: {
-    label: msg("Working", { $context: "state of a project's chats" }),
+    label: msg({ context: "state of a project's chats" })`Working`,
     count: (count) =>
-      msg("{count} working", { count, $context: "how many of a project's chats are working" }),
+      msg({ context: "how many of a project's chats are working" })`${{ count }} working`,
     icon: "circle.dashed",
     className: "text-adaptive-sky-600-400",
   },
   idle: {
-    label: msg("To check", { $context: "a project's finished chats that are still open" }),
+    label: msg({ context: "a project's finished chats that are still open" })`To check`,
     count: (count) =>
-      msg("{count} to check", {
-        count,
-        $context: "how many of a project's finished chats are still open",
-      }),
+      msg({
+        context: "how many of a project's finished chats are still open",
+      })`${{ count }} to check`,
     icon: "bubble.left",
     className: "text-foreground-muted",
   },

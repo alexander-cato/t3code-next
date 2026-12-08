@@ -38,7 +38,7 @@ export function useCommandPaletteOrchestratorItems(
             kind: "action" as const,
             value: "action:open-orchestrator",
             searchTerms: ["orchestrator", "status", "agents", "overview"],
-            title: gt("Open orchestrator"),
+            title: gt`Open orchestrator`,
             description: current.project.title,
             icon,
             run: () => openOrchestrator(current.ref),
@@ -49,13 +49,13 @@ export function useCommandPaletteOrchestratorItems(
       kind: "submenu" as const,
       value: "action:orchestrators",
       searchTerms: ["orchestrator", "status", "agents", "projects"],
-      title: gt("Orchestrators"),
+      title: gt`Orchestrators`,
       icon,
       addonIcon: <NetworkIcon className={ADDON_ICON_CLASS} />,
       groups: [
         {
           value: "orchestrators",
-          label: gt("Orchestrators"),
+          label: gt`Orchestrators`,
           items: projects.map(({ key, ref, project, environmentLabel }) => ({
             kind: "action" as const,
             value: `orchestrator:${key}`,

@@ -23,7 +23,7 @@ Pi instances share one login unless an instance sets its own `PI_CODING_AGENT_DI
 ## Permission modes
 
 - **Supervised**: Asks before commands, file edits, and extension tools (reads proceed).
-- **Auto-accept edits**: Allows Pi's edit/write tools; asks for commands and extension tools.
+- **Auto-accept edits**: Allows verified workspace edits by Pi's built-in edit and write tools. Other edits, commands, and extension tools ask for approval.
 - **Full access**: Allows all tool calls without prompts.
 
 **Auto** is not supported (behaves as Supervised). Changing modes restarts the Pi session and resumes the same conversation. Note that permissions govern Pi tool calls—not an OS sandbox.

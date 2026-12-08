@@ -103,7 +103,7 @@ export function AddUsageLimitSourceDialog({
         <DialogHeader>
           <DialogTitle>
             {preset ? (
-              gt("Add {provider} quota", { provider: preset.label })
+              gt`Add ${{ provider: preset.label }} quota`
             ) : http ? (
               <T>Add an HTTP quota source</T>
             ) : (
@@ -159,11 +159,7 @@ export function AddUsageLimitSourceDialog({
               <SecretSourceInput
                 id="usage-source-key"
                 aria-label={
-                  preset
-                    ? gt("API key")
-                    : http
-                      ? gt("Bearer token (optional)")
-                      : gt("Management key")
+                  preset ? gt`API key` : http ? gt`Bearer token (optional)` : gt`Management key`
                 }
                 value={keyDraft}
                 sources={secretSources}
@@ -179,7 +175,7 @@ export function AddUsageLimitSourceDialog({
               </Label>
               <Input
                 id="usage-source-label"
-                placeholder={preset?.label ?? gt("Defaults to the hub's host name")}
+                placeholder={preset?.label ?? gt`Defaults to the hub's host name`}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
               />

@@ -123,7 +123,7 @@ const makeNodeSampler = Effect.gen(function* () {
 
 const delayMs = (ns: number) => Math.max(0, Math.round(ns / 1e6) - RESOLUTION_MS);
 
-export const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
+const stallMs = ({ delayMaxNs, activeMs }: EventLoopReadings) => {
   const delay = delayMs(delayMaxNs);
   // libuv clocks run during macOS/Windows sleep; idle poll time distinguishes it from stalls.
   if (delay <= STALL_THRESHOLD_MS || activeMs < delay) return undefined;
@@ -155,7 +155,7 @@ interface StallLogOptions {
   readonly maxBytes: number;
 }
 
-export const layerWith = (
+const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings | undefined>, never, Scope.Scope>,
   stallLog: StallLogOptions,
 ) =>

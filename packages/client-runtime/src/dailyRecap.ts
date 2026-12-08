@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off - Recap days follow the local calendar of the client that saves them.
 import { DAILY_RECAP_MAX_LENGTH, isListedThreadLineage } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
@@ -32,7 +32,7 @@ function recapStatus(thread: EnvironmentThreadShell): RecapStatus {
   return "done";
 }
 
-function statusLabel(status: RecapStatus, resolve: MFunctionType): string {
+function statusLabel(status: RecapStatus, resolve: M): string {
   switch (status) {
     case "waiting":
       return resolve(msg("Waiting on you"));
@@ -76,7 +76,7 @@ export function buildDailyRecap(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projectName: (thread: EnvironmentThreadShell) => string;
   readonly dayOf?: (iso: string) => string;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): DailyRecapDraft {
   const resolve = input.resolve ?? mFallback;
   const dayOf = input.dayOf ?? localDayOf;
@@ -116,21 +116,12 @@ export function buildDailyRecap(input: {
         });
       return `## ${project}\n\n${lines.join("\n")}`;
     });
-  const title = resolve(msg("Recap for {day}", { day: input.day }));
+  const title = resolve(msg`Recap for ${{ day: input.day }}`);
   const summary =
     threads.length === 0
       ? resolve(msg("No thread activity on this day."))
       : resolve(
-          msg(
-            "{count, plural, one {{count} thread} other {{count} threads}}: {done} done, {waiting} waiting on you, {running} still running, {failed} failed.",
-            {
-              count: threads.length,
-              done: counts.done + counts.interrupted,
-              waiting: counts.waiting,
-              running: counts.running,
-              failed: counts.failed,
-            },
-          ),
+          msg`${plural({ count: threads.length }, { one: part`${{ count: threads.length }} thread`, other: part`${{ count: threads.length }} threads` })}: ${{ done: counts.done + counts.interrupted }} done, ${{ waiting: counts.waiting }} waiting on you, ${{ running: counts.running }} still running, ${{ failed: counts.failed }} failed.`,
         );
   const markdown = [`# ${title}`, summary, ...sections].join("\n\n");
   return {

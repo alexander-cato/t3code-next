@@ -52,7 +52,7 @@ export function threadDevicesAppBarMenu(
   resolve: MessageResolver = m,
 ): AppBarMenu {
   return {
-    title: resolve(msg("Devices", { $context: "device list heading" })),
+    title: resolve(msg({ context: "device list heading" })`Devices`),
     icon: "iphone",
     items: menu.items.map((item) => ({
       id: item.id,

@@ -1,6 +1,6 @@
 import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { NetworkIcon } from "lucide-react";
 
 import { useOpenOrchestrator } from "../../hooks/useOpenOrchestrator";
@@ -33,7 +33,7 @@ export function ThreadOrchestratorButton({
           <Button
             size="xs"
             variant="ghost-muted"
-            aria-label={gt("Open orchestrator")}
+            aria-label={gt`Open orchestrator`}
             onClick={() => void openOrchestrator(projectRef)}
           />
         }
@@ -66,17 +66,11 @@ function ManagedOrchestratorPill({
     projectStandingKey({ environmentId: owner.environmentId, projectId: owner.projectId }),
   );
   const needsYouCount = standing?.chats["needs-you"].length ?? 0;
-  const orchestratorName = owner.title.trim() || gt("Orchestrator");
+  const orchestratorName = owner.title.trim() || gt`Orchestrator`;
   const ariaLabel =
     needsYouCount > 0
-      ? gt(
-          "Return to {orchestrator} ({count, plural, one {{count} needs you} other {{count} need you}})",
-          {
-            orchestrator: orchestratorName,
-            count: needsYouCount,
-          },
-        )
-      : gt("Return to {orchestrator}", { orchestrator: orchestratorName });
+      ? gt`Return to ${{ orchestrator: orchestratorName }} (${plural({ count: needsYouCount }, { one: part`${{ count: needsYouCount }} needs you`, other: part`${{ count: needsYouCount }} need you` })})`
+      : gt`Return to ${{ orchestrator: orchestratorName }}`;
 
   return (
     <SharedTooltipTrigger
@@ -90,14 +84,11 @@ function ManagedOrchestratorPill({
       }
       label={
         <div className="flex flex-col gap-0.5">
-          <span>{gt("Managed by {orchestrator}", { orchestrator: orchestratorName })}</span>
+          <span>{gt`Managed by ${{ orchestrator: orchestratorName }}`}</span>
           <span className="text-muted-foreground">
             {needsYouCount > 0
-              ? gt(
-                  "{count, plural, one {{count} chat needs you} other {{count} chats need you}} · Click to return",
-                  { count: needsYouCount },
-                )
-              : gt("Click to return to orchestrator")}
+              ? gt`${plural({ count: needsYouCount }, { one: part`${{ count: needsYouCount }} chat needs you`, other: part`${{ count: needsYouCount }} chats need you` })} · Click to return`
+              : gt`Click to return to orchestrator`}
           </span>
         </div>
       }

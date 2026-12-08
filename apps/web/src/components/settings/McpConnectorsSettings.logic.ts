@@ -173,11 +173,11 @@ export function mcpConnectorStatusLabel(
 ): string {
   switch (status) {
     case "connected":
-      return resolve(msg("Connected", { $context: "MCP connector status" }));
+      return resolve(msg({ context: "MCP connector status" })`Connected`);
     case "expired":
-      return resolve(msg("Sign-in expired", { $context: "MCP connector status" }));
+      return resolve(msg({ context: "MCP connector status" })`Sign-in expired`);
     case "disconnected":
-      return resolve(msg("Not signed in", { $context: "MCP connector status" }));
+      return resolve(msg({ context: "MCP connector status" })`Not signed in`);
   }
 }
 

@@ -50,8 +50,8 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
     return (
       <p className="p-6 text-center text-muted-foreground text-sm">
         {archived
-          ? gt("This orchestrator is archived. Open the project's current one from the sidebar.")
-          : gt("Chats show here once this environment is connected.")}
+          ? gt`This orchestrator is archived. Open the project's current one from the sidebar.`
+          : gt`Chats show here once this environment is connected.`}
       </p>
     );
   }
@@ -59,7 +59,7 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
     <div className="flex h-full min-h-0 flex-col">
       <div className="border-border/60 border-b p-2">
         <ToggleGroup
-          aria-label={gt("Orchestrator section")}
+          aria-label={gt`Orchestrator section`}
           className="w-full *:flex-1"
           value={[view]}
           onValueChange={([next]) => {
@@ -82,7 +82,7 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
             </span>
           </Toggle>
           <Toggle value="context">
-            {gt("Context", { $context: "folder of files an orchestrator shares with its agents" })}
+            {gt({ context: "folder of files an orchestrator shares with its agents" })`Context`}
           </Toggle>
         </ToggleGroup>
       </div>
@@ -117,7 +117,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Failed to settle thread"),
+          title: gt`Failed to settle thread`,
           description: formatEnvironmentQueryError(result.cause, messages),
         }),
       );
@@ -161,7 +161,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
     <div className="grid grid-cols-1 gap-3 p-2.5">
       {showFilterBar ? (
         <ToggleGroup
-          aria-label={gt("Filter chats")}
+          aria-label={gt`Filter chats`}
           variant="default"
           size="xs"
           value={[filter]}
@@ -172,14 +172,12 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
           }}
         >
           <Toggle variant="pill" size="xs" value="all">
-            <span>
-              {gt("All", { $context: "filter showing all orchestrator and project chats" })}
-            </span>
+            <span>{gt({ context: "filter showing all orchestrator and project chats" })`All`}</span>
             <span className="text-muted-foreground text-xs tabular-nums">{counts.all}</span>
           </Toggle>
           <Toggle variant="pill" size="xs" value="agents">
             <span>
-              {gt("Agents", { $context: "filter showing chats managed by the orchestrator" })}
+              {gt({ context: "filter showing chats managed by the orchestrator" })`Agents`}
             </span>
             <span className="text-muted-foreground text-xs tabular-nums">{counts.agents}</span>
           </Toggle>
@@ -197,8 +195,8 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
         <div className="grid justify-items-center gap-2 px-4 py-8 text-center text-sm">
           <p className="text-muted-foreground">
             {filter === "needs-you"
-              ? gt("Nothing needs you right now.")
-              : gt("No orchestrator agents yet.")}
+              ? gt`Nothing needs you right now.`
+              : gt`No orchestrator agents yet.`}
           </p>
           <Button
             size="xs"

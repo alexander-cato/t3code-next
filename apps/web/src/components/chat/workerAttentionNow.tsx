@@ -3,7 +3,7 @@ import {
   delegatedWorkerAttentionTitle,
   type DelegatedWorkerAttention,
 } from "@t3tools/client-runtime/state/delegated-worker-attention";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { Fragment } from "react";
 
@@ -38,9 +38,7 @@ export function workerAttentionNowItem(
       input.workers.length === 1
         ? delegatedWorkerAttentionTitle(first.reason, resolve)
         : resolve(
-            msg("{count, plural, other {{count} workers need you}}", {
-              count: input.workers.length,
-            }),
+            msg`${plural({ count: input.workers.length }, { other: part`${{ count: input.workers.length }} workers need you` })}`,
           ),
     waitingLabel: resolve(msg("Worker needs you")),
     description: input.self ? (
@@ -77,7 +75,7 @@ export function workerAttentionNowItem(
             <InlineButton disabled={stopping} onClick={() => input.onStop(first)}>
               {stopping
                 ? resolve(msg("Stopping…"))
-                : resolve(msg("Stop worker", { $context: "stop a stuck delegated worker's run" }))}
+                : resolve(msg({ context: "stop a stuck delegated worker's run" })`Stop worker`)}
             </InlineButton>
           </>
         ) : null}

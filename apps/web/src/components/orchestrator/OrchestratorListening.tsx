@@ -40,7 +40,7 @@ export function OrchestratorListening({ threadRef }: { readonly threadRef: Scope
       <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
         <RadioIcon aria-hidden />
         <span className="@max-lg:sr-only">
-          {gt("Listening", { $context: "what wakes an orchestrator without the user" })}
+          {gt({ context: "what wakes an orchestrator without the user" })`Listening`}
         </span>
         <span className="tabular-nums">{subscriptions.length}</span>
       </PopoverTrigger>
@@ -132,13 +132,8 @@ function SubscriptionRow({
                 messages,
               )
             : watcherTitle
-              ? gt("Changes to #{number}, watched by {agent}", {
-                  number: String(subscription.pullRequest.number),
-                  agent: watcherTitle,
-                })
-              : gt("Changes to pull request #{number}", {
-                  number: String(subscription.pullRequest.number),
-                })}
+              ? gt`Changes to #${{ number: String(subscription.pullRequest.number) }}, watched by ${{ agent: watcherTitle }}`
+              : gt`Changes to pull request #${{ number: String(subscription.pullRequest.number) }}`}
         </span>
       </span>
       {(isTask ? canDelete : canWatch) ? (
@@ -146,10 +141,10 @@ function SubscriptionRow({
           size="xs"
           variant="ghost"
           disabled={removing}
-          aria-label={gt("Stop listening to {title}", { title })}
+          aria-label={gt`Stop listening to ${{ title }}`}
           onClick={() => void remove()}
         >
-          {gt("Remove", { $context: "stop something from waking the orchestrator" })}
+          {gt({ context: "stop something from waking the orchestrator" })`Remove`}
         </Button>
       ) : null}
     </li>

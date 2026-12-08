@@ -6,7 +6,7 @@ import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { ChevronDownIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -17,6 +17,7 @@ import { ensureOrchestrator } from "../../orchestratorActions";
 import { orchestratorProjects } from "../../orchestratorProjects";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { useHiddenThreadKeys, useQuietThreadShells } from "../../state/entities";
 import {
   useOrchestratorArrangement,
@@ -26,11 +27,7 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { ChatStateCount, ChatStateDot, RelativeTime } from "../orchestrator/OrchestratorChats";
 import { ProjectFavicon } from "../ProjectFavicon";
-import {
-  hasUnseenCompletion,
-  resolveThreadLastVisitedAt,
-  useSnoozeWakeClock,
-} from "../Sidebar.logic";
+import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import {
@@ -153,7 +150,7 @@ export function SidebarOrchestrators(props: SidebarOrchestratorsProps) {
   const { section } = props;
   if (section.rows.length === 0) return null;
   return (
-    <section ref={attachSidebarTree} aria-label={gt("Orchestrators")} className="mb-2 shrink-0">
+    <section ref={attachSidebarTree} aria-label={gt`Orchestrators`} className="mb-2 shrink-0">
       <div className="mx-0.5">
         <CollapsibleSectionHeader
           data-sidebar-row="shelf:orchestrators"
@@ -165,7 +162,7 @@ export function SidebarOrchestrators(props: SidebarOrchestratorsProps) {
             ) : undefined
           }
         >
-          {gt("Orchestrators")}
+          {gt`Orchestrators`}
         </CollapsibleSectionHeader>
       </div>
       {section.collapsed ? null : (
@@ -182,10 +179,8 @@ export function SidebarOrchestrators(props: SidebarOrchestratorsProps) {
                 className={cn(MORE_ROW_CLASS_NAME, "ps-9")}
               >
                 {section.showAll
-                  ? gt("Show less")
-                  : gt("{count, plural, one {Show {count} more} other {Show {count} more}}", {
-                      count: section.moreCount,
-                    })}
+                  ? gt`Show less`
+                  : gt`${plural({ count: section.moreCount }, { one: part`Show ${{ count: section.moreCount }} more`, other: part`Show ${{ count: section.moreCount }} more` })}`}
               </button>
             </li>
           ) : null}
@@ -263,11 +258,7 @@ function ProjectRow({
               size="icon-xs"
               variant="ghost-muted"
               aria-expanded={expanded}
-              aria-label={
-                expanded
-                  ? gt("Hide {title} agents", { title })
-                  : gt("Show {title} agents", { title })
-              }
+              aria-label={expanded ? gt`Hide ${{ title }} agents` : gt`Show ${{ title }} agents`}
               onClick={() => props.section.toggleAgents(row.key)}
             >
               <ChevronDownIcon
@@ -314,9 +305,7 @@ function ProjectRow({
             }}
             className={cn(MORE_ROW_CLASS_NAME, "ps-9")}
           >
-            {gt("{count, plural, one {Show all {count} agents} other {Show all {count} agents}}", {
-              count: agents.length,
-            })}
+            {gt`${plural({ count: agents.length }, { one: part`Show all ${{ count: agents.length }} agents`, other: part`Show all ${{ count: agents.length }} agents` })}`}
           </button>
         </li>
       ) : null}

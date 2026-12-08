@@ -10,10 +10,10 @@ import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestr
 export type ChatAttentionReason = "approval" | "question" | "plan" | "guest";
 
 export const CHAT_ATTENTION_LABELS = {
-  approval: msg("Approval", { $context: "badge: agent is waiting for user approval" }),
-  question: msg("Question", { $context: "badge: agent asked the user a question" }),
-  plan: msg("Plan ready", { $context: "badge: agent proposed a plan awaiting review" }),
-  guest: msg("Guest message", { $context: "badge: guest message waiting for owner review" }),
+  approval: msg({ context: "badge: agent is waiting for user approval" })`Approval`,
+  question: msg({ context: "badge: agent asked the user a question" })`Question`,
+  plan: msg({ context: "badge: agent proposed a plan awaiting review" })`Plan ready`,
+  guest: msg({ context: "badge: guest message waiting for owner review" })`Guest message`,
 } as const satisfies Record<ChatAttentionReason, unknown>;
 
 export function chatAttentionReason(

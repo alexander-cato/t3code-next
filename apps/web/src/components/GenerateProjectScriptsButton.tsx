@@ -38,11 +38,11 @@ export function GenerateProjectScriptsButton({
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not create project scripts"),
+        title: gt`Could not create project scripts`,
         description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
       });
     } else if (result._tag === "Success" && !result.value) {
-      toastManager.add({ type: "info", title: gt("No supported project commands found") });
+      toastManager.add({ type: "info", title: gt`No supported project commands found` });
     }
   }
   return (
@@ -53,7 +53,7 @@ export function GenerateProjectScriptsButton({
       disabled={busy || !canRead || !canWrite}
       onClick={() => void create()}
     >
-      {gt("Auto-create scripts")}
+      {gt`Auto-create scripts`}
     </Button>
   );
 }

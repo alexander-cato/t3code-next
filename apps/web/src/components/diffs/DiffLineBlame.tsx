@@ -61,19 +61,19 @@ export function DiffLineBlame({
       </span>
     );
   } else if (revision === null) {
-    body = <span className="truncate">{gt("No history for this line.")}</span>;
+    body = <span className="truncate">{gt`No history for this line.`}</span>;
   } else if (blame.error !== null) {
     body = <span className="truncate text-error/80">{blame.error}</span>;
   } else if (result === null) {
-    body = <span className="truncate">{gt("Loading blame...")}</span>;
+    body = <span className="truncate">{gt`Loading blame...`}</span>;
   } else if (
     result.kind === "uncommitted" ||
     // Git has no history for an untracked file, so its working copy blames to nothing.
     (revision === undefined && blame.data?.ranges.length === 0 && !blame.data.truncated)
   ) {
-    body = <span className="truncate">{gt("Not committed yet")}</span>;
+    body = <span className="truncate">{gt`Not committed yet`}</span>;
   } else if (result.kind === "unknown") {
-    body = <span className="truncate">{gt("No history for this line.")}</span>;
+    body = <span className="truncate">{gt`No history for this line.`}</span>;
   } else {
     const { commit } = result;
     const url = commitUrl(commit.sha);
@@ -117,8 +117,8 @@ export function DiffLineBlame({
     >
       {line !== null ? (
         <span className="flex shrink-0 items-center gap-1 tabular-nums">
-          {pinned ? <PinIcon aria-label={gt("Pinned")} className="size-3" /> : null}
-          {gt("Line {line}", { line: line.lineNumber })}
+          {pinned ? <PinIcon aria-label={gt`Pinned`} className="size-3" /> : null}
+          {gt`Line ${{ line: line.lineNumber }}`}
         </span>
       ) : null}
       {body}

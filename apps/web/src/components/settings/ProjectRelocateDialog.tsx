@@ -84,13 +84,13 @@ export function ProjectRelocateDialog({
     );
     setSaving(false);
     if (result._tag === "Failure") {
-      reportProjectFailure(gt("Could not change the project folder"), result);
+      reportProjectFailure(gt`Could not change the project folder`, result);
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Moved {project}", { project: member.title }),
-      description: gt("Its threads stay with the project."),
+      title: gt`Moved ${{ project: member.title }}`,
+      description: gt`Its threads stay with the project.`,
     });
     close();
   };

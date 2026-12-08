@@ -43,10 +43,7 @@ export function PreviewWebMcpControl({
     if (action === "grant") {
       const confirmed = await ensureLocalApi()
         .dialogs.confirm(
-          gt(
-            "Let agents in this thread use the tools {origin} offers on this page? Approval ends when the page navigates or reloads, or when you approve another tab.",
-            { origin },
-          ),
+          gt`Let agents in this thread use the tools ${{ origin }} offers on this page? Approval ends when the page navigates or reloads, or when you approve another tab.`,
         )
         .catch(() => false);
       if (!confirmed) return;
@@ -67,7 +64,7 @@ export function PreviewWebMcpControl({
       toastManager.add({
         type: "error",
         title:
-          action === "grant" ? gt("Couldn't allow page tools") : gt("Couldn't turn off page tools"),
+          action === "grant" ? gt`Couldn't allow page tools` : gt`Couldn't turn off page tools`,
         description: formatEnvironmentQueryError(result.cause),
       });
     }
@@ -85,12 +82,10 @@ export function PreviewWebMcpControl({
           onClick={() => void change("revoke")}
         />
       }
-      label={gt("Agents can use tools from {origin}. Click to turn them off.", {
-        origin: page.origin,
-      })}
+      label={gt`Agents can use tools from ${{ origin: page.origin }}. Click to turn them off.`}
     >
       <BlocksIcon />
-      {gt("Page tools on")}
+      {gt`Page tools on`}
     </SharedTooltipTrigger>
   ) : (
     <SharedTooltipTrigger
@@ -100,12 +95,12 @@ export function PreviewWebMcpControl({
           size="icon-xs"
           type="button"
           aria-pressed={false}
-          aria-label={gt("Allow page tools")}
+          aria-label={gt`Allow page tools`}
           disabled={pending}
           onClick={() => void change("grant")}
         />
       }
-      label={gt("Let agents use the tools this page offers")}
+      label={gt`Let agents use the tools this page offers`}
     >
       <BlocksIcon />
     </SharedTooltipTrigger>

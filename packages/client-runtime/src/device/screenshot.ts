@@ -17,9 +17,7 @@ export class DeviceScreenshotError extends Schema.TaggedError<DeviceScreenshotEr
   }
 
   get i18nMessage(): MarkedText {
-    return [
-      msg("Screenshot capture failed ({status}). Try again.", { status: String(this.status) }),
-    ];
+    return [msg`Screenshot capture failed (${{ status: String(this.status) }}). Try again.`];
   }
 }
 

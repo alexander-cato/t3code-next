@@ -454,7 +454,19 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
         }),
       )
       .handle("createT3ChatLinkRequest", () => Effect.fail(internalError("upstream_unavailable")))
-      .handle("unlinkT3Chat", () => Effect.succeed({ ok: true })),
+      .handle("unlinkT3Chat", () => Effect.succeed({ ok: true }))
+      // Machines join a self-hosted relay by signing in, so none ever ask to be let in.
+      .handle("listHostRequests", () => Effect.succeed({ requests: [] }))
+      .handle("approveHostRequest", () => Effect.fail(internalError("upstream_unavailable")))
+      .handle("rejectHostRequest", () => Effect.fail(internalError("upstream_unavailable"))),
+  );
+
+  const layerHostEnrollment = HttpApiBuilder.group(RelayApi, "hostEnrollment", (handlers) =>
+    handlers
+      .handle("createHostRequest", () => Effect.fail(internalError("upstream_unavailable")))
+      .handle("pollHostRequest", () => Effect.fail(internalError("upstream_unavailable")))
+      .handle("cancelHostRequest", () => Effect.fail(internalError("upstream_unavailable")))
+      .handle("linkHostRequest", () => Effect.fail(internalError("upstream_unavailable"))),
   );
 
   const layerDpopClient = HttpApiBuilder.group(RelayApi, "dpopClient", (handlers) =>
@@ -687,6 +699,7 @@ export function createRelayWebHandler(deps: RelayApiDeps) {
       layerMetadata,
       layerToken,
       layerClient,
+      layerHostEnrollment,
       layerDpopClient,
       layerMobile,
       layerServer,

@@ -60,7 +60,7 @@ export function NativeSubagentReplyForm(props: {
     } else if (!isAtomCommandInterrupted(result)) {
       setSendError(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not send the message to the subagent."),
+          gt`Could not send the message to the subagent.`,
       );
     }
   };
@@ -74,7 +74,7 @@ export function NativeSubagentReplyForm(props: {
   const status =
     sendError ??
     (sending
-      ? gt("Sending…")
+      ? gt`Sending…`
       : latest === null
         ? null
         : formatNativeSubagentMessageStatus(latest, messages));
@@ -95,7 +95,7 @@ export function NativeSubagentReplyForm(props: {
             <>
               {" "}
               <InlineButton touchTarget="padded" onClick={() => setDraft(latest.text)}>
-                {gt("Edit and resend")}
+                {gt`Edit and resend`}
               </InlineButton>
             </>
           ) : null}
@@ -103,7 +103,7 @@ export function NativeSubagentReplyForm(props: {
       )}
       {canSend && !props.canOperate ? (
         <p className="px-3 text-xs text-muted-foreground">
-          {gt("This connection cannot message subagents.")}
+          {gt`This connection cannot message subagents.`}
         </p>
       ) : null}
       {canSend && props.canOperate ? (
@@ -121,14 +121,14 @@ export function NativeSubagentReplyForm(props: {
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
             aria-invalid={tooLong || undefined}
-            aria-label={gt("Message the subagent")}
-            placeholder={gt("Message the subagent")}
+            aria-label={gt`Message the subagent`}
+            placeholder={gt`Message the subagent`}
           />
           <Button
             type="submit"
             size="icon-sm"
             disabled={sendDisabled}
-            aria-label={gt("Send to subagent")}
+            aria-label={gt`Send to subagent`}
           >
             <ArrowUpIcon />
           </Button>
@@ -136,9 +136,7 @@ export function NativeSubagentReplyForm(props: {
       ) : null}
       {canSend && props.canOperate ? (
         <p className="px-3 text-xs text-muted-foreground">
-          {gt(
-            "If this subagent finishes before it reads your message, Claude resumes the same subagent to answer it.",
-          )}
+          {gt`If this subagent finishes before it reads your message, Claude resumes the same subagent to answer it.`}
         </p>
       ) : null}
     </div>

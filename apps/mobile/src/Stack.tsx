@@ -12,13 +12,14 @@ import {
   useNavigation,
 } from "@react-navigation/native";
 import { createNativeStackScreen } from "@react-navigation/native-stack";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
+import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
@@ -72,6 +73,8 @@ import { ThreadNotesSheet } from "./features/threads/ThreadNotesSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
+import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
+import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { OrchestratorFileSheet } from "./features/orchestrators/OrchestratorFileSheet";
 import { ThreadOrchestratorSheet } from "./features/orchestrators/ThreadOrchestratorSheet";
@@ -85,7 +88,10 @@ import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteSc
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { PinnedTlsEnrollmentRouteScreen } from "./features/connection/PinnedTlsEnrollmentRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
-import { AddProjectLocalRoute } from "./features/projects/AddProjectLocalRoute";
+import {
+  AddProjectLocalRoute,
+  ThreadWorkspaceFolderRoute,
+} from "./features/projects/AddProjectLocalRoute";
 import { AddProjectNewRoute } from "./features/projects/AddProjectNewRoute";
 import { AddProjectRepositoryRoute } from "./features/projects/AddProjectRepositoryRoute";
 import { AddProjectSourceRoute } from "./features/projects/AddProjectSourceRoute";
@@ -102,6 +108,7 @@ import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
 import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
+import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThreadRowsRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
@@ -169,15 +176,15 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 
 // Resolved in the rendered Navigator's screenOptions so each header title follows the UI language;
 // route options stay plain objects because registerPresentedRoutes reads them at load.
-const ROUTE_TITLES: Readonly<Record<string, string>> = {
+const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
-  SettingsSourceControlProvider: msg("Provider", {
-    $context: "settings page of one source control provider",
-  }),
+  SettingsSourceControlProvider: msg({
+    context: "settings page of one source control provider",
+  })`Provider`,
   SettingsIssueTracker: msg("Issue tracker"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
@@ -188,8 +195,9 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsThreads: msg("Threads"),
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
-  SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
+  SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
   SettingsNavigation: msg("Navigation tabs"),
+  SettingsThreadRows: msg("Thread rows"),
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
@@ -197,7 +205,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
-  SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
+  SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -216,9 +224,9 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
-  WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
+  WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
-  ConnectOnboarding: msg("Set up {product}", { product: "T3 Connect" }),
+  ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
   ConnectionsNew: msg("Add Environment"),
 };
@@ -327,6 +335,11 @@ const SETTINGS_SCREENS = {
   SettingsNavigation: createNativeStackScreen({
     screen: SettingsNavigationRouteScreen,
     linking: "settings/navigation-tabs",
+    options: settingsPage(),
+  }),
+  SettingsThreadRows: createNativeStackScreen({
+    screen: SettingsThreadRowsRouteScreen,
+    linking: "settings/thread-rows",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
@@ -715,7 +728,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute({ header: "solid" }),
     }),
     NewTaskFile: createNativeStackScreen({
-      linking: "new/draft/files/:path*",
+      linking: `new/draft/files/${FILE_PATH_LINK_PARAM}`,
       screen: ThreadFileScreen,
       options: pageRoute({ header: "solid" }),
     }),
@@ -770,7 +783,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadFile: createNativeStackScreen({
       screen: ThreadFileScreen,
-      linking: `${THREAD_LINKING_PREFIX}/files/:path*`,
+      linking: `${THREAD_LINKING_PREFIX}/files/${FILE_PATH_LINK_PARAM}`,
       options: pageRoute(),
     }),
     ThreadMcpApp: createNativeStackScreen({
@@ -820,6 +833,18 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadGuestShare: createNativeStackScreen({
       screen: ThreadGuestShareSheet,
       options: sheetRoute({ detent: 0.5 }),
+    }),
+    ThreadWorkspaceFolder: createNativeStackScreen({
+      screen: ThreadWorkspaceFolderRoute,
+      options: pageRoute(),
+    }),
+    ThreadWorkspace: createNativeStackScreen({
+      screen: ThreadWorkspaceSheet,
+      options: sheetRoute({ detent: 0.62, androidMaxDetent: 0.9 }),
+    }),
+    ThreadHandoff: createNativeStackScreen({
+      screen: ThreadHandoffSheet,
+      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
     GitOverview: createNativeStackScreen({
       screen: GitOverviewSheet,
@@ -917,15 +942,15 @@ function ScreenRenderFallback(props: RenderFailureProps & { readonly routeName: 
   const navigation = useNavigation();
   const gt = useGT();
   const exit = navigation.canGoBack()
-    ? { label: gt("Go back"), onPress: () => navigation.goBack() }
+    ? { label: gt`Go back`, onPress: () => navigation.goBack() }
     : props.routeName === "Home"
       ? // Home itself failed, and the Settings list renders inside it; open a Settings page.
         {
-          label: gt("Open settings"),
+          label: gt`Open settings`,
           onPress: () => openSettings(navigation, DEFAULT_SETTINGS_PAGE),
         }
       : {
-          label: gt("Return home"),
+          label: gt`Return home`,
           onPress: () => navigation.dispatch(StackActions.replace("Home")),
         };
 

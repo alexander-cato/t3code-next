@@ -82,10 +82,7 @@ export function ThreadOrchestratorSheet({
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader
-        title={project?.title ?? gt("Orchestrator")}
-        onClose={() => navigation.goBack()}
-      />
+      <SheetHeader title={project?.title ?? gt`Orchestrator`} onClose={() => navigation.goBack()} />
       <ScreenContent>
         <ScrollView
           nestedScrollEnabled
@@ -105,14 +102,14 @@ export function ThreadOrchestratorSheet({
                 selected={tab}
                 onSelect={setTab}
                 options={[
-                  { value: "chats", label: gt("Chats", { $context: "a project's open chats" }) },
+                  { value: "chats", label: gt({ context: "a project's open chats" })`Chats` },
                   {
                     value: "listening",
-                    label: gt("Listening", { $context: "what wakes an orchestrator" }),
+                    label: gt({ context: "what wakes an orchestrator" })`Listening`,
                   },
                   {
                     value: "context",
-                    label: gt("Context", { $context: "an orchestrator's shared files" }),
+                    label: gt({ context: "an orchestrator's shared files" })`Context`,
                   },
                 ]}
               />
@@ -176,7 +173,7 @@ function ActionRow(props: {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Actions for {title}", { title: props.label })}
+            accessibilityLabel={gt`Actions for ${{ title: props.label }}`}
             className="size-14 items-center justify-center active:opacity-60"
           >
             <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon" />
@@ -232,7 +229,7 @@ function Chats(props: {
                 icon={PROJECT_CHAT_STATE_COPY[state].icon}
                 label={chat.title}
                 description={chatDescription(
-                  isAgent ? gt("Agent", { $context: "a chat the orchestrator runs" }) : null,
+                  isAgent ? gt({ context: "a chat the orchestrator runs" })`Agent` : null,
                   chat.projectId === projectId
                     ? null
                     : projects.find(
@@ -250,13 +247,13 @@ function Chats(props: {
                     ? null
                     : isAgent
                       ? {
-                          title: gt("Remove from orchestrator"),
+                          title: gt`Remove from orchestrator`,
                           destructive: true,
                           run: () => void setAgent.remove(ref),
                         }
                       : canBeAgent(chat)
                         ? {
-                            title: gt("Add to orchestrator"),
+                            title: gt`Add to orchestrator`,
                             run: () => void setAgent.add(ref, projectId),
                           }
                         : null
@@ -270,7 +267,7 @@ function Chats(props: {
         <ListSection>
           <ListActionRow
             icon="bubble.left.and.bubble.right"
-            label={gt("Show all chats")}
+            label={gt`Show all chats`}
             onPress={props.onShowAll}
           />
         </ListSection>
@@ -313,24 +310,24 @@ function Listening({ orchestrator }: { readonly orchestrator: EnvironmentOrchest
           });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     Dialog.alert(
-      subscription.kind === "task" ? gt("Could not delete task") : gt("Couldn't change watching"),
-      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+      subscription.kind === "task" ? gt`Could not delete task` : gt`Couldn't change watching`,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
     );
   };
   const confirmRemove = (subscription: OrchestratorSubscription) =>
     Dialog.confirm(
       subscription.kind === "task"
         ? {
-            title: gt("Delete “{title}”?", { title: subscription.task.title }),
-            message: gt("It will no longer wake the orchestrator."),
-            confirmText: gt("Delete"),
+            title: gt`Delete “${{ title: subscription.task.title }}”?`,
+            message: gt`It will no longer wake the orchestrator.`,
+            confirmText: gt`Delete`,
             destructive: true,
             onConfirm: () => void remove(subscription),
           }
         : {
-            title: gt("Stop watching #{number}?", { number: subscription.pullRequest.number }),
-            message: gt("Reviews, comments and checks will no longer wake this chat."),
-            confirmText: gt("Stop watching"),
+            title: gt`Stop watching #${{ number: subscription.pullRequest.number }}?`,
+            message: gt`Reviews, comments and checks will no longer wake this chat.`,
+            confirmText: gt`Stop watching`,
             destructive: true,
             onConfirm: () => void remove(subscription),
           },
@@ -348,9 +345,7 @@ function Listening({ orchestrator }: { readonly orchestrator: EnvironmentOrchest
     );
   }
   return (
-    <ListSection
-      footer={gt("These wake the orchestrator or its agents without a message from you.")}
-    >
+    <ListSection footer={gt`These wake the orchestrator or its agents without a message from you.`}>
       {subscriptions.map((subscription) => {
         if (subscription.kind === "task") {
           const { task } = subscription;
@@ -366,7 +361,7 @@ function Listening({ orchestrator }: { readonly orchestrator: EnvironmentOrchest
               action={
                 canOperate
                   ? {
-                      title: gt("Delete"),
+                      title: gt`Delete`,
                       destructive: true,
                       run: () => confirmRemove(subscription),
                     }
@@ -388,14 +383,14 @@ function Listening({ orchestrator }: { readonly orchestrator: EnvironmentOrchest
             }
             description={
               subscription.threadId === orchestratorThreadId || watcher === undefined
-                ? gt("Reviews, comments and checks wake the orchestrator")
-                : gt("Reviews, comments and checks wake {title}", { title: watcher })
+                ? gt`Reviews, comments and checks wake the orchestrator`
+                : gt`Reviews, comments and checks wake ${{ title: watcher }}`
             }
             onPress={() => void openPullRequest(pullRequest.url)}
             action={
               canOperate
                 ? {
-                    title: gt("Stop watching"),
+                    title: gt`Stop watching`,
                     destructive: true,
                     run: () => confirmRemove(subscription),
                   }
@@ -435,7 +430,7 @@ function ContextFiles({ orchestrator }: { readonly orchestrator: EnvironmentOrch
     );
   }
   return (
-    <ListSection footer={gt("Saved in {directory}", { directory: context.data.directory })}>
+    <ListSection footer={gt`Saved in ${{ directory: context.data.directory }}`}>
       {context.data.files.map((file) => (
         <ListRow
           key={file.path}

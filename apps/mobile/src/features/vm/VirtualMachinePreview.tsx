@@ -104,7 +104,7 @@ export function VirtualMachinePreview(props: {
             {error}
           </AppText>
           <Button
-            label={gt("Reconnect")}
+            label={gt`Reconnect`}
             tone="secondary"
             onPress={() => setAttempt((value) => value + 1)}
           />
@@ -113,7 +113,7 @@ export function VirtualMachinePreview(props: {
         <>
           <AppActivityIndicator color={themeVariables["--color-icon"]} />
           <AppText className="text-sm text-foreground-muted">
-            {gt("Connecting to {name}…", { name })}
+            {gt`Connecting to ${{ name }}…`}
           </AppText>
         </>
       )}

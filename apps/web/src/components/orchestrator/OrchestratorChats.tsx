@@ -3,7 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, GitBranchIcon, MinusIcon, PanelRightOpenIcon, PlusIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -27,10 +27,10 @@ import {
 } from "./orchestratorWorkspace.logic";
 
 export const CHAT_STATE_LABELS = {
-  "needs-you": msg("Needs you", { $context: "agent state" }),
-  failed: msg("Failed", { $context: "agent state" }),
-  working: msg("Working", { $context: "agent state" }),
-  idle: msg("Ready to check", { $context: "agent state" }),
+  "needs-you": msg({ context: "agent state" })`Needs you`,
+  failed: msg({ context: "agent state" })`Failed`,
+  working: msg({ context: "agent state" })`Working`,
+  idle: msg({ context: "agent state" })`Ready to check`,
 } as const satisfies Record<OpenChatState, unknown>;
 
 const DOT_CLASS_NAME: Record<OpenChatState, string> = {
@@ -76,12 +76,12 @@ export function ChatStateCount({
   return (
     <span className={cn("whitespace-nowrap tabular-nums", COUNT_CLASS_NAME[state])}>
       {state === "needs-you"
-        ? gt("{count, plural, one {{count} needs you} other {{count} need you}}", { count })
+        ? gt`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`
         : state === "failed"
-          ? gt("{count, plural, one {{count} failed} other {{count} failed}}", { count })
+          ? gt`${plural({ count }, { one: part`${{ count }} failed`, other: part`${{ count }} failed` })}`
           : state === "working"
-            ? gt("{count, plural, one {{count} working} other {{count} working}}", { count })
-            : gt("{count, plural, one {{count} to check} other {{count} to check}}", { count })}
+            ? gt`${plural({ count }, { one: part`${{ count }} working`, other: part`${{ count }} working` })}`
+            : gt`${plural({ count }, { one: part`${{ count }} to check`, other: part`${{ count }} to check` })}`}
     </span>
   );
 }
@@ -99,8 +99,8 @@ export function RelativeTime({
   const nowMinute = useNowMinute();
   const time = formatRelativeTime(at, Date.parse(`${nowMinute}:00.000Z`), messages);
   if (time === null) return null;
-  if (updated) return gt("Updated {time}", { time: time.label });
-  return time.suffix === null ? gt("now", { $context: "relative time" }) : time.value;
+  if (updated) return gt`Updated ${{ time: time.label }}`;
+  return time.suffix === null ? gt({ context: "relative time" })`now` : time.value;
 }
 
 /** Compact pull-request pill that opens the PR inside the orchestrator's right panel. */
@@ -127,7 +127,7 @@ function ChatPullRequestChip({
       : pr.title
     : presentation
       ? `#${pr.number} · ${presentation.label}`
-      : gt("Open pull request #{number}", { number: String(pr.number) });
+      : gt`Open pull request #${{ number: String(pr.number) }}`;
 
   return (
     <SharedTooltipTrigger
@@ -135,7 +135,7 @@ function ChatPullRequestChip({
         <button
           type="button"
           className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-sm border border-border/60 bg-background/60 px-1.5 py-0.5 text-2xs leading-none text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          aria-label={gt("Open pull request #{number}", { number: String(pr.number) })}
+          aria-label={gt`Open pull request #${{ number: String(pr.number) }}`}
           onClick={(event) => {
             event.stopPropagation();
             onOpen?.();
@@ -216,7 +216,7 @@ export function OrchestratorChatPopoverRow({
             ) : null}
             {isAgent ? (
               <span className="shrink-0">
-                {gt("Agent", { $context: "a chat that works for the orchestrator" })}
+                {gt({ context: "a chat that works for the orchestrator" })`Agent`}
               </span>
             ) : null}
             {chat.branch !== null ? (
@@ -234,7 +234,7 @@ export function OrchestratorChatPopoverRow({
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("Peek {title} in right panel", { title: chat.title })}
+            aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
             onClick={peek}
           />
         }
@@ -282,7 +282,7 @@ export function OrchestratorChatCard({
   const activityAt = chatActivityTimestamp(chat);
   const showSettle =
     canSettle && onSettle !== undefined && (state === "idle" || state === "failed");
-  const toggleAgentLabel = isAgent ? gt("Remove from orchestrator") : gt("Add to orchestrator");
+  const toggleAgentLabel = isAgent ? gt`Remove from orchestrator` : gt`Add to orchestrator`;
   const hasMetadata =
     attention !== null ||
     state === "failed" ||
@@ -330,7 +330,7 @@ export function OrchestratorChatCard({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Peek {title} in right panel", { title: chat.title })}
+                  aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
                   onClick={() => useRightPanelStore.getState().openThread(hostRef, chat.id)}
                 />
               }
@@ -348,7 +348,7 @@ export function OrchestratorChatCard({
                   <Button
                     size="icon-xs"
                     variant="ghost-muted"
-                    aria-label={gt("Settle {title}", { title: chat.title })}
+                    aria-label={gt`Settle ${{ title: chat.title }}`}
                     onClick={onSettle}
                   />
                 }

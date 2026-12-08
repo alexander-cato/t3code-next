@@ -9,9 +9,12 @@ import {
   GitBranchIcon,
   HashIcon,
   type LucideIcon,
+  ListTreeIcon,
+  UngroupIcon,
   MailOpenIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
+  MonitorUpIcon,
   NetworkIcon,
   PinIcon,
   PinOffIcon,
@@ -30,6 +33,8 @@ import {
 import type { ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, LucideIcon> = {
+  "list-tree": ListTreeIcon,
+  ungroup: UngroupIcon,
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
   clock: ClockIcon,
@@ -41,6 +46,7 @@ const ICONS: Record<string, LucideIcon> = {
   "mail-open": MailOpenIcon,
   "message-square": MessageSquareIcon,
   "message-square-plus": MessageSquarePlusIcon,
+  "monitor-up": MonitorUpIcon,
   network: NetworkIcon,
   pin: PinIcon,
   "pin-off": PinOffIcon,

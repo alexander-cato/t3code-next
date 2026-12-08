@@ -52,17 +52,14 @@ export function ThreadAccountMenu({
   if (accounts.length < 2 && !tightest) return null;
 
   const usageLabel = (window: ServerProviderUsageWindow) =>
-    gt("{percent}% used · {window}", {
-      percent: Math.floor(window.usedPercent),
-      window: window.label,
-    });
+    gt`${{ percent: Math.floor(window.usedPercent) }}% used · ${{ window: window.label }}`;
 
   return (
     <div className="shrink-0 [-webkit-app-region:no-drag]">
       <Menu>
         <MenuTrigger
           render={<Button variant="ghost" size="xs" />}
-          aria-label={gt("Provider accounts and usage")}
+          aria-label={gt`Provider accounts and usage`}
           title={tightest ? usageLabel(tightest) : active.displayName}
         >
           <GaugeIcon className={cn(tightest && tightest.usedPercent >= 80 && "text-warning")} />
@@ -96,11 +93,11 @@ export function ThreadAccountMenu({
                   ) : null}
                   {!selected && restartsRun && !disabled && targetModel ? (
                     <span className="text-xs text-muted-foreground">
-                      {gt("Switch and restart current turn")}
+                      {gt`Switch and restart current turn`}
                     </span>
                   ) : null}
                 </div>
-                {selected ? <CheckIcon aria-label={gt("Current account")} /> : null}
+                {selected ? <CheckIcon aria-label={gt`Current account`} /> : null}
               </MenuItem>
             );
           })}

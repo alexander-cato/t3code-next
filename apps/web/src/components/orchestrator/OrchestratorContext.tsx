@@ -118,7 +118,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
     [categorized.standard, categorized.workflows, categorized.other].filter(
       (group) => group.length > 0,
     ).length > 1;
-  const copyLabel = isCopied ? gt("Copied folder path") : gt("Copy folder path");
+  const copyLabel = isCopied ? gt`Copied folder path` : gt`Copy folder path`;
 
   const openExisting = (path: string) => {
     listVisit.current++;
@@ -178,7 +178,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
         <div className="grid min-w-0 grid-cols-1 gap-3">
           {categorized.standard.length > 0 ? (
             <ContextFileGroup
-              heading={hasMultipleGroups ? gt("Standard") : undefined}
+              heading={hasMultipleGroups ? gt`Standard` : undefined}
               files={categorized.standard}
               kind="standard"
               onOpen={openExisting}
@@ -186,7 +186,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
           ) : null}
           {categorized.workflows.length > 0 ? (
             <ContextFileGroup
-              heading={gt("Workflows")}
+              heading={gt`Workflows`}
               files={categorized.workflows}
               kind="workflows"
               onOpen={openExisting}
@@ -194,7 +194,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
           ) : null}
           {categorized.other.length > 0 ? (
             <ContextFileGroup
-              heading={hasMultipleGroups ? gt("Other files") : undefined}
+              heading={hasMultipleGroups ? gt`Other files` : undefined}
               files={categorized.other}
               kind="other"
               onOpen={openExisting}
@@ -255,8 +255,8 @@ function QuickCreateStandardFiles({
         {missing.map((path) => {
           const hint =
             path === "notes.md"
-              ? gt("Create shared notes and active status")
-              : gt("Create standing instructions for every agent");
+              ? gt`Create shared notes and active status`
+              : gt`Create standing instructions for every agent`;
           return (
             <SharedTooltipTrigger
               key={path}
@@ -265,7 +265,7 @@ function QuickCreateStandardFiles({
                   size="xs"
                   variant="outline"
                   disabled={creating !== null}
-                  aria-label={gt("Create {path}", { path })}
+                  aria-label={gt`Create ${{ path }}`}
                   onClick={() => void createStandard(path)}
                 />
               }
@@ -309,9 +309,9 @@ function ContextFileGroup({
         {files.map((file) => {
           const subtitle =
             file.path === "notes.md"
-              ? gt("Shared notes")
+              ? gt`Shared notes`
               : file.path === "preferences.md"
-                ? gt("Agent preferences")
+                ? gt`Agent preferences`
                 : null;
           const displayPath =
             kind === "workflows" && file.path.startsWith("workflows/")
@@ -390,7 +390,7 @@ function NewContextFile({
     }
     onCreated(trimmed);
   };
-  const problem = taken ? gt("A file with this name already exists.") : error;
+  const problem = taken ? gt`A file with this name already exists.` : error;
   return (
     <form
       className="grid gap-1.5"
@@ -402,7 +402,7 @@ function NewContextFile({
       <div className="flex items-center gap-2">
         <Input
           size="sm"
-          aria-label={gt("New file name")}
+          aria-label={gt`New file name`}
           placeholder="workflows/verify.md"
           autoComplete="off"
           spellCheck={false}
@@ -543,13 +543,13 @@ function ContextFileEditor({
   };
   const back = async () => {
     const api = readLocalApi();
-    if (dirty && api && !(await api.dialogs.confirm(gt("Discard your unsaved edits?")))) return;
+    if (dirty && api && !(await api.dialogs.confirm(gt`Discard your unsaved edits?`))) return;
     onBack();
   };
   const remove = async () => {
     const api = readLocalApi();
     if (!api || file === null || saving) return;
-    const confirmed = await api.dialogs.confirm(gt('Delete "{path}"?', { path }), {
+    const confirmed = await api.dialogs.confirm(gt`Delete "${{ path }}"?`, {
       variant: "destructive",
     });
     if (!confirmed) return;
@@ -574,7 +574,7 @@ function ContextFileEditor({
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label={gt("Back to files")}
+          aria-label={gt`Back to files`}
           disabled={saving}
           onClick={() => void back()}
         >
@@ -590,7 +590,7 @@ function ContextFileEditor({
         </span>
         {isMarkdown && canWrite ? (
           <ToggleGroup
-            aria-label={gt("Document view mode")}
+            aria-label={gt`Document view mode`}
             value={[effectiveMode]}
             onValueChange={([next]) => {
               if (next === "preview" || next === "edit")
@@ -599,11 +599,11 @@ function ContextFileEditor({
           >
             <Toggle value="preview">
               <EyeIcon aria-hidden className="size-3.5" />
-              <span>{gt("Preview", { $context: "markdown view mode" })}</span>
+              <span>{gt({ context: "markdown view mode" })`Preview`}</span>
             </Toggle>
             <Toggle value="edit">
               <PencilIcon aria-hidden className="size-3.5" />
-              <span>{gt("Edit", { $context: "markdown view mode" })}</span>
+              <span>{gt({ context: "markdown view mode" })`Edit`}</span>
             </Toggle>
           </ToggleGroup>
         ) : null}
@@ -614,12 +614,12 @@ function ContextFileEditor({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Delete {path}", { path })}
+                  aria-label={gt`Delete ${{ path }}`}
                   disabled={file === null || saving}
                   onClick={() => void remove()}
                 />
               }
-              label={gt("Delete {path}", { path })}
+              label={gt`Delete ${{ path }}`}
             >
               <Trash2Icon />
             </SharedTooltipTrigger>
@@ -630,7 +630,7 @@ function ContextFileEditor({
                 onClick={() => void save()}
               >
                 {saving ? <Spinner className="size-3" /> : null}
-                {gt("Save")}
+                {gt`Save`}
               </Button>
             ) : null}
           </>
@@ -642,9 +642,7 @@ function ContextFileEditor({
           <span className="min-w-0 flex-1">
             {query.error ??
               (changedElsewhere
-                ? gt(
-                    "This file changed since you started editing. Reload to see it, and lose your edits.",
-                  )
+                ? gt`This file changed since you started editing. Reload to see it, and lose your edits.`
                 : saveError)}
           </span>
           <Button
@@ -653,7 +651,7 @@ function ContextFileEditor({
             disabled={saving}
             onClick={query.error ? refresh : reload}
           >
-            {query.error ? gt("Retry") : gt("Reload", { $context: "reload a file from disk" })}
+            {query.error ? gt`Retry` : gt({ context: "reload a file from disk" })`Reload`}
           </Button>
         </div>
       ) : null}
@@ -678,7 +676,7 @@ function ContextFileEditor({
                   onClick={() => updateFile(threadRef, path, { mode: "edit" })}
                 >
                   <PencilIcon aria-hidden />
-                  <span>{gt("Edit", { $context: "markdown view mode" })}</span>
+                  <span>{gt({ context: "markdown view mode" })`Edit`}</span>
                 </Button>
               ) : null}
             </div>

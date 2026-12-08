@@ -63,7 +63,7 @@ export function KanbanPage() {
           </h1>
         </WorkspacePageHeader>
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
-          <KanbanColumn title={gt("Drafts", { $context: "kanban column" })} count={drafts.length}>
+          <KanbanColumn title={gt({ context: "kanban column" })`Drafts`} count={drafts.length}>
             {drafts.map((draft) => (
               <DraftCard
                 key={draft.draftId}
@@ -73,7 +73,7 @@ export function KanbanPage() {
             ))}
           </KanbanColumn>
           <KanbanColumn
-            title={gt("In progress", { $context: "kanban column" })}
+            title={gt({ context: "kanban column" })`In progress`}
             count={columns.inProgress.length}
           >
             {columns.inProgress.map(({ thread, awaitingUser }) => (
@@ -83,14 +83,14 @@ export function KanbanPage() {
                 project={projectOf(thread.environmentId, thread.projectId)}
                 status={
                   awaitingUser
-                    ? { label: gt("Awaiting you"), tone: "attention" }
-                    : { label: gt("Working"), tone: "working" }
+                    ? { label: gt`Awaiting you`, tone: "attention" }
+                    : { label: gt`Working`, tone: "working" }
                 }
               />
             ))}
           </KanbanColumn>
           <KanbanColumn
-            title={gt("Needs review", { $context: "kanban column" })}
+            title={gt({ context: "kanban column" })`Needs review`}
             count={columns.review.length}
           >
             {columns.review.map((thread) => (
@@ -100,12 +100,12 @@ export function KanbanPage() {
                 project={projectOf(thread.environmentId, thread.projectId)}
                 move="settle"
                 {...(thread.latestRun?.status === "failed"
-                  ? { status: { label: gt("Failed"), tone: "failed" as const } }
+                  ? { status: { label: gt`Failed`, tone: "failed" as const } }
                   : {})}
               />
             ))}
           </KanbanColumn>
-          <KanbanColumn title={gt("Done", { $context: "kanban column" })} count={columns.doneCount}>
+          <KanbanColumn title={gt({ context: "kanban column" })`Done`} count={columns.doneCount}>
             {columns.done.map((thread) => (
               <ThreadCard
                 key={`${thread.environmentId}:${thread.id}`}
@@ -148,9 +148,7 @@ function CardProject(props: { project: EnvironmentProject | null; trailing: Reac
       {props.project ? (
         <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
       ) : null}
-      <span className="min-w-0 flex-1 truncate">
-        {props.project?.title ?? gt("Unknown project")}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{props.project?.title ?? gt`Unknown project`}</span>
       <span className="shrink-0 tabular-nums">{props.trailing}</span>
     </span>
   );
@@ -178,14 +176,13 @@ function ThreadCard(props: {
         type: "error",
         title,
         description:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
       }),
     );
   };
   const handleMove = async () => {
-    if (props.move === "settle")
-      report(await settleThread(threadRef), gt("Failed to settle thread"));
-    else report(await unsettleThread(threadRef), gt("Failed to un-settle thread"));
+    if (props.move === "settle") report(await settleThread(threadRef), gt`Failed to settle thread`);
+    else report(await unsettleThread(threadRef), gt`Failed to un-settle thread`);
   };
   return (
     <li className="group/card relative list-none">

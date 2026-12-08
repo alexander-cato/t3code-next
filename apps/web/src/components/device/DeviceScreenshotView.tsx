@@ -72,7 +72,7 @@ export function DeviceScreenshotView({
       {image ? (
         <img
           src={image}
-          alt={gt("Screenshot of {name}", { name: device.name })}
+          alt={gt`Screenshot of ${{ name: device.name }}`}
           className="min-h-0 w-full flex-1 object-contain"
         />
       ) : null}

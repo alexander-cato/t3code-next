@@ -33,7 +33,7 @@ function SupportedMessagePinButton({ threadRef, messageId, role, text }: Message
   const pinned = pinnedIds.split("\n").includes(messageId);
   const pin = useAtomCommand(threadNotesEnvironment.pin, "thread message pin");
   const unpin = useAtomCommand(threadNotesEnvironment.unpin, "thread message unpin");
-  const label = pinned ? gt("Unpin message") : gt("Pin message to Notes");
+  const label = pinned ? gt`Unpin message` : gt`Pin message to Notes`;
   const toggle = () => {
     const input = { threadId: threadRef.threadId, messageId };
     void (pinned

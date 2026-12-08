@@ -1,6 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
@@ -15,22 +16,15 @@ import {
   useState,
 } from "react";
 import { T, useGT } from "gt-react";
-import { create } from "zustand";
-import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
-import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   findActiveBrowserRecordingRuntimeTabId,
   useActiveBrowserRecordingTabIds,
 } from "~/browser/browserRecording";
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLayout";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { rendersServerTabNatively } from "~/browser/previewRuntime";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { type ServerBrowserHandle, ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
 import {
   closeServerPictureInPicture,
@@ -39,11 +33,9 @@ import {
   supportsServerPictureInPicture,
   useServerPictureInPictureKey,
 } from "~/browser/serverPictureInPicture";
-import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
-import { useThreadPreviewState } from "~/previewStateStore";
 import {
   type PreviewMiniPlayerSize,
   type PreviewMiniPlayerSource,
@@ -55,11 +47,8 @@ import {
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
 
+import { deviceStreamScreenAtom } from "../device/deviceStreamScreen";
 import { DeviceStreamView } from "../device/DeviceStreamView";
-import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
-import { Atom } from "effect/reactivity";
-import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamSession";
-import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { previewBridge } from "./previewBridge";
 import { PreviewUnreachable } from "./PreviewUnreachable";
 import { showPreviewPopup } from "./showPreviewPopup";
@@ -74,8 +63,15 @@ import {
   type PreviewMiniPlayerFrame,
   resolveDeviceMiniPlayerCornerRadius,
   resolveDeviceMiniPlayerSourceSize,
-  resolvePreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
+import {
+  DEFAULT_VIRTUAL_MACHINE_SIZE,
+  miniPlayerDeviceViewId,
+  streamedSourceKey,
+  useBrowserMiniPlayerSource,
+  useHeldSourceSize,
+  useStreamedSourceSize,
+} from "./threadPreviewMiniPlayerState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 const VirtualMachineDeviceView = lazy(() =>
@@ -83,8 +79,6 @@ const VirtualMachineDeviceView = lazy(() =>
     default: module.VirtualMachineDeviceView,
   })),
 );
-// Lume's default display, until the stream reports its own.
-const DEFAULT_VIRTUAL_MACHINE_SIZE: PreviewMiniPlayerSize = { width: 1024, height: 768 };
 
 interface Props {
   readonly threadRef: ScopedThreadRef;
@@ -106,117 +100,6 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { direction: "southwest", className: "-bottom-2 -left-2 size-4 cursor-nesw-resize" },
   { direction: "southeast", className: "-bottom-2 -right-2 size-4 cursor-nwse-resize" },
 ];
-
-// What the stream reports about its source. It lives outside the player so the
-// chat canvas lays out the frame from the same source size the player uses. One
-// slot is enough, since only the shown thread renders a player, and it keeps the
-// store from collecting an entry for every tab a session ever streamed.
-const useStreamedSourceSize = create<{
-  readonly key: string;
-  readonly viewport: PreviewStreamViewport;
-} | null>(() => null);
-
-// The source size a resize in progress lays the frame out from, so a source that changes shape
-// under a held handle cannot resize the player by itself. Same single slot as above.
-const useHeldSourceSize = create<{
-  readonly key: string;
-  readonly source: PreviewMiniPlayerSize;
-} | null>(() => null);
-
-const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
-  Atom.withLabel("device-stream-screen:none"),
-);
-
-const streamedSourceKey = (threadRef: ScopedThreadRef, sourceKey: string) =>
-  `${scopedThreadKey(threadRef)}\u0000${sourceKey}`;
-
-// The mini player's device stream view, named so the canvas can read the
-// screen size that view reports. Not per thread: only the active thread's player
-// mounts, so switching threads that float the same device keeps its stream.
-const miniPlayerDeviceViewId = (
-  threadRef: ScopedThreadRef,
-  source: Extract<PreviewMiniPlayerSource, { kind: "device" }>,
-) =>
-  `preview-mini-player\u0000${deviceScreenKey(threadRef.environmentId, source.hostId, source.deviceId)}`;
-
-function useBrowserMiniPlayerSource(threadRef: ScopedThreadRef | null, tabId: string | null) {
-  const previewState = useThreadPreviewState(threadRef);
-  const snapshot = tabId === null ? null : (previewState.sessions[tabId] ?? null);
-  const runtimeTabId =
-    threadRef && tabId !== null
-      ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
-      : null;
-  const desktopOverlay = tabId === null ? null : (previewState.desktopByTabId[tabId] ?? null);
-  const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
-  const fittedSourceContent = useBrowserSurfaceStore((state) =>
-    runtimeTabId === null ? null : (state.byTabId[runtimeTabId]?.fittedSourceContent ?? null),
-  );
-  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const serverTab =
-    threadRef !== null &&
-    snapshot?.runtime === "server" &&
-    !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot);
-  const streamViewport = useStreamedSourceSize((state) =>
-    threadRef &&
-    tabId !== null &&
-    state?.key ===
-      streamedSourceKey(threadRef, previewMiniPlayerSourceKey(browserMiniPlayerSource(tabId)))
-      ? state.viewport
-      : null,
-  );
-  const sourceSize: PreviewMiniPlayerSize =
-    serverTab && streamViewport
-      ? streamViewport
-      : resolvePreviewMiniPlayerSourceSize(
-          snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT,
-          fittedSourceContent,
-          layoutZoomFactor,
-        );
-  return { serverEpoch: previewState.serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize };
-}
-
-/** The mini player as the chat canvas lays it out; null when no player renders. */
-export function useThreadPreviewCanvasSource(
-  threadRef: ScopedThreadRef | null,
-  miniPlayer: PreviewMiniPlayerState | null,
-): ChatCanvasPreview | null {
-  const source = miniPlayer?.source ?? null;
-  const browser = useBrowserMiniPlayerSource(
-    threadRef,
-    source?.kind === "browser" ? source.tabId : null,
-  );
-  const sourceKey = source ? previewMiniPlayerSourceKey(source) : null;
-  const streamedSize = useStreamedSourceSize((state) =>
-    threadRef && sourceKey !== null && state?.key === streamedSourceKey(threadRef, sourceKey)
-      ? state.viewport
-      : null,
-  );
-  const screen = useAtomValue(
-    threadRef && source?.kind === "device"
-      ? deviceStreamScreenAtom(miniPlayerDeviceViewId(threadRef, source))
-      : NO_DEVICE_SCREEN_ATOM,
-  );
-  const heldSource = useHeldSourceSize((state) =>
-    threadRef && sourceKey !== null && state?.key === streamedSourceKey(threadRef, sourceKey)
-      ? state.source
-      : null,
-  );
-  if (!miniPlayer || !source || sourceKey === null) return null;
-  if (source.kind === "browser" && !browser.snapshot) return null;
-  return {
-    key: sourceKey,
-    width: miniPlayer.width,
-    position: miniPlayer.position,
-    lastInteraction: miniPlayer.lastInteraction,
-    source:
-      heldSource ??
-      (source.kind === "browser"
-        ? browser.sourceSize
-        : source.kind === "vm"
-          ? (streamedSize ?? DEFAULT_VIRTUAL_MACHINE_SIZE)
-          : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
-  };
-}
 
 export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
   const { source } = miniPlayer;
@@ -288,10 +171,8 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: serverTab
-          ? gt("Unable to pop out preview")
-          : gt("Unable to update popped-out preview"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: serverTab ? gt`Unable to pop out preview` : gt`Unable to update popped-out preview`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
       });
     }
   };
@@ -312,7 +193,7 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
       threadRef={threadRef}
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
-      label={gt("Floating browser preview")}
+      label={gt`Floating browser preview`}
       recording={recording}
       onOpenInPanel={openInPanel}
       pillActions={
@@ -323,16 +204,14 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
                 variant={poppedOut ? "secondary" : "ghost"}
                 size="icon-xs"
                 aria-label={
-                  poppedOut
-                    ? gt("Close popped-out preview")
-                    : gt("Pop preview into separate window")
+                  poppedOut ? gt`Close popped-out preview` : gt`Pop preview into separate window`
                 }
                 disabled={!serverTab && !desktopOverlay?.hasWebContents}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={toggleNativePictureInPicture}
               />
             }
-            label={poppedOut ? gt("Close separate window") : gt("Pop into separate window")}
+            label={poppedOut ? gt`Close separate window` : gt`Pop into separate window`}
           >
             <PictureInPicture2 />
           </SharedTooltipTrigger>
@@ -415,7 +294,7 @@ function DeviceMiniPlayer({
     (entry) => entry.hostId === source.hostId && entry.id === source.deviceId,
   );
   const host = deviceState.hosts.find((entry) => entry.id === source.hostId);
-  const hostLabel = host?.label ?? gt("Device host");
+  const hostLabel = host?.label ?? gt`Device host`;
   const cornerRadius = (player: PreviewMiniPlayerSize) =>
     resolveDeviceMiniPlayerCornerRadius(source.platform, player);
 
@@ -434,7 +313,7 @@ function DeviceMiniPlayer({
       threadRef={threadRef}
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
-      label={gt("Floating device preview")}
+      label={gt`Floating device preview`}
       onOpenInPanel={openInPanel}
       cornerRadius={cornerRadius}
     >
@@ -484,7 +363,7 @@ function VirtualMachineMiniPlayer({
       threadRef={threadRef}
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
-      label={gt("Floating virtual machine preview")}
+      label={gt`Floating virtual machine preview`}
       onOpenInPanel={openInPanel}
     >
       {() => (
@@ -707,7 +586,7 @@ function MiniPlayerShell({
           >
             <div
               role={recording ? "status" : undefined}
-              aria-label={recording ? gt("Recording preview") : undefined}
+              aria-label={recording ? gt`Recording preview` : undefined}
               aria-hidden={!recording}
               className="absolute right-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:right-2.5 pointer-coarse:top-2.5"
             >
@@ -731,7 +610,7 @@ function MiniPlayerShell({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={gt("Open preview in right panel")}
+                    aria-label={gt`Open preview in right panel`}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={onOpenInPanel}
                   />
@@ -750,7 +629,7 @@ function MiniPlayerShell({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={gt("Close floating preview")}
+                    aria-label={gt`Close floating preview`}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={close}
                   />

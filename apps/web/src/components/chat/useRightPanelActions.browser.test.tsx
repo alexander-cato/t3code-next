@@ -1,4 +1,9 @@
-import { EnvironmentId, ThreadId, type DeviceServiceState } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ThreadId,
+  type DeviceServiceState,
+} from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -25,6 +30,10 @@ vi.mock("~/state/query", async (importOriginal) => ({
       ? { data: null, isPending: true, isSuccess: false, error: null }
       : { data: { enabled: mocks.enabled }, isPending: false, isSuccess: true, error: null },
 }));
+vi.mock("../../state/device", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/device")>()),
+  readLoadedDeviceState: () => (mocks.deviceStateLoaded ? deviceStateForHarness() : null),
+}));
 vi.mock("./ChatOverlayHosts", () => ({
   openDeviceSetupDialog: mocks.openSetup,
 }));
@@ -45,13 +54,14 @@ function deviceStateForHarness(): DeviceServiceState {
     onboardingCompleted: mocks.onboardingCompleted,
     agentAccessEnabled: false,
     hubBasePath: "/api/device-hub",
-    revision: mocks.deviceStateLoaded ? 1 : 0,
+    revision: 1,
   };
 }
 const previewState = {
   snapshot: null,
   sessions: {},
   suppressedTabIds: new Set<string>(),
+  closingTabIds: new Set<string>(),
   activeTabId: null,
   desktopOverlay: null,
   desktopByTabId: {},
@@ -67,8 +77,7 @@ function Harness() {
     activeProject: null,
     activeRightPanelSurface: null,
     activePreviewState: previewState,
-    deviceState: deviceStateForHarness(),
-    deviceStateLoaded: mocks.deviceStateLoaded,
+    serverSettings: { ...DEFAULT_SERVER_SETTINGS, deviceOnboardingCompleted: true },
     pullRequestPanelTarget: null,
     threadPanelPresentation: "inline",
     isServerThread: true,

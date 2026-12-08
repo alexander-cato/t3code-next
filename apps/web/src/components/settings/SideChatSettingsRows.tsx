@@ -72,13 +72,11 @@ export function SideChatSettingsRows() {
         settingKeys={["sideChatModelSelection"]}
         mixed={mixedModel}
         {...searchableSetting("side-chat-model")}
-        description={gt(
-          "The model new side chats start with. Without one, a side chat uses the model of the chat it opens from.",
-        )}
+        description={gt`The model new side chats start with. Without one, a side chat uses the model of the chat it opens from.`}
         resetAction={
           mixedModel || settings.sideChatModelSelection !== null ? (
             <SettingResetButton
-              ariaLabel={gt("Reset side chat model to default")}
+              ariaLabel={gt`Reset side chat model to default`}
               onClick={() => updateSettings({ sideChatModelSelection: null })}
             />
           ) : null
@@ -94,11 +92,11 @@ export function SideChatSettingsRows() {
                 instanceEntries={entries}
                 modelOptionsByInstance={modelOptions}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                triggerAriaLabel={gt("Side chat model")}
+                triggerAriaLabel={gt`Side chat model`}
                 {...(mixedModel
-                  ? { triggerLabel: gt("Mixed", { $context: "values differ across targets" }) }
+                  ? { triggerLabel: gt({ context: "values differ across targets" })`Mixed` }
                   : settings.sideChatModelSelection === null
-                    ? { triggerLabel: gt("Same as the chat") }
+                    ? { triggerLabel: gt`Same as the chat` }
                     : {})}
                 getModelDisabledReason={modelDisabledReason}
                 onInstanceModelChange={(instanceId, model) => {
@@ -106,7 +104,7 @@ export function SideChatSettingsRows() {
                   if (reason) {
                     toastManager.add({
                       type: "error",
-                      title: gt("Side chat model not saved"),
+                      title: gt`Side chat model not saved`,
                       description: reason,
                     });
                     return;
@@ -152,13 +150,11 @@ export function SideChatSettingsRows() {
         settingKeys={["sideChatIdleExpiryMinutes"]}
         mixed={mixedExpiry}
         {...searchableSetting("side-chat-idle-expiry")}
-        description={gt(
-          "Archive side chats that sit idle this long. Restore one from Archived threads.",
-        )}
+        description={gt`Archive side chats that sit idle this long. Restore one from Archived threads.`}
         resetAction={
           mixedExpiry || settings.sideChatIdleExpiryMinutes !== null ? (
             <SettingResetButton
-              ariaLabel={gt("Reset side chat expiry to default")}
+              ariaLabel={gt`Reset side chat expiry to default`}
               onClick={() => updateSettings({ sideChatIdleExpiryMinutes: null })}
             />
           ) : null
@@ -176,12 +172,12 @@ export function SideChatSettingsRows() {
             <SelectTrigger
               size="sm"
               className="w-auto min-w-0"
-              aria-label={gt("Archive idle side chats after")}
+              aria-label={gt`Archive idle side chats after`}
             >
               <SelectValue>
                 {(value: string | null) =>
                   value === null
-                    ? gt("Mixed", { $context: "values differ across targets" })
+                    ? gt({ context: "values differ across targets" })`Mixed`
                     : sideChatIdleExpiryLabel(value === "never" ? null : Number(value), m)
                 }
               </SelectValue>

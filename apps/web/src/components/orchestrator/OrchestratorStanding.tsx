@@ -70,12 +70,12 @@ export function OrchestratorStanding({
     ? OPEN_CHAT_STATES.reduce((sum, state) => sum + standing.chats[state].length, 0)
     : 0;
   const needsYouCount = standing?.chats["needs-you"].length ?? 0;
-  const toggleLabel = collapsed ? gt("Show summary") : gt("Hide summary");
-  const hubLabel = isHubOpen ? gt("Close orchestrator hub") : gt("Open orchestrator hub");
+  const toggleLabel = collapsed ? gt`Show summary` : gt`Hide summary`;
+  const hubLabel = isHubOpen ? gt`Close orchestrator hub` : gt`Open orchestrator hub`;
 
   return (
     <section
-      aria-label={gt("Where things stand")}
+      aria-label={gt`Where things stand`}
       className="chat-composer-lane shrink-0 border-border/60 border-b bg-workspace"
     >
       <div className="@container mx-auto w-full max-w-(--chat-content-max-width)">
@@ -110,9 +110,9 @@ export function OrchestratorStanding({
             >
               <NetworkIcon aria-hidden />
               <span>
-                {gt("Hub", {
-                  $context: "button toggling the orchestrator agents and shared context panel",
-                })}
+                {gt({
+                  context: "button toggling the orchestrator agents and shared context panel",
+                })`Hub`}
               </span>
               {totalOpenCount > 0 ? (
                 <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>

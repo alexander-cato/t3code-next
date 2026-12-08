@@ -59,8 +59,8 @@ function useEnsureOrchestrator() {
     if (opened._tag === "Success") return opened.value.threadId;
     if (!isAtomCommandInterrupted(opened)) {
       Dialog.alert(
-        gt("Could not open the orchestrator"),
-        errorDisplayMessage(squashAtomCommandFailure(opened), m) ?? gt("Try again."),
+        gt`Could not open the orchestrator`,
+        errorDisplayMessage(squashAtomCommandFailure(opened), m) ?? gt`Try again.`,
       );
     }
     return null;
@@ -91,10 +91,8 @@ export function useSetOrchestratorAgent() {
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       Dialog.alert(
-        orchestratorThreadId === null
-          ? gt("Could not remove the chat")
-          : gt("Could not add the chat"),
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        orchestratorThreadId === null ? gt`Could not remove the chat` : gt`Could not add the chat`,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
       );
     }
     return false;
@@ -142,11 +140,11 @@ function useOrchestratorAgentToggle(
   const setAgent = useSetOrchestratorAgent();
   if (thread === null || ref === null || !canSet) return null;
   if (owned) {
-    return { title: gt("Remove from orchestrator"), run: () => void setAgent.remove(ref) };
+    return { title: gt`Remove from orchestrator`, run: () => void setAgent.remove(ref) };
   }
   if (!canBeAgent(thread) || !hasOrchestrator(project)) return null;
   return {
-    title: gt("Add to orchestrator"),
+    title: gt`Add to orchestrator`,
     run: () => void setAgent.add(ref, thread.projectId),
   };
 }
@@ -194,12 +192,12 @@ export function useOrchestratorHeaderControls(
   if (isOrchestratorThreadId(threadId)) {
     return {
       title: project?.title ?? thread.title,
-      subtitle: gt("Orchestrator"),
+      subtitle: gt`Orchestrator`,
       ...(thread.archivedAt === null
         ? {
             action: {
               ...shared,
-              accessibilityLabel: gt("Chats and context"),
+              accessibilityLabel: gt`Chats and context`,
               onPress: () => navigation.navigate("ThreadOrchestrator", { environmentId, threadId }),
             },
           }
@@ -210,11 +208,11 @@ export function useOrchestratorHeaderControls(
   return {
     menu: {
       ...shared,
-      title: gt("Orchestrator"),
+      title: gt`Orchestrator`,
       items: [
         {
           id: "orchestrator-open",
-          title: gt("Open orchestrator"),
+          title: gt`Open orchestrator`,
           icon: "bubble.left",
           onPress: () =>
             void openOrchestrator(

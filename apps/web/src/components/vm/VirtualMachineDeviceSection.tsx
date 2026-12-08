@@ -132,22 +132,18 @@ export function VirtualMachineSetup({ environmentId }: { readonly environmentId:
           </p>
           <p className="text-xs text-muted-foreground">
             {checking
-              ? gt("Checking Lume and Cua…")
+              ? gt`Checking Lume and Cua…`
               : ready
-                ? gt(
-                    "Lume and Cua are available. Each VM is a separate Mac that does not share host folders or your clipboard.",
-                  )
+                ? gt`Lume and Cua are available. Each VM is a separate Mac that does not share host folders or your clipboard.`
                 : state.enabled
-                  ? gt("macOS VM support needs attention.")
-                  : gt(
-                      "Run separate Macs through Lume and Cua. The first image download is about 24 GB and needs at least 60 GB free disk space.",
-                    )}
+                  ? gt`macOS VM support needs attention.`
+                  : gt`Run separate Macs through Lume and Cua. The first image download is about 24 GB and needs at least 60 GB free disk space.`}
           </p>
         </div>
         <Switch
           checked={state.enabled}
           disabled={!canConfigure || pending || creating}
-          aria-label={gt("Use macOS virtual machines")}
+          aria-label={gt`Use macOS virtual machines`}
           onCheckedChange={(enabled) => {
             setPending(true);
             setError(null);
@@ -208,10 +204,10 @@ export function VirtualMachineDeviceSection(props: {
   const nameError =
     name.length > 0 && !isValidName(name)
       ? /^[a-zA-Z0-9]/.test(name)
-        ? gt("Use only letters, numbers, hyphens, and underscores.")
-        : gt("Start the name with a letter or number.")
+        ? gt`Use only letters, numbers, hyphens, and underscores.`
+        : gt`Start the name with a letter or number.`
       : state.machines.some((machine) => machine.name === name)
-        ? gt("A virtual machine with this name already exists. Choose a different name.")
+        ? gt`A virtual machine with this name already exists. Choose a different name.`
         : null;
   const creationRunning = state.operations.some((entry) => entry.status === "creating");
   const run = async <A, E>(label: string, command: () => Promise<AtomCommandResult<A, E>>) => {
@@ -293,7 +289,7 @@ export function VirtualMachineDeviceSection(props: {
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Dismiss virtual machine error")}
+              aria-label={gt`Dismiss virtual machine error`}
               onClick={() => setError(null)}
             >
               <X />
@@ -365,8 +361,8 @@ export function VirtualMachineDeviceSection(props: {
                   <p className="text-xs text-muted-foreground">
                     {operation.status === "creating"
                       ? preparingDesktop
-                        ? gt("Preparing desktop and input…")
-                        : gt("Downloading and preparing macOS…")
+                        ? gt`Preparing desktop and input…`
+                        : gt`Downloading and preparing macOS…`
                       : operation.error}
                   </p>
                   {operation.status === "creating" && (
@@ -374,8 +370,8 @@ export function VirtualMachineDeviceSection(props: {
                       className="flex w-24 gap-1 pt-1"
                       aria-label={
                         preparingDesktop
-                          ? gt("Step 2 of 2: prepare desktop")
-                          : gt("Step 1 of 2: download macOS")
+                          ? gt`Step 2 of 2: prepare desktop`
+                          : gt`Step 1 of 2: download macOS`
                       }
                     >
                       <span className="h-1 flex-1 rounded-full bg-foreground/60" />
@@ -404,9 +400,9 @@ export function VirtualMachineDeviceSection(props: {
                     >
                       {machine
                         ? preparingDesktop
-                          ? gt("Open", { $context: "verb, opens a virtual machine" })
-                          : gt("Start", { $context: "verb, starts a virtual machine" })
-                        : gt("Retry setup")}
+                          ? gt({ context: "verb, opens a virtual machine" })`Open`
+                          : gt({ context: "verb, starts a virtual machine" })`Start`
+                        : gt`Retry setup`}
                     </Button>
                   )}
                 </div>
@@ -414,7 +410,7 @@ export function VirtualMachineDeviceSection(props: {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={gt("Dismiss failed creation of {name}", { name: operation.name })}
+                    aria-label={gt`Dismiss failed creation of ${{ name: operation.name }}`}
                     disabled={!canOperate}
                     onClick={() =>
                       void run(operation.name, () =>
@@ -452,11 +448,11 @@ export function VirtualMachineDeviceSection(props: {
                   <span className="truncate text-xs text-muted-foreground">
                     {machine.adopted
                       ? running
-                        ? gt("Lume · macOS · Running")
-                        : gt("Lume · macOS · Stopped")
+                        ? gt`Lume · macOS · Running`
+                        : gt`Lume · macOS · Stopped`
                       : running
-                        ? gt("This environment · macOS · Running")
-                        : gt("This environment · macOS · Stopped")}
+                        ? gt`This environment · macOS · Running`
+                        : gt`This environment · macOS · Stopped`}
                   </span>
                 </div>
                 {running && (
@@ -467,7 +463,7 @@ export function VirtualMachineDeviceSection(props: {
                           variant="outline"
                           size="icon-sm"
                           disabled={!canOperate || busy === machine.name}
-                          aria-label={gt("Suspend {name}", { name: machine.name })}
+                          aria-label={gt`Suspend ${{ name: machine.name }}`}
                           onClick={() => void suspendMachine(machine.name)}
                         />
                       }
@@ -492,8 +488,8 @@ export function VirtualMachineDeviceSection(props: {
                   disabled={!canOperate || busy === machine.name}
                   aria-label={
                     running
-                      ? gt("Open {name}", { name: machine.name })
-                      : gt("Start {name}", { name: machine.name })
+                      ? gt`Open ${{ name: machine.name }}`
+                      : gt`Start ${{ name: machine.name }}`
                   }
                   onClick={() => openMachine(machine.name)}
                 >
@@ -505,8 +501,8 @@ export function VirtualMachineDeviceSection(props: {
                     <Play />
                   )}
                   {running
-                    ? gt("Open", { $context: "verb, opens a virtual machine" })
-                    : gt("Start", { $context: "verb, starts a virtual machine" })}
+                    ? gt({ context: "verb, opens a virtual machine" })`Open`
+                    : gt({ context: "verb, starts a virtual machine" })`Start`}
                 </Button>
                 <Menu>
                   <MenuTrigger
@@ -514,7 +510,7 @@ export function VirtualMachineDeviceSection(props: {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={gt("Actions for {name}", { name: machine.name })}
+                        aria-label={gt`Actions for ${{ name: machine.name }}`}
                       />
                     }
                   >
@@ -559,18 +555,16 @@ export function VirtualMachineDeviceSection(props: {
                     <span className="truncate text-xs text-muted-foreground">
                       {openable
                         ? machine.status === "stopped"
-                          ? gt("Lume · macOS · Stopped")
-                          : gt("Lume · macOS · Suspended")
-                        : gt(
-                            "Lume · macOS · Running outside T3. Shut it down in Lume to open it here.",
-                          )}
+                          ? gt`Lume · macOS · Stopped`
+                          : gt`Lume · macOS · Suspended`
+                        : gt`Lume · macOS · Running outside T3. Shut it down in Lume to open it here.`}
                     </span>
                   </div>
                   <Button
                     variant="outline"
                     size="sm"
                     disabled={!canOperate || !openable || busy !== null}
-                    aria-label={gt("Open {name} in T3", { name: machine.name })}
+                    aria-label={gt`Open ${{ name: machine.name }} in T3`}
                     onClick={() => setAdoptName(machine.name)}
                   >
                     {busy === machine.name ? <Spinner size="xs" /> : <ArrowUpRight />}
@@ -627,8 +621,8 @@ export function VirtualMachineDeviceSection(props: {
             }}
           >
             <WizardHeader
-              title={gt("Create a virtual machine")}
-              description={gt("A separate Mac for testing apps and agent control.")}
+              title={gt`Create a virtual machine`}
+              description={gt`A separate Mac for testing apps and agent control.`}
             />
             <WizardPanel>
               <div className="space-y-3">
@@ -659,7 +653,7 @@ export function VirtualMachineDeviceSection(props: {
                 )}
                 {(cloneSources.length > 0 || from !== undefined) && (
                   <RadioGroup
-                    aria-label={gt("Start the virtual machine from")}
+                    aria-label={gt`Start the virtual machine from`}
                     value={source}
                     onValueChange={(value) => setSource(String(value))}
                   >

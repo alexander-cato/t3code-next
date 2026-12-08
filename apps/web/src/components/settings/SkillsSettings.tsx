@@ -11,7 +11,7 @@ import type {
   SkillSourcePreview,
   SkillTarget,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { CloudUploadIcon, DownloadIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -82,7 +82,7 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [installing, setInstalling] = useState(false);
   const [savingScenario, setSavingScenario] = useState(false);
-  const section = { ...searchableSetting("skills"), title: gt("Skills") };
+  const section = { ...searchableSetting("skills"), title: gt`Skills` };
   const snapshot = query.data;
 
   const run: Run = async (mutation) => {
@@ -102,11 +102,11 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
           </div>
         ) : (
           <SettingsRow
-            title={gt("Could not load skills")}
+            title={gt`Could not load skills`}
             description={query.error}
             control={
               <Button size="xs" variant="outline" onClick={query.refresh}>
-                {gt("Retry")}
+                {gt`Retry`}
               </Button>
             }
           />
@@ -121,10 +121,8 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
       {snapshot.canImportSkillsManager ? (
         <SettingsSection title="skills-manager.app">
           <SettingsRow
-            title={gt("Import from skills-manager.app")}
-            description={gt(
-              "Brings over where each skill came from and your scenarios. Links stay as they are. Quit skills-manager.app afterwards so it stops changing them.",
-            )}
+            title={gt`Import from skills-manager.app`}
+            description={gt`Brings over where each skill came from and your scenarios. Links stay as they are. Quit skills-manager.app afterwards so it stops changing them.`}
             control={
               <Button
                 size="xs"
@@ -132,7 +130,7 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
                 disabled={disabled}
                 onClick={() => void run({ _tag: "importSkillsManager" })}
               >
-                {gt("Import")}
+                {gt`Import`}
               </Button>
             }
           />
@@ -145,8 +143,8 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
         onSave={() => setSavingScenario(true)}
         onDelete={(name) =>
           setConfirmation({
-            title: gt("Delete scenario {name}?", { name }),
-            description: gt("The skills stay linked as they are now."),
+            title: gt`Delete scenario ${{ name }}?`,
+            description: gt`The skills stay linked as they are now.`,
             mutation: { _tag: "deleteScenario", name },
           })
         }
@@ -161,15 +159,13 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
               disabled={disabled}
               title={
                 snapshot.updatesCheckedAt
-                  ? gt("Last checked {time}", {
-                      time: formatRelativeTimeLabel(snapshot.updatesCheckedAt),
-                    })
+                  ? gt`Last checked ${{ time: formatRelativeTimeLabel(snapshot.updatesCheckedAt) }}`
                   : undefined
               }
               onClick={() => void run({ _tag: "checkUpdates" })}
             >
               <RefreshCwIcon className="size-3" />
-              {busy === "checkUpdates" ? gt("Checking…") : gt("Check for updates")}
+              {busy === "checkUpdates" ? gt`Checking…` : gt`Check for updates`}
             </Button>
             <Button
               size="xs"
@@ -178,7 +174,7 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
               onClick={() => setInstalling(true)}
             >
               <PlusIcon className="size-3" />
-              {gt("Install")}
+              {gt`Install`}
             </Button>
           </div>
         }
@@ -189,22 +185,15 @@ function SkillLibraryPanel({ environmentId }: { readonly environmentId: Environm
           run={run}
           onDelete={(skill) =>
             setConfirmation({
-              title: gt("Delete {name}?", { name: skill.name }),
-              description: gt(
-                "This deletes {path}, its links, and its place in every scenario. Tools' own copies stay.",
-                { path: skill.catalogPath ?? skill.name },
-              ),
+              title: gt`Delete ${{ name: skill.name }}?`,
+              description: gt`This deletes ${{ path: skill.catalogPath ?? skill.name }}, its links, and its place in every scenario. Tools' own copies stay.`,
               mutation: { _tag: "delete", name: skill.name },
             })
           }
           onDeleteMany={(skills) =>
             setConfirmation({
-              title: gt("Delete {count, plural, one {# skill} other {# skills}}?", {
-                count: skills.length,
-              }),
-              description: gt(
-                "This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.",
-              ),
+              title: gt`Delete ${plural({ count: skills.length }, { one: part`${{ count: skills.length }} skill`, other: part`${{ count: skills.length }} skills` })}?`,
+              description: gt`This deletes their catalog copies, links, and place in every scenario. Tools' own copies stay.`,
               mutation: { _tag: "deleteMany", names: skills.map((skill) => skill.name) },
             })
           }
@@ -243,7 +232,7 @@ function BackupSection({
   const gt = useGT();
   return (
     <SettingsSection
-      title={gt("Backup")}
+      title={gt`Backup`}
       headerAction={
         <Button
           size="xs"
@@ -252,20 +241,18 @@ function BackupSection({
           onClick={() => void run({ _tag: "backUp" })}
         >
           <CloudUploadIcon className="size-3" />
-          {busy === "backUp" ? gt("Backing up…") : gt("Back up now")}
+          {busy === "backUp" ? gt`Backing up…` : gt`Back up now`}
         </Button>
       }
     >
       <SettingsRow
-        title={gt("Back up to git")}
-        description={gt(
-          "The catalog is a git repository. Commit and push it shortly after each change, and every 12 hours for edits made elsewhere.",
-        )}
+        title={gt`Back up to git`}
+        description={gt`The catalog is a git repository. Commit and push it shortly after each change, and every 12 hours for edits made elsewhere.`}
         status={
           backup.error
             ? backup.error
             : backup.lastBackupAt
-              ? gt("Backed up {time}", { time: formatRelativeTimeLabel(backup.lastBackupAt) })
+              ? gt`Backed up ${{ time: formatRelativeTimeLabel(backup.lastBackupAt) }}`
               : undefined
         }
         control={
@@ -275,7 +262,7 @@ function BackupSection({
             onCheckedChange={(checked) =>
               void run({ _tag: "setBackup", enabled: Boolean(checked) })
             }
-            aria-label={gt("Back up to git")}
+            aria-label={gt`Back up to git`}
           />
         }
       />
@@ -299,15 +286,13 @@ function ScenarioSection({
   const gt = useGT();
   const active = snapshot.activeScenario;
   return (
-    <SettingsSection title={gt("Scenario")}>
+    <SettingsSection title={gt`Scenario`}>
       <SettingsRow
-        title={gt("Active scenario")}
+        title={gt`Active scenario`}
         description={
           active === null
-            ? gt("Save the current links as a scenario to switch between sets of skills.")
-            : gt(
-                "Toggles below also change this scenario. Switching relinks every tool to match the one you pick.",
-              )
+            ? gt`Save the current links as a scenario to switch between sets of skills.`
+            : gt`Toggles below also change this scenario. Switching relinks every tool to match the one you pick.`
         }
         control={
           <div className="flex items-center gap-1">
@@ -319,8 +304,8 @@ function ScenarioSection({
                   if (name && name !== active) void run({ _tag: "activateScenario", name });
                 }}
               >
-                <SelectTrigger aria-label={gt("Active scenario")} size="sm" className="w-40">
-                  <SelectValue>{active ?? gt("None")}</SelectValue>
+                <SelectTrigger aria-label={gt`Active scenario`} size="sm" className="w-40">
+                  <SelectValue>{active ?? gt`None`}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {snapshot.scenarios.map((scenario) => (
@@ -332,13 +317,13 @@ function ScenarioSection({
               </Select>
             ) : null}
             <Button size="xs" variant="outline" disabled={disabled} onClick={onSave}>
-              {gt("Save as…")}
+              {gt`Save as…`}
             </Button>
             {active !== null ? (
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label={gt("Delete scenario {name}", { name: active })}
+                aria-label={gt`Delete scenario ${{ name: active }}`}
                 disabled={disabled}
                 onClick={() => onDelete(active)}
               >
@@ -401,19 +386,11 @@ function SkillList({
   return (
     <>
       <SettingsRow
-        title={gt("{count, plural, one {# skill in {path}} other {# skills in {path}}}", {
-          count: snapshot.skills.filter((skill) => skill.catalogPath).length,
-          path: snapshot.catalogDirectory,
-        })}
+        title={gt`${plural({ count: snapshot.skills.filter((skill) => skill.catalogPath).length }, { one: part`${{ count: snapshot.skills.filter((skill) => skill.catalogPath).length }} skill in ${{ path: snapshot.catalogDirectory }}`, other: part`${{ count: snapshot.skills.filter((skill) => skill.catalogPath).length }} skills in ${{ path: snapshot.catalogDirectory }}` })}`}
         description={
           updates > 0
-            ? gt(
-                "{count, plural, one {# update available. Updating replaces local edits.} other {# updates available. Updating replaces local edits.}}",
-                { count: updates },
-              )
-            : gt(
-                "Turn a tool on to link the catalog copy into its skills folder. Locked tools hold their own copy, which CCode leaves alone.",
-              )
+            ? gt`${plural({ count: updates }, { one: part`${{ count: updates }} update available. Updating replaces local edits.`, other: part`${{ count: updates }} updates available. Updating replaces local edits.` })}`
+            : gt`Turn a tool on to link the catalog copy into its skills folder. Locked tools hold their own copy, which CCode leaves alone.`
         }
         control={
           <div className="flex items-center gap-3">
@@ -421,14 +398,14 @@ function SkillList({
               checked={allFilteredPicked}
               indeterminate={!allFilteredPicked && selected.length > 0}
               disabled={disabled || skills.length === 0}
-              aria-label={gt("Select all skills")}
+              aria-label={gt`Select all skills`}
               onCheckedChange={(checked) => toggleAll(Boolean(checked))}
             />
             <Input
               size="sm"
               type="search"
-              placeholder={gt("Filter skills")}
-              aria-label={gt("Filter skills")}
+              placeholder={gt`Filter skills`}
+              aria-label={gt`Filter skills`}
               value={filter}
               onChange={(event) => setFilter(event.currentTarget.value)}
             />
@@ -437,10 +414,8 @@ function SkillList({
       />
       {selected.length === 0 ? null : (
         <SettingsRow
-          title={gt("{count, plural, one {# skill selected} other {# skills selected}}", {
-            count: selected.length,
-          })}
-          description={gt("Turn a tool on to link every selected skill into its skills folder.")}
+          title={gt`${plural({ count: selected.length }, { one: part`${{ count: selected.length }} skill selected`, other: part`${{ count: selected.length }} skills selected` })}`}
+          description={gt`Turn a tool on to link every selected skill into its skills folder.`}
         >
           <div className="flex flex-wrap items-center gap-1 pb-2">
             {snapshot.targets.map((target) => (
@@ -464,16 +439,14 @@ function SkillList({
                   })
                 }
               >
-                {gt("Update ({count})", { count: updatable.length })}
+                {gt`Update (${{ count: updatable.length }})`}
               </Button>
             ) : null}
             {deletable.length > 0 ? (
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label={gt("Delete {count, plural, one {# skill} other {# skills}}", {
-                  count: deletable.length,
-                })}
+                aria-label={gt`Delete ${plural({ count: deletable.length }, { one: part`${{ count: deletable.length }} skill`, other: part`${{ count: deletable.length }} skills` })}`}
                 disabled={disabled}
                 onClick={() => onDeleteMany(deletable)}
               >
@@ -486,17 +459,15 @@ function SkillList({
               disabled={disabled}
               onClick={() => setPicked(new Set())}
             >
-              {gt("Clear")}
+              {gt`Clear`}
             </Button>
           </div>
         </SettingsRow>
       )}
       {snapshot.skills.length === 0 ? (
         <SettingsRow
-          title={gt("No skills yet")}
-          description={gt(
-            "Install skills from a git repository, or add folders with a SKILL.md to the catalog.",
-          )}
+          title={gt`No skills yet`}
+          description={gt`Install skills from a git repository, or add folders with a SKILL.md to the catalog.`}
         />
       ) : (
         skills.map((skill) => (
@@ -547,8 +518,8 @@ function BulkTargetToggle({
       variant="pill"
       pressed={allLinked}
       disabled={disabled || movable.length === 0}
-      aria-label={gt("Selected skills for {tool}", { tool: target.displayName })}
-      title={gt("Link the selected skills into {tool}'s folder", { tool: target.displayName })}
+      aria-label={gt`Selected skills for ${{ tool: target.displayName }}`}
+      title={gt`Link the selected skills into ${{ tool: target.displayName }}'s folder`}
       onPressedChange={(enabled) => {
         const names = movable
           .filter((skill) => (enabled ? skill.targets[target.id] === "off" : true))
@@ -589,11 +560,11 @@ function SkillRow({
     : snapshot.targets.find((target) => skill.targets[target.id] === "external");
   let status: ReactNode = null;
   if (skill.update?.status === "available")
-    status = <Badge variant="info">{gt("Update available")}</Badge>;
+    status = <Badge variant="info">{gt`Update available`}</Badge>;
   if (skill.update?.status === "error")
     status = (
       <>
-        <Badge variant="warning">{gt("Update failed")}</Badge>
+        <Badge variant="warning">{gt`Update failed`}</Badge>
         {skill.update.detail ? ` ${skill.update.detail}` : null}
       </>
     );
@@ -605,7 +576,7 @@ function SkillRow({
           <Checkbox
             checked={selected}
             disabled={disabled}
-            aria-label={gt("Select {name}", { name: skill.name })}
+            aria-label={gt`Select ${{ name: skill.name }}`}
             onCheckedChange={(checked) => onSelectedChange(Boolean(checked))}
           />
           <span>{skill.name}</span>
@@ -629,18 +600,15 @@ function SkillRow({
               disabled={disabled}
               onClick={() => void run({ _tag: "update", name: skill.name })}
             >
-              {gt("Update")}
+              {gt`Update`}
             </Button>
           ) : null}
           {adoptFrom ? (
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={gt("Copy {name} from {tool} into the catalog", {
-                name: skill.name,
-                tool: adoptFrom.displayName,
-              })}
-              title={gt("Copy from {tool} into the catalog", { tool: adoptFrom.displayName })}
+              aria-label={gt`Copy ${{ name: skill.name }} from ${{ tool: adoptFrom.displayName }} into the catalog`}
+              title={gt`Copy from ${{ tool: adoptFrom.displayName }} into the catalog`}
               disabled={disabled}
               onClick={() => void run({ _tag: "adopt", name: skill.name, target: adoptFrom.id })}
             >
@@ -651,7 +619,7 @@ function SkillRow({
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={gt("Delete {name}", { name: skill.name })}
+              aria-label={gt`Delete ${{ name: skill.name }}`}
               disabled={disabled}
               onClick={onDelete}
             >
@@ -698,8 +666,8 @@ function TargetToggle({
       disabled={disabled || !togglable}
       aria-label={
         state === "external"
-          ? gt("{name} for {tool} (its own copy)", { name: skill.name, tool: target.displayName })
-          : gt("{name} for {tool}", { name: skill.name, tool: target.displayName })
+          ? gt`${{ name: skill.name }} for ${{ tool: target.displayName }} (its own copy)`
+          : gt`${{ name: skill.name }} for ${{ tool: target.displayName }}`
       }
       onPressedChange={(enabled) =>
         void run({ _tag: "setTarget", name: skill.name, target: target.id, enabled })
@@ -736,7 +704,7 @@ function ConfirmDialog({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="ghost" disabled={busy} />}>
-              {gt("Cancel")}
+              {gt`Cancel`}
             </AlertDialogClose>
             <Button
               variant="destructive"
@@ -748,7 +716,7 @@ function ConfirmDialog({
                 if (done) onClose();
               }}
             >
-              {gt("Delete")}
+              {gt`Delete`}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -825,7 +793,7 @@ function InstallDialogPopup({
       return;
     }
     const error = squashAtomCommandFailure(result);
-    setFailure(error instanceof Error ? error.message : gt("The repository could not be read."));
+    setFailure(error instanceof Error ? error.message : gt`The repository could not be read.`);
   };
 
   const install = async () => {
@@ -839,7 +807,7 @@ function InstallDialogPopup({
   return (
     <DialogPopup>
       <DialogHeader>
-        <DialogTitle>{gt("Install skills")}</DialogTitle>
+        <DialogTitle>{gt`Install skills`}</DialogTitle>
         <DialogDescription>
           <T>
             Paste a git repository or a GitHub folder link. Installed skills keep their source, so
@@ -857,7 +825,7 @@ function InstallDialogPopup({
         >
           <Input
             autoFocus
-            aria-label={gt("Repository URL")}
+            aria-label={gt`Repository URL`}
             placeholder="https://github.com/owner/repo/tree/main/skills"
             value={url}
             onChange={(event) => {
@@ -868,13 +836,13 @@ function InstallDialogPopup({
             }}
           />
           <Button type="submit" variant="outline" disabled={busy || !url.trim()}>
-            {busy && preview === null ? gt("Finding…") : gt("Find skills")}
+            {busy && preview === null ? gt`Finding…` : gt`Find skills`}
           </Button>
         </form>
         {failure ? <p className="text-sm text-destructive-foreground">{failure}</p> : null}
         {preview?.candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            {gt("No folder with a SKILL.md was found there.")}
+            {gt`No folder with a SKILL.md was found there.`}
           </p>
         ) : null}
         {preview && preview.candidates.length > 0 ? (
@@ -900,7 +868,7 @@ function InstallDialogPopup({
                   {candidate.exists ? (
                     <span className="text-muted-foreground">
                       {" · "}
-                      {gt("already in the catalog")}
+                      {gt`already in the catalog`}
                     </span>
                   ) : null}
                   {candidate.description ? (
@@ -914,14 +882,12 @@ function InstallDialogPopup({
       </DialogPanel>
       <DialogFooter>
         <Button variant="ghost" disabled={busy} onClick={onClose}>
-          {gt("Cancel")}
+          {gt`Cancel`}
         </Button>
         <Button disabled={busy || picked.size === 0} onClick={() => void install()}>
           {picked.size > 1
-            ? gt("{count, plural, one {Install # skill} other {Install # skills}}", {
-                count: picked.size,
-              })
-            : gt("Install")}
+            ? gt`${plural({ count: picked.size }, { one: part`Install ${{ count: picked.size }} skill`, other: part`Install ${{ count: picked.size }} skills` })}`
+            : gt`Install`}
         </Button>
       </DialogFooter>
     </DialogPopup>
@@ -968,7 +934,7 @@ function SaveScenarioPopup({ run, onClose }: { readonly run: Run; readonly onClo
         }}
       >
         <DialogHeader>
-          <DialogTitle>{gt("Save scenario")}</DialogTitle>
+          <DialogTitle>{gt`Save scenario`}</DialogTitle>
           <DialogDescription>
             <T>
               Saves which tools link each skill right now. A scenario with the same name is
@@ -979,8 +945,8 @@ function SaveScenarioPopup({ run, onClose }: { readonly run: Run; readonly onClo
         <DialogPanel>
           <Input
             autoFocus
-            aria-label={gt("Scenario name")}
-            placeholder={gt("Work")}
+            aria-label={gt`Scenario name`}
+            placeholder={gt`Work`}
             maxLength={64}
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}
@@ -988,10 +954,10 @@ function SaveScenarioPopup({ run, onClose }: { readonly run: Run; readonly onClo
         </DialogPanel>
         <DialogFooter>
           <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button type="submit" disabled={busy || !name.trim()}>
-            {gt("Save")}
+            {gt`Save`}
           </Button>
         </DialogFooter>
       </form>

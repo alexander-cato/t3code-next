@@ -32,7 +32,7 @@ function OidcT3ConnectSidebarAccount() {
   const gt = useGT();
   if (snapshot._tag !== "SignedIn") return null;
 
-  const accountLabel = snapshot.name ?? snapshot.email ?? gt("T3 Connect account");
+  const accountLabel = snapshot.name ?? snapshot.email ?? gt`T3 Connect account`;
   return (
     <>
       <SidebarMenu>

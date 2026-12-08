@@ -76,12 +76,12 @@ export function UsageProviderSettings({
         }
       >
         {entries.length === 0 ? (
-          <SettingsRow title={gt("No usage sources configured.")} />
+          <SettingsRow title={gt`No usage sources configured.`} />
         ) : (
           entries.map(([id, source]) => {
             const preset = source.nativeProvider && NATIVE_QUOTA_PROVIDERS[source.nativeProvider];
             const kindLabel =
-              preset?.label ?? (source.kind === "http" ? gt("HTTP quota source") : CLI_PROXY_NAME);
+              preset?.label ?? (source.kind === "http" ? gt`HTTP quota source` : CLI_PROXY_NAME);
             const label = source.label?.trim() || preset?.label || source.url;
             return (
               <SettingsRow
@@ -89,7 +89,7 @@ export function UsageProviderSettings({
                 title={label}
                 description={
                   <span className="break-all">
-                    {source.enabled ? kindLabel : gt("{name} · Disabled", { name: kindLabel })}
+                    {source.enabled ? kindLabel : gt`${{ name: kindLabel }} · Disabled`}
                     {label !== source.url ? ` · ${source.url}` : ""}
                   </span>
                 }

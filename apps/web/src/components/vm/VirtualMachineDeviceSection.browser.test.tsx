@@ -1,3 +1,4 @@
+import "~/index.css";
 import { EnvironmentId, ThreadId, type VirtualMachineState } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -145,6 +146,7 @@ it("retries a failed clone from its own base after a later Tahoe create", async 
     .click();
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
   await page.getByRole("button", { name: "Create VM", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Create VM", exact: true }).click();
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tahoe-later");
   await page.getByRole("button", { name: "Create VM", exact: true }).click();

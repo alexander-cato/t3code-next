@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  NonBlankString,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
 import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
@@ -37,6 +43,22 @@ export const HostPressureProcess = Schema.Struct({
 });
 export type HostPressureProcess = typeof HostPressureProcess.Type;
 
+export const HOST_PRESSURE_KINDS = ["memory", "disk", "cpu", "io"] as const;
+export const HostPressureKind = Schema.Literals(HOST_PRESSURE_KINDS);
+export type HostPressureKind = typeof HostPressureKind.Type;
+
+/**
+ * When each severe kind became severe, in server epoch milliseconds. A new time means a new
+ * episode, so a client's "hide until it clears" ends when the problem does.
+ */
+export const HostPressureSevereSince = Schema.Struct({
+  memory: Schema.optionalKey(NonNegativeInt),
+  disk: Schema.optionalKey(NonNegativeInt),
+  cpu: Schema.optionalKey(NonNegativeInt),
+  io: Schema.optionalKey(NonNegativeInt),
+});
+export type HostPressureSevereSince = typeof HostPressureSevereSince.Type;
+
 /** Whether work on the machine is stalling, by cause. Busy is not stalling. */
 export const HostPressure = Schema.Struct({
   memory: HostPressureLevel,
@@ -55,6 +77,8 @@ export const HostPressure = Schema.Struct({
    * servers, on Windows, and until the first scan finishes.
    */
   heaviestProcesses: Schema.optionalKey(Schema.Array(HostPressureProcess)),
+  /** Older servers omit it. */
+  severeSince: Schema.optionalKey(HostPressureSevereSince),
 });
 export type HostPressure = typeof HostPressure.Type;
 
@@ -75,11 +99,9 @@ export function worstHostPressureLevel(pressure: HostPressure): HostPressureLeve
   );
 }
 
-export type HostPressureKind = "memory" | "disk" | "cpu" | "io";
-
 /** Most actionable first: memory and disk failures end turns, overload only slows them. */
 export function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
-  return (["memory", "disk", "cpu", "io"] as const).filter((kind) => pressure[kind] === "severe");
+  return HOST_PRESSURE_KINDS.filter((kind) => pressure[kind] === "severe");
 }
 
 /** What `heaviestAgents` is ranked by: the more pressured of memory and CPU, memory on a tie. */
@@ -117,6 +139,18 @@ export function hostPressureCulprit(
   return pressure.heaviestAgents.find((agent) => agent.threadId === threadId) ?? null;
 }
 
+export const HostDiskSnapshot = Schema.Struct({
+  /** Mount point or drive root, such as `/`, `/work`, `/Volumes/External`, or `C:\`. */
+  mount: NonBlankString,
+  /** Volume label when distinct from the mount path, such as `Samsung T7` or `Windows`. */
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  freeBytes: NonNegativeInt,
+  totalBytes: NonNegativeInt,
+  /** True when T3 Code keeps its data or worktrees on this volume. */
+  isT3Storage: Schema.optionalKey(Schema.Boolean),
+});
+export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
+
 export const HostResourcesSnapshot = Schema.Struct({
   sampledAt: NonNegativeInt,
   cpuUtilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
@@ -126,6 +160,8 @@ export const HostResourcesSnapshot = Schema.Struct({
   /** Absent from older servers. */
   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
+  disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 
@@ -191,6 +227,7 @@ export const ResourceMonitorProcessSample = Schema.Struct({
   runTimeMs: NonNegativeInt,
   name: Schema.String,
   command: Schema.String,
+  electronRole: Schema.optionalKey(Schema.Literals(["renderer", "gpu"])),
   status: Schema.String,
   cpuPercent: Schema.Number,
   cpuTimeMs: NonNegativeInt,
@@ -535,8 +572,16 @@ export const DesktopTelemetryServerReady = Schema.Struct({
 });
 export type DesktopTelemetryServerReady = typeof DesktopTelemetryServerReady.Type;
 
+/** Selects the file in the running Explorer; `explorer.exe /select` leaves a process behind per reveal. */
+export const DesktopTelemetryRevealItemInFolder = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("revealItemInFolder"),
+  path: Schema.NonEmptyString,
+});
+
 export const DesktopTelemetryControlMessage = Schema.Union([
   DesktopTelemetryServerReady,
+  DesktopTelemetryRevealItemInFolder,
   DesktopTelemetrySetDiagnosticsDemand,
   DesktopTelemetrySetHostPowerIntervals,
   DesktopTelemetryRequestDesktopUpdate,
@@ -647,6 +692,8 @@ export type ResourceTelemetrySnapshot = typeof ResourceTelemetrySnapshot.Type;
 export const ResourceTelemetryHistoryInput = Schema.Struct({
   windowMs: NonNegativeInt,
   bucketMs: NonNegativeInt,
+  /** Epoch milliseconds cursor; when set inside the window, returns only buckets covering and after it. */
+  sinceTimestamp: Schema.optional(NonNegativeInt),
 });
 export type ResourceTelemetryHistoryInput = typeof ResourceTelemetryHistoryInput.Type;
 
@@ -693,6 +740,8 @@ export const ResourceTelemetryHistory = Schema.Struct({
   buckets: Schema.Array(ResourceTelemetryHistoryBucket),
   topProcesses: Schema.Array(ResourceTelemetryProcessSummary),
   health: ResourceTelemetryHealth,
+  /** True when `buckets` contains only the recomputed leading boundary and incremental tail for `sinceTimestamp`. */
+  incremental: Schema.optional(Schema.Boolean),
 });
 export type ResourceTelemetryHistory = typeof ResourceTelemetryHistory.Type;
 

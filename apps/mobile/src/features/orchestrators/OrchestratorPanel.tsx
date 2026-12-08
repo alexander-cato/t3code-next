@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useState } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
 
@@ -155,9 +155,7 @@ export function OrchestratorPanel(props: {
           {permitted && fits ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                briefOpen ? gt("Hide project summary") : gt("Show project summary")
-              }
+              accessibilityLabel={briefOpen ? gt`Hide project summary` : gt`Show project summary`}
               accessibilityState={{ expanded: briefOpen }}
               className="-mr-4 min-h-11 justify-center px-4 active:opacity-60"
               onPress={() => {
@@ -270,7 +268,7 @@ function ListeningButton({ orchestrator }: { readonly orchestrator: EnvironmentO
     <OpenSheetButton
       thread={orchestrator}
       params={{ tab: "listening" }}
-      label={gt("Listening to {count}", { count })}
+      label={gt`Listening to ${{ count }}`}
       className="text-foreground-muted"
     />
   );
@@ -279,7 +277,7 @@ function ListeningButton({ orchestrator }: { readonly orchestrator: EnvironmentO
 function OpenSheetButton(props: {
   readonly thread: ScopedThreadRef;
   readonly params: { readonly tab: "chats" | "listening"; readonly state?: ProjectChatState };
-  readonly label: string;
+  readonly label: string | Msg;
   readonly className: string;
 }) {
   const m = useMessages();

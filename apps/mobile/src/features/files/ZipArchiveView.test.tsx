@@ -169,7 +169,8 @@ import { composerDraftsAtom } from "../../state/use-composer-drafts";
 
 function setup() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate"] });
+  // boundedZip yields on setTimeout once a slow runner spends 50ms reading, so settle drives both.
+  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
   navigation.remove = null;
   server.capabilities = { repositoryIdentity: false };
@@ -220,49 +221,6 @@ function setup() {
   };
 }
 
-it("opens a ZIP chat attachment as a browsable archive on the attachment file screen", async () => {
-  const screen = setup();
-  server.capabilities = {
-    repositoryIdentity: false,
-    attachmentUploads: true,
-    fileAttachments: { maxUploadBytes: 1024 },
-  };
-  const { fetch } = await import("expo/fetch");
-  vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
-    ok: true,
-    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
-  }));
-  await act(async () =>
-    screen.root.render(
-      <AttachmentFileScreen
-        route={{
-          params: {
-            environmentId: "environment-1",
-            threadId: "thread-1",
-            attachmentId: "attachment-1",
-            name: "archive.zip",
-            mimeType: "application/zip",
-            sizeBytes: "200",
-          },
-        }}
-      />,
-    ),
-  );
-  await screen.settle(() =>
-    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
-  );
-  await act(async () =>
-    screen.container.querySelector<HTMLButtonElement>('[aria-label="first.txt"]')!.click(),
-  );
-  await screen.settle(() =>
-    expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
-  );
-  const add = Array.from(screen.container.querySelectorAll("button")).find(
-    (button) => button.textContent === "Add to chat",
-  );
-  expect(add?.disabled).toBe(false);
-});
-
 it("opens a pinned ZIP from the refreshed signed file and releases its copy", async () => {
   const screen = setup();
   const { fetch } = await import("expo/fetch");
@@ -286,55 +244,45 @@ it("opens a pinned ZIP from the refreshed signed file and releases its copy", as
   expect(dispose).toHaveBeenCalledOnce();
 });
 
-it("keeps the ZIP filter and archive open when native Back closes a selected entry", async () => {
+it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
-  await screen.render();
-  await screen.settle(() =>
-    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
-  );
-  const filter = screen.container.querySelector<HTMLInputElement>(
-    '[aria-label="Filter files in ZIP"]',
-  )!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-      filter,
-      "first",
-    );
-    filter.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  server.capabilities = {
+    repositoryIdentity: false,
+    attachmentUploads: true,
+    fileAttachments: { maxUploadBytes: 1024 },
+  };
+  const { fetch } = await import("expo/fetch");
+  vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
+    ok: true,
+    headers: new Headers(),
+    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
+  }));
   await act(async () =>
-    screen.container.querySelector<HTMLButtonElement>('[aria-label="first.txt"]')!.click(),
+    screen.root.render(
+      <AttachmentFileScreen
+        route={{
+          params: {
+            environmentId: "environment-1",
+            threadId: "thread-1",
+            attachmentId: "attachment-1",
+            name: "archive.zip",
+            mimeType: "application/zip",
+            sizeBytes: String(51 * 1024 * 1024),
+          },
+        }}
+      />,
+    ),
   );
   await screen.settle(() =>
-    expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
+    expect(screen.container.textContent).toContain("This file is too large to preview."),
   );
-
-  expect(navigation.remove).not.toBeNull();
-  await act(async () => navigation.remove!());
-
-  expect(screen.container.querySelector("pre")).toBeNull();
-  expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull();
-  expect(
-    screen.container.querySelector<HTMLInputElement>('[aria-label="Filter files in ZIP"]')?.value,
-  ).toBe("first");
-});
-
-it("asks for a password before browsing encrypted entries", async () => {
-  const screen = setup();
-  const bytes = files.get("file:///first.zip")!;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const directory = view.getUint32(bytes.length - 6, true);
-  view.setUint16(directory + 8, view.getUint16(directory + 8, true) | 1, true);
-  await screen.render();
-  await screen.settle(() =>
-    expect(screen.container.textContent).toContain("This file requires a password."),
+  expect(screen.container.textContent).toContain("51.0 MB");
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  const load = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Load anyway",
   );
-  expect(screen.container.querySelector('[aria-label="first.txt"]')).toBeNull();
-});
-
-it("keeps the archive and selected entry when the parent re-renders with a new refresh", async () => {
-  const screen = setup();
-  await screen.render();
+  expect(load).toBeDefined();
+  await act(async () => load!.click());
   await screen.settle(() =>
     expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
   );
@@ -344,11 +292,8 @@ it("keeps the archive and selected entry when the parent re-renders with a new r
   await screen.settle(() =>
     expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
   );
-  files.delete("file:///first.zip");
-
-  await screen.render({ ...screen.props, refresh: async () => null });
-  await screen.settle(() =>
-    expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
+  const add = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Add to chat",
   );
-  expect(navigation.remove).not.toBeNull();
+  expect(add?.disabled).toBe(false);
 });

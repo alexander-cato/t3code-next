@@ -14,6 +14,7 @@ interface ImportMetaEnv {
   readonly VITE_T3CODE_OIDC_ISSUER: string;
   readonly VITE_T3CODE_OIDC_WEB_CLIENT_ID: string;
   readonly VITE_T3CODE_OIDC_DESKTOP_CLIENT_ID: string;
+  readonly VITE_T3CODE_RELAY_URL: string;
   readonly VITE_RELAY_OTLP_TRACES_URL: string;
   readonly VITE_RELAY_OTLP_TRACES_DATASET: string;
   readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;

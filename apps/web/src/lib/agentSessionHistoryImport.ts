@@ -1,5 +1,5 @@
 import type { AgentSessionImportResult } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 
@@ -85,26 +85,17 @@ export function describeHistoryImport(
   const notes = [
     conflictedCount > 0
       ? resolve(
-          msg(
-            "{count, plural, one {{count} thread has agent history that could not be safely matched with its T3 turns; that history was not imported.} other {{count} threads have agent history that could not be safely matched with their T3 turns; that history was not imported.}}",
-            { count: conflictedCount },
-          ),
+          msg`${plural({ count: conflictedCount }, { one: part`${{ count: conflictedCount }} thread has agent history that could not be safely matched with its T3 turns; that history was not imported.`, other: part`${{ count: conflictedCount }} threads have agent history that could not be safely matched with their T3 turns; that history was not imported.` })}`,
         )
       : null,
     skippedCount > 0
       ? resolve(
-          msg(
-            "{count, plural, one {{count} session could not be read.} other {{count} sessions could not be read.}}",
-            { count: skippedCount },
-          ),
+          msg`${plural({ count: skippedCount }, { one: part`${{ count: skippedCount }} session could not be read.`, other: part`${{ count: skippedCount }} sessions could not be read.` })}`,
         )
       : null,
     remainingCount > 0
       ? resolve(
-          msg(
-            "{count, plural, one {{count} session is left; run the import again.} other {{count} sessions are left; run the import again.}}",
-            { count: remainingCount },
-          ),
+          msg`${plural({ count: remainingCount }, { one: part`${{ count: remainingCount }} session is left; run the import again.`, other: part`${{ count: remainingCount }} sessions are left; run the import again.` })}`,
         )
       : null,
     truncated
@@ -123,9 +114,7 @@ export function describeHistoryImport(
     title:
       importedCount > 0
         ? resolve(
-            msg("{count, plural, one {Imported {count} thread} other {Imported {count} threads}}", {
-              count: importedCount,
-            }),
+            msg`${plural({ count: importedCount }, { one: part`Imported ${{ count: importedCount }} thread`, other: part`Imported ${{ count: importedCount }} threads` })}`,
           )
         : conflictedCount > 0
           ? resolve(msg("Some history was not imported"))

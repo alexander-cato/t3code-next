@@ -100,7 +100,7 @@ function ThreadsHeader({ pane }: { readonly pane: Pane }) {
     >
       <SectionLabel
         pane={pane}
-        label={gt("Threads", { $context: "thread list section below the orchestrators" })}
+        label={gt({ context: "thread list section below the orchestrators" })`Threads`}
       />
     </View>
   );
@@ -122,7 +122,7 @@ function OrchestratorsHeader(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[gt("Orchestrators"), needsYou].filter(Boolean).join(", ")}
+      accessibilityLabel={[gt`Orchestrators`, needsYou].filter(Boolean).join(", ")}
       accessibilityState={{ expanded: !collapsed }}
       className={cn(
         "min-h-11 flex-row items-center gap-2.5 active:opacity-60",
@@ -130,7 +130,7 @@ function OrchestratorsHeader(props: {
       )}
       onPress={toggle}
     >
-      <SectionLabel pane={props.pane} label={gt("Orchestrators")} />
+      <SectionLabel pane={props.pane} label={gt`Orchestrators`} />
       {needsYou === null ? null : (
         <Text className="text-xs font-t3-bold text-warning-foreground">{needsYou}</Text>
       )}
@@ -152,7 +152,7 @@ function ShowMoreRow(props: { readonly hiddenCount: number; readonly pane: Pane 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint={gt("Changes how many projects are listed")}
+      accessibilityHint={gt`Changes how many projects are listed`}
       className={cn(
         "min-h-11 justify-center active:opacity-60",
         props.pane === "sidebar" ? "px-3" : "px-5",
@@ -166,11 +166,10 @@ function ShowMoreRow(props: { readonly hiddenCount: number; readonly pane: Pane 
         )}
       >
         {more
-          ? gt("Show {count} more", {
-              count: props.hiddenCount,
-              $context: "lists the remaining projects",
-            })
-          : gt("Show less", { $context: "lists fewer projects" })}
+          ? gt({
+              context: "lists the remaining projects",
+            })`Show ${{ count: props.hiddenCount }} more`
+          : gt({ context: "lists fewer projects" })`Show less`}
       </Text>
     </Pressable>
   );
@@ -208,7 +207,7 @@ function OrchestratorRow(
       ? mutedClassName
       : cn("font-t3-bold", selected ? selectedThreadRowColors.foregroundClassName : copy.className);
   const toggle = () => setExpanded(projectRef, !item.expanded);
-  const toggleLabel = item.expanded ? gt("Hide agents") : gt("Show agents");
+  const toggleLabel = item.expanded ? gt`Hide agents` : gt`Show agents`;
   const content = (
     <View className="min-h-6 flex-row items-center gap-2.5">
       <ProjectFavicon
@@ -273,7 +272,7 @@ function OrchestratorRow(
       key={item.key}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityHint={gt("Opens the project's orchestrator")}
+      accessibilityHint={gt`Opens the project's orchestrator`}
       accessibilityState={{ selected, ...(item.hasAgents ? { expanded: item.expanded } : {}) }}
       accessibilityActions={item.hasAgents ? [{ name: "toggleAgents", label: toggleLabel }] : []}
       onAccessibilityAction={(event) => {
@@ -295,17 +294,17 @@ function OrchestratorRow(
         shouldOpenOnLongPress
         accessibilityLabel={accessibilityLabel}
         actions={[
-          { id: "details", title: gt("Chats and context"), image: ORCHESTRATOR_SYMBOL },
+          { id: "details", title: gt`Chats and context`, image: ORCHESTRATOR_SYMBOL },
           ...(canOperate
             ? [
                 {
                   id: "archive",
-                  title: gt("Archive chat", { $context: "verb, archives an orchestrator's chat" }),
+                  title: gt({ context: "verb, archives an orchestrator's chat" })`Archive chat`,
                   image: "archivebox",
                 },
                 {
                   id: "delete",
-                  title: gt("Delete chat", { $context: "verb, deletes an orchestrator's chat" }),
+                  title: gt({ context: "verb, deletes an orchestrator's chat" })`Delete chat`,
                   image: "trash",
                   attributes: { destructive: true },
                 },

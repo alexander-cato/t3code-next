@@ -35,13 +35,13 @@ export function OrchestratorFileSheet({
       <ScreenContent>
         {file.data === null ? (
           file.error === null ? (
-            <FilePreviewLoading message={gt("Loading file...")} />
+            <FilePreviewLoading message={gt`Loading file...`} />
           ) : (
             <View className="flex-1 items-center justify-center px-6">
               <EmptyState
-                title={gt("File unavailable")}
+                title={gt`File unavailable`}
                 detail={file.error}
-                actionLabel={gt("Try again")}
+                actionLabel={gt`Try again`}
                 onAction={file.refresh}
               />
             </View>

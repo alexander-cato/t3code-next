@@ -29,7 +29,7 @@ export function ThreadTabStrip({ activeThreadKey }: { readonly activeThreadKey: 
   const nextLabel = shortcutLabelForCommand(keybindings, "workspace.nextTab");
   return (
     <nav
-      aria-label={gt("Open threads")}
+      aria-label={gt`Open threads`}
       data-thread-tab-strip
       className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-2 [scrollbar-width:none]"
     >
@@ -57,7 +57,7 @@ function ThreadTab(props: {
   const gt = useGT();
   const shell = useQuietThreadShell(parseScopedThreadKey(props.threadKey));
   if (shell === null) return null;
-  const title = shell.title.trim() || gt("Untitled thread");
+  const title = shell.title.trim() || gt`Untitled thread`;
   const onAuxClick = (event: ReactMouseEvent) => {
     if (event.button !== 1) return;
     event.preventDefault();
@@ -90,14 +90,11 @@ function ThreadTab(props: {
         }
         label={
           props.active && props.nextShortcutLabel
-            ? gt("{title} ({shortcut} for the next tab)", {
-                title,
-                shortcut: props.nextShortcutLabel,
-              })
+            ? gt`${{ title }} (${{ shortcut: props.nextShortcutLabel }} for the next tab)`
             : title
         }
       />
-      <PanelTabCloseButton label={gt("Close tab {title}", { title })} onClick={props.onClose}>
+      <PanelTabCloseButton label={gt`Close tab ${{ title }}`} onClick={props.onClose}>
         <ThreadActivityDot thread={shell} />
       </PanelTabCloseButton>
     </div>

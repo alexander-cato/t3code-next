@@ -50,21 +50,21 @@ export function computerUseOperationLabel(
 ): string {
   switch (operation) {
     case "start":
-      return resolve(msg("Session started", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Session started`);
     case "stop":
-      return resolve(msg("Session stopped", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Session stopped`);
     case "click":
-      return resolve(msg("Click", { $context: "computer use activity, a mouse click" }));
+      return resolve(msg({ context: "computer use activity, a mouse click" })`Click`);
     case "type":
-      return resolve(msg("Typed text", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Typed text`);
     case "paste":
-      return resolve(msg("Pasted text", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Pasted text`);
     case "menu":
-      return resolve(msg("Menu command", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Menu command`);
     case "preview":
-      return resolve(msg("Screen preview", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Screen preview`);
     case "agent-access":
-      return resolve(msg("Agent given access", { $context: "computer use activity" }));
+      return resolve(msg({ context: "computer use activity" })`Agent given access`);
   }
 }
 
@@ -74,17 +74,17 @@ export function computerUseOutcomeLabel(
 ): string {
   switch (outcome) {
     case "approved":
-      return resolve(msg("Approved", { $context: "computer use outcome" }));
+      return resolve(msg({ context: "computer use outcome" })`Approved`);
     case "denied":
-      return resolve(msg("Denied", { $context: "computer use outcome" }));
+      return resolve(msg({ context: "computer use outcome" })`Denied`);
     case "attempted":
-      return resolve(msg("Attempted", { $context: "computer use outcome" }));
+      return resolve(msg({ context: "computer use outcome" })`Attempted`);
     case "completed":
-      return resolve(msg("Done", { $context: "computer use outcome" }));
+      return resolve(msg({ context: "computer use outcome" })`Done`);
     case "failed":
-      return resolve(msg("Failed", { $context: "computer use outcome" }));
+      return resolve(msg({ context: "computer use outcome" })`Failed`);
     case "stopped":
-      return resolve(msg("Stopped", { $context: "computer use outcome" }));
+      return resolve(msg({ context: "computer use outcome" })`Stopped`);
   }
 }
 
