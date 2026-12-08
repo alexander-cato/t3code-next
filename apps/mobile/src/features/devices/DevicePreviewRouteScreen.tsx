@@ -9,11 +9,16 @@ import {
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
+import {
+  captureDeviceScreenshotDataUrl,
+  DeviceScreenshotError,
+} from "@t3tools/client-runtime/device/screenshot";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
-import { Pressable, View } from "react-native";
+import { Image, Pressable, View } from "react-native";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -34,6 +39,7 @@ import { useAppForeground } from "../../lib/appState";
 import { useHardwareBack } from "../../lib/backHandler";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { pinnedTlsFetch } from "../../native/pinnedTls";
 import { uuidv4 } from "../../lib/uuid";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device";
 import { useEnvironmentQuery } from "../../state/query";
@@ -64,6 +70,7 @@ import { createShakeDetector } from "./shakeDetector";
 
 const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
 const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+const isDeviceScreenshotError = Schema.is(DeviceScreenshotError);
 
 type DevicePreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -223,19 +230,28 @@ export function DevicePreviewScreen({
     return true;
   });
 
-  const shutDownDevice = async () => {
+  const closeDevice = useAtomCommand(deviceEnvironment.close, { reportFailure: false });
+  const endDeviceSession = async () => {
     if (!devicePreview || shuttingDown) return;
     setShuttingDown(true);
-    const result = await shutdown({
-      environmentId,
-      input: {
-        hostId: devicePreview.session.hostId,
-        deviceId: devicePreview.session.deviceId,
-        platform: devicePreview.session.platform,
-      },
-    }).finally(() => setShuttingDown(false));
+    const target = {
+      hostId: devicePreview.session.hostId,
+      deviceId: devicePreview.session.deviceId,
+    };
+    const screenshotOnly = devicePreview.session.previewMode === "screenshot";
+    const result = await (
+      screenshotOnly
+        ? closeDevice({ environmentId, input: { ...target, threadId, shutdown: false } })
+        : shutdown({
+            environmentId,
+            input: { ...target, platform: devicePreview.session.platform },
+          })
+    ).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      Dialog.alert(
+        screenshotOnly ? gt("Could not close device") : gt("Could not shut down device"),
+        String(Cause.squash(result.cause)),
+      );
     }
   };
   // Closing ends this thread's control of the VM; suspending also stops it for every thread.
@@ -377,10 +393,24 @@ export function DevicePreviewScreen({
       title: shuttingDown ? gt("Shutting down…") : gt("Shut down device"),
       icon: "power",
       disabled: !preview || shuttingDown,
-      onPress: () => void shutDownDevice(),
+      onPress: () => void endDeviceSession(),
     },
   ];
-  const controls = preview?.kind === "vm" ? virtualMachineControls : deviceControls;
+  const screenshotOnly = devicePreview?.session.previewMode === "screenshot";
+  const controls: AppBarMenuItem[] =
+    preview?.kind === "vm"
+      ? virtualMachineControls
+      : screenshotOnly
+        ? [
+            {
+              id: "close-device",
+              title: gt("Close device"),
+              icon: "xmark",
+              disabled: shuttingDown,
+              onPress: () => void endDeviceSession(),
+            },
+          ]
+        : deviceControls;
   const pressHome = () => streamRef.current?.home();
   const menuItems: AppBarMenuItem[] = [
     ...(previews.length > 1
@@ -454,7 +484,7 @@ export function DevicePreviewScreen({
           className="flex-row items-center justify-center gap-2 px-3 py-2"
           style={{ paddingBottom: Math.max(insets.bottom, 8) }}
         >
-          {devicePreview ? (
+          {devicePreview && !screenshotOnly ? (
             <ControlPill
               accessibilityLabel={gt("Home", { $context: "device home button" })}
               icon="house"
@@ -484,7 +514,7 @@ export function DevicePreviewScreen({
               <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
                 {preview?.name ?? gt("Devices", { $context: "screen title" })}
               </AppText>
-              {devicePreview ? (
+              {devicePreview && !screenshotOnly ? (
                 <ControlPill
                   accessibilityLabel={gt("Home", { $context: "device home button" })}
                   icon="house"
@@ -553,6 +583,52 @@ function OpenDevicePreview({
   const [viewer] = useState(uuidv4);
   const { access, error, refresh } = useDeviceHubAccess(environmentId, session.hostId, viewer);
   const onUnauthorized = async () => refresh();
+  const [image, setImage] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const capture = async () => {
+    if (!access || pending) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      setImage(
+        await captureDeviceScreenshotDataUrl(
+          { access, deviceId: session.deviceId, platform: session.platform },
+          new AbortController().signal,
+          pinnedTlsFetch,
+        ),
+      );
+    } catch (error) {
+      if (isDeviceScreenshotError(error) && error.status === 401) void refresh();
+      setFailed(true);
+    }
+    setPending(false);
+  };
+  if (access && session.previewMode === "screenshot") {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 px-6 py-16">
+        {image ? (
+          <Image
+            source={{ uri: image }}
+            resizeMode="contain"
+            className="w-full flex-1"
+            accessibilityLabel={gt("Screenshot of {name}", { name: preview.name })}
+          />
+        ) : null}
+        <Button
+          label={pending ? gt("Capturing screenshot…") : gt("Capture screenshot")}
+          tone="secondary"
+          disabled={pending}
+          onPress={() => void capture()}
+        />
+        {failed ? (
+          <AppText className="text-center text-sm text-foreground-muted">
+            <T>Screenshot unavailable. Check that the device is connected and unlocked.</T>
+          </AppText>
+        ) : null}
+      </View>
+    );
+  }
   return access ? (
     <DeviceStreamWebView
       ref={streamRef}

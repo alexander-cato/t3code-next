@@ -1,6 +1,6 @@
 # Devices
 
-Stream and interact with live iOS Simulators, Android Emulators, physical Android devices, and [macOS virtual machines](#macos-virtual-machines) right beside a thread, and let agents inspect and drive them via `device_*` tools and the `agent-device` CLI.
+Use iOS Simulators, Android Emulators, physical phones and tablets, and [macOS virtual machines](#macos-virtual-machines) beside a thread. Agents can access them via `device_*` tools and the `agent-device` CLI.
 
 ## Open a device
 
@@ -16,6 +16,7 @@ Open the right panel in a project thread and choose **Device** (first-time setup
 Devices run on the environment's server machine (or an SSH/Simlock device host):
 
 - **iOS Simulators**: macOS with Xcode.
+- **Physical iPhones and iPads**: a Mac device host with Xcode 27 or later. Pair the device with the Mac, enable Developer Mode, and connect it. It appears as **Physical** in the Device panel. Open it and select **Capture screenshot** to take a still image. Keep the device unlocked for capture. Use `agent-device` for supported app controls.
 - **Android Emulators**: Android SDK Platform-Tools, Android Emulator, Command-line Tools (latest), an AVD created in Android Studio, and `ffmpeg` with `libx264` on `PATH` (or `SERVE_EMU_FFMPEG`). Set `ANDROID_HOME` for custom SDK paths.
 - **Physical Android devices**: SDK Platform-Tools only (no `ffmpeg`). Enable **USB debugging** (and **USB debugging (Security settings)** on Xiaomi devices), or pair wirelessly via `adb pair <addr>:<pairing-port>` then `adb connect <addr>:<port>`.
 
