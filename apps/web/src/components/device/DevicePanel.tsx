@@ -42,6 +42,7 @@ import {
   isAndroidDiscoveryUncertain,
 } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
+import { DeviceScreenshotView } from "./DeviceScreenshotView";
 import { VirtualMachineDeviceSection } from "../vm/VirtualMachineDeviceSection";
 import { virtualMachineEnvironment, useVirtualMachinesSupported } from "~/state/virtualMachines";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
@@ -350,7 +351,14 @@ export function DevicePanel(props: {
           ) : null}
         </div>
         <div className="@container relative flex min-h-0 flex-1">
-          {activeDevice && activeSession ? (
+          {activeDevice && activeSession?.previewMode === "screenshot" ? (
+            <DeviceScreenshotView
+              key={`${environmentId}\u0000${deviceKey(activeDevice)}`}
+              environmentId={environmentId}
+              device={activeDevice}
+              hostLabel={activeHost?.label}
+            />
+          ) : activeDevice && activeSession ? (
             <DeviceWorkspace
               key={`${environmentId}\u0000${deviceKey(activeDevice)}`}
               environmentId={environmentId}
