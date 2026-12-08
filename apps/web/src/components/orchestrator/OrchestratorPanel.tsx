@@ -2,11 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { MinusIcon, PlusIcon } from "lucide-react";
-import { Activity, useState } from "react";
 
+import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import {
@@ -15,19 +14,38 @@ import {
   useOrchestratorShells,
   useProjectStandings,
 } from "../../state/orchestrators";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { OPEN_CHAT_STATES } from "../sidebar/SidebarOrchestrators.logic";
 import { canBeOrchestratorAgent } from "../threadOrchestratorMenu.logic";
 import { Button } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { CHAT_STATE_LABELS, OrchestratorChatLink } from "./OrchestratorChats";
+import { CHAT_STATE_LABELS, ChatStateDot, OrchestratorChatCard } from "./OrchestratorChats";
 import { OrchestratorContext } from "./OrchestratorContext";
+import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { partitionOrchestratorChats } from "./orchestratorWorkspace.logic";
 
 /** The right panel of an orchestrator's chat: its project's chats and the files agents share. */
 export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const [view, setView] = useState<"chats" | "context">("chats");
+  const key = threadKey(threadRef);
+  const view = useOrchestratorPanelStore((state) => state.viewByThreadKey[key] ?? "chats");
   const listed = useOrchestratorShells(threadRef) !== null;
-  const archived = useQuietThreadShell(threadRef)?.archivedAt != null;
+  const shell = useQuietThreadShell(threadRef);
+  const archived = shell?.archivedAt != null;
+  const standings = useProjectStandings();
+  const standing = shell?.projectId
+    ? standings.get(
+        projectStandingKey({ environmentId: threadRef.environmentId, projectId: shell.projectId }),
+      )
+    : undefined;
+  const totalOpenCount = standing
+    ? OPEN_CHAT_STATES.reduce((sum, state) => sum + standing.chats[state].length, 0)
+    : 0;
+  const needsYouCount = standing?.chats["needs-you"].length ?? 0;
+
   if (!listed) {
     return (
       <p className="p-6 text-center text-muted-foreground text-sm">
@@ -45,11 +63,23 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
           className="w-full *:flex-1"
           value={[view]}
           onValueChange={([next]) => {
-            if (next === "chats" || next === "context") setView(next);
+            if (next === "chats" || next === "context") {
+              useOrchestratorPanelStore.getState().setView(threadRef, next);
+            }
           }}
         >
           <Toggle value="chats">
-            <T>Chats</T>
+            <span className="inline-flex items-center gap-1.5">
+              <span>
+                <T>Chats</T>
+              </span>
+              {totalOpenCount > 0 ? (
+                <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
+              ) : null}
+              {needsYouCount > 0 ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+              ) : null}
+            </span>
           </Toggle>
           <Toggle value="context">
             {gt("Context", { $context: "folder of files an orchestrator shares with its agents" })}
@@ -57,11 +87,11 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
         </ToggleGroup>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {view === "chats" ? <ProjectChats threadRef={threadRef} /> : null}
-        {/* Hidden, not unmounted, so a file keeps its unsaved edits. */}
-        <Activity mode={view === "context" ? "visible" : "hidden"}>
-          <OrchestratorContext key={threadKey(threadRef)} threadRef={threadRef} />
-        </Activity>
+        {view === "chats" ? (
+          <ProjectChats threadRef={threadRef} />
+        ) : (
+          <OrchestratorContext key={key} threadRef={threadRef} />
+        )}
       </div>
     </div>
   );
@@ -75,7 +105,25 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const standings = useProjectStandings();
   const { ownerByThreadKey } = useOrchestratorArrangement();
   const projects = useProjects();
+  const { settleThread } = useThreadActions();
   const canSetAgent = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
+  const canSettle = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const key = threadKey(threadRef);
+  const filter = useOrchestratorPanelStore((state) => state.filterByThreadKey[key] ?? "all");
+
+  const handleSettle = async (ref: ScopedThreadRef) => {
+    const result = await settleThread(ref);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Failed to settle thread"),
+          description: formatEnvironmentQueryError(result.cause, messages),
+        }),
+      );
+    }
+  };
+
   const chats = projectId && standings.get(projectStandingKey({ environmentId, projectId }))?.chats;
   if (!chats || OPEN_CHAT_STATES.every((state) => chats[state].length === 0)) {
     return (
@@ -89,66 +137,166 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
       </div>
     );
   }
+
+  const isOwnedAgent = (chat: { readonly id: ScopedThreadRef["threadId"] }) =>
+    ownerByThreadKey.get(threadKey(scopeThreadRef(environmentId, chat.id)))?.threadId ===
+    threadRef.threadId;
+
+  const { agentGroups, otherChats, counts } = partitionOrchestratorChats(
+    chats,
+    isOwnedAgent,
+    filter,
+  );
+  const showFilterBar = counts.agents > 0 || counts.needsYou > 0;
+  const showNeedsYouFilter = counts.needsYou > 0 || filter === "needs-you";
+
+  const projectTitleFor = (chatProjectId: typeof projectId) =>
+    chatProjectId === projectId
+      ? undefined
+      : projects.find(
+          (project) => project.environmentId === environmentId && project.id === chatProjectId,
+        )?.title;
+
   return (
-    <div className="grid grid-cols-1 gap-4 p-2">
-      {OPEN_CHAT_STATES.map((state) =>
-        chats[state].length === 0 ? null : (
-          <section key={state}>
-            <h3 className="flex h-7 items-center gap-1.5 px-2 font-medium text-muted-foreground text-xs">
-              {messages(CHAT_STATE_LABELS[state])}
-              <span className="font-normal tabular-nums">{chats[state].length}</span>
-            </h3>
-            <ul>
-              {chats[state].map((chat) => {
-                const ref = scopeThreadRef(environmentId, chat.id);
-                const isAgent =
-                  ownerByThreadKey.get(threadKey(ref))?.threadId === threadRef.threadId;
-                const otherProject =
-                  chat.projectId === projectId
-                    ? undefined
-                    : projects.find(
-                        (project) =>
-                          project.environmentId === environmentId && project.id === chat.projectId,
-                      )?.title;
-                const actionLabel = isAgent
-                  ? gt("Remove from orchestrator")
-                  : gt("Add to orchestrator");
-                return (
-                  <li key={chat.id} className="flex items-center gap-0.5">
-                    <OrchestratorChatLink
-                      hostRef={threadRef}
-                      chat={chat}
-                      state={state}
-                      detail={
+    <div className="grid grid-cols-1 gap-3 p-2.5">
+      {showFilterBar ? (
+        <ToggleGroup
+          aria-label={gt("Filter chats")}
+          variant="default"
+          size="xs"
+          value={[filter]}
+          onValueChange={([next]) => {
+            if (next === "all" || next === "agents" || next === "needs-you") {
+              useOrchestratorPanelStore.getState().setFilter(threadRef, next);
+            }
+          }}
+        >
+          <Toggle variant="pill" size="xs" value="all">
+            <span>
+              {gt("All", { $context: "filter showing all orchestrator and project chats" })}
+            </span>
+            <span className="text-muted-foreground text-xs tabular-nums">{counts.all}</span>
+          </Toggle>
+          <Toggle variant="pill" size="xs" value="agents">
+            <span>
+              {gt("Agents", { $context: "filter showing chats managed by the orchestrator" })}
+            </span>
+            <span className="text-muted-foreground text-xs tabular-nums">{counts.agents}</span>
+          </Toggle>
+          {showNeedsYouFilter ? (
+            <Toggle variant="pill" size="xs" value="needs-you">
+              <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+              <span>{messages(CHAT_STATE_LABELS["needs-you"])}</span>
+              <span className="text-muted-foreground text-xs tabular-nums">{counts.needsYou}</span>
+            </Toggle>
+          ) : null}
+        </ToggleGroup>
+      ) : null}
+
+      {agentGroups.length === 0 && otherChats.length === 0 ? (
+        <div className="grid justify-items-center gap-2 px-4 py-8 text-center text-sm">
+          <p className="text-muted-foreground">
+            {filter === "needs-you"
+              ? gt("Nothing needs you right now.")
+              : gt("No orchestrator agents yet.")}
+          </p>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => useOrchestratorPanelStore.getState().setFilter(threadRef, "all")}
+          >
+            <T>Show all chats</T>
+          </Button>
+        </div>
+      ) : null}
+
+      {agentGroups.length > 0 ? (
+        <div className="grid gap-3">
+          {otherChats.length > 0 ? (
+            <div className="flex items-center justify-between px-1">
+              <span className="font-medium text-2xs uppercase tracking-wider text-muted-foreground">
+                <T>Orchestrator agents</T>
+              </span>
+              <span className="text-muted-foreground text-xs tabular-nums">
+                {agentGroups.reduce((sum, group) => sum + group.entries.length, 0)}
+              </span>
+            </div>
+          ) : null}
+          {agentGroups.map(({ state, entries }) => (
+            <section key={state} className="grid gap-1">
+              <h3 className="flex h-6 items-center gap-1.5 px-1 font-medium text-muted-foreground text-xs">
+                <ChatStateDot state={state} />
+                <span>{messages(CHAT_STATE_LABELS[state])}</span>
+                <span className="font-normal tabular-nums">{entries.length}</span>
+              </h3>
+              <ul className="grid gap-1">
+                {entries.map(({ chat }) => {
+                  const ref = scopeThreadRef(environmentId, chat.id);
+                  return (
+                    <li key={chat.id}>
+                      <OrchestratorChatCard
+                        hostRef={threadRef}
+                        chat={chat}
+                        state={state}
                         isAgent
-                          ? otherProject
-                            ? gt("Agent in {project}", { project: otherProject })
-                            : gt("Agent", { $context: "a chat that works for the orchestrator" })
-                          : null
-                      }
-                    />
-                    {canSetAgent && (isAgent || canBeOrchestratorAgent(chat)) ? (
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        title={actionLabel}
-                        aria-label={`${actionLabel}: ${chat.title}`}
-                        onClick={() =>
-                          void setOrchestratorAgents([
-                            { ref, orchestratorThreadId: isAgent ? null : threadRef.threadId },
-                          ])
+                        otherProjectTitle={projectTitleFor(chat.projectId)}
+                        canSettle={canSettle}
+                        canToggleAgent={canSetAgent}
+                        onSettle={() => void handleSettle(ref)}
+                        onToggleAgent={() =>
+                          void setOrchestratorAgents([{ ref, orchestratorThreadId: null }])
                         }
-                      >
-                        {isAgent ? <MinusIcon /> : <PlusIcon />}
-                      </Button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ),
-      )}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
+      ) : null}
+
+      {otherChats.length > 0 ? (
+        <section
+          className={
+            agentGroups.length > 0 ? "grid gap-1.5 border-border/50 border-t pt-3" : "grid gap-1.5"
+          }
+        >
+          <div className="flex items-center justify-between px-1">
+            <h3 className="font-medium text-2xs uppercase tracking-wider text-muted-foreground">
+              <T>Other project chats</T>
+            </h3>
+            <span className="text-muted-foreground text-xs tabular-nums">{otherChats.length}</span>
+          </div>
+          <ul className="grid gap-1">
+            {otherChats.map(({ chat, state }) => {
+              const ref = scopeThreadRef(environmentId, chat.id);
+              const eligible = canSetAgent && canBeOrchestratorAgent(chat);
+              return (
+                <li key={chat.id}>
+                  <OrchestratorChatCard
+                    hostRef={threadRef}
+                    chat={chat}
+                    state={state}
+                    isAgent={false}
+                    canSettle={canSettle}
+                    canToggleAgent={eligible}
+                    onSettle={() => void handleSettle(ref)}
+                    onToggleAgent={
+                      eligible
+                        ? () =>
+                            void setOrchestratorAgents([
+                              { ref, orchestratorThreadId: threadRef.threadId },
+                            ])
+                        : undefined
+                    }
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }
