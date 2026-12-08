@@ -65,7 +65,7 @@ export function hashPassword(password: string): string {
   return `scrypt:16384:8:1:${salt}:${derived.toString("hex")}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const parts = stored.split(":");
   if (parts.length !== 6 || parts[0] !== "scrypt") {
     return false;
@@ -79,10 +79,14 @@ export function verifyPassword(password: string, stored: string): boolean {
     return false;
   }
   const expected = Buffer.from(expectedHex, "hex");
-  const actual = NodeCrypto.scryptSync(password.normalize("NFKC"), salt, expected.byteLength, {
-    N,
-    r,
-    p,
+  const actual = await new Promise<Buffer>((resolve, reject) => {
+    NodeCrypto.scrypt(
+      password.normalize("NFKC"),
+      salt,
+      expected.byteLength,
+      { N, r, p },
+      (error, key) => (error ? reject(error) : resolve(key)),
+    );
   });
   return expected.byteLength === actual.byteLength && NodeCrypto.timingSafeEqual(expected, actual);
 }

@@ -167,8 +167,7 @@ async function serveHostedWebAsset(
 
 function writeSocketNotFound(socket: NodeStream.Duplex): void {
   if (socket.destroyed) return;
-  socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
-  socket.destroy();
+  socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 }
 
 export interface ConnectServerHandle {
@@ -221,7 +220,7 @@ export async function createConnectServer(
     hooks: hookService,
   });
   const corsOrigins = resolveCorsAllowedOrigins(config);
-  const publicOrigin = new URL(config.publicUrl).origin;
+  const { origin: publicOrigin, hostname: publicHostname } = new URL(config.publicUrl);
 
   const server = NodeHttp.createServer((req, res) => {
     void (async () => {
@@ -233,6 +232,14 @@ export async function createConnectServer(
 
       if (config.hostedAppHost && config.webDistDir && hostname === config.hostedAppHost) {
         await serveHostedWebAsset(config.webDistDir, req, res);
+        return;
+      }
+
+      const isHealthProbe =
+        req.url === "/health" && (req.method === "GET" || req.method === "HEAD");
+      if (hostname !== publicHostname && !isHealthProbe) {
+        res.writeHead(404);
+        res.end();
         return;
       }
 
@@ -317,8 +324,10 @@ export async function createConnectServer(
       return;
     }
 
-    const reqPath = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (reqPath === "/v1/tunnel/connect") {
+    if (
+      hostname === publicHostname &&
+      new URL(req.url ?? "/", "http://localhost").pathname === "/v1/tunnel/connect"
+    ) {
       tunnelHub.handleAgentConnect(req, socket, head);
       return;
     }

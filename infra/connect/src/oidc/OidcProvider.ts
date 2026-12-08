@@ -21,6 +21,9 @@ const AUTH_CODE_TTL_MS = 5 * 60 * 1_000;
 const ACCESS_TOKEN_TTL_SEC = 15 * 60;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
 const DEVICE_CODE_TTL_MS = 10 * 60 * 1_000;
+const SIGN_IN_WINDOW_MS = 60_000;
+const MAX_SIGN_IN_ATTEMPTS = 5;
+const MAX_PASSWORD_CHECKS = 2;
 
 const BUILTIN_CLIENT_IDS = new Set([
   "t3-connect-web",
@@ -290,6 +293,8 @@ export class OidcProvider {
   private readonly crypto: RelayCrypto;
   private readonly allowedClientIds: Set<string>;
   private readonly allowedWebRedirectUris: Set<string>;
+  private readonly loginAttempts = new Map<string, { count: number; resetsAt: number }>();
+  private pendingPasswordChecks = 0;
 
   constructor(options: {
     readonly config: ConnectConfig;
@@ -632,7 +637,36 @@ export class OidcProvider {
     }
 
     const user = this.db.findUserByEmail(email);
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    const attempts = user && this.loginAttempts.get(user.id);
+    const now = Date.now();
+    const activeAttempts = attempts && attempts.resetsAt > now ? attempts : null;
+    if (
+      this.pendingPasswordChecks >= MAX_PASSWORD_CHECKS ||
+      (activeAttempts && activeAttempts.count >= MAX_SIGN_IN_ATTEMPTS)
+    ) {
+      const retryAfter =
+        activeAttempts && activeAttempts.count >= MAX_SIGN_IN_ATTEMPTS
+          ? Math.ceil((activeAttempts.resetsAt - now) / 1_000)
+          : 1;
+      return new Response("Too many sign-in attempts. Try again shortly.", {
+        status: 429,
+        headers: { "retry-after": String(retryAfter), "cache-control": "no-store" },
+      });
+    }
+    let accepted = false;
+    if (user) {
+      this.loginAttempts.set(user.id, {
+        count: (activeAttempts?.count ?? 0) + 1,
+        resetsAt: activeAttempts?.resetsAt ?? now + SIGN_IN_WINDOW_MS,
+      });
+      this.pendingPasswordChecks += 1;
+      try {
+        accepted = await verifyPassword(password, user.password_hash);
+      } finally {
+        this.pendingPasswordChecks -= 1;
+      }
+    }
+    if (!user || !accepted) {
       return this.renderLoginForm({
         error: "Invalid email or password.",
         email,
@@ -640,6 +674,7 @@ export class OidcProvider {
         ...(deviceUserCode ? { deviceUserCode } : {}),
       });
     }
+    this.loginAttempts.delete(user.id);
 
     const rawSessionId = randomOpaqueToken(32);
     const nowMs = Date.now();

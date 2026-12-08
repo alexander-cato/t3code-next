@@ -1149,6 +1149,48 @@ describe("self-hosted Connect server end-to-end", () => {
       });
       expect(traversalStatus).toBe(403);
 
+      for (const [path, expectedStatus] of [
+        ["/.well-known/openid-configuration", 404],
+        ["/health", 200],
+      ] as const) {
+        const status = await new Promise<number | undefined>((resolve, reject) => {
+          const request = NodeHttp.get(
+            `${baseUrl}${path}`,
+            {
+              headers: { host: "extra.layer.tunnels.connect.test" },
+            },
+            (response) => {
+              response.resume();
+              resolve(response.statusCode);
+            },
+          );
+          request.on("error", reject);
+        });
+        expect(status).toBe(expectedStatus);
+      }
+
+      const loginJar = new CookieJar();
+      let login = await fetch(`${baseUrl}/oauth/login`);
+      const postLogin = async (password: string) => {
+        loginJar.capture(login);
+        const csrf = readHiddenField(await login.text(), "_csrf");
+        login = await fetch(`${baseUrl}/oauth/login`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            cookie: loginJar.headerValue(),
+          },
+          body: new URLSearchParams({ _csrf: csrf, email: "alice@example.test", password }),
+        });
+        return login;
+      };
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        expect((await postLogin("incorrect-password")).status).toBe(200);
+      }
+      const limitedLogin = await postLogin("correct-horse-battery");
+      expect(limitedLogin.status).toBe(429);
+      expect(limitedLogin.headers.get("retry-after")).toBe("60");
+
       expect(server.db.deleteUserByEmail("alice@example.test")).toBe(true);
       const deletedUserInfo = await fetch(`${baseUrl}/oauth/userinfo`, {
         headers: { authorization: `Bearer ${oidcBearer}` },
