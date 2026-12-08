@@ -2885,10 +2885,13 @@ html[data-window-translucency="true"] [data-slot="sidebar-inset"] {
   background-color: color-mix(in srgb, var(--background) var(--window-tint), transparent);
 }
 
-/* Match terminal text to the workspace tint or the Appearance modal backing. */
+/* Match terminal text to the workspace backing, including when the panel is portaled. */
 html[data-window-translucency="true"]
   [data-slot="sidebar-inset"]
   [data-thread-terminal-drawer][data-terminal-owner],
+html[data-window-translucency="true"]
+  [data-preview-panel-mode="sheet"]
+  [data-thread-terminal-drawer][data-terminal-owner="right-panel"],
 html[data-window-translucency="true"] [data-terminal-font-preview] {
   --terminal-background: transparent;
   --terminal-foreground: var(--contrast-foreground);

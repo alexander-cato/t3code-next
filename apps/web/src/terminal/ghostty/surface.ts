@@ -2150,10 +2150,14 @@ export class GhosttyTerminalSurface {
       this.canvasConfigured = true;
       this.canvasDevicePixelRatio = canvasConfiguration.ratio;
     }
-    const previousBackground = this.snapshot?.background;
+    const previousSnapshot = this.snapshot;
     this.snapshot = this.core.snapshot();
-    // Only a full render repaints the padding around the rows in the new default background.
-    if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
+    // Padding needs a full repaint whenever the backing color or opacity changes.
+    if (
+      previousSnapshot &&
+      (previousSnapshot.reverseVideo !== this.snapshot.reverseVideo ||
+        !ghosttyColorsEqual(previousSnapshot.background, this.snapshot.background))
+    ) {
       this.forceFullRender = true;
     }
     if (!this.blinkEnabled()) this.cursorOn = true;
@@ -2187,7 +2191,8 @@ export class GhosttyTerminalSurface {
       previousCursorY: this.renderedCursorY,
       focused: this.focused,
       hoveredLinkRange: this.hoveredLink?.range ?? null,
-      transparentBackground: this.theme.transparentBackground === true,
+      transparentBackground:
+        this.theme.transparentBackground === true && !this.snapshot.reverseVideo,
       ...(this.theme.selectionBackground !== undefined
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),

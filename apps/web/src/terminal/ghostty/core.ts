@@ -12,6 +12,7 @@ const GHOSTTY_OUT_OF_SPACE = -3;
 // Match Ghostty's default scrollback-limit.
 const MAX_SCROLLBACK_BYTES = 10_000_000;
 const PALETTE_BYTES = 256 * 3;
+const DEC_REVERSE_VIDEO_MODE = 5;
 // wasm32 size_t.
 const USIZE_BYTES = 4;
 // wasm32 GhosttyCodepointBuffer { ptr, cap, len }.
@@ -162,6 +163,7 @@ export interface GhosttySnapshot {
   readonly rows: number;
   readonly foreground: GhosttyColor;
   readonly background: GhosttyColor;
+  readonly reverseVideo: boolean;
   readonly cursor: GhosttyColor;
   readonly cursorX: number;
   readonly cursorY: number;
@@ -1056,6 +1058,7 @@ export class GhosttyTerminalCore {
       rows: rowCount,
       foreground,
       background,
+      reverseVideo: this.modeEnabled(DEC_REVERSE_VIDEO_MODE),
       cursor,
       cursorX,
       cursorY,
