@@ -36,7 +36,7 @@ it.live("copies an old orchestrator's memory, library and waiting tasks once", (
       `;
     }
     const checkout = path.join(stateDir, "checkout");
-    const repository = path.join(stateDir, "project-libraries", yield* digest("project"));
+    const repository = path.join(stateDir, "project-libraries", digest("project"));
     yield* fs.makeDirectory(path.dirname(repository));
     const git = (...args: ReadonlyArray<string>) =>
       spawner

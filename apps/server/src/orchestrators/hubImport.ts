@@ -51,7 +51,7 @@ export const importHubs = Effect.fn("hubImport.importHubs")(
       if (hub.instructions?.trim()) files.set("preferences.md", hub.instructions);
 
       const notes: string[] = [];
-      const repository = path.join(stateDir, "project-libraries", yield* digest(hub.projectId));
+      const repository = path.join(stateDir, "project-libraries", digest(hub.projectId));
       if (yield* fs.exists(repository)) {
         // The repository is created before its first commit.
         const ref = yield* git(repository, ["for-each-ref", "refs/heads/library"]);

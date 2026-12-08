@@ -351,7 +351,7 @@ const make = Effect.gen(function* () {
     // refusal is replayed as well, so the next try needs another id.
     const refused = refusals.get(orchestrator.id)?.count ?? 0;
     const keys = reports.map(({ news }) => news.key).toSorted();
-    const id = `orchestrator-news:${yield* OrchestratorContext.digest(
+    const id = `orchestrator-news:${OrchestratorContext.digest(
       `${orchestrator.id} ${keys.join(" ")}${refused === 0 ? "" : ` ${refused}`}`,
     )}`;
     const only = reports.length === 1 ? first : undefined;

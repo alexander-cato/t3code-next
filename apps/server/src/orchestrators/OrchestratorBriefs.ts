@@ -181,7 +181,7 @@ const make = Effect.gen(function* () {
 
       const refresh = Effect.gen(function* () {
         const chats = yield* readChats(projectId);
-        const next = yield* OrchestratorContext.digest(
+        const next = OrchestratorContext.digest(
           // @effect-diagnostics-next-line globalJsonInEffect:off - plain strings.
           JSON.stringify(
             chats
