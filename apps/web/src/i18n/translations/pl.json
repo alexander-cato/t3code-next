@@ -5409,7 +5409,10 @@
     },
     ", a potem wybierz Odśwież."
   ],
-  "3f8a0350d8ef4fae": "Wyloguj się z T3 Connect",
+  "0a78815f5e06df1d": "T3 Connect Account",
+  "9c25cb074d8f049f": "Mobile clients",
+  "78a1a02732fc74e8": "Wyloguj się",
+  "685dbb084305a2ee": "T3 Connect account",
   "cf09d31e268af127": "Ponów T3 Connect",
   "6fa695d3a822bb9e": "Zaloguj się do T3 Connect",
   "b28a147f66b0e088": "Data powiązania niedostępna",
@@ -10023,7 +10026,6 @@
   "366e370da9d8b04c": "Otwórz przeglądarkę",
   "50c877d9fa8db3ec": "Skopiuj link logowania",
   "663df6ba60de573b": "Otwórz dokumentację",
-  "78a1a02732fc74e8": "Wyloguj się",
   "e53ca6f665197e44": [
     "Wpisz kod",
     " ",

@@ -137,7 +137,9 @@ export function classifyReachability(
   if (endpoint === null || connector.readyConnections === 0) {
     return fail(
       "connector_not_ready",
-      "cloudflared has not connected to Cloudflare yet.",
+      connector.providerKind === "t3_relay"
+        ? "The built-in relay tunnel has not connected to the relay server yet."
+        : "cloudflared has not connected to Cloudflare yet.",
       "Wait a minute. If it stays, check the network and the server log.",
     );
   }
@@ -147,7 +149,9 @@ export function classifyReachability(
   if (status === 530 && (cloudflareError === undefined || cloudflareError === "1033")) {
     return fail(
       "no_connector",
-      "Cloudflare has no live connection from this machine for the tunnel.",
+      connector.providerKind === "t3_relay"
+        ? "The relay server has no live tunnel connection from this machine."
+        : "Cloudflare has no live connection from this machine for the tunnel.",
       restart,
     );
   }
@@ -356,7 +360,11 @@ const make = Effect.gen(function* () {
       edgeReachable: null,
       exitNode: null,
     };
-    if (connector === null || (endpoint?.kind === "status" && endpoint.status === 200)) {
+    if (
+      connector === null ||
+      connector.providerKind === "t3_relay" ||
+      (endpoint?.kind === "status" && endpoint.status === 200)
+    ) {
       return facts;
     }
     const [edgeResults, exitNode] = yield* Effect.all(

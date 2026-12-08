@@ -129,12 +129,13 @@ type Served = Effect.Effect<ServedResponse, HttpClientError.HttpClientError>;
 const reachabilityLayer = (
   respond: Served | ((request: HttpClientRequest.HttpClientRequest) => Served),
   restartConnector: (pid: number, stillDead: Effect.Effect<boolean>) => Effect.Effect<boolean>,
+  connector: ReachabilityFacts["connector"] = connected,
 ) =>
   ConnectReachability.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-          inspectConnector: Effect.succeed(connected),
+          inspectConnector: Effect.succeed(connector),
           readinessChanged: Stream.never,
           restartConnector,
         }),
@@ -468,4 +469,56 @@ describe("T3 Connect troubleshooting links", () => {
       expect(anchors, section).toContain(section);
     }
   });
+});
+
+describe("ConnectReachability t3_relay", () => {
+  it.effect("skips Cloudflare port-7844 edge probes and uses neutral copy for t3_relay", () =>
+    Effect.gen(function* () {
+      using connectSpy = mockEdgeConnect();
+      const t3RelayConnector = {
+        pid: 1,
+        readyConnections: 0,
+        hostname: "env.example.test",
+        origin: "http://127.0.0.1:3773",
+        protocol: "t3_relay",
+        providerKind: "t3_relay" as const,
+      };
+      const notReady = classifyReachability(
+        facts({ connector: t3RelayConnector, edgeReachable: null }),
+        checkedAt,
+      );
+      expect(notReady).toMatchObject({ status: "unreachable", cause: "connector_not_ready" });
+      if (notReady.status === "unreachable") {
+        expect(notReady.reason.toLowerCase()).not.toContain("cloudflare");
+        expect(notReady.fix.toLowerCase()).not.toContain("cloudflare");
+      }
+      const noConnector = classifyReachability(
+        facts({
+          connector: { ...t3RelayConnector, readyConnections: 1 },
+          endpoint: { kind: "status", status: 530 },
+          edgeReachable: null,
+        }),
+        checkedAt,
+      );
+      expect(noConnector).toMatchObject({ status: "unreachable", cause: "no_connector" });
+      if (noConnector.status === "unreachable") {
+        expect(noConnector.reason.toLowerCase()).not.toContain("cloudflare");
+        expect(noConnector.fix.toLowerCase()).not.toContain("cloudflare");
+      }
+
+      const layer = reachabilityLayer(
+        Effect.succeed({
+          status: 530,
+          body: JSON.stringify({ status: 530, error: "tunnel_offline" }),
+        }),
+        () => Effect.succeed(false),
+        { ...t3RelayConnector, readyConnections: 1 },
+      );
+      const result = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(Effect.provide(layer));
+      expect(result).toMatchObject({ status: "unreachable", cause: "no_connector" });
+      expect(connectSpy).not.toHaveBeenCalled();
+    }),
+  );
 });
