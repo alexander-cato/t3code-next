@@ -4,7 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
 import {
-  canSettleOrchestratorChat,
   categorizeContextFiles,
   chatActivityTimestamp,
   chatAttentionReason,
@@ -112,9 +111,13 @@ describe("orchestratorWorkspace.logic", () => {
       state: "open",
       isDraft: true,
       title: "Upgrade orchestrator workspace",
-      url: "https://github.com/acme/app/pull/42",
-      repository: "acme/app",
-      host: "github.com",
+      target: {
+        projectId: withSnapshot.projectId,
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+        repository: "acme/app",
+        host: "github.com",
+      },
     });
 
     const withLinked = makeThreadFixture({
@@ -130,8 +133,7 @@ describe("orchestratorWorkspace.logic", () => {
       state: null,
       isDraft: false,
       title: null,
-      url: "https://github.com/acme/app/pull/77",
-      repository: "acme/app",
+      target: withLinked.linkedPullRequest,
     });
 
     const withBranch = makeThreadFixture({
@@ -182,15 +184,7 @@ describe("orchestratorWorkspace.logic", () => {
     expect(needsYouOnly.otherChats.map((entry) => entry.chat.id)).toEqual(["o-wait"]);
   });
 
-  it("determines settle eligibility and activity timestamps", () => {
-    const unsettled = makeThreadFixture({ settledOverride: null });
-    const settled = makeThreadFixture({ settledOverride: "settled" });
-    expect(canSettleOrchestratorChat(unsettled, "idle")).toBe(true);
-    expect(canSettleOrchestratorChat(unsettled, "failed")).toBe(true);
-    expect(canSettleOrchestratorChat(unsettled, "working")).toBe(false);
-    expect(canSettleOrchestratorChat(unsettled, "needs-you")).toBe(false);
-    expect(canSettleOrchestratorChat(settled, "idle")).toBe(false);
-
+  it("determines activity timestamps", () => {
     expect(
       chatActivityTimestamp(
         makeThreadFixture({

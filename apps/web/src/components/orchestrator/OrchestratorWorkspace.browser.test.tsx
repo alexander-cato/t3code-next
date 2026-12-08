@@ -16,6 +16,7 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { useSyncExternalStore } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -25,10 +26,12 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { ToastProvider } from "../ui/toast";
 import { makeThreadFixture } from "../../test-fixtures";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
+import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 import { OrchestratorStanding } from "./OrchestratorStanding";
 import { ThreadOrchestratorButton } from "./ThreadOrchestratorButton";
 
@@ -59,6 +62,10 @@ const mockState = vi.hoisted(() => ({
   canWrite: true,
   canSetAgent: true,
   canOperate: true,
+  queryRevision: 0,
+  queryListeners: new Set<() => void>(),
+  fileError: null as string | null,
+  refreshFile: vi.fn(),
   writeFileMock: vi.fn(),
   setOrchestratorAgentsMock: vi.fn(),
   settleThreadMock: vi.fn(),
@@ -104,16 +111,34 @@ vi.mock("../../state/entities", () => ({
   useQuietThreadShell: () => mockState.quietShell,
 }));
 
+function subscribeToMockQueries(listener: () => void) {
+  mockState.queryListeners.add(listener);
+  return () => {
+    mockState.queryListeners.delete(listener);
+  };
+}
+
+function notifyMockQueries() {
+  mockState.queryRevision++;
+  for (const listener of mockState.queryListeners) listener();
+}
+
 vi.mock("../../state/query", () => ({
   formatEnvironmentQueryError: () => "Error",
   useEnvironmentQuery: (query: { readonly kind?: string } | null) => {
+    useSyncExternalStore(subscribeToMockQueries, () => mockState.queryRevision);
     if (query === null) return { data: null, error: null, refresh: vi.fn() };
     if (query.kind === "brief") return { data: mockState.brief, error: null, refresh: vi.fn() };
     if (query.kind === "context") {
       return { data: mockState.contextData, error: null, refresh: vi.fn() };
     }
     if (query.kind === "readFile") {
-      return { data: mockState.fileContent, error: null, refresh: vi.fn() };
+      return {
+        data: mockState.fileContent,
+        error: mockState.fileError,
+        isSuccess: mockState.fileError === null,
+        refresh: mockState.refreshFile,
+      };
     }
     return { data: null, error: null, refresh: vi.fn() };
   },
@@ -144,6 +169,7 @@ vi.mock("../../hooks/useOpenOrchestrator", () => ({
 
 function setup() {
   useRightPanelStore.getState().removeThread(orchestratorRef);
+  useOrchestratorPanelStore.setState(useOrchestratorPanelStore.getInitialState(), true);
   mockState.standings = new Map();
   mockState.arrangement = {
     orchestrators: [],
@@ -173,6 +199,8 @@ function setup() {
     text: "# Notes\n\nInitial content",
     version: "v1",
   };
+  mockState.fileError = null;
+  mockState.refreshFile = vi.fn();
   mockState.canWrite = true;
   mockState.canSetAgent = true;
   mockState.canOperate = true;
@@ -310,7 +338,11 @@ describe("OrchestratorWorkspace", () => {
   it("filters agents vs other chats and triggers peek, settle, and add/remove in OrchestratorPanel", async () => {
     setup();
     const { waitingAgent, idleAgent, otherProjectChat } = seedProjectChats();
-    await using screen = await render(<OrchestratorPanel threadRef={orchestratorRef} />);
+    await using screen = await render(
+      <ToastProvider>
+        <OrchestratorPanel threadRef={orchestratorRef} />
+      </ToastProvider>,
+    );
 
     await expect.element(screen.getByText("Orchestrator agents")).toBeVisible();
     await expect.element(screen.getByText("Other project chats")).toBeVisible();
@@ -333,7 +365,9 @@ describe("OrchestratorWorkspace", () => {
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
     ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
 
+    mockState.settleThreadMock.mockResolvedValueOnce(AsyncResult.fail(new Error("Cannot settle")));
     await userEvent.click(screen.getByRole("button", { name: `Settle ${idleAgent.title}` }));
+    await expect.element(screen.getByText("Failed to settle thread")).toBeVisible();
     expect(mockState.settleThreadMock).toHaveBeenCalledWith(
       scopeThreadRef(environmentId, idleAgent.id),
     );
@@ -378,6 +412,144 @@ describe("OrchestratorWorkspace", () => {
         expectedVersion: "v1",
       },
     });
+  });
+
+  it("keeps an edit back to the pre-save text while the read result is still stale", async () => {
+    setup();
+    const previousText = mockState.fileContent.text;
+    const savedText = "Saved text";
+    await using screen = await render(<OrchestratorContext threadRef={orchestratorRef} />);
+    await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "notes.md" });
+    const save = screen.getByRole("button", { name: "Save" });
+
+    await userEvent.fill(editor, savedText);
+    await userEvent.click(save);
+    await expect.element(save).toBeDisabled();
+    await userEvent.fill(editor, previousText);
+    await expect.element(editor).toHaveValue(previousText);
+    await expect.element(screen.getByText("Unsaved")).toBeVisible();
+
+    mockState.fileContent = { text: savedText, version: "v2" };
+    await act(notifyMockQueries);
+    await expect.element(editor).toHaveValue(previousText);
+    await expect.element(save).toBeEnabled();
+  });
+
+  it("keeps the editor draft when the hub closes and resets the chat filter from the standing popover", async () => {
+    setup();
+    const { otherProjectChat } = seedProjectChats();
+    function Workspace() {
+      const hubOpen = useRightPanelStore(
+        (state) => selectActiveRightPanel(state.byThreadKey, orchestratorRef) === "hub",
+      );
+      return (
+        <>
+          <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />
+          {hubOpen ? <OrchestratorPanel threadRef={orchestratorRef} /> : null}
+        </>
+      );
+    }
+    await using screen = await render(<Workspace />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
+    await userEvent.click(screen.getByRole("button", { name: /Agents/i }));
+    await expect.element(screen.getByText(otherProjectChat.title)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "notes.md" });
+    await userEvent.fill(editor, "Keep this draft");
+
+    await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
+    await expect.element(editor).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
+    await expect.element(editor).toHaveValue("Keep this draft");
+
+    await userEvent.click(screen.getByRole("button", { name: "1 needs you" }));
+    await userEvent.click(screen.getByRole("button", { name: "All chats" }));
+    await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await expect.element(editor).toHaveValue("Keep this draft");
+
+    const save = Promise.withResolvers<AsyncResult.AsyncResult<{ version: string }, Error>>();
+    mockState.writeFileMock.mockReturnValueOnce(save.promise);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Chats/ }));
+    await act(async () => save.resolve(AsyncResult.fail(new Error("Write failed"))));
+    await userEvent.click(screen.getByRole("button", { name: "Context" }));
+    await expect.element(editor).toHaveValue("Keep this draft");
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+  });
+
+  it("does not open a quick-created file after the user leaves the list", async () => {
+    setup();
+    const creation = Promise.withResolvers<AsyncResult.AsyncResult<{ version: string }>>();
+    mockState.writeFileMock.mockReturnValueOnce(creation.promise);
+    await using screen = await render(<OrchestratorContext threadRef={orchestratorRef} />);
+    await userEvent.click(screen.getByRole("button", { name: "Create preferences.md" }));
+    await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "notes.md" });
+    await userEvent.fill(editor, "Different file");
+
+    await act(async () => creation.resolve(AsyncResult.success({ version: "v2" })));
+    await expect.element(editor).toHaveValue("Different file");
+  });
+
+  it("ignores a create that finishes during the hub exit animation", async () => {
+    setup();
+    useRightPanelStore.getState().open(orchestratorRef, "hub");
+    const creation = Promise.withResolvers<AsyncResult.AsyncResult<{ version: string }>>();
+    mockState.writeFileMock.mockReturnValueOnce(creation.promise);
+    await using screen = await render(<OrchestratorContext threadRef={orchestratorRef} />);
+    await userEvent.click(screen.getByRole("button", { name: "Create preferences.md" }));
+
+    // The right-panel state closes before the animated surface unmounts.
+    await act(async () => {
+      useRightPanelStore.getState().toggle(orchestratorRef, "hub");
+      creation.resolve(AsyncResult.success({ version: "v2" }));
+    });
+    await expect.element(screen.getByRole("button", { name: /notes\.md/i })).toBeVisible();
+  });
+
+  it("drops reverted drafts and shows an external deletion without discarding new edits", async () => {
+    setup();
+    await using screen = await render(<OrchestratorContext threadRef={orchestratorRef} />);
+    await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "notes.md" });
+    await userEvent.fill(editor, "Temporary text");
+    await userEvent.fill(editor, mockState.fileContent.text);
+
+    mockState.fileContent = { text: "Agent updated the file", version: "v2" };
+    await act(notifyMockQueries);
+    await expect.element(editor).toHaveValue("Agent updated the file");
+
+    await userEvent.fill(editor, "Same edit from two clients");
+    mockState.fileContent = { text: "Same edit from two clients", version: "v3" };
+    await act(notifyMockQueries);
+    mockState.fileContent = { text: "A later edit", version: "v4" };
+    await act(notifyMockQueries);
+    await expect.element(editor).toHaveValue("A later edit");
+    await userEvent.fill(editor, "Keep these edits");
+
+    mockState.contextData.files = mockState.contextData.files.filter(
+      ({ path }) => path !== "notes.md",
+    );
+    await act(notifyMockQueries);
+    expect(mockState.refreshFile).toHaveBeenCalledOnce();
+
+    mockState.fileError = "This file no longer exists.";
+    await act(notifyMockQueries);
+    await expect.element(screen.getByText("This file no longer exists.")).toBeVisible();
+    await expect.element(editor).toHaveValue("Keep these edits");
+    await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mockState.refreshFile).toHaveBeenCalledTimes(2);
+    await expect.element(editor).toHaveValue("Keep these edits");
   });
 
   it("shows orchestrator ownership pill with waiting count in ThreadOrchestratorButton", async () => {

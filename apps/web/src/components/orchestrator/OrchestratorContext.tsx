@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
   type OrchestratorContextFile,
@@ -23,6 +24,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState }
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
+import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { orchestratorEnvironment } from "../../state/orchestrators";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -44,10 +46,7 @@ import {
   type StandardContextFilePath,
 } from "./orchestratorWorkspace.logic";
 
-interface OpenContextFile {
-  readonly path: string;
-  readonly initialMode: "preview" | "edit";
-}
+import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
 /** The plain files an orchestrator and its agents share. */
 export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -64,7 +63,27 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
     orchestratorEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const [openFile, setOpenFile] = useState<OpenContextFile | null>(null);
+  const { environmentId, threadId } = threadRef;
+  const key = threadKey(threadRef);
+  const openPath = useOrchestratorPanelStore((state) => state.openFileByThreadKey[key]?.path);
+  const listVisit = useRef(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a closing hub can stay mounted during its exit animation
+  useEffect(() => {
+    const ref = { environmentId, threadId };
+    const unsubscribe = useRightPanelStore.subscribe((state, previous) => {
+      if (
+        selectActiveRightPanel(previous.byThreadKey, ref) === "hub" &&
+        selectActiveRightPanel(state.byThreadKey, ref) !== "hub"
+      ) {
+        listVisit.current++;
+      }
+    });
+    return () => {
+      unsubscribe();
+      listVisit.current++;
+    };
+  }, [environmentId, threadId]);
 
   if (query.data === null) {
     return (
@@ -81,15 +100,14 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
   }
 
   const { directory, files } = query.data;
-  if (openFile !== null) {
+  if (openPath !== undefined) {
     return (
       <ContextFileEditor
-        key={`${openFile.path}:${openFile.initialMode}`}
+        key={openPath}
         threadRef={threadRef}
-        path={openFile.path}
-        initialMode={openFile.initialMode}
-        updatedAt={files.find((file) => file.path === openFile.path)?.updatedAt ?? null}
-        onBack={() => setOpenFile(null)}
+        path={openPath}
+        updatedAt={files.find((file) => file.path === openPath)?.updatedAt ?? null}
+        onBack={() => useOrchestratorPanelStore.getState().setOpenFile(threadRef, null)}
       />
     );
   }
@@ -103,13 +121,19 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
   const copyLabel = isCopied ? gt("Copied folder path") : gt("Copy folder path");
 
   const openExisting = (path: string) => {
-    setOpenFile({
+    listVisit.current++;
+    useOrchestratorPanelStore.getState().setOpenFile(threadRef, {
       path,
-      initialMode: isMarkdownContextPath(path) ? "preview" : "edit",
+      mode: isMarkdownContextPath(path) ? "preview" : "edit",
     });
   };
-  const openCreated = (path: string) => {
-    setOpenFile({ path, initialMode: "edit" });
+  const openAfterCreate = () => {
+    const visit = listVisit.current;
+    return (path: string) => {
+      if (visit !== listVisit.current) return;
+      listVisit.current++;
+      useOrchestratorPanelStore.getState().setOpenFile(threadRef, { path, mode: "edit" });
+    };
   };
 
   return (
@@ -142,7 +166,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
         <QuickCreateStandardFiles
           threadRef={threadRef}
           missing={missingStandard}
-          onCreated={openCreated}
+          openAfterCreate={openAfterCreate}
         />
       ) : null}
 
@@ -182,7 +206,7 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
       <NewContextFile
         threadRef={threadRef}
         paths={files.map((file) => file.path)}
-        onCreated={openCreated}
+        openAfterCreate={openAfterCreate}
       />
     </div>
   );
@@ -191,11 +215,11 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
 function QuickCreateStandardFiles({
   threadRef: { environmentId, threadId },
   missing,
-  onCreated,
+  openAfterCreate,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly missing: ReadonlyArray<StandardContextFilePath>;
-  readonly onCreated: (path: string) => void;
+  readonly openAfterCreate: () => (path: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -207,6 +231,7 @@ function QuickCreateStandardFiles({
     if (creating !== null) return;
     setCreating(path);
     setError(null);
+    const onCreated = openAfterCreate();
     const result = await write({
       environmentId,
       input: {
@@ -334,11 +359,11 @@ function ContextFileGroup({
 function NewContextFile({
   threadRef: { environmentId, threadId },
   paths,
-  onCreated,
+  openAfterCreate,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly paths: ReadonlyArray<string>;
-  readonly onCreated: (path: string) => void;
+  readonly openAfterCreate: () => (path: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -353,6 +378,7 @@ function NewContextFile({
   const create = async () => {
     if (trimmed === "" || taken || saving) return;
     setSaving(true);
+    const onCreated = openAfterCreate();
     const result = await write({
       environmentId,
       input: { orchestratorThreadId: threadId, path: trimmed, text: "", expectedVersion: null },
@@ -410,13 +436,11 @@ function NewContextFile({
 function ContextFileEditor({
   threadRef,
   path,
-  initialMode,
   updatedAt,
   onBack,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly path: string;
-  readonly initialMode: "preview" | "edit";
   /** Null once the file is gone from the folder. */
   readonly updatedAt: string | null;
   readonly onBack: () => void;
@@ -432,24 +456,26 @@ function ContextFileEditor({
     messages,
   );
   const isMarkdown = isMarkdownContextPath(path);
-  const [mode, setMode] = useState<"preview" | "edit">(
-    isMarkdown ? (!canWrite ? "preview" : initialMode) : "edit",
+  const openFile = useOrchestratorPanelStore(
+    (state) => state.openFileByThreadKey[threadKey(threadRef)],
   );
-  // Keeps the version the edit started from, so an agent's newer write reads as a conflict.
-  const [draft, setDraft] = useState<{ readonly text: string; readonly version: string } | null>(
-    null,
-  );
+  const mode = openFile?.mode ?? "edit";
+  const draft = openFile?.draft ?? null;
+  const saving = openFile?.saving ?? false;
+  const updateFile = useOrchestratorPanelStore((state) => state.updateOpenFile);
   // What this editor saved, until the file is read again.
   const [saved, setSaved] = useState<{
     readonly replaced: string;
     readonly text: string;
     readonly version: string;
   } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveError = openFile?.saveError ?? null;
   const seenUpdatedAtRef = useRef(updatedAt);
-  const file =
-    saved !== null && query.data?.version === saved.replaced ? saved : (query.data ?? saved);
+  const file = query.error
+    ? null
+    : saved !== null && query.data?.version === saved.replaced
+      ? saved
+      : (query.data ?? saved);
   const dirty = draft !== null && draft.text !== file?.text;
   const changedElsewhere = dirty && file !== null && draft.version !== file.version;
   const currentText = draft?.text ?? file?.text ?? "";
@@ -459,34 +485,48 @@ function ContextFileEditor({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rereads the open file from the server when an agent changes it on disk
   useEffect(() => {
-    if (updatedAt === null || updatedAt === seenUpdatedAtRef.current) return;
+    if (updatedAt === seenUpdatedAtRef.current) return;
     seenUpdatedAtRef.current = updatedAt;
     refresh();
   }, [refresh, updatedAt]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a successful server read can absorb a draft written by another client
+  useEffect(() => {
+    if (
+      draft !== null &&
+      file !== null &&
+      file === query.data &&
+      query.isSuccess &&
+      !query.isPending &&
+      draft.text === file.text
+    ) {
+      updateFile(threadRef, path, { draft: null });
+    }
+  }, [draft, file, path, query.data, query.isPending, query.isSuccess, threadRef, updateFile]);
+
   const reload = () => {
-    setDraft(null);
-    setSaveError(null);
+    updateFile(threadRef, path, { draft: null, saveError: null });
     refresh();
   };
   const save = async () => {
-    if (draft === null || !dirty || changedElsewhere || saving) return;
-    setSaving(true);
+    if (draft === null || file === null || !dirty || changedElsewhere || saving) return;
+    updateFile(threadRef, path, { saving: true });
     const result = await write({
       environmentId,
       input: { ...address, text: draft.text, expectedVersion: draft.version },
     });
-    setSaving(false);
     if (result._tag === "Failure") {
-      setSaveError(formatEnvironmentQueryError(result.cause, messages));
+      updateFile(threadRef, path, {
+        saving: false,
+        saveError: formatEnvironmentQueryError(result.cause, messages),
+      });
       refresh();
       return;
     }
     if (result.value.version !== null) {
       setSaved({ replaced: draft.version, text: draft.text, version: result.value.version });
     }
-    setSaveError(null);
-    setDraft(null);
+    updateFile(threadRef, path, { draft: null, saving: false, saveError: null });
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (
@@ -513,14 +553,16 @@ function ContextFileEditor({
       variant: "destructive",
     });
     if (!confirmed) return;
-    setSaving(true);
+    updateFile(threadRef, path, { saving: true });
     const result = await write({
       environmentId,
       input: { ...address, text: null, expectedVersion: file.version },
     });
-    setSaving(false);
     if (result._tag === "Failure") {
-      setSaveError(formatEnvironmentQueryError(result.cause, messages));
+      updateFile(threadRef, path, {
+        saving: false,
+        saveError: formatEnvironmentQueryError(result.cause, messages),
+      });
       return;
     }
     onBack();
@@ -533,6 +575,7 @@ function ContextFileEditor({
           size="icon-xs"
           variant="ghost"
           aria-label={gt("Back to files")}
+          disabled={saving}
           onClick={() => void back()}
         >
           <ChevronLeftIcon />
@@ -550,7 +593,8 @@ function ContextFileEditor({
             aria-label={gt("Document view mode")}
             value={[effectiveMode]}
             onValueChange={([next]) => {
-              if (next === "preview" || next === "edit") setMode(next);
+              if (next === "preview" || next === "edit")
+                updateFile(threadRef, path, { mode: next });
             }}
           >
             <Toggle value="preview">
@@ -582,7 +626,7 @@ function ContextFileEditor({
             {effectiveMode === "edit" || dirty ? (
               <Button
                 size="xs"
-                disabled={!dirty || changedElsewhere || saving}
+                disabled={!dirty || file === null || changedElsewhere || saving}
                 onClick={() => void save()}
               >
                 {saving ? <Spinner className="size-3" /> : null}
@@ -593,27 +637,29 @@ function ContextFileEditor({
         ) : null}
       </div>
 
-      {changedElsewhere || saveError !== null ? (
+      {query.error || changedElsewhere || saveError !== null ? (
         <div role="alert" className="flex items-center gap-2 text-destructive-foreground text-sm">
           <span className="min-w-0 flex-1">
-            {changedElsewhere
-              ? gt(
-                  "This file changed since you started editing. Reload to see it, and lose your edits.",
-                )
-              : saveError}
+            {query.error ??
+              (changedElsewhere
+                ? gt(
+                    "This file changed since you started editing. Reload to see it, and lose your edits.",
+                  )
+                : saveError)}
           </span>
-          <Button size="xs" variant="outline" onClick={reload}>
-            {gt("Reload", { $context: "reload a file from disk" })}
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={saving}
+            onClick={query.error ? refresh : reload}
+          >
+            {query.error ? gt("Retry") : gt("Reload", { $context: "reload a file from disk" })}
           </Button>
         </div>
       ) : null}
 
-      {file === null ? (
-        query.error ? (
-          <p role="alert" className="text-destructive-foreground text-sm">
-            {query.error}
-          </p>
-        ) : (
+      {file === null && draft === null ? (
+        query.error ? null : (
           <div className="flex justify-center py-6">
             <Spinner />
           </div>
@@ -626,7 +672,11 @@ function ContextFileEditor({
                 <T>This file is empty.</T>
               </p>
               {canWrite ? (
-                <Button size="xs" variant="outline" onClick={() => setMode("edit")}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => updateFile(threadRef, path, { mode: "edit" })}
+                >
                   <PencilIcon aria-hidden />
                   <span>{gt("Edit", { $context: "markdown view mode" })}</span>
                 </Button>
@@ -650,9 +700,15 @@ function ContextFileEditor({
           readOnly={!canWrite}
           disabled={saving}
           value={currentText}
-          onChange={(event) =>
-            setDraft({ text: event.target.value, version: draft?.version ?? file.version })
-          }
+          onChange={(event) => {
+            const text = event.target.value;
+            const version = draft?.version ?? file?.version;
+            if (version !== undefined) {
+              updateFile(threadRef, path, {
+                draft: text === file?.text ? null : { text, version },
+              });
+            }
+          }}
         />
       )}
     </div>

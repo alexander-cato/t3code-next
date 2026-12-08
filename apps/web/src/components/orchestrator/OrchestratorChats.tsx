@@ -21,7 +21,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   CHAT_ATTENTION_LABELS,
   type ChatPullRequestPill,
-  canSettleOrchestratorChat,
   chatActivityTimestamp,
   chatAttentionReason,
   chatPullRequestPill,
@@ -107,12 +106,10 @@ export function RelativeTime({
 /** Compact pull-request pill that opens the PR inside the orchestrator's right panel. */
 function ChatPullRequestChip({
   hostRef,
-  chat,
   pr,
   onOpen,
 }: {
   readonly hostRef: ScopedThreadRef;
-  readonly chat: EnvironmentThreadShell;
   readonly pr: ChatPullRequestPill;
   readonly onOpen?: () => void;
 }) {
@@ -142,13 +139,7 @@ function ChatPullRequestChip({
           onClick={(event) => {
             event.stopPropagation();
             onOpen?.();
-            useRightPanelStore.getState().openPullRequest(hostRef, {
-              projectId: chat.projectId,
-              repository: pr.repository,
-              number: pr.number,
-              ...(pr.host ? { host: pr.host } : {}),
-              url: pr.url,
-            });
+            useRightPanelStore.getState().openPullRequest(hostRef, pr.target);
           }}
         />
       }
@@ -289,7 +280,8 @@ export function OrchestratorChatCard({
   const attention = state === "needs-you" ? chatAttentionReason(chat) : null;
   const pr = chatPullRequestPill(chat);
   const activityAt = chatActivityTimestamp(chat);
-  const showSettle = canSettle && onSettle !== undefined && canSettleOrchestratorChat(chat, state);
+  const showSettle =
+    canSettle && onSettle !== undefined && (state === "idle" || state === "failed");
   const toggleAgentLabel = isAgent ? gt("Remove from orchestrator") : gt("Add to orchestrator");
   const hasMetadata =
     attention !== null ||
@@ -432,7 +424,7 @@ export function OrchestratorChatCard({
               <span className="truncate">{chat.branch}</span>
             </SharedTooltipTrigger>
           ) : null}
-          {pr !== null ? <ChatPullRequestChip hostRef={hostRef} chat={chat} pr={pr} /> : null}
+          {pr !== null ? <ChatPullRequestChip hostRef={hostRef} pr={pr} /> : null}
         </div>
       ) : null}
     </div>

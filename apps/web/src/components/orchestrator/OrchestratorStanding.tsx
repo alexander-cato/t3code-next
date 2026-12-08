@@ -40,6 +40,7 @@ import {
   RelativeTime,
 } from "./OrchestratorChats";
 import { OrchestratorListening } from "./OrchestratorListening";
+import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
 const COLLAPSED_KEY = "t3code:orchestrator-summary-collapsed";
 
@@ -260,6 +261,7 @@ function ChatCount({
             variant="ghost"
             onClick={() => {
               setOpen(false);
+              useOrchestratorPanelStore.getState().showAllChats(threadRef);
               useRightPanelStore.getState().open(threadRef, "hub");
             }}
           >

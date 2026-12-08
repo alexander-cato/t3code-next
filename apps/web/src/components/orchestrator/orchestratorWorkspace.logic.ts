@@ -4,6 +4,7 @@ import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thr
 import type { OrchestratorContextFile, PullRequestState } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
+import { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
 
 export type ChatAttentionReason = "approval" | "question" | "plan" | "guest";
@@ -46,38 +47,25 @@ export interface ChatPullRequestPill {
   readonly state: PullRequestState | null;
   readonly isDraft: boolean;
   readonly title: string | null;
-  readonly url: string;
-  readonly repository: string;
-  readonly host?: string;
+  readonly target: NonNullable<ReturnType<typeof threadPullRequestPanelTarget>>;
 }
 
 export function chatPullRequestPill(
-  chat: Pick<EnvironmentThreadShell, "pullRequests" | "linkedPullRequest" | "branchPullRequest">,
+  chat: Pick<
+    EnvironmentThreadShell,
+    "projectId" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
+  >,
 ): ChatPullRequestPill | null {
-  const current = resolveThreadCurrentPullRequestLink(chat.pullRequests ?? []);
-  if (current !== null) {
-    return {
-      number: current.number,
-      state: current.snapshot?.state ?? null,
-      isDraft: current.snapshot?.isDraft ?? false,
-      title: current.snapshot?.title ?? null,
-      url: current.url,
-      repository: current.repository,
-      host: current.host,
-    };
-  }
-  const fallback = chat.linkedPullRequest ?? chat.branchPullRequest ?? null;
-  if (fallback !== null) {
-    return {
-      number: fallback.number,
-      state: null,
-      isDraft: false,
-      title: null,
-      url: fallback.url,
-      repository: fallback.repository,
-    };
-  }
-  return null;
+  const target = threadPullRequestPanelTarget(chat);
+  if (target === null) return null;
+  const snapshot = resolveThreadCurrentPullRequestLink(chat.pullRequests ?? [])?.snapshot;
+  return {
+    number: target.number,
+    state: snapshot?.state ?? null,
+    isDraft: snapshot?.isDraft ?? false,
+    title: snapshot?.title ?? null,
+    target,
+  };
 }
 
 export function chatActivityTimestamp(
@@ -89,13 +77,6 @@ export function chatActivityTimestamp(
   return (
     chat.latestRun?.completedAt ?? chat.latestUserMessageAt ?? chat.updatedAt ?? chat.createdAt
   );
-}
-
-export function canSettleOrchestratorChat(
-  chat: Pick<EnvironmentThreadShell, "settledOverride">,
-  state: OpenChatState,
-): boolean {
-  return (state === "idle" || state === "failed") && chat.settledOverride !== "settled";
 }
 
 export type OrchestratorChatsFilter = "all" | "agents" | "needs-you";

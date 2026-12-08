@@ -4,7 +4,6 @@ import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-present
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { Activity, useState } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
@@ -15,22 +14,24 @@ import {
   useOrchestratorShells,
   useProjectStandings,
 } from "../../state/orchestrators";
+import { formatEnvironmentQueryError } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { OPEN_CHAT_STATES } from "../sidebar/SidebarOrchestrators.logic";
 import { canBeOrchestratorAgent } from "../threadOrchestratorMenu.logic";
 import { Button } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { CHAT_STATE_LABELS, ChatStateDot, OrchestratorChatCard } from "./OrchestratorChats";
 import { OrchestratorContext } from "./OrchestratorContext";
-import {
-  type OrchestratorChatsFilter,
-  partitionOrchestratorChats,
-} from "./orchestratorWorkspace.logic";
+import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { partitionOrchestratorChats } from "./orchestratorWorkspace.logic";
 
 /** The right panel of an orchestrator's chat: its project's chats and the files agents share. */
 export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const [view, setView] = useState<"chats" | "context">("chats");
+  const key = threadKey(threadRef);
+  const view = useOrchestratorPanelStore((state) => state.viewByThreadKey[key] ?? "chats");
   const listed = useOrchestratorShells(threadRef) !== null;
   const shell = useQuietThreadShell(threadRef);
   const archived = shell?.archivedAt != null;
@@ -62,7 +63,9 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
           className="w-full *:flex-1"
           value={[view]}
           onValueChange={([next]) => {
-            if (next === "chats" || next === "context") setView(next);
+            if (next === "chats" || next === "context") {
+              useOrchestratorPanelStore.getState().setView(threadRef, next);
+            }
           }}
         >
           <Toggle value="chats">
@@ -84,11 +87,11 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
         </ToggleGroup>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {view === "chats" ? <ProjectChats threadRef={threadRef} /> : null}
-        {/* Hidden, not unmounted, so a file keeps its unsaved edits. */}
-        <Activity mode={view === "context" ? "visible" : "hidden"}>
-          <OrchestratorContext key={threadKey(threadRef)} threadRef={threadRef} />
-        </Activity>
+        {view === "chats" ? (
+          <ProjectChats threadRef={threadRef} />
+        ) : (
+          <OrchestratorContext key={key} threadRef={threadRef} />
+        )}
       </div>
     </div>
   );
@@ -105,7 +108,21 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { settleThread } = useThreadActions();
   const canSetAgent = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
   const canSettle = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const [filter, setFilter] = useState<OrchestratorChatsFilter>("all");
+  const key = threadKey(threadRef);
+  const filter = useOrchestratorPanelStore((state) => state.filterByThreadKey[key] ?? "all");
+
+  const handleSettle = async (ref: ScopedThreadRef) => {
+    const result = await settleThread(ref);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Failed to settle thread"),
+          description: formatEnvironmentQueryError(result.cause, messages),
+        }),
+      );
+    }
+  };
 
   const chats = projectId && standings.get(projectStandingKey({ environmentId, projectId }))?.chats;
   if (!chats || OPEN_CHAT_STATES.every((state) => chats[state].length === 0)) {
@@ -150,7 +167,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
           value={[filter]}
           onValueChange={([next]) => {
             if (next === "all" || next === "agents" || next === "needs-you") {
-              setFilter(next);
+              useOrchestratorPanelStore.getState().setFilter(threadRef, next);
             }
           }}
         >
@@ -183,7 +200,11 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
               ? gt("Nothing needs you right now.")
               : gt("No orchestrator agents yet.")}
           </p>
-          <Button size="xs" variant="outline" onClick={() => setFilter("all")}>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => useOrchestratorPanelStore.getState().setFilter(threadRef, "all")}
+          >
             <T>Show all chats</T>
           </Button>
         </div>
@@ -221,7 +242,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
                         otherProjectTitle={projectTitleFor(chat.projectId)}
                         canSettle={canSettle}
                         canToggleAgent={canSetAgent}
-                        onSettle={() => void settleThread(ref)}
+                        onSettle={() => void handleSettle(ref)}
                         onToggleAgent={() =>
                           void setOrchestratorAgents([{ ref, orchestratorThreadId: null }])
                         }
@@ -260,7 +281,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
                     isAgent={false}
                     canSettle={canSettle}
                     canToggleAgent={eligible}
-                    onSettle={() => void settleThread(ref)}
+                    onSettle={() => void handleSettle(ref)}
                     onToggleAgent={
                       eligible
                         ? () =>
