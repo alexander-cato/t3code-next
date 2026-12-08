@@ -117,9 +117,10 @@ export function orchestratorAgentState(
   shell: EnvironmentThreadShell | null | undefined,
 ): OrchestratorAgentState {
   if (shell == null) return agent.settled ? "settled" : "idle";
+  // First: a settled chat keeps the plan it proposed, which would count as needing the user.
+  if (shell.settledOverride === "settled") return "settled";
   if (threadNeedsUser(shell)) return "needs-you";
   if (isThreadWorking(shell)) return "working";
-  if (shell.settledOverride === "settled") return "settled";
   return shell.latestRun?.status === "failed" ? "failed" : "idle";
 }
 

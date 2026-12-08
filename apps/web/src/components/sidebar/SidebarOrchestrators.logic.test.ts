@@ -105,13 +105,13 @@ describe("orchestratorProjects", () => {
     ]);
   });
 
-  it("keeps an archived project while its orchestrator has open agents", () => {
+  it("keeps an archived project while it has an orchestrator chat", () => {
     const archivedAt = "2026-12-02T00:00:00.000Z";
     const rows = list(
-      [project("busy", { archivedAt }), project("done", { archivedAt }), project("a")],
-      [orchestrator("busy", ["agent"]), orchestrator("done", ["settled"])],
+      [project("opened", { archivedAt }), project("never", { archivedAt }), project("a")],
+      [orchestrator("opened")],
     );
-    expect(rows.map((row) => row.project.title)).toEqual(["a", "busy"]);
+    expect(rows.map((row) => row.project.title)).toEqual(["a", "opened"]);
   });
 
   it("names the environment only for projects that share a name", () => {

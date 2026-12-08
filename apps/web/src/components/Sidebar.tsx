@@ -1224,11 +1224,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
     findThread: (key) => {
-      // An agent is listed under its orchestrator, whose project decides the scope.
+      // An agent is listed under its orchestrator unless the scope hides that one's project.
       const ref = parseScopedThreadKey(key);
       const nestedKey = ref && orchestratorThreadKey(ref);
       const owner =
-        nestedKey && orchestratorArrangement.nestedThreadKeys.has(nestedKey)
+        nestedKey &&
+        nestedThreadKeysIn(orchestratorArrangement, chosenScopeProjectKeys).has(nestedKey)
           ? orchestratorArrangement.ownerByThreadKey.get(nestedKey)
           : undefined;
       const listedKey = owner

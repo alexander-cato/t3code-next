@@ -188,14 +188,14 @@ export function useOrchestratorHeaderControls(
   );
   const toggle = useOrchestratorAgentToggle(thread, project);
   const openOrchestrator = useOpenOrchestrator();
-  if (thread === null) return {};
+  if (thread === null || !supported) return {};
   const { environmentId, id: threadId } = thread;
   const shared = { icon: ORCHESTRATOR_SYMBOL, separateBackground: false };
   if (isOrchestratorThreadId(threadId)) {
     return {
       title: project?.title ?? thread.title,
       subtitle: gt("Orchestrator"),
-      ...(supported && thread.archivedAt === null
+      ...(thread.archivedAt === null
         ? {
             action: {
               ...shared,
@@ -206,7 +206,7 @@ export function useOrchestratorHeaderControls(
         : {}),
     };
   }
-  if (!supported || (owner === null && !hasOrchestrator(project))) return {};
+  if (owner === null && !hasOrchestrator(project)) return {};
   return {
     menu: {
       ...shared,

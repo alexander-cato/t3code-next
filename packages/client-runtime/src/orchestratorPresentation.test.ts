@@ -113,12 +113,18 @@ it("counts a project's own chats, and agents for the project whose orchestrator 
       thread("mine"),
       thread("agent", { projectId: elsewhere }),
       thread("archived", { archivedAt: "2026-12-08T00:00:00.000Z" }),
-      thread("settled", { settledOverride: "settled", createdAt: "2026-12-09T00:00:00.000Z" }),
+      thread("settled", {
+        settledOverride: "settled",
+        interactionMode: "plan",
+        hasActionableProposedPlan: true,
+        createdAt: "2026-12-09T00:00:00.000Z",
+      }),
     ],
     ownerByThreadKey,
   );
   expect([...standings.keys()]).toEqual([projectStandingKey({ environmentId, projectId })]);
   const standing = standings.get(projectStandingKey({ environmentId, projectId }));
   expect(standing?.chats.idle.map(({ id }) => id)).toEqual(["mine", "agent"]);
+  expect(standing?.chats["needs-you"]).toEqual([]);
   expect(standing?.lastActiveAt).toBe("2026-12-09T00:00:00.000Z");
 });

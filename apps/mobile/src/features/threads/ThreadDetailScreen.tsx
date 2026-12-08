@@ -233,6 +233,7 @@ import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
+import { useOrchestratorsSupported } from "../../state/orchestrators";
 import { OrchestratorPanel, showsOrchestratorPanel } from "../orchestrators/OrchestratorPanel";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -1175,7 +1176,9 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const showsPanel = !props.draftMode && showsOrchestratorPanel(props.selectedThread);
+  const orchestratorsSupported = useOrchestratorsSupported(props.selectedThread.environmentId);
+  const showsPanel =
+    !props.draftMode && orchestratorsSupported && showsOrchestratorPanel(props.selectedThread);
   const [measuredPanelHeight, setMeasuredPanelHeight] = useState(0);
   const panelHeight = showsPanel ? measuredPanelHeight : 0;
   const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;

@@ -25,6 +25,7 @@ import {
   exceededDispatchModeLimit,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { importHubs } from "./hubImport.ts";
 import { agentNote, orchestratorNote } from "./orchestratorPrompt.ts";
 
 /** Marks an agent whose past the orchestrator never asked about: only later news is reported. */
@@ -122,6 +123,8 @@ const make = Effect.gen(function* () {
 
   const directory = (id: ProjectId) =>
     path.join(stateDir, "orchestrators", id.replaceAll(/[^\w-]/g, "-"));
+  // Before any turn can create the folders.
+  yield* importHubs(stateDir, directory);
 
   const projectChats = (projectId: ProjectId, settled: boolean, limit: number) =>
     sql<{ readonly threadId: ThreadId }>`

@@ -27,7 +27,6 @@ import { enrichedThreadLinkCustomization } from "../../native/useEnrichedLinkVar
 import {
   orchestratorEnvironment,
   useOrchestrator,
-  useOrchestratorsSupported,
   useProjectStanding,
 } from "../../state/orchestrators";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -70,7 +69,6 @@ export function OrchestratorPanel(props: {
   const ref = { environmentId, threadId };
   const orchestrator = useOrchestrator(ref);
   const standing = useProjectStanding({ environmentId, projectId });
-  const supported = useOrchestratorsSupported(environmentId);
   const permitted = useEnvironmentScope(
     environmentId,
     CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.orchestratorsBrief],
@@ -85,7 +83,7 @@ export function OrchestratorPanel(props: {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const room = props.screenHeight - props.headerHeight;
   const fits = room >= MIN_HEIGHT_FOR_BRIEF;
-  const showsBrief = supported && permitted && fits && !collapsed;
+  const showsBrief = permitted && fits && !collapsed;
   const keyboardHidesBrief = showsBrief && room - props.keyboardHeight < MIN_HEIGHT_FOR_BRIEF;
   const briefOpen = showsBrief && !keyboardHidesBrief;
   // Watching a brief has a model write it, so only a brief the user can see is watched.
@@ -154,7 +152,7 @@ export function OrchestratorPanel(props: {
             {orchestrator === null ? null : <ListeningButton orchestrator={orchestrator} />}
           </ScrollView>
           {briefOpen ? <BriefAge brief={brief} /> : null}
-          {supported && permitted && fits ? (
+          {permitted && fits ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={

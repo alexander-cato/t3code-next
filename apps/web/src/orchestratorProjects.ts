@@ -21,7 +21,7 @@ export interface OrchestratorProject {
 
 /**
  * Every project with an orchestrator to open, in sidebar order and without No project. An archived
- * one stays last while its orchestrator has open agents, which the thread list leaves to it.
+ * one stays last while it has an orchestrator chat, which the thread list leaves to it.
  */
 export function orchestratorProjects(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
@@ -41,14 +41,9 @@ export function orchestratorProjects(input: {
           project.isScratch !== true &&
           input.environmentIds.includes(project.environmentId) &&
           (project.archivedAt == null ||
-            orchestratorByProject
-              .get(
-                projectStandingKey({
-                  environmentId: project.environmentId,
-                  projectId: project.id,
-                }),
-              )
-              ?.agents.some((agent) => !agent.settled)),
+            orchestratorByProject.has(
+              projectStandingKey({ environmentId: project.environmentId, projectId: project.id }),
+            )),
       )
       .map((project) => ({ group, project })),
   );

@@ -36,19 +36,14 @@ export function useOrchestratorList(): OrchestratorListInput {
   const expandedKeys = useAtomValue(mobilePreferencesAtom, (preferences) =>
     AsyncResult.isSuccess(preferences) ? (preferences.value.expandedOrchestrators ?? NONE) : NONE,
   );
-  // An archived project stays while its orchestrator has open agents, which the thread list
-  // leaves to it.
-  const busyProjectKeys = new Set(
-    arrangement.orchestrators
-      .filter(({ agents }) => agents.some((agent) => !agent.settled))
-      .map(projectStandingKey),
-  );
+  // An archived project stays while it has an orchestrator chat, which the thread list leaves to it.
+  const openedProjectKeys = new Set(arrangement.orchestrators.map(projectStandingKey));
   const projects = allProjects.filter(
     (project) =>
       !project.isScratch &&
       environmentIds.includes(project.environmentId) &&
       (project.archivedAt == null ||
-        busyProjectKeys.has(
+        openedProjectKeys.has(
           projectStandingKey({ environmentId: project.environmentId, projectId: project.id }),
         )),
   );
