@@ -2881,6 +2881,7 @@ html[data-window-translucency="true"] [data-slot="sidebar-inner"] {
 /* Paint the workspace tint once so nested chat and tool panes cannot compound it. */
 html[data-window-translucency="true"] [data-slot="sidebar-inset"] {
   --workspace-pane-background: transparent;
+  --terminal-background: transparent;
   --workspace-header-foreground: var(--contrast-foreground);
   background-color: color-mix(in srgb, var(--background) var(--window-tint), transparent);
 }

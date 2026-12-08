@@ -177,12 +177,19 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     });
   }, [surface, family, size]);
 
-  // Palette changes may preserve light/dark mode; re-read terminal tokens for every theme change.
+  // Palette and translucency changes may preserve light/dark mode; re-read terminal tokens for every change.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes theme tokens read from the DOM's computed styles into the Ghostty preview surface
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount || !surface) return;
-    surface.setTheme(terminalThemeFromApp(mount));
+    const syncTheme = () => surface.setTheme(terminalThemeFromApp(mount));
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme-id", "data-window-translucency"],
+    });
+    return () => observer.disconnect();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The tokens come from the DOM's computed styles, which a theme change rewrites.
   }, [surface, theme, resolvedTheme]);
 

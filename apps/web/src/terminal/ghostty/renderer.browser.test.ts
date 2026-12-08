@@ -81,4 +81,71 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     renderGhosttySnapshot({ ...options, forceFull: false, cursorOn: false, previousCursorY: 1 });
     expect(pixelsOffBackground(context)).toBe(0);
   });
+
+  it("clears default background cells to transparent while keeping explicit ANSI fills", () => {
+    const context = scaledContext(scale);
+    const explicitFill = { r: 24, g: 92, b: 180 };
+    const snapshot = (cursorVisible: boolean): GhosttySnapshot => ({
+      cols: 3,
+      rows: 2,
+      foreground: { r: 0, g: 0, b: 0 },
+      background,
+      cursor: { r: 0, g: 0, b: 0 },
+      cursorX: 0,
+      cursorY: 1,
+      cursorVisible,
+      cursorBlinking: true,
+      cursorStyle: 1,
+      dirtyRows: new Set([1]),
+      rowData: [
+        {
+          cells: [blank, { ...blank, background: explicitFill }, blank],
+          text: "",
+          isWrapContinuation: false,
+          wrapsToNext: false,
+        },
+        {
+          cells: [blank, blank, blank],
+          text: "",
+          isWrapContinuation: false,
+          wrapsToNext: false,
+        },
+      ],
+    });
+    const pixelAt = (cssX: number, cssY: number) => {
+      const transform = context.getTransform();
+      return Array.from(
+        context.getImageData(Math.floor(cssX * transform.a), Math.floor(cssY * transform.d), 1, 1)
+          .data,
+      );
+    };
+
+    renderGhosttySnapshot({
+      ...layout,
+      context,
+      snapshot: snapshot(true),
+      forceFull: true,
+      cursorOn: true,
+      transparentBackground: true,
+    });
+    // Padding and default-background cells stay transparent; explicit cell background paints opaque.
+    expect(pixelAt(1, 1)[3]).toBe(0);
+    expect(pixelAt(6, 12)[3]).toBe(0);
+    expect(pixelAt(15, 12)).toEqual([explicitFill.r, explicitFill.g, explicitFill.b, 255]);
+    // Block cursor paints opaque on row 1, col 0.
+    expect(pixelAt(6, 28)[3]).toBe(255);
+
+    // Dirty-row redraw clears the previous cursor back to transparent.
+    renderGhosttySnapshot({
+      ...layout,
+      context,
+      snapshot: snapshot(false),
+      forceFull: false,
+      cursorOn: false,
+      previousCursorY: 1,
+      transparentBackground: true,
+    });
+    expect(pixelAt(6, 28)[3]).toBe(0);
+    expect(pixelAt(15, 12)).toEqual([explicitFill.r, explicitFill.g, explicitFill.b, 255]);
+  });
 });

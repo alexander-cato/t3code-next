@@ -322,14 +322,18 @@ function runtimeEnvSignature(runtimeEnv: Record<string, string> | undefined): st
   );
 }
 
-function normalizeComputedColor(value: string | null | undefined, fallback: string): string {
+function isTransparentCssColor(value: string | null | undefined): boolean {
   const normalizedValue = value?.trim().toLowerCase();
-  if (
-    !normalizedValue ||
+  return (
     normalizedValue === "transparent" ||
     normalizedValue === "rgba(0, 0, 0, 0)" ||
     normalizedValue === "rgba(0 0 0 / 0)"
-  ) {
+  );
+}
+
+function normalizeComputedColor(value: string | null | undefined, fallback: string): string {
+  const normalizedValue = value?.trim().toLowerCase();
+  if (!normalizedValue || isTransparentCssColor(normalizedValue)) {
     return fallback;
   }
   return value ?? fallback;
@@ -370,9 +374,10 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     drawerStyles.color,
     normalizeComputedColor(bodyStyles.color, fallbackForeground),
   );
-  const terminalBackground = readThemeColor(
-    themeStyles,
-    "--terminal-background",
+  const rawTerminalBackground = themeStyles.getPropertyValue("--terminal-background");
+  const transparentBackground = isTransparentCssColor(rawTerminalBackground);
+  const terminalBackground = normalizeComputedColor(
+    rawTerminalBackground,
     readThemeColor(rootThemeStyles, "--terminal-background", background),
   );
   const terminalForeground = readThemeColor(
@@ -405,6 +410,7 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     ),
     palette: TERMINAL_PALETTES[isDark ? "dark" : "light"],
     selectionBackground: terminalSelection,
+    ...(transparentBackground ? { transparentBackground: true } : {}),
   };
 }
 
@@ -1261,7 +1267,7 @@ function TerminalSessionViewport({
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "style"],
+        attributeFilter: ["class", "style", "data-theme-id", "data-window-translucency"],
       });
       setupCleanups.push(() => themeObserver.disconnect());
 
