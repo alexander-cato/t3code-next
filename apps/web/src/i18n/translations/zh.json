@@ -7204,6 +7204,15 @@
   "d619870e078d6648": "运行中",
   "b89d7e6572690055": "打开面板",
   "2793dc72905c1a3f": "在指定配置中打开浏览器",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个等你处理"]
+      }
+    ]
+  ],
   "59e0c9a6a91c48b9": ["关闭 ", ["title"]],
   "6e4a986b9b073dd8": ["取消 ", ["title"], " 的静音"],
   "95a2c55a4faf398d": ["将 ", ["title"], " 静音"],
@@ -12701,15 +12710,6 @@
   "bf1e217051f5acb0": "失败",
   "94bcf720c8d2b91d": "运行中",
   "74b22aec99f78cfe": "待检查",
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 个等你处理"]
-      }
-    ]
-  ],
   "b7699bf8ae4569c3": [
     [
       "count",
@@ -12738,17 +12738,38 @@
     ]
   ],
   "2f2ea701220e5166": [["time"], "更新"],
+  "b51f8e87e82a372b": ["Open pull request #", ["number"]],
+  "8ed77b44945416ea": "智能体",
+  "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
+  "aad5a5d9845ece1b": ["Settle ", ["title"]],
+  "bc730a7814edc269": "Peek in right panel",
+  "419d19009252ff40": "Peek beside",
+  "8e800a9dfe7f9487": "搞定",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "d1d1a52cef61e4ec": "标准",
+  "b43641ed4dc3539a": "工作流",
+  "a754bb75d18d893a": "Other files",
+  "1a64fb1bb0209dee": "Create shared notes and active status",
+  "0cdfc7735be0dbbf": "Create standing instructions for every agent",
+  "4e3301722bb9ded8": ["Create ", ["path"]],
+  "b41f35dbf627c123": "Shared notes",
+  "ecbcf47cba45b359": "Agent preferences",
   "8239001150fd1c8a": "已存在同名文件。",
   "520f7e4a70399cc1": "新文件名",
   "688e3125008c82d1": "放弃未保存的编辑？",
   "690e69568121e6dc": ["删除“", ["path"], "”？"],
   "93cf7fee57331f1c": "返回文件列表",
+  "33362cebc0eb43ec": "Document view mode",
+  "1bb4d10ba460826d": "预览",
+  "5963048dc061bab2": "编辑",
   "c52c3c43d7e96c31": ["删除 ", ["path"]],
   "0eb23bc972038faf": "你开始编辑后，此文件已更改。重新加载可查看最新内容，但会丢失你的编辑。",
   "de94a8ba841e3a69": "重新加载",
   "486adb324c7c5bf8": "编排器及其智能体会读写这些文件。",
   "190008a0db0e2963": "还没有文件。添加每个智能体都应了解的笔记、规格或决定。",
   "0c165251a06f10f1": "新建文件",
+  "e09a36ef3ffd9115": "Unsaved",
   "63452f76ccc59d5c": "监听中",
   "14efec87000cac9f": ["#", ["number"], " 的变更，由 ", ["agent"], " 关注"],
   "db97547877309e2f": ["拉取请求 #", ["number"], " 的变更"],
@@ -12759,19 +12780,61 @@
   "574f85c5e5595511": "连接此环境后，聊天会显示在这里。",
   "b9052cef4eb9791b": "编排器分区",
   "f5a8983b04865c9a": "上下文",
-  "9aab368ef9f78710": [["project"], " 中的智能体"],
-  "8ed77b44945416ea": "智能体",
+  "c45f2f8634fb58ba": "Filter chats",
+  "f6d69e20e59d8eac": "全部",
+  "2953698f9a538475": "智能体",
+  "a59b666a4750fc28": "Nothing needs you right now.",
+  "efe54d2c857ba1f0": "No orchestrator agents yet.",
   "8c832a04815bdfdd": "聊天",
   "717139b8dda33cb6": "没有未完成的聊天",
   "073683918ef0594b": "告诉编排器你想完成什么。它会启动智能体来做。",
+  "c99665ea29f5774b": "Show all chats",
+  "225674051d6c3e35": "Orchestrator agents",
+  "af48c7c87d0aea2c": "Other project chats",
   "6bb4a83b341a409e": "显示摘要",
   "29f6c092a6b3e914": "隐藏摘要",
+  "f440b9958179546b": "Close orchestrator hub",
+  "069c70601b56ee6a": "Open orchestrator hub",
   "27862a3935530184": "当前进展",
+  "664759121d3baec2": "Hub",
   "4c1b8ddfb9254418": "还没有聊天。告诉编排器你想完成什么。",
   "4d04630f3852805e": "无法生成摘要。几分钟后会重试。",
   "b0e7a052318f39b5": "正在阅读项目的聊天…",
   "31edf9c889f50068": "所有聊天",
+  "748f2c256cc3db28": [
+    "Return to ",
+    ["orchestrator"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ],
+    ")"
+  ],
+  "6569209ab280236d": ["Return to ", ["orchestrator"]],
+  "97fbadc272f3d20d": ["Managed by ", ["orchestrator"]],
+  "e3cbaf7cacba404f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ],
+    " · Click to return"
+  ],
+  "680337937372a7c5": "Click to return to orchestrator",
+  "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "编排器",
+  "eef9435a897018e9": "审批",
+  "888e40973bca5a8e": "问题",
+  "30a2f239dccfc132": "计划就绪",
+  "56e75a2fbb7b29d4": "Guest message",
   "7f5a37821edc1814": "已允许",
   "86a2917f997a6e61": "允许",
   "7293917d0331ceb3": "无法检查权限，稍后会自动重试。",
@@ -16839,7 +16902,6 @@
   "8d64869059ad6f90": "访客链接",
   "1c1929d5704758d3": "关联环境",
   "612cd1682e2c6ea7": "从此服务器 T3 主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
-  "b43641ed4dc3539a": "工作流",
   "1740c3938dd7faa9": "每个工作流在历史中保留的已跳过运行数量。较早的已跳过运行会被删除；执行过操作的运行始终保留。",
   "a8db80235fa5f820": "将保留的已跳过运行数重置为默认值",
   "b02798098387a77e": "保留的已跳过运行",
@@ -21052,7 +21114,6 @@
   "4b53176b7af3d87a": "稍后处理",
   "9f20632581a1de90": "置顶",
   "fcd14f3717170dae": "取消置顶",
-  "8e800a9dfe7f9487": "搞定",
   "dd46b84dfd8849bd": "恢复会话",
   "5c3e33c17a1c7cf2": "唤醒",
   "f8fec76a8dea38d4": "未发送的草稿",
@@ -21715,7 +21776,6 @@
   "28b61d66af6934a2": "缓存读取",
   "8a51da6d48b38844": "缓存写入",
   "0d0ebe731397aaf5": "输出",
-  "d1d1a52cef61e4ec": "标准",
   "713e62905a105d79": "快速",
   "b451c62a2d45932a": "极速",
   "f8bfe6b9e3a7d662": [["target"], " 已映射这个模型。请先在“应用到”中移除它，或清除它的映射。"],

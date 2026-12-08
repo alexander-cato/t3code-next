@@ -1,7 +1,9 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectStanding,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
   type OrchestratorBrief,
@@ -10,30 +12,44 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
-import { ChevronUpIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import { ChevronUpIcon, NetworkIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
-import { orchestratorEnvironment, useProjectStandings } from "../../state/orchestrators";
+import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
+import {
+  orchestratorEnvironment,
+  useOrchestratorArrangement,
+  useProjectStandings,
+} from "../../state/orchestrators";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import ChatMarkdown from "../ChatMarkdown";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
-import { Button } from "../ui/button";
+import { Button, type ButtonVariant } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
+  CHAT_STATE_LABELS,
   ChatStateCount,
   ChatStateDot,
-  OrchestratorChatLink,
+  OrchestratorChatPopoverRow,
   RelativeTime,
 } from "./OrchestratorChats";
 import { OrchestratorListening } from "./OrchestratorListening";
+import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
 const COLLAPSED_KEY = "t3code:orchestrator-summary-collapsed";
+
+const STATUS_PILL_VARIANT: Record<OpenChatState, ButtonVariant> = {
+  "needs-you": "warning-outline",
+  failed: "destructive-outline",
+  working: "ghost-muted",
+  idle: "ghost-muted",
+};
 
 /** Where the project stands, above its orchestrator's messages. */
 export function OrchestratorStanding({
@@ -47,15 +63,28 @@ export function OrchestratorStanding({
   const standing = useProjectStandings().get(projectStandingKey(projectRef));
   const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, false, Schema.Boolean);
   const brief = useBrief(projectRef, !collapsed);
+  const isHubOpen = useRightPanelStore(
+    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "hub",
+  );
+  const totalOpenCount = standing
+    ? OPEN_CHAT_STATES.reduce((sum, state) => sum + standing.chats[state].length, 0)
+    : 0;
+  const needsYouCount = standing?.chats["needs-you"].length ?? 0;
   const toggleLabel = collapsed ? gt`Show summary` : gt`Hide summary`;
+  const hubLabel = isHubOpen ? gt`Close orchestrator hub` : gt`Open orchestrator hub`;
+
   return (
     <section
       aria-label={gt`Where things stand`}
       className="chat-composer-lane shrink-0 border-border/60 border-b bg-workspace"
     >
       <div className="@container mx-auto w-full max-w-(--chat-content-max-width)">
-        <div className="-mx-2 flex min-h-9 flex-wrap items-center py-1">
-          {standing ? <ChatCounts threadRef={threadRef} standing={standing} /> : null}
+        <div className="flex min-h-9 flex-wrap items-center gap-1 py-1.5">
+          {standing ? (
+            <div className="flex flex-wrap items-center gap-1">
+              <ChatCounts threadRef={threadRef} standing={standing} />
+            </div>
+          ) : null}
           <div className="ms-auto flex items-center gap-1">
             <OrchestratorListening threadRef={threadRef} />
             {collapsed || brief === null ? null : (
@@ -67,20 +96,52 @@ export function OrchestratorStanding({
                 ) : null}
               </span>
             )}
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-expanded={!collapsed}
-              aria-label={toggleLabel}
-              title={toggleLabel}
-              onClick={() => setCollapsed(!collapsed)}
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant={isHubOpen ? "secondary" : "ghost-muted"}
+                  aria-pressed={isHubOpen}
+                  aria-label={hubLabel}
+                  onClick={() => useRightPanelStore.getState().toggle(threadRef, "hub")}
+                />
+              }
+              label={hubLabel}
             >
-              <ChevronUpIcon aria-hidden className={cn(collapsed && "rotate-180")} />
-            </Button>
+              <NetworkIcon aria-hidden />
+              <span>
+                {gt({
+                  context: "button toggling the orchestrator agents and shared context panel",
+                })`Hub`}
+              </span>
+              {totalOpenCount > 0 ? (
+                <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
+              ) : null}
+              {needsYouCount > 0 && !isHubOpen ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+              ) : null}
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-expanded={!collapsed}
+                  aria-label={toggleLabel}
+                  onClick={() => setCollapsed(!collapsed)}
+                />
+              }
+              label={toggleLabel}
+            >
+              <ChevronUpIcon
+                aria-hidden
+                className={cn("transition-transform duration-150", collapsed && "rotate-180")}
+              />
+            </SharedTooltipTrigger>
           </div>
         </div>
         {collapsed ? null : (
-          <BriefText threadRef={threadRef} brief={brief} hasChats={standing !== undefined} />
+          <BriefText threadRef={threadRef} brief={brief} hasChats={totalOpenCount > 0} />
         )}
       </div>
     </section>
@@ -119,32 +180,33 @@ function BriefText({
   readonly brief: OrchestratorBrief | null;
   readonly hasChats: boolean;
 }) {
-  if (!hasChats && !brief?.text) {
-    return brief === null ? null : (
-      <p className="pb-3 text-muted-foreground text-sm">
+  if (brief === null) return null;
+  if (!hasChats && !brief.text) {
+    return (
+      <p className="pb-2.5 text-muted-foreground text-sm">
         <T>No chats yet. Tell the orchestrator what you want done.</T>
       </p>
     );
   }
+  if (!brief.text) {
+    return (
+      <p className="pb-2.5 text-muted-foreground text-sm">
+        {brief.status === "failed" ? (
+          <T>Couldn't write a summary. It tries again in a few minutes.</T>
+        ) : (
+          <T>Reading the project's chats…</T>
+        )}
+      </p>
+    );
+  }
   return (
-    // One height whatever the brief says, so a new one never moves the messages.
-    <div className="mb-3 h-[min(11rem,30dvh)] overflow-y-auto text-sm">
-      {brief === null ? null : brief.text ? (
-        <ChatMarkdown
-          text={brief.text}
-          cwd={undefined}
-          environmentId={threadRef.environmentId}
-          threadRef={threadRef}
-        />
-      ) : (
-        <p className="text-muted-foreground">
-          {brief.status === "failed" ? (
-            <T>Couldn't write a summary. It tries again in a few minutes.</T>
-          ) : (
-            <T>Reading the project's chats…</T>
-          )}
-        </p>
-      )}
+    <div className="mb-2.5 max-h-[min(10rem,24dvh)] overflow-y-auto text-sm">
+      <ChatMarkdown
+        text={brief.text}
+        cwd={undefined}
+        environmentId={threadRef.environmentId}
+        threadRef={threadRef}
+      />
     </div>
   );
 }
@@ -158,7 +220,7 @@ function ChatCounts({
 }) {
   const states = OPEN_CHAT_STATES.filter((state) => standing.chats[state].length > 0);
   return states.length === 0 ? (
-    <span className="px-2 text-muted-foreground text-xs">
+    <span className="px-1 text-muted-foreground text-xs">
       <T>No open chats</T>
     </span>
   ) : (
@@ -177,37 +239,53 @@ function ChatCount({
   readonly standing: ProjectStanding;
   readonly state: OpenChatState;
 }) {
+  const messages = useMessages();
   const [open, setOpen] = useState(false);
+  const { ownerByThreadKey } = useOrchestratorArrangement();
   const chats = standing.chats[state];
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
+      <PopoverTrigger render={<Button size="xs" variant={STATUS_PILL_VARIANT[state]} />}>
         <ChatStateDot state={state} />
         <ChatStateCount state={state} count={chats.length} />
       </PopoverTrigger>
       <PopoverPopup align="start" width="md" padding="compact">
-        <ul className="-mx-1 max-h-72 overflow-y-auto">
-          {chats.map((chat) => (
-            <li key={chat.id} className="flex">
-              <OrchestratorChatLink
-                hostRef={threadRef}
-                chat={chat}
-                state={state}
-                onOpen={() => setOpen(false)}
-              />
-            </li>
-          ))}
+        <div className="flex items-center justify-between gap-2 pb-1.5">
+          <span className="flex items-center gap-1.5 font-medium text-xs text-muted-foreground">
+            <ChatStateDot state={state} />
+            <span>{messages(CHAT_STATE_LABELS[state])}</span>
+            <span className="tabular-nums">{chats.length}</span>
+          </span>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => {
+              setOpen(false);
+              useOrchestratorPanelStore.getState().showAllChats(threadRef);
+              useRightPanelStore.getState().open(threadRef, "hub");
+            }}
+          >
+            <T>All chats</T>
+          </Button>
+        </div>
+        <ul className="-mx-1 max-h-72 space-y-0.5 overflow-y-auto">
+          {chats.map((chat) => {
+            const isAgent =
+              ownerByThreadKey.get(threadKey(scopeThreadRef(threadRef.environmentId, chat.id)))
+                ?.threadId === threadRef.threadId;
+            return (
+              <li key={chat.id}>
+                <OrchestratorChatPopoverRow
+                  hostRef={threadRef}
+                  chat={chat}
+                  state={state}
+                  isAgent={isAgent}
+                  onOpen={() => setOpen(false)}
+                />
+              </li>
+            );
+          })}
         </ul>
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => {
-            setOpen(false);
-            useRightPanelStore.getState().open(threadRef, "hub");
-          }}
-        >
-          <T>All chats</T>
-        </Button>
       </PopoverPopup>
     </Popover>
   );

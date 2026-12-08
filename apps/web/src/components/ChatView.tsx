@@ -4797,6 +4797,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddDevice={addDeviceSurfaceStable}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           onAddHub={isOrchestratorChat ? openHubStable : undefined}
+          hubProjectId={isOrchestratorChat ? (activeProjectRef?.projectId ?? null) : null}
           onAddNotes={notesOffered ? openNotesStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

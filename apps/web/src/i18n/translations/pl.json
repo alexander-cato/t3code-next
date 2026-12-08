@@ -8666,6 +8666,18 @@
   "d619870e078d6648": "uruchomiony",
   "b89d7e6572690055": "Otwórz powierzchnię",
   "2793dc72905c1a3f": "Otwórz przeglądarkę w profilu",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " potrzebuje Ciebie"],
+        "few": [["count"], " potrzebują Ciebie"],
+        "many": [["count"], " potrzebuje Ciebie"],
+        "other": [["count"], " potrzebuje Ciebie"]
+      }
+    ]
+  ],
   "59e0c9a6a91c48b9": ["Zamknij ", ["title"]],
   "6e4a986b9b073dd8": ["Wznów dźwięk ", ["title"]],
   "95a2c55a4faf398d": ["Wycisz ", ["title"]],
@@ -14882,18 +14894,6 @@
   "bf1e217051f5acb0": "Niepowodzenie",
   "94bcf720c8d2b91d": "Pracuje",
   "74b22aec99f78cfe": "Do sprawdzenia",
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " potrzebuje Ciebie"],
-        "few": [["count"], " potrzebują Ciebie"],
-        "many": [["count"], " potrzebuje Ciebie"],
-        "other": [["count"], " potrzebuje Ciebie"]
-      }
-    ]
-  ],
   "b7699bf8ae4569c3": [
     [
       "count",
@@ -14931,17 +14931,38 @@
     ]
   ],
   "2f2ea701220e5166": ["Zaktualizowano ", ["time"]],
+  "b51f8e87e82a372b": ["Open pull request #", ["number"]],
+  "8ed77b44945416ea": "Agent",
+  "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
+  "aad5a5d9845ece1b": ["Settle ", ["title"]],
+  "bc730a7814edc269": "Peek in right panel",
+  "419d19009252ff40": "Peek beside",
+  "8e800a9dfe7f9487": "Dokończ",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "d1d1a52cef61e4ec": "Standard",
+  "b43641ed4dc3539a": "Przepływy pracy",
+  "a754bb75d18d893a": "Other files",
+  "1a64fb1bb0209dee": "Create shared notes and active status",
+  "0cdfc7735be0dbbf": "Create standing instructions for every agent",
+  "4e3301722bb9ded8": ["Create ", ["path"]],
+  "b41f35dbf627c123": "Shared notes",
+  "ecbcf47cba45b359": "Agent preferences",
   "8239001150fd1c8a": "Plik o tej nazwie już istnieje.",
   "520f7e4a70399cc1": "Nazwa nowego pliku",
   "688e3125008c82d1": "Odrzucić niezapisane zmiany?",
   "690e69568121e6dc": ["Usunąć „", ["path"], "”?"],
   "93cf7fee57331f1c": "Wróć do plików",
+  "33362cebc0eb43ec": "Document view mode",
+  "1bb4d10ba460826d": "Podgląd",
+  "5963048dc061bab2": "Edytuj",
   "c52c3c43d7e96c31": ["Usuń ", ["path"]],
   "0eb23bc972038faf": "Ten plik zmienił się, odkąd zaczęto edycję. Przeładuj, aby go zobaczyć i utracić swoje zmiany.",
   "de94a8ba841e3a69": "Przeładuj",
   "486adb324c7c5bf8": "Orkiestrator i jego agenci czytają i zapisują te pliki.",
   "190008a0db0e2963": "Brak plików. Dodaj notatki, specyfikacje lub decyzje, które powinien znać każdy agent.",
   "0c165251a06f10f1": "Nowy plik",
+  "e09a36ef3ffd9115": "Unsaved",
   "63452f76ccc59d5c": "Nasłuchuje",
   "14efec87000cac9f": ["Zmiany w #", ["number"], ", obserwowane przez ", ["agent"]],
   "db97547877309e2f": ["Zmiany w pull requeście #", ["number"]],
@@ -14952,19 +14973,61 @@
   "574f85c5e5595511": "Czaty pojawią się tutaj po połączeniu tego środowiska.",
   "b9052cef4eb9791b": "Sekcja orkiestratora",
   "f5a8983b04865c9a": "Kontekst",
-  "9aab368ef9f78710": ["Agent w ", ["project"]],
-  "8ed77b44945416ea": "Agent",
+  "c45f2f8634fb58ba": "Filter chats",
+  "f6d69e20e59d8eac": "Wszystkie",
+  "2953698f9a538475": "Agenci",
+  "a59b666a4750fc28": "Nothing needs you right now.",
+  "efe54d2c857ba1f0": "No orchestrator agents yet.",
   "8c832a04815bdfdd": "Czaty",
   "717139b8dda33cb6": "Brak otwartych czatów",
   "073683918ef0594b": "Powiedz orkiestratorowi, co ma być zrobione. Uruchomi do tego agentów.",
+  "c99665ea29f5774b": "Show all chats",
+  "225674051d6c3e35": "Orchestrator agents",
+  "af48c7c87d0aea2c": "Other project chats",
   "6bb4a83b341a409e": "Pokaż podsumowanie",
   "29f6c092a6b3e914": "Ukryj podsumowanie",
+  "f440b9958179546b": "Close orchestrator hub",
+  "069c70601b56ee6a": "Open orchestrator hub",
   "27862a3935530184": "Aktualny stan",
+  "664759121d3baec2": "Hub",
   "4c1b8ddfb9254418": "Nie ma jeszcze czatów. Powiedz orkiestratorowi, co ma być zrobione.",
   "4d04630f3852805e": "Nie udało się napisać podsumowania. Kolejna próba za kilka minut.",
   "b0e7a052318f39b5": "Czytanie czatów projektu…",
   "31edf9c889f50068": "Wszystkie czaty",
+  "748f2c256cc3db28": [
+    "Return to ",
+    ["orchestrator"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ],
+    ")"
+  ],
+  "6569209ab280236d": ["Return to ", ["orchestrator"]],
+  "97fbadc272f3d20d": ["Managed by ", ["orchestrator"]],
+  "e3cbaf7cacba404f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ],
+    " · Click to return"
+  ],
+  "680337937372a7c5": "Click to return to orchestrator",
+  "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orkiestrator",
+  "eef9435a897018e9": "Zatwierdzenie",
+  "888e40973bca5a8e": "Pytanie",
+  "30a2f239dccfc132": "Plan gotowy",
+  "56e75a2fbb7b29d4": "Guest message",
   "7f5a37821edc1814": "Dozwolone",
   "86a2917f997a6e61": "Zezwól",
   "7293917d0331ceb3": "Nie udało się sprawdzić uprawnień. Spróbujemy ponownie automatycznie.",
@@ -19579,7 +19642,6 @@
   "8d64869059ad6f90": "Linki dla gości",
   "1c1929d5704758d3": "Powiązane środowiska",
   "612cd1682e2c6ea7": "Uruchamiaj wieloetapowe przepływy pracy z plików w folderze workflows w katalogu domowym T3 tego serwera. Otwieraj je z palety poleceń. Gdy wyłączone, nic w tym folderze się nie uruchamia; uruchomienia czekają, aż zostanie włączone ponownie.",
-  "b43641ed4dc3539a": "Przepływy pracy",
   "1740c3938dd7faa9": "Ile pominiętych uruchomień każdy workflow przechowuje w swojej historii. Starsze pominięte uruchomienia są usuwane, a uruchomienia, które coś zrobiły, są zawsze przechowywane.",
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
@@ -24175,7 +24237,6 @@
   "4b53176b7af3d87a": "Uśpij wątek",
   "9f20632581a1de90": "Przypnij",
   "fcd14f3717170dae": "Odepnij",
-  "8e800a9dfe7f9487": "Dokończ",
   "dd46b84dfd8849bd": "Cofnij dokończenie",
   "5c3e33c17a1c7cf2": "Obudź",
   "f8fec76a8dea38d4": "Niewysłany szkic",
@@ -24982,7 +25043,6 @@
   "28b61d66af6934a2": "Odczyt cache",
   "8a51da6d48b38844": "Zapis cache",
   "0d0ebe731397aaf5": "Wyjście",
-  "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Szybki",
   "b451c62a2d45932a": "Ultra szybki",
   "f8bfe6b9e3a7d662": [

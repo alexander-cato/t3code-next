@@ -7818,6 +7818,16 @@
   "d619870e078d6648": "körs",
   "b89d7e6572690055": "Öppna en yta",
   "2793dc72905c1a3f": "Öppna webbläsaren i en profil",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver dig"],
+        "other": [["count"], " behöver dig"]
+      }
+    ]
+  ],
   "59e0c9a6a91c48b9": ["Stäng ", ["title"]],
   "6e4a986b9b073dd8": ["Slå på ljudet för ", ["title"]],
   "95a2c55a4faf398d": ["Stäng av ljudet för ", ["title"]],
@@ -13667,16 +13677,6 @@
   "bf1e217051f5acb0": "Misslyckades",
   "94bcf720c8d2b91d": "Arbetar",
   "74b22aec99f78cfe": "Redo att granska",
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " behöver dig"],
-        "other": [["count"], " behöver dig"]
-      }
-    ]
-  ],
   "b7699bf8ae4569c3": [
     [
       "count",
@@ -13708,17 +13708,38 @@
     ]
   ],
   "2f2ea701220e5166": ["Uppdaterad ", ["time"]],
+  "b51f8e87e82a372b": ["Open pull request #", ["number"]],
+  "8ed77b44945416ea": "Agent",
+  "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
+  "aad5a5d9845ece1b": ["Settle ", ["title"]],
+  "bc730a7814edc269": "Peek in right panel",
+  "419d19009252ff40": "Peek beside",
+  "8e800a9dfe7f9487": "Markera som klar",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "d1d1a52cef61e4ec": "Standard",
+  "b43641ed4dc3539a": "Arbetsflöden",
+  "a754bb75d18d893a": "Other files",
+  "1a64fb1bb0209dee": "Create shared notes and active status",
+  "0cdfc7735be0dbbf": "Create standing instructions for every agent",
+  "4e3301722bb9ded8": ["Create ", ["path"]],
+  "b41f35dbf627c123": "Shared notes",
+  "ecbcf47cba45b359": "Agent preferences",
   "8239001150fd1c8a": "Det finns redan en fil med det namnet.",
   "520f7e4a70399cc1": "Namn på ny fil",
   "688e3125008c82d1": "Kasta dina osparade ändringar?",
   "690e69568121e6dc": ["Ta bort \"", ["path"], "\"?"],
   "93cf7fee57331f1c": "Tillbaka till filerna",
+  "33362cebc0eb43ec": "Document view mode",
+  "1bb4d10ba460826d": "Förhandsvisning",
+  "5963048dc061bab2": "Redigera",
   "c52c3c43d7e96c31": ["Ta bort ", ["path"]],
   "0eb23bc972038faf": "Filen har ändrats sedan du började redigera. Läs in igen för att se den, då försvinner dina ändringar.",
   "de94a8ba841e3a69": "Läs in igen",
   "486adb324c7c5bf8": "Orkestreraren och dess agenter läser och skriver de här filerna.",
   "190008a0db0e2963": "Inga filer än. Lägg till anteckningar, specifikationer eller beslut som alla agenter bör känna till.",
   "0c165251a06f10f1": "Ny fil",
+  "e09a36ef3ffd9115": "Unsaved",
   "63452f76ccc59d5c": "Lyssnar",
   "14efec87000cac9f": ["Ändringar i #", ["number"], ", bevakas av ", ["agent"]],
   "db97547877309e2f": ["Ändringar i pull request #", ["number"]],
@@ -13729,19 +13750,61 @@
   "574f85c5e5595511": "Chattar visas här när den här miljön är ansluten.",
   "b9052cef4eb9791b": "Orkestrerarens avsnitt",
   "f5a8983b04865c9a": "Kontext",
-  "9aab368ef9f78710": ["Agent i ", ["project"]],
-  "8ed77b44945416ea": "Agent",
+  "c45f2f8634fb58ba": "Filter chats",
+  "f6d69e20e59d8eac": "Alla",
+  "2953698f9a538475": "Agenter",
+  "a59b666a4750fc28": "Nothing needs you right now.",
+  "efe54d2c857ba1f0": "No orchestrator agents yet.",
   "8c832a04815bdfdd": "Chattar",
   "717139b8dda33cb6": "Inga öppna chattar",
   "073683918ef0594b": "Berätta för orkestreraren vad du vill få gjort. Den startar agenter som gör det.",
+  "c99665ea29f5774b": "Show all chats",
+  "225674051d6c3e35": "Orchestrator agents",
+  "af48c7c87d0aea2c": "Other project chats",
   "6bb4a83b341a409e": "Visa sammanfattning",
   "29f6c092a6b3e914": "Dölj sammanfattning",
+  "f440b9958179546b": "Close orchestrator hub",
+  "069c70601b56ee6a": "Open orchestrator hub",
   "27862a3935530184": "Läget just nu",
+  "664759121d3baec2": "Hub",
   "4c1b8ddfb9254418": "Inga chattar än. Berätta för orkestreraren vad du vill få gjort.",
   "4d04630f3852805e": "Det gick inte att skriva en sammanfattning. Ett nytt försök görs om några minuter.",
   "b0e7a052318f39b5": "Läser projektets chattar…",
   "31edf9c889f50068": "Alla chattar",
+  "748f2c256cc3db28": [
+    "Return to ",
+    ["orchestrator"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ],
+    ")"
+  ],
+  "6569209ab280236d": ["Return to ", ["orchestrator"]],
+  "97fbadc272f3d20d": ["Managed by ", ["orchestrator"]],
+  "e3cbaf7cacba404f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ],
+    " · Click to return"
+  ],
+  "680337937372a7c5": "Click to return to orchestrator",
+  "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orkestrerare",
+  "eef9435a897018e9": "Godkännande",
+  "888e40973bca5a8e": "Fråga",
+  "30a2f239dccfc132": "Plan klar",
+  "56e75a2fbb7b29d4": "Guest message",
   "7f5a37821edc1814": "Tillåten",
   "86a2917f997a6e61": "Tillåt",
   "7293917d0331ceb3": "Kunde inte kontrollera behörigheter. Vi försöker igen automatiskt.",
@@ -18027,7 +18090,6 @@
   "8d64869059ad6f90": "Gästlänkar",
   "1c1929d5704758d3": "Länkade miljöer",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
-  "b43641ed4dc3539a": "Arbetsflöden",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
@@ -22427,7 +22489,6 @@
   "4b53176b7af3d87a": "Snooza tråd",
   "9f20632581a1de90": "Fäst",
   "fcd14f3717170dae": "Lossa",
-  "8e800a9dfe7f9487": "Markera som klar",
   "dd46b84dfd8849bd": "Markera som ej klar",
   "5c3e33c17a1c7cf2": "Väck",
   "f8fec76a8dea38d4": "Ej skickat utkast",
@@ -23140,7 +23201,6 @@
   "28b61d66af6934a2": "Cacheläsning",
   "8a51da6d48b38844": "Cacheskrivning",
   "0d0ebe731397aaf5": "Utdata",
-  "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Snabb",
   "b451c62a2d45932a": "Ultrasnabb",
   "f8bfe6b9e3a7d662": [

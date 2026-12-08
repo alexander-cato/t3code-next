@@ -7931,6 +7931,16 @@
   "d619870e078d6648": "en cours",
   "b89d7e6572690055": "Ouvrir une surface",
   "2793dc72905c1a3f": "Ouvrir le navigateur dans un profil",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vous attend"],
+        "other": [["count"], " vous attendent"]
+      }
+    ]
+  ],
   "59e0c9a6a91c48b9": ["Fermer ", ["title"]],
   "6e4a986b9b073dd8": ["Réactiver le son de ", ["title"]],
   "95a2c55a4faf398d": ["Couper le son de ", ["title"]],
@@ -13807,16 +13817,6 @@
   "bf1e217051f5acb0": "Échec",
   "94bcf720c8d2b91d": "En cours",
   "74b22aec99f78cfe": "À vérifier",
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " vous attend"],
-        "other": [["count"], " vous attendent"]
-      }
-    ]
-  ],
   "b7699bf8ae4569c3": [
     [
       "count",
@@ -13848,17 +13848,38 @@
     ]
   ],
   "2f2ea701220e5166": ["Mis à jour ", ["time"]],
+  "b51f8e87e82a372b": ["Open pull request #", ["number"]],
+  "8ed77b44945416ea": "Agent",
+  "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
+  "aad5a5d9845ece1b": ["Settle ", ["title"]],
+  "bc730a7814edc269": "Peek in right panel",
+  "419d19009252ff40": "Peek beside",
+  "8e800a9dfe7f9487": "Clore",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "d1d1a52cef61e4ec": "Standard",
+  "b43641ed4dc3539a": "Workflows",
+  "a754bb75d18d893a": "Other files",
+  "1a64fb1bb0209dee": "Create shared notes and active status",
+  "0cdfc7735be0dbbf": "Create standing instructions for every agent",
+  "4e3301722bb9ded8": ["Create ", ["path"]],
+  "b41f35dbf627c123": "Shared notes",
+  "ecbcf47cba45b359": "Agent preferences",
   "8239001150fd1c8a": "Un fichier portant ce nom existe déjà.",
   "520f7e4a70399cc1": "Nom du nouveau fichier",
   "688e3125008c82d1": "Abandonner vos modifications non enregistrées ?",
   "690e69568121e6dc": ["Supprimer « ", ["path"], " » ?"],
   "93cf7fee57331f1c": "Retour aux fichiers",
+  "33362cebc0eb43ec": "Document view mode",
+  "1bb4d10ba460826d": "Aperçu",
+  "5963048dc061bab2": "Modifier",
   "c52c3c43d7e96c31": ["Supprimer ", ["path"]],
   "0eb23bc972038faf": "Ce fichier a changé depuis que vous avez commencé à le modifier. Rechargez pour le voir, vos modifications seront perdues.",
   "de94a8ba841e3a69": "Recharger",
   "486adb324c7c5bf8": "L’orchestrateur et ses agents lisent et modifient ces fichiers.",
   "190008a0db0e2963": "Aucun fichier pour l’instant. Ajoutez des notes, des specs ou des décisions que chaque agent doit connaître.",
   "0c165251a06f10f1": "Nouveau fichier",
+  "e09a36ef3ffd9115": "Unsaved",
   "63452f76ccc59d5c": "À l’écoute",
   "14efec87000cac9f": ["Modifications de #", ["number"], ", suivies par ", ["agent"]],
   "db97547877309e2f": ["Modifications de la pull request #", ["number"]],
@@ -13869,19 +13890,61 @@
   "574f85c5e5595511": "Les discussions s’affichent ici dès que cet environnement est connecté.",
   "b9052cef4eb9791b": "Section de l’orchestrateur",
   "f5a8983b04865c9a": "Contexte",
-  "9aab368ef9f78710": ["Agent dans ", ["project"]],
-  "8ed77b44945416ea": "Agent",
+  "c45f2f8634fb58ba": "Filter chats",
+  "f6d69e20e59d8eac": "Tous",
+  "2953698f9a538475": "Agents",
+  "a59b666a4750fc28": "Nothing needs you right now.",
+  "efe54d2c857ba1f0": "No orchestrator agents yet.",
   "8c832a04815bdfdd": "Discussions",
   "717139b8dda33cb6": "Aucune discussion ouverte",
   "073683918ef0594b": "Dites à l’orchestrateur ce que vous voulez faire. Il lance des agents pour s’en charger.",
+  "c99665ea29f5774b": "Show all chats",
+  "225674051d6c3e35": "Orchestrator agents",
+  "af48c7c87d0aea2c": "Other project chats",
   "6bb4a83b341a409e": "Afficher le résumé",
   "29f6c092a6b3e914": "Masquer le résumé",
+  "f440b9958179546b": "Close orchestrator hub",
+  "069c70601b56ee6a": "Open orchestrator hub",
   "27862a3935530184": "Où en sont les choses",
+  "664759121d3baec2": "Hub",
   "4c1b8ddfb9254418": "Aucune discussion pour l’instant. Dites à l’orchestrateur ce que vous voulez faire.",
   "4d04630f3852805e": "Impossible de rédiger le résumé. Nouvel essai dans quelques minutes.",
   "b0e7a052318f39b5": "Lecture des discussions du projet…",
   "31edf9c889f50068": "Toutes les discussions",
+  "748f2c256cc3db28": [
+    "Return to ",
+    ["orchestrator"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ],
+    ")"
+  ],
+  "6569209ab280236d": ["Return to ", ["orchestrator"]],
+  "97fbadc272f3d20d": ["Managed by ", ["orchestrator"]],
+  "e3cbaf7cacba404f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ],
+    " · Click to return"
+  ],
+  "680337937372a7c5": "Click to return to orchestrator",
+  "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orchestrateur",
+  "eef9435a897018e9": "Approbation",
+  "888e40973bca5a8e": "Question",
+  "30a2f239dccfc132": "Plan prêt",
+  "56e75a2fbb7b29d4": "Guest message",
   "7f5a37821edc1814": "Autorisé",
   "86a2917f997a6e61": "Autoriser",
   "7293917d0331ceb3": "Impossible de vérifier les autorisations. Nous réessaierons automatiquement.",
@@ -18210,7 +18273,6 @@
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
   "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
-  "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
@@ -22664,7 +22726,6 @@
   "4b53176b7af3d87a": "Reporter le fil",
   "9f20632581a1de90": "Épingler",
   "fcd14f3717170dae": "Désépingler",
-  "8e800a9dfe7f9487": "Clore",
   "dd46b84dfd8849bd": "Rouvrir",
   "5c3e33c17a1c7cf2": "Réveiller",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
@@ -23408,7 +23469,6 @@
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
   "0d0ebe731397aaf5": "Sortie",
-  "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",
   "b451c62a2d45932a": "Ultrarapide",
   "f8bfe6b9e3a7d662": [

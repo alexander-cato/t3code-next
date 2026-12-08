@@ -7395,6 +7395,15 @@
   "d619870e078d6648": "실행 중",
   "b89d7e6572690055": "화면 열기",
   "2793dc72905c1a3f": "프로필로 브라우저 열기",
+  "eb61a3b5f74c6a29": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 확인 필요"]
+      }
+    ]
+  ],
   "59e0c9a6a91c48b9": [["title"], " 닫기"],
   "6e4a986b9b073dd8": [["title"], " 음소거 해제"],
   "95a2c55a4faf398d": [["title"], " 음소거"],
@@ -12985,15 +12994,6 @@
   "bf1e217051f5acb0": "실패",
   "94bcf720c8d2b91d": "작업 중",
   "74b22aec99f78cfe": "확인 가능",
-  "eb61a3b5f74c6a29": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], "개 확인 필요"]
-      }
-    ]
-  ],
   "b7699bf8ae4569c3": [
     [
       "count",
@@ -13022,17 +13022,38 @@
     ]
   ],
   "2f2ea701220e5166": [["time"], " 업데이트됨"],
+  "b51f8e87e82a372b": ["Open pull request #", ["number"]],
+  "8ed77b44945416ea": "에이전트",
+  "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
+  "aad5a5d9845ece1b": ["Settle ", ["title"]],
+  "bc730a7814edc269": "Peek in right panel",
+  "419d19009252ff40": "Peek beside",
+  "8e800a9dfe7f9487": "정리",
+  "1d5257cdb4a5c923": "Copied folder path",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "d1d1a52cef61e4ec": "표준",
+  "b43641ed4dc3539a": "워크플로",
+  "a754bb75d18d893a": "Other files",
+  "1a64fb1bb0209dee": "Create shared notes and active status",
+  "0cdfc7735be0dbbf": "Create standing instructions for every agent",
+  "4e3301722bb9ded8": ["Create ", ["path"]],
+  "b41f35dbf627c123": "Shared notes",
+  "ecbcf47cba45b359": "Agent preferences",
   "8239001150fd1c8a": "이 이름의 파일이 이미 있습니다.",
   "520f7e4a70399cc1": "새 파일 이름",
   "688e3125008c82d1": "저장하지 않은 편집 내용을 버릴까요?",
   "690e69568121e6dc": ["\"", ["path"], "\"을(를) 삭제할까요?"],
   "93cf7fee57331f1c": "파일 목록으로 돌아가기",
+  "33362cebc0eb43ec": "Document view mode",
+  "1bb4d10ba460826d": "미리 보기",
+  "5963048dc061bab2": "편집",
   "c52c3c43d7e96c31": [["path"], " 삭제"],
   "0eb23bc972038faf": "편집을 시작한 뒤 이 파일이 변경되었습니다. 새로 고치면 최신 내용이 표시되고 편집 내용은 사라집니다.",
   "de94a8ba841e3a69": "새로 고침",
   "486adb324c7c5bf8": "오케스트레이터와 에이전트가 이 파일을 읽고 씁니다.",
   "190008a0db0e2963": "아직 파일이 없습니다. 모든 에이전트가 알아야 할 메모, 사양, 결정 사항을 추가하세요.",
   "0c165251a06f10f1": "새 파일",
+  "e09a36ef3ffd9115": "Unsaved",
   "63452f76ccc59d5c": "수신 대기",
   "14efec87000cac9f": ["#", ["number"], " 변경 사항, ", ["agent"], "에서 감시 중"],
   "db97547877309e2f": ["풀 리퀘스트 #", ["number"], " 변경 사항"],
@@ -13043,19 +13064,61 @@
   "574f85c5e5595511": "이 환경이 연결되면 채팅이 여기에 표시됩니다.",
   "b9052cef4eb9791b": "오케스트레이터 섹션",
   "f5a8983b04865c9a": "컨텍스트",
-  "9aab368ef9f78710": [["project"], "의 에이전트"],
-  "8ed77b44945416ea": "에이전트",
+  "c45f2f8634fb58ba": "Filter chats",
+  "f6d69e20e59d8eac": "모두",
+  "2953698f9a538475": "에이전트",
+  "a59b666a4750fc28": "Nothing needs you right now.",
+  "efe54d2c857ba1f0": "No orchestrator agents yet.",
   "8c832a04815bdfdd": "채팅",
   "717139b8dda33cb6": "열린 채팅 없음",
   "073683918ef0594b": "원하는 작업을 오케스트레이터에 알려 주세요. 에이전트를 시작해 처리합니다.",
+  "c99665ea29f5774b": "Show all chats",
+  "225674051d6c3e35": "Orchestrator agents",
+  "af48c7c87d0aea2c": "Other project chats",
   "6bb4a83b341a409e": "요약 표시",
   "29f6c092a6b3e914": "요약 숨기기",
+  "f440b9958179546b": "Close orchestrator hub",
+  "069c70601b56ee6a": "Open orchestrator hub",
   "27862a3935530184": "현재 상황",
+  "664759121d3baec2": "Hub",
   "4c1b8ddfb9254418": "아직 채팅이 없습니다. 원하는 작업을 오케스트레이터에 알려 주세요.",
   "4d04630f3852805e": "요약을 작성하지 못했습니다. 몇 분 후 다시 시도합니다.",
   "b0e7a052318f39b5": "프로젝트의 채팅을 읽는 중…",
   "31edf9c889f50068": "모든 채팅",
+  "748f2c256cc3db28": [
+    "Return to ",
+    ["orchestrator"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you"],
+        "other": [["count"], " need you"]
+      }
+    ],
+    ")"
+  ],
+  "6569209ab280236d": ["Return to ", ["orchestrator"]],
+  "97fbadc272f3d20d": ["Managed by ", ["orchestrator"]],
+  "e3cbaf7cacba404f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ],
+    " · Click to return"
+  ],
+  "680337937372a7c5": "Click to return to orchestrator",
+  "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "오케스트레이터",
+  "eef9435a897018e9": "승인",
+  "888e40973bca5a8e": "질문",
+  "30a2f239dccfc132": "계획 준비됨",
+  "56e75a2fbb7b29d4": "Guest message",
   "7f5a37821edc1814": "허용됨",
   "86a2917f997a6e61": "허용",
   "7293917d0331ceb3": "권한을 확인할 수 없습니다. 자동으로 다시 시도합니다.",
@@ -17147,7 +17210,6 @@
   "8d64869059ad6f90": "게스트 링크",
   "1c1929d5704758d3": "연결된 환경",
   "612cd1682e2c6ea7": "이 서버 T3 홈의 workflows 폴더에 있는 파일로 여러 단계의 워크플로를 실행합니다. 명령 팔레트에서 엽니다. 꺼져 있는 동안에는 그 폴더의 어떤 것도 실행되지 않으며, 실행은 다시 켤 때까지 기다립니다.",
-  "b43641ed4dc3539a": "워크플로",
   "1740c3938dd7faa9": "각 워크플로가 기록에 보관하는 건너뛴 실행 수입니다. 오래된 건너뛴 실행은 삭제되며, 무언가를 수행한 실행은 항상 보관됩니다.",
   "a8db80235fa5f820": "보관할 건너뛴 실행을 기본값으로 재설정",
   "b02798098387a77e": "보관할 건너뛴 실행",
@@ -21428,7 +21490,6 @@
   "4b53176b7af3d87a": "스레드 다시 알림",
   "9f20632581a1de90": "고정",
   "fcd14f3717170dae": "고정 해제",
-  "8e800a9dfe7f9487": "정리",
   "dd46b84dfd8849bd": "정리 취소",
   "5c3e33c17a1c7cf2": "깨우기",
   "f8fec76a8dea38d4": "보내지 않은 초안",
@@ -22116,7 +22177,6 @@
   "28b61d66af6934a2": "캐시 읽기",
   "8a51da6d48b38844": "캐시 쓰기",
   "0d0ebe731397aaf5": "출력",
-  "d1d1a52cef61e4ec": "표준",
   "713e62905a105d79": "빠름",
   "b451c62a2d45932a": "초고속",
   "f8bfe6b9e3a7d662": [
