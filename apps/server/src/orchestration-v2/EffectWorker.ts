@@ -1,6 +1,6 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { isWorkerNudge } from "./workerHealth.ts";
+import { isDelegatedWorkerNudge } from "./workerHealth.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -424,7 +424,7 @@ export const layerExecutor: Layer.Layer<
                       return yield* error;
                     }
                     if (
-                      isWorkerNudge({
+                      isDelegatedWorkerNudge({
                         threadId: effect.threadId,
                         messageId: effect.request.messageId,
                       })

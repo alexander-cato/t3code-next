@@ -16,7 +16,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
 import { ThreadHeader } from "./ThreadHeader";
-import { useOpenOrchestrator } from "./useOpenOrchestrator";
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
@@ -38,7 +37,6 @@ export function DraftThreadHeader(props: {
     reportFailure: false,
   });
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
-  const openOrchestrator = useOpenOrchestrator(props.thread);
   const openFiles = () => {
     if (!props.cwd || !canReadFiles) return;
     navigation.navigate("NewTaskFiles", {
@@ -57,7 +55,6 @@ export function DraftThreadHeader(props: {
       hasThreadCwd={props.cwd !== null}
       inspectorMode={null}
       onOpenFilesInspector={openFiles}
-      onOpenOrchestrator={openOrchestrator}
       gitControls={{
         environmentId,
         threadId: props.thread.id,

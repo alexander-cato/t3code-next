@@ -224,6 +224,16 @@ export function fromRunner(name: string, run: Runner): Required<ProviderTextGene
       const suggestion = result.suggestion.trim();
       return suggestion.length <= 240 && !suggestion.includes("\n") ? suggestion : "";
     }),
+    generateBrief: Effect.fn(`${name}.generateBrief`)(function* (input) {
+      const result = yield* run({
+        operation: "generateBrief",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        outputSchema: Schema.Struct({ brief: Schema.String }),
+        prompt: input.prompt,
+      });
+      return result.brief.trim();
+    }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

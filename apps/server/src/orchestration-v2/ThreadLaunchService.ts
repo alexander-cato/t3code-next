@@ -70,7 +70,6 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import { isHubWorkerThread } from "./workerHealth.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 
@@ -354,11 +353,7 @@ const make = Effect.gen(function* () {
         modes ?? { runtimeMode: "approval-required", interactionMode: "default" },
         maxRuntimeMode,
       );
-    const asked = permission(asker);
-    // The orchestrator asks on behalf of whoever queued the task, whose limits the worker carries.
-    return asked === "permitted" && isHubWorkerThread(threadId)
-      ? permission(yield* live(threadId))
-      : asked;
+    return permission(asker);
   });
 
   // Who sent a run's message asked for the run; preparing it again asks for the same run.

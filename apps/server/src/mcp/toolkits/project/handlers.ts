@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   ThreadId,
   OrchestratorMcpFailure,
+  isOrchestratorThreadId,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
   type TaskFolderError,
@@ -22,6 +23,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -179,6 +181,63 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
   const branch = head?.exitCode === 0 ? head.stdout.trim() : "";
   if (branch.length === 0) return yield* unreadable;
   return { type: "worktree" as const, baseRef: branch };
+});
+
+/**
+ * An orchestrator's agent that names no workspace. The project folder may sit on a feature branch,
+ * so it starts from the default branch. Undefined shares a folder that holds no commit to branch from.
+ */
+const agentWorktreeStrategy = Effect.fn("mcp.agentWorktreeStrategy")(function* (
+  project: ProjectRecord,
+  startFromOrigin: boolean,
+) {
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const head = { type: "worktree" as const, baseRef: "HEAD", startFromOrigin };
+  if (yield* launches.isNonGitProject(project.id)) {
+    return yield* launches
+      .checkWorktreeBase({ projectId: project.id, workspaceStrategy: head })
+      .pipe(
+        Effect.as(head),
+        Effect.orElseSucceed(() => undefined),
+      );
+  }
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const cwd = project.workspaceRoot;
+  const remote = yield* git.resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+  const branch =
+    remote === null
+      ? null
+      : yield* git.resolveDefaultBranchName(cwd, remote).pipe(
+          // A single-branch clone may not record it, so the remote is asked.
+          Effect.filterOrElse(
+            (recorded) => recorded !== null || !startFromOrigin,
+            () =>
+              git
+                .execute({
+                  operation: "mcp.agentWorktreeStrategy",
+                  cwd,
+                  args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+                  timeoutMs: 20_000,
+                })
+                .pipe(
+                  Effect.map(
+                    ({ stdout }) => /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(stdout)?.[1] ?? null,
+                  ),
+                ),
+          ),
+          Effect.orElseSucceed(() => null),
+        );
+  if (branch !== null) return { ...head, baseRef: `${remote}/${branch}` };
+  const commit = yield* git
+    .execute({
+      operation: "mcp.agentWorktreeStrategy",
+      cwd,
+      args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+      allowNonZeroExit: true,
+      timeoutMs: 5_000,
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  return commit?.exitCode === 1 ? undefined : { ...head, startFromOrigin: false };
 });
 
 /** A fixed-length id, so a long key fits in the scratch folder name derived from it. */
@@ -392,6 +451,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   (settings) => resolveProjectSettings(settings, projectId, project).settings,
                 ),
               );
+        const orchestratorThreadId =
+          caller !== undefined && isOrchestratorThreadId(caller.id) ? caller.id : undefined;
         // An outside caller that names no workspace follows the new-threads-in-a-worktree
         // default, as the composer does.
         const requestedStrategy =
@@ -402,7 +463,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           (projectSettings.defaultThreadEnvMode ??
             (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
             ? yield* defaultWorktreeStrategy(project.workspaceRoot)
-            : workspaceStrategy;
+            : workspaceStrategy === undefined &&
+                orchestratorThreadId !== undefined &&
+                project !== undefined &&
+                projectSettings !== undefined &&
+                input.scratch !== true
+              ? yield* agentWorktreeStrategy(project, projectSettings.newWorktreesStartFromOrigin)
+              : workspaceStrategy;
         // An omitted startFromOrigin follows the new-worktree setting, as the composer and
         // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
         const strategy =
@@ -470,7 +537,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
-        const result = yield* ThreadMessageIntake.launchThread({
+        const launch = ThreadMessageIntake.launchThread({
           commandId,
           threadId,
           projectId,
@@ -528,6 +595,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             return unavailable();
           }),
         );
+        const result = yield* orchestratorThreadId === undefined
+          ? launch
+          : OrchestratorService.pipe(
+              Effect.flatMap((orchestrators) =>
+                orchestrators.launchAgent({ threadId, orchestratorThreadId }, launch),
+              ),
+            );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
         return {

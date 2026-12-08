@@ -1,0 +1,85 @@
+import { useAtomValue } from "@effect/atom-react";
+import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import type { ScopedProjectRef } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import { useProjects } from "../../state/entities";
+import {
+  orchestratorEnvironmentIdsAtom,
+  useOrchestratorArrangement,
+} from "../../state/orchestrators";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { buildHomeProjectScopes } from "../home/homeThreadList";
+import type { OrchestratorListInput } from "./orchestratorListItems";
+
+const NONE: ReadonlyArray<string> = [];
+
+export const showAllOrchestratorsAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:show-all-orchestrators"),
+);
+
+/** What the thread lists need to show the Orchestrators section. */
+export function useOrchestratorList(): OrchestratorListInput {
+  const arrangement = useOrchestratorArrangement();
+  const environmentIds = useAtomValue(orchestratorEnvironmentIdsAtom);
+  const allProjects = useProjects();
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const showsAll = useAtomValue(showAllOrchestratorsAtom);
+  const collapsed = useAtomValue(
+    mobilePreferencesAtom,
+    (preferences) =>
+      AsyncResult.isSuccess(preferences) && preferences.value.orchestratorsCollapsed === true,
+  );
+  const expandedKeys = useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences) ? (preferences.value.expandedOrchestrators ?? NONE) : NONE,
+  );
+  // An archived project stays while its orchestrator has open agents, which the thread list
+  // leaves to it.
+  const busyProjectKeys = new Set(
+    arrangement.orchestrators
+      .filter(({ agents }) => agents.some((agent) => !agent.settled))
+      .map(projectStandingKey),
+  );
+  const projects = allProjects.filter(
+    (project) =>
+      !project.isScratch &&
+      environmentIds.includes(project.environmentId) &&
+      (project.archivedAt == null ||
+        busyProjectKeys.has(
+          projectStandingKey({ environmentId: project.environmentId, projectId: project.id }),
+        )),
+  );
+  const scopes = buildHomeProjectScopes({
+    projects: allProjects,
+    environmentId: null,
+    projectGroupingMode: sidebarProjectGroupingMode,
+  });
+  return { arrangement, projects, scopes, collapsed, showsAll, expandedKeys };
+}
+
+export function useToggleOrchestratorsCollapsed() {
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  return () =>
+    void savePreferences({
+      transform: (current) => ({ orchestratorsCollapsed: current.orchestratorsCollapsed !== true }),
+    });
+}
+
+/** Shows or hides a project's agents in the thread lists. Saved on this device. */
+export function useSetOrchestratorExpanded() {
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  return (project: ScopedProjectRef, expanded: boolean) => {
+    const key = projectStandingKey(project);
+    void savePreferences({
+      transform: (current) => ({
+        expandedOrchestrators: [
+          ...(current.expandedOrchestrators ?? NONE).filter((other) => other !== key),
+          ...(expanded ? [key] : []),
+        ],
+      }),
+    });
+  };
+}

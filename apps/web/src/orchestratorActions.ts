@@ -1,0 +1,144 @@
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { ScopedProjectRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import {
+  canBeOrchestratorAgent,
+  type OrchestratorMenuState,
+} from "./components/threadOrchestratorMenu.logic";
+import { stackedThreadToast, toastManager } from "./components/ui/toast";
+import { m } from "./i18n/messages";
+import { appAtomRegistry } from "./rpc/atomRegistry";
+import { readProject, readThreadShell } from "./state/entities";
+import {
+  orchestratorEnvironment,
+  readOrchestratorArrangement,
+  readOrchestratorsSupported,
+} from "./state/orchestrators";
+
+function failureToast(title: string, error: unknown): void {
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description:
+        (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+        m(msg("An error occurred.")),
+    }),
+  );
+}
+
+const opening = new Map<string, Promise<ScopedThreadRef | null>>();
+
+/** The project's orchestrator chat, created the first time. Null once a failure was shown. */
+export function ensureOrchestrator(projectRef: ScopedProjectRef): Promise<ScopedThreadRef | null> {
+  const { environmentId, projectId } = projectRef;
+  const key = projectStandingKey(projectRef);
+  const existing = readOrchestratorArrangement().orchestrators.find(
+    (orchestrator) => projectStandingKey(orchestrator) === key,
+  );
+  if (existing) return Promise.resolve(scopeThreadRef(environmentId, existing.threadId));
+  const pending = opening.get(key);
+  if (pending) return pending;
+  const open = runAtomCommand(
+    appAtomRegistry,
+    orchestratorEnvironment.open,
+    { environmentId, input: { projectId } },
+    { label: "open orchestrator", reportFailure: false },
+  ).then((result) => {
+    opening.delete(key);
+    if (result._tag === "Success") return scopeThreadRef(environmentId, result.value.threadId);
+    if (!isAtomCommandInterrupted(result)) {
+      failureToast(m(msg("Could not open the orchestrator")), squashAtomCommandFailure(result));
+    }
+    return null;
+  });
+  opening.set(key, open);
+  return open;
+}
+
+/** What the thread menu offers for these chats, or null when one of them cannot be an agent. */
+export function readOrchestratorMenu(
+  refs: ReadonlyArray<ScopedThreadRef>,
+): OrchestratorMenuState | null {
+  const { ownerByThreadKey } = readOrchestratorArrangement();
+  let canAdd = false;
+  let canRemove = false;
+  for (const ref of refs) {
+    const thread = readThreadShell(ref);
+    if (
+      thread === null ||
+      !canBeOrchestratorAgent(thread) ||
+      !readOrchestratorsSupported(ref.environmentId)
+    ) {
+      return null;
+    }
+    if (ownerByThreadKey.has(threadKey(ref))) canRemove = true;
+    else if (readProject(scopeProjectRef(ref.environmentId, thread.projectId))?.isScratch !== true)
+      canAdd = true;
+  }
+  return { canAdd, canRemove };
+}
+
+/** Sets the orchestrator each chat works for; null removes it from its own. */
+export async function setOrchestratorAgents(
+  agents: ReadonlyArray<{
+    readonly ref: ScopedThreadRef;
+    readonly orchestratorThreadId: ThreadId | null;
+  }>,
+): Promise<void> {
+  const results = await Promise.all(
+    agents.map(async ({ ref: { environmentId, threadId }, orchestratorThreadId }) => ({
+      orchestratorThreadId,
+      result: await runAtomCommand(
+        appAtomRegistry,
+        orchestratorEnvironment.setAgent,
+        { environmentId, input: { threadId, orchestratorThreadId } },
+        { label: "set orchestrator agent", reportFailure: false },
+      ),
+    })),
+  );
+  for (const { orchestratorThreadId, result } of results) {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) continue;
+    failureToast(
+      orchestratorThreadId === null
+        ? m(msg("Could not remove from orchestrator"))
+        : m(msg("Could not add to orchestrator")),
+      squashAtomCommandFailure(result),
+    );
+    return;
+  }
+}
+
+async function addToProjectOrchestrators(refs: ReadonlyArray<ScopedThreadRef>): Promise<void> {
+  const { ownerByThreadKey } = readOrchestratorArrangement();
+  const agents = await Promise.all(
+    refs.map(async (ref) => {
+      const project = readThreadShell(ref)?.projectId;
+      if (project === undefined || ownerByThreadKey.has(threadKey(ref))) return [];
+      const orchestrator = await ensureOrchestrator(scopeProjectRef(ref.environmentId, project));
+      return orchestrator ? [{ ref, orchestratorThreadId: orchestrator.threadId }] : [];
+    }),
+  );
+  await setOrchestratorAgents(agents.flat());
+}
+
+/** Runs a menu choice from `buildOrchestratorMenuItems`; false when `id` is not one. */
+export function runOrchestratorMenuAction(
+  id: string,
+  refs: ReadonlyArray<ScopedThreadRef>,
+): boolean {
+  if (id === "orchestrator-add") void addToProjectOrchestrators(refs);
+  else if (id === "orchestrator-remove") {
+    void setOrchestratorAgents(refs.map((ref) => ({ ref, orchestratorThreadId: null })));
+  } else return false;
+  return true;
+}

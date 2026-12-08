@@ -1,0 +1,542 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import {
+  isOrchestratorThreadId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import { ServerConfig } from "../config.ts";
+import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import OrchestratorAgentsMigration from "../persistence/ForkMigrations/127_OrchestratorAgents.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as Orchestrators from "./OrchestratorService.ts";
+import * as OrchestratorStore from "./OrchestratorStore.ts";
+
+const lead = ThreadId.make("orchestrator:lead");
+const ann = ThreadId.make("thread:ann");
+const bob = ThreadId.make("thread:bob");
+const at = (minute: number) => DateTime.makeUnsafe(minute * 60_000);
+
+type Shell = Partial<OrchestrationV2ThreadShell>;
+type Report = Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>;
+
+const idle: Shell = { activeRunId: null, status: "completed", updatedAt: at(0) };
+const finished = (run: string, shell: Shell = {}): Shell => ({
+  ...idle,
+  latestRunId: RunId.make(run),
+  ...shell,
+});
+const working = (run: string, shell: Shell = {}): Shell => ({
+  status: "running",
+  activeRunId: RunId.make(run),
+  latestRunId: RunId.make(run),
+  latestRunStartedAt: at(0),
+  ...shell,
+});
+
+const insertThread = Effect.fnUntraced(function* (
+  id: ThreadId,
+  row: {
+    readonly projectId?: string;
+    readonly title?: string;
+    readonly archived?: boolean;
+    readonly payload?: object;
+  } = {},
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+    thread_id: id,
+    project_id: row.projectId ?? "project",
+    title: row.title ?? id,
+    default_provider: "codex",
+    runtime_mode: "full-access",
+    interaction_mode: "default",
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    archived_at: row.archived === true ? "2026-01-01T00:00:00.000Z" : null,
+    payload_json: JSON.stringify(row.payload ?? {}),
+  })}`;
+});
+
+const setup = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const sql = yield* SqlClient.SqlClient;
+  const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-orchestrators-" });
+  const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  const replies = new Map<string, string>();
+  const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+  const reports = yield* Queue.unbounded<Report>();
+  /** The engine answers a refused command id the same way ever after. */
+  const refuse = { next: false, ids: new Set<string>() };
+
+  const put = (id: ThreadId, shell: Shell) => {
+    shells.set(id, { ...liveThreadShell(id), latestRunId: null, ...idle, ...shell });
+  };
+  /** Changes a chat the way the engine does: its shell first, then the event. */
+  const change = (id: ThreadId, shell: Shell) =>
+    Effect.sync(() => put(id, shell)).pipe(
+      Effect.andThen(
+        Queue.offer(events, { type: "run.updated", threadId: id } as OrchestrationV2DomainEvent),
+      ),
+    );
+  put(lead, finished("run:lead"));
+
+  const threads = {
+    getThreadShell: (id: ThreadId) => Effect.sync(() => shells.get(id) ?? null),
+  };
+  const layer = Orchestrators.layer.pipe(
+    Layer.provideMerge(OrchestratorStore.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ServerConfig)({ stateDir } as ServerConfig["Service"]),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)(threads),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          ...threads,
+          streamDomainEvents: Stream.fromQueue(events),
+          getThreadRecords: (id, _records, options) =>
+            Effect.sync(() => ({
+              ...idleThreadProjection(liveThreadShell(id)),
+              turnItems: (options?.turnItemRunIds ?? []).flatMap((runId) => {
+                const text = runId === null ? undefined : replies.get(runId);
+                return text === undefined
+                  ? []
+                  : [
+                      {
+                        type: "assistant_message",
+                        text,
+                        status: "completed",
+                        updatedAt: at(0),
+                      } as OrchestrationV2TurnItem,
+                    ];
+              }),
+            })),
+          dispatch: (command) =>
+            (command.type !== "message.dispatch"
+              ? Effect.void
+              : refuse.ids.has(command.commandId) || refuse.next
+                ? Effect.sync(() => {
+                    refuse.next = false;
+                    refuse.ids.add(command.commandId);
+                  }).pipe(
+                    Effect.andThen(
+                      new OrchestratorCommandRejectedError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause: "busy",
+                      }),
+                    ),
+                  )
+                : Queue.offer(reports, command)
+            ).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
+        }),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: ({ threadId, projectId, title }) =>
+            insertThread(threadId!, { projectId, title }).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.orDie,
+              Effect.as({} as ThreadLaunch.ThreadLaunchResult),
+            ),
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (id) =>
+            Effect.succeedSome({
+              id,
+              title: "Acme",
+              workspaceRoot: "/projects/acme",
+              defaultModelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5",
+              },
+              scripts: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              deletedAt: null,
+            }),
+        }),
+      ),
+    ),
+  );
+  return { layer, put, change, replies, reports, refuse, stateDir };
+});
+
+const launched = (threadId: ThreadId) =>
+  Effect.flatMap(Orchestrators.OrchestratorService, (orchestrators) =>
+    orchestrators.launchAgent({ threadId, orchestratorThreadId: lead }, Effect.void),
+  );
+
+const layerPlatform = Layer.merge(Sqlite.layerMemory, NodeServices.layer);
+
+// Absent reports are proved by the next one: each `Queue.take` must be exactly the expected news.
+
+it.effect("reports an agent's finished turn once, with its last message", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, replies, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      put(ann, working("run:1"));
+      yield* launched(ann);
+      replies.set("run:1", "Login is fixed.\nPR 12 is open.");
+      yield* change(ann, finished("run:1"));
+      const first = yield* Queue.take(reports);
+      expect(first).toMatchObject({
+        threadId: lead,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: { kind: "subagent", childThreadId: ann },
+          outcome: "completed",
+          summary: "thread:ann finished",
+        },
+      });
+      expect(first.text).toContain("finished its turn.\n> Login is fixed.\n> PR 12 is open.");
+
+      yield* change(ann, finished("run:1", { title: "Renamed" }));
+      yield* TestClock.adjust("1 minute");
+      yield* change(ann, finished("run:2", { status: "failed", lastError: "No credit" }));
+      const second = yield* Queue.take(reports);
+      expect(second.text).toContain("failed: No credit");
+      expect(second.notification?.outcome).toBe("failed");
+
+      // Retrying a failed workspace setup keeps the run.
+      yield* change(ann, finished("run:2"));
+      expect((yield* Queue.take(reports)).text).toContain("finished its turn.");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a turn the user started is reported only after the conversation goes quiet", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      put(ann, working("run:1"));
+      yield* launched(ann);
+      const chat = (run: string, minute: number) =>
+        finished(run, {
+          latestRunRequestedAt: at(minute),
+          latestUserAuthoredMessageAt: at(minute),
+          latestRunCompletedAt: at(minute),
+        });
+      yield* change(ann, chat("run:1", 0));
+      yield* TestClock.adjust("1 minute");
+      yield* change(ann, chat("run:2", 1));
+      yield* TestClock.adjust("90 seconds");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* TestClock.adjust("1 minute");
+      const report = yield* Queue.take(reports);
+      expect(report.text).toContain("finished a turn the user asked for.");
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("holds news while the orchestrator works, then sends it as one message", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* change(lead, working("run:lead"));
+      for (const id of [ann, bob]) {
+        put(id, working(`run:${id}`));
+        yield* launched(id);
+        yield* change(id, finished(`run:${id}`));
+      }
+      yield* TestClock.adjust("1 minute");
+      yield* change(lead, finished("run:lead"));
+      const report = yield* Queue.take(reports);
+      expect(report.notification?.summary).toBe("2 agents have news");
+      expect(report.text).toContain("thread:ann");
+      expect(report.text).toContain("thread:bob");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("tries a refused report again later", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports, refuse } = yield* setup;
+    yield* Effect.gen(function* () {
+      put(ann, working("run:1"));
+      yield* launched(ann);
+      refuse.next = true;
+      yield* change(ann, finished("run:1"));
+      yield* TestClock.adjust("4 minutes");
+      expect(refuse.ids.size).toBe(1);
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* Queue.take(reports)).text).toContain("finished its turn.");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each<{ readonly name: string; readonly still: Shell }>([
+  {
+    name: "the user stopped",
+    still: finished("run:lead", { status: "interrupted", latestRunStopRequested: true }),
+  },
+  { name: "nobody has written to yet", still: { latestRunId: null } },
+])("leaves an orchestrator $name alone until the next message", ({ still }) =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      yield* change(lead, still);
+      put(ann, working("run:1"));
+      yield* launched(ann);
+      yield* change(ann, finished("run:1"));
+      yield* TestClock.adjust("1 minute");
+      yield* change(ann, finished("run:2"));
+      yield* TestClock.adjust("1 minute");
+      yield* change(lead, finished("run:after"));
+      expect((yield* Queue.take(reports)).commandId).toMatch(/^orchestrator-news:/);
+      expect(yield* Queue.size(reports)).toBe(0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "asks for help with a question or a silent agent, but not one only the user can answer",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, change, reports } = yield* setup;
+      yield* Effect.gen(function* () {
+        const request = (id: string, userOnly: boolean, kind = "user_input") =>
+          ({
+            id: RuntimeRequestId.make(id),
+            kind,
+            userOnly,
+          }) as unknown as NonNullable<OrchestrationV2ThreadShell["pendingRuntimeRequest"]>;
+        put(ann, working("run:1"));
+        yield* launched(ann);
+        yield* change(
+          ann,
+          working("run:1", { status: "waiting", pendingRuntimeRequest: request("secret", true) }),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* change(
+          ann,
+          working("run:1", {
+            status: "waiting",
+            pendingRuntimeRequest: request("approve", false, "command_approval"),
+          }),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* change(
+          ann,
+          working("run:1", { status: "waiting", pendingRuntimeRequest: request("which", false) }),
+        );
+        expect((yield* Queue.take(reports)).text).toContain("requestId which");
+
+        yield* change(ann, working("run:1"));
+        yield* TestClock.adjust("25 minutes");
+        expect((yield* Queue.take(reports)).text).toContain("no activity for 20 minutes");
+        yield* TestClock.adjust("25 minutes");
+        yield* change(
+          ann,
+          finished("run:1", { latestRunStopRequested: true, status: "interrupted" }),
+        );
+        yield* TestClock.adjust("5 minutes");
+        yield* change(ann, finished("run:2"));
+        expect((yield* Queue.take(reports)).text).toContain("finished its turn.");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a chat the user adds reports only what it does next, and nothing once removed", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      put(ann, finished("run:old"));
+      put(bob, finished("run:old-bob"));
+      yield* orchestrators.setAgent({ threadId: ann, orchestratorThreadId: lead });
+      yield* orchestrators.setAgent({ threadId: bob, orchestratorThreadId: lead });
+      yield* TestClock.adjust("1 minute");
+      yield* orchestrators.setAgent({ threadId: bob, orchestratorThreadId: null });
+      yield* change(bob, finished("run:new-bob"));
+      yield* TestClock.adjust("1 minute");
+      yield* change(ann, finished("run:new"));
+      const report = yield* Queue.take(reports);
+      expect(report.notification?.summary).toBe("thread:ann finished");
+
+      for (const threadId of [lead, ThreadId.make("thread:missing")]) {
+        yield* Effect.flip(orchestrators.setAgent({ threadId, orchestratorThreadId: lead }));
+      }
+      yield* Effect.flip(orchestrators.setAgent({ threadId: bob, orchestratorThreadId: ann }));
+      put(bob, {
+        linkOrigin: { sessionId: "link", label: "Laptop", access: "auto-accept-edits" },
+      });
+      yield* Effect.flip(orchestrators.setAgent({ threadId: bob, orchestratorThreadId: lead }));
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a launch that never made its thread leaves no agent behind", () =>
+  Effect.gen(function* () {
+    const { layer, put } = yield* setup;
+    yield* Effect.gen(function* () {
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const agent = { threadId: ann, orchestratorThreadId: lead };
+      yield* Effect.flip(orchestrators.launchAgent(agent, Effect.fail("refused")));
+      expect(yield* store.ownerOf(ann)).toBeNull();
+
+      // The thread exists, so its failed first turn is still the orchestrator's to hear about.
+      const failed = Effect.sync(() => put(ann, finished("run:1", { status: "failed" }))).pipe(
+        Effect.andThen(Effect.fail("setup")),
+      );
+      yield* Effect.flip(orchestrators.launchAgent(agent, failed));
+      expect(yield* store.ownerOf(ann)).toBe(lead);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("opening a project reuses its orchestrator, and a fresh one takes over its agents", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const projectId = ProjectId.make("project:acme");
+      const opened = yield* Effect.all(
+        [orchestrators.open(projectId), orchestrators.open(projectId)],
+        { concurrency: "unbounded" },
+      );
+      expect(opened[0]).toBe(opened[1]);
+      const other = yield* orchestrators.open(ProjectId.make("project:other"));
+      expect(other).not.toBe(opened[0]);
+
+      for (const [threadId, orchestratorThreadId] of [
+        [ann, opened[0]],
+        [bob, other],
+      ] as const) {
+        yield* store.add({ threadId, orchestratorThreadId, addedBy: "user", reported: null });
+      }
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-02'
+        WHERE thread_id = ${opened[0]}
+      `;
+      const fresh = yield* orchestrators.open(projectId);
+      expect(fresh).not.toBe(opened[0]);
+      expect(yield* store.ownerOf(ann)).toBe(fresh);
+      expect(yield* store.ownerOf(bob)).toBe(other);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("lists every open agent but only the newest settled ones", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const agents = Array.from({ length: 25 }, (_, index) => ThreadId.make(`thread:${index}`));
+      for (const id of [lead, ...agents, bob]) {
+        yield* insertThread(id, {
+          archived: id === bob,
+          payload: id === lead || id === agents[0] ? {} : { settledOverride: "settled" },
+        });
+        if (!isOrchestratorThreadId(id)) {
+          yield* store.add({
+            threadId: id,
+            orchestratorThreadId: lead,
+            addedBy: "user",
+            reported: null,
+          });
+        }
+      }
+      const { orchestrators: listed } = yield* orchestrators.list;
+      expect(listed).toMatchObject([
+        { threadId: lead, olderAgentCount: 4, contextUpdatedAt: null },
+      ]);
+      expect(listed[0]?.agents.map((agent) => agent.threadId)).toEqual([
+        agents[0],
+        ...agents.slice(5).toReversed(),
+      ]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("an orchestrator and its agents share one folder and know their roles", () =>
+  Effect.gen(function* () {
+    const { layer, put, stateDir } = yield* setup;
+    yield* Effect.gen(function* () {
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      put(ann, working("run:1"));
+      yield* launched(ann);
+      const directory = store.directory(liveThreadShell(lead).projectId);
+      expect(directory.startsWith(stateDir)).toBe(true);
+      expect(yield* store.sharedRoots(ann)).toEqual(yield* store.sharedRoots(lead));
+      expect(yield* store.sharedRoots(lead)).toContain(directory);
+      expect(yield* store.sharedRoots(bob)).toEqual([]);
+      expect(yield* store.turnNote(bob)).toBeUndefined();
+      expect(yield* store.turnNote(ann)).toContain(`You work for the orchestrator chat`);
+
+      // Files one chat writes are orders to the rest, so they never reach one with more access.
+      put(ann, working("run:1", { runtimeMode: "auto-accept-edits" }));
+      expect(yield* store.sharedRoots(ann)).toEqual([]);
+      expect(yield* store.turnNote(ann)).toContain("Don't write to it.");
+      put(lead, { runtimeMode: "approval-required" });
+      expect(yield* store.sharedRoots(ann)).toEqual([]);
+      expect(yield* store.turnNote(ann)).not.toContain(directory);
+
+      put(lead, { archivedAt: at(0) });
+      expect(yield* store.sharedRoots(ann)).toEqual([]);
+      expect(yield* store.turnNote(ann)).toBeUndefined();
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("workers from the old task queue stay with their orchestrator, without old news", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE orchestrator_agents`;
+    yield* sql`DROP TABLE orchestrator_briefs`;
+    for (const hub of [lead, "thread:older-hub"]) {
+      yield* sql`INSERT INTO coordinator_hubs VALUES (${hub}, '{}')`;
+      for (const runId of ["run", null]) {
+        const task = JSON.stringify({
+          workerThreadId: `${hub}:${runId}`,
+          runId,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+        yield* sql`
+          INSERT INTO coordinator_hub_tasks (coordinator_thread_id, task_key, state, task)
+          VALUES (${hub}, ${String(runId)}, 'completed', ${task})
+        `;
+      }
+    }
+    yield* OrchestratorAgentsMigration;
+    expect(yield* sql`SELECT * FROM orchestrator_agents`).toEqual([
+      {
+        thread_id: `${lead}:run`,
+        orchestrator_thread_id: lead,
+        added_by: "orchestrator",
+        added_at: "2026-01-01T00:00:00.000Z",
+        reported: OrchestratorStore.BASELINE,
+      },
+    ]);
+  }).pipe(Effect.provide(layerPlatform)),
+);

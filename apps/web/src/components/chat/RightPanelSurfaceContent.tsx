@@ -28,7 +28,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
-import { HubPanel } from "../hub/HubPanel";
+import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
 
 const PreviewPanel = lazy(() =>
@@ -264,7 +264,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "hub":
-      return <HubPanel threadRef={threadRef} />;
+      return <OrchestratorPanel threadRef={threadRef} />;
     case "notes":
       return <ThreadNotesPanel threadRef={threadRef} />;
     case "thread":

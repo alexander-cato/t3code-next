@@ -1,0 +1,305 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
+import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  CLIENT_GUARDED_RPC_SCOPES,
+  isOrchestratorThreadId,
+  WS_METHODS,
+  type EnvironmentId,
+  type OrchestratorBrief,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { AsyncResult } from "effect/reactivity";
+import { T, useGT, useMessages, Var } from "gt-react-native";
+import { useState } from "react";
+import { Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
+
+import { RelativeTime } from "../../components/RelativeTime";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { useAppActive } from "../../lib/appState";
+import { cn } from "../../lib/cn";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { enrichedThreadLinkCustomization } from "../../native/useEnrichedLinkVariants";
+import {
+  orchestratorEnvironment,
+  useOrchestrator,
+  useOrchestratorsSupported,
+  useProjectStanding,
+} from "../../state/orchestrators";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { useOpenThreadLink } from "../threads/useOpenThreadLink";
+import {
+  PROJECT_CHAT_STATE_COPY,
+  PROJECT_CHAT_STATES,
+  type ProjectChatState,
+} from "./projectStatus";
+import { useOrchestratorSubscriptions } from "./useOrchestratorSubscriptions";
+
+/** The half line shows there is more to scroll to. */
+const BRIEF_LINES = 6.5;
+/** Below this much room under the header, the brief would leave too little for the messages. */
+const MIN_HEIGHT_FOR_BRIEF = 480;
+
+export const showsOrchestratorPanel = (thread: Pick<EnvironmentThreadShell, "id" | "archivedAt">) =>
+  isOrchestratorThreadId(thread.id) && thread.archivedAt === null;
+
+/**
+ * Where the project stands, pinned over the top of its orchestrator's messages. The keyboard hides
+ * the brief without reporting a new height, so the messages below do not move.
+ */
+export function OrchestratorPanel(props: {
+  readonly thread: EnvironmentThreadShell;
+  /** How far the header covers the screen's top. */
+  readonly headerHeight: number;
+  readonly screenHeight: number;
+  readonly keyboardHeight: number;
+  readonly contentMaxWidth: number | undefined;
+  readonly sideInsets: { readonly left: number; readonly right: number };
+  readonly onHeightChange: (height: number) => void;
+}) {
+  const gt = useGT();
+  const { environmentId, projectId, id: threadId } = props.thread;
+  const ref = { environmentId, threadId };
+  const orchestrator = useOrchestrator(ref);
+  const standing = useProjectStanding({ environmentId, projectId });
+  const supported = useOrchestratorsSupported(environmentId);
+  const permitted = useEnvironmentScope(
+    environmentId,
+    CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.orchestratorsBrief],
+  );
+  const focused = useIsFocused();
+  const appActive = useAppActive();
+  const collapsed = useAtomValue(
+    mobilePreferencesAtom,
+    (preferences) =>
+      AsyncResult.isSuccess(preferences) && preferences.value.orchestratorBriefCollapsed === true,
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const room = props.screenHeight - props.headerHeight;
+  const fits = room >= MIN_HEIGHT_FOR_BRIEF;
+  const showsBrief = supported && permitted && fits && !collapsed;
+  const keyboardHidesBrief = showsBrief && room - props.keyboardHeight < MIN_HEIGHT_FOR_BRIEF;
+  const briefOpen = showsBrief && !keyboardHidesBrief;
+  // Watching a brief has a model write it, so only a brief the user can see is watched.
+  const watched = useEnvironmentQuery(
+    showsBrief && focused && appActive
+      ? orchestratorEnvironment.brief({ environmentId, input: { projectId } })
+      : null,
+  );
+  // The last one stays up while a sheet covers the chat or the connection drops.
+  const [brief, setBrief] = useState(watched.data);
+  if (watched.data !== null && watched.data !== brief) setBrief(watched.data);
+
+  const openChats = PROJECT_CHAT_STATES.filter((state) => (standing?.chats[state].length ?? 0) > 0);
+  return (
+    <View
+      className={cn(
+        "absolute inset-x-0 top-0 border-b border-border",
+        Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen",
+      )}
+      style={{
+        paddingTop: props.headerHeight,
+        paddingLeft: props.sideInsets.left,
+        paddingRight: props.sideInsets.right,
+      }}
+      onLayout={({ nativeEvent }) => {
+        if (!keyboardHidesBrief)
+          props.onHeightChange(Math.round(nativeEvent.layout.height - props.headerHeight));
+      }}
+    >
+      <View className="w-full self-center px-4" style={{ maxWidth: props.contentMaxWidth }}>
+        {briefOpen ? (
+          <Brief
+            environmentId={environmentId}
+            brief={brief}
+            failed={brief === null && watched.error !== null}
+            hasChats={standing !== null}
+          />
+        ) : null}
+        <View className="flex-row items-center gap-2">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            className="min-w-0 flex-1"
+            contentContainerClassName="gap-3"
+          >
+            {openChats.map((state) => (
+              <OpenSheetButton
+                key={state}
+                thread={ref}
+                params={{ tab: "chats", state }}
+                label={PROJECT_CHAT_STATE_COPY[state].count(standing?.chats[state].length ?? 0)}
+                className={cn(
+                  state !== "idle" && "font-t3-bold",
+                  PROJECT_CHAT_STATE_COPY[state].className,
+                )}
+              />
+            ))}
+            {openChats.length === 0 ? (
+              <View className="min-h-11 justify-center">
+                <Text className="text-xs text-foreground-muted">
+                  <T>No open chats</T>
+                </Text>
+              </View>
+            ) : null}
+            {orchestrator === null ? null : <ListeningButton orchestrator={orchestrator} />}
+          </ScrollView>
+          {briefOpen ? <BriefAge brief={brief} /> : null}
+          {supported && permitted && fits ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                briefOpen ? gt("Hide project summary") : gt("Show project summary")
+              }
+              accessibilityState={{ expanded: briefOpen }}
+              className="-mr-4 min-h-11 justify-center px-4 active:opacity-60"
+              onPress={() => {
+                if (keyboardHidesBrief) {
+                  Keyboard.dismiss();
+                  return;
+                }
+                void savePreferences({
+                  transform: (current) => ({
+                    orchestratorBriefCollapsed: current.orchestratorBriefCollapsed !== true,
+                  }),
+                });
+              }}
+            >
+              <SymbolView
+                name="chevron.down"
+                size={12}
+                type="monochrome"
+                tintColorClassName="accent-foreground-muted"
+                style={{
+                  transform: [{ rotate: briefOpen ? "180deg" : "0deg" }],
+                }}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function Brief(props: {
+  readonly environmentId: EnvironmentId;
+  readonly brief: OrchestratorBrief | null;
+  readonly failed: boolean;
+  readonly hasChats: boolean;
+}) {
+  const { nativeTextStyle } = useMarkdownPreviewStyles();
+  const openThreadLink = useOpenThreadLink(props.environmentId);
+  const { brief } = props;
+  const text = brief?.text ?? null;
+  const failed = props.failed || brief?.status === "failed";
+  const reading = brief?.status === "updating" || props.hasChats;
+  return (
+    <ScrollView
+      // One height for every brief, so a new one does not move the messages.
+      style={
+        text !== null || reading
+          ? { height: Math.round(nativeTextStyle.lineHeight * BRIEF_LINES) }
+          : { flexGrow: 0 }
+      }
+      className="mt-2"
+      contentInsetAdjustmentBehavior="never"
+      scrollsToTop={false}
+      keyboardShouldPersistTaps="always"
+    >
+      {text !== null ? (
+        <SelectableMarkdownText
+          markdown={text}
+          textStyle={nativeTextStyle}
+          linkCustomization={enrichedThreadLinkCustomization}
+          onLinkPress={(href) => {
+            const link = parseThreadLinkHref(href);
+            if (link === null) void tryOpenWebLink(href);
+            else
+              openThreadLink({
+                environmentId: link.environmentId ?? props.environmentId,
+                threadId: link.threadId,
+              });
+          }}
+        />
+      ) : (
+        <Text className="text-sm text-foreground-muted">
+          {failed ? (
+            <T>Couldn't write a summary. It tries again in a few minutes.</T>
+          ) : reading ? (
+            <T>Reading the project's chats…</T>
+          ) : brief === null ? null : (
+            <T>No chats yet. Tell the orchestrator what you want done.</T>
+          )}
+        </Text>
+      )}
+    </ScrollView>
+  );
+}
+
+function BriefAge({ brief }: { readonly brief: OrchestratorBrief | null }) {
+  if (brief === null || brief.text === null) return null;
+  return (
+    <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
+      {brief.status === "updating" ? (
+        <T>Updating…</T>
+      ) : brief.updatedAt === null ? null : (
+        <T>
+          Updated{" "}
+          <Var>
+            <RelativeTime timestamp={brief.updatedAt} />
+          </Var>{" "}
+          ago
+        </T>
+      )}
+    </Text>
+  );
+}
+
+function ListeningButton({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrator }) {
+  const gt = useGT();
+  const count = useOrchestratorSubscriptions(orchestrator).subscriptions.length;
+  return count === 0 ? null : (
+    <OpenSheetButton
+      thread={orchestrator}
+      params={{ tab: "listening" }}
+      label={gt("Listening to {count}", { count })}
+      className="text-foreground-muted"
+    />
+  );
+}
+
+function OpenSheetButton(props: {
+  readonly thread: ScopedThreadRef;
+  readonly params: { readonly tab: "chats" | "listening"; readonly state?: ProjectChatState };
+  readonly label: string;
+  readonly className: string;
+}) {
+  const m = useMessages();
+  const navigation = useNavigation();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      className="min-h-11 justify-center active:opacity-60"
+      onPress={() => {
+        Keyboard.dismiss();
+        navigation.navigate("ThreadOrchestrator", {
+          environmentId: props.thread.environmentId,
+          threadId: props.thread.threadId,
+          ...props.params,
+        });
+      }}
+    >
+      <Text className={cn("text-xs tabular-nums", props.className)}>{m(props.label)}</Text>
+    </Pressable>
+  );
+}

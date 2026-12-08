@@ -1,36 +1,33 @@
 # Orchestrator
 
-Every project has an orchestrator: one chat that plans work and hands it to up to 8 worker chats at once. Workers share your instructions, a memory file and a library of notes.
+Every project has an orchestrator. It is the place to see where the project stands and to direct its work, especially when you come back after working on something else.
 
-## Open it
+## See where projects stand
 
-Choose **Orchestrator** at the top of any chat in the project, or run **Open orchestrator** from the command palette. On mobile, it is in the chat's header or its **More actions** menu. The chat is created the first time you open it, and no agent runs until you send a message.
+**Orchestrators**, at the top of the sidebar, lists your projects. Each row shows the most pressing thing in it: chats that need you, failures, chats at work, or chats that finished and are waiting for a check. This covers every chat in the project, including the ones you started yourself.
 
-Tell it what you want done. It answers questions itself and queues the rest as tasks. When a task it queued finishes or gets stuck, it gets a message and carries on.
+Open a row to read a short summary of the project: what needs you, what is in progress, what was finished and what was left undone. It links to the chats it mentions.
 
-Each worker in a Git project gets its own worktree, so workers don't edit the same files or your main checkout.
+The summary is written by your text generation model when you open the orchestrator, and again while you have it open and chats change. Projects you aren't looking at use nothing.
 
-## Tasks and to-dos
+## Direct the work
 
-The **Workers** panel beside the chat lists every task. You can add your own:
+Tell the orchestrator what you want done, or ask it a question such as "what should I pick up first?". It answers questions itself and starts an agent for each piece of work. In a Git project, each agent gets its own worktree from the default branch.
 
-- **Add to queue** starts the task as soon as a worker is free.
-- **Save as to-do** keeps it on the list until you choose **Queue**.
+Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It then checks the work and tells you the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 
-The orchestrator isn't messaged about tasks you add yourself. Once a worker starts, **Open worker chat** opens its thread. If you message a worker directly, you take it over and the orchestrator stops managing it.
+To have it follow a chat you started, choose **Add to orchestrator** in that chat's menu. **Remove from orchestrator** undoes it.
 
-## When a worker gets stuck
+## Shared context
 
-If a worker never starts, its task is sent again. If it goes quiet, it gets a nudge, then a retry. After two failed recoveries the task moves to **Waiting on you** with the reason. Choose **Try again**, **Stop**, or open the worker chat to see what happened.
+The orchestrator and its agents share a folder of notes, kept on the project's environment and outside your repository:
 
-## Memory and library
+- `preferences.md`: how you want work done. Correct the orchestrator once and it adds the rule here.
+- `notes.md`: the plan and what is queued, in progress and done.
+- `workflows/`: steps agents can reuse, such as how to run or test the app.
 
-**Memory** is what the orchestrator and its workers have learned about the project. Workers read it before they start. **Library** holds named notes.
+Open **Context** in the orchestrator's panel to read the files. You can edit them on web and desktop.
 
-Both belong to the project and are kept on its environment, outside your repository. Open either one and choose **History** to read or restore an earlier version. If a worker saved a change after you started editing, saving reports a conflict. Choose **Reload** to see the newer version.
+## Start over
 
-## Pause or start over
-
-**Pause** stops new workers from starting. Running workers finish, and the queue is kept.
-
-To start a fresh conversation, delete the orchestrator chat and open it again. Tasks, memory, library and settings carry over.
+To start a fresh conversation, delete or archive the orchestrator's chat and open the project's row again. Its agents and shared context carry over.

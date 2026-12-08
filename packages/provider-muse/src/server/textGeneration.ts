@@ -392,9 +392,21 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateBrief: ProviderTextGeneration["generateBrief"] = Effect.fn(
+    "MuseTextGeneration.generateBrief",
+  )(function* (input) {
+    const result = yield* runMuseJson({
+      operation: "generateBrief",
+      prompt: input.prompt,
+      outputSchema: Schema.Struct({ brief: Schema.String }),
+      modelSelection: input.modelSelection,
+    });
+    return result.brief.trim();
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
+    generateBrief,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,
