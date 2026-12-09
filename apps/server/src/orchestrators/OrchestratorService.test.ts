@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
@@ -161,9 +162,26 @@ const setup = Effect.gen(function* () {
               Effect.as({} as ThreadLaunch.ThreadLaunchResult),
             ),
         }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            {
+              instanceId: ProviderInstanceId.make("codex"),
+              driver: ProviderDriverKind.make("codex"),
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              version: null,
+              models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }],
+              slashCommands: [],
+              skills: [],
+            },
+          ]),
+        }),
         ServerSettings.layerTest(),
         Layer.mock(ProjectService.ProjectService)({
+          withProjectLock: (_projectId, effect) => effect,
           getById: (id) =>
             Effect.succeedSome({
               id,
@@ -438,7 +456,7 @@ it.effect("a launch that never made its thread leaves no agent behind", () =>
   }).pipe(Effect.provide(layerPlatform)),
 );
 
-it.effect("opening a project reuses its orchestrator, and a fresh one takes over its agents", () =>
+it.effect("opening reuses a provisioned orchestrator and can replace it after deletion", () =>
   Effect.gen(function* () {
     const { layer } = yield* setup;
     yield* Effect.gen(function* () {
@@ -446,26 +464,36 @@ it.effect("opening a project reuses its orchestrator, and a fresh one takes over
       const orchestrators = yield* Orchestrators.OrchestratorService;
       const store = yield* OrchestratorStore.OrchestratorStore;
       const projectId = ProjectId.make("project:acme");
-      const opened = yield* Effect.all(
-        [orchestrators.open(projectId), orchestrators.open(projectId)],
+      expect(yield* orchestrators.provision(projectId)).toBe(true);
+      const initial = (yield* orchestrators.list).orchestrators.find(
+        (entry) => entry.projectId === projectId,
+      );
+      expect(initial?.agents).toEqual([]);
+      const [opened, retried] = yield* Effect.all(
+        [orchestrators.open(projectId), orchestrators.provision(projectId)],
         { concurrency: "unbounded" },
       );
-      expect(opened[0]).toBe(opened[1]);
+      expect(opened).toBe(initial?.threadId);
+      expect(retried).toBe(true);
       const other = yield* orchestrators.open(ProjectId.make("project:other"));
-      expect(other).not.toBe(opened[0]);
+      expect(other).not.toBe(opened);
 
       for (const [threadId, orchestratorThreadId] of [
-        [ann, opened[0]],
+        [ann, opened],
         [bob, other],
       ] as const) {
         yield* store.add({ threadId, orchestratorThreadId, addedBy: "user", reported: null });
       }
       yield* sql`
         UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-02'
-        WHERE thread_id = ${opened[0]}
+        WHERE thread_id = ${opened}
       `;
+      expect(yield* orchestrators.provision(projectId)).toBe(true);
+      expect(
+        (yield* orchestrators.list).orchestrators.some((row) => row.projectId === projectId),
+      ).toBe(false);
       const fresh = yield* orchestrators.open(projectId);
-      expect(fresh).not.toBe(opened[0]);
+      expect(fresh).not.toBe(opened);
       expect(yield* store.ownerOf(ann)).toBe(fresh);
       expect(yield* store.ownerOf(bob)).toBe(other);
     }).pipe(Effect.provide(layer));

@@ -1,6 +1,8 @@
 import {
   CommandId,
+  isOrchestratorThreadId,
   type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
   type Project,
@@ -25,6 +27,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -58,9 +61,11 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly orchestratorProvisioning?: "skip" | "after-clone";
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
+  readonly completedClone?: true;
   readonly expectedMissingWorkspaceRoot?: string;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
@@ -107,6 +112,8 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
     return `Project ${this.projectId} is not empty.`;
   }
 }
+
+const isProjectNotEmptyError = Schema.is(ProjectNotEmptyError);
 
 /** A change the project's rules refuse, such as an invalid script ID: the caller's input is wrong, nothing failed. */
 export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>()(
@@ -191,6 +198,10 @@ export class ProjectService extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
     /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
     readonly topologyRevision: Effect.Effect<number>;
+    readonly withProjectLock: <A, E, R>(
+      projectId: ProjectId,
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("t3/project/ProjectService") {}
 
@@ -206,6 +217,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const sql = yield* SqlClient.SqlClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -414,6 +426,7 @@ export const make = Effect.gen(function* () {
     // Runs under the same lock just before the command first commits; a failure commits nothing,
     // so a retry runs it again, while a retry of a committed command skips it.
     beforeCommit?: Effect.Effect<void, ProjectOperationError>,
+    orchestratorRequest?: "create" | "await-clone" | "clone-completed",
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -455,6 +468,7 @@ export const make = Effect.gen(function* () {
               commandType: command.type,
               acceptedAt: now,
               event: planned.success,
+              ...(orchestratorRequest === undefined ? {} : { orchestratorRequest }),
               ...(beforeCommit === undefined ? {} : { beforeCommit }),
             });
             if (
@@ -659,6 +673,11 @@ export const make = Effect.gen(function* () {
           scripts: input.scripts,
           defaultModelSelection: input.defaultModelSelection,
         }),
+        input.orchestratorProvisioning === "skip"
+          ? undefined
+          : input.orchestratorProvisioning === "after-clone"
+            ? "await-clone"
+            : "create",
       );
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
@@ -766,6 +785,7 @@ export const make = Effect.gen(function* () {
           return { ...command, trackedFolders };
         }),
         saveProjectSettings(input.projectId, input),
+        input.completedClone === true ? "clone-completed" : undefined,
       );
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
@@ -782,6 +802,14 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const isUnusedOrchestrator = (thread: OrchestrationV2ThreadShell) =>
+    isOrchestratorThreadId(thread.id) &&
+    thread.createdBy === "system" &&
+    thread.archivedAt === null &&
+    thread.lastVisitedAt === null &&
+    thread.latestRunId === null &&
+    thread.itemCount === 0;
+
   const deleteChildThread = Effect.fn("ProjectService.deleteChildThread")(function* (
     input: ProjectDeleteInput,
     threadId: ThreadId,
@@ -797,6 +825,15 @@ export const make = Effect.gen(function* () {
     ]);
     if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
       return;
+    }
+    if (input.force !== true) {
+      const shell = yield* threadProjections.getThreadShell(threadId);
+      const agents = yield* sql`
+        SELECT 1 FROM orchestrator_agents WHERE orchestrator_thread_id = ${threadId} LIMIT 1
+      `;
+      if (shell === null || !isUnusedOrchestrator(shell) || agents.length > 0) {
+        return yield* new ProjectNotEmptyError({ projectId: input.projectId });
+      }
     }
     const command = {
       type: "thread.delete" as const,
@@ -847,7 +884,7 @@ export const make = Effect.gen(function* () {
     const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
-    if (projectThreads.length > 0 && input.force !== true) {
+    if (input.force !== true && projectThreads.some((thread) => !isUnusedOrchestrator(thread))) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
     // Delete children durably before the project so a failed cascade can be retried.
@@ -857,9 +894,10 @@ export const make = Effect.gen(function* () {
         threadCommands
           .withDeletionLock(threadCommands.withLock(thread.id, deleteChildThread(input, thread.id)))
           .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
+            Effect.mapError((cause) =>
+              isProjectNotEmptyError(cause)
+                ? cause
+                : new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
             ),
           ),
       { concurrency: 1, discard: true },
@@ -895,10 +933,11 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
-      yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+      yield* commit({ type: "project.delete", commandId: input.commandId, projectId }, (current) =>
+        (current?.deletedAt === null ? deleteChildThreads(input) : Effect.void).pipe(
+          Effect.as({ type: "project.delete" as const, commandId: input.commandId, projectId }),
+        ),
+      );
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }
@@ -990,6 +1029,7 @@ export const make = Effect.gen(function* () {
     getShell,
     listShells,
     topologyRevision: Effect.sync(() => topologyRevision),
+    withProjectLock: projectLocks.withLock,
   });
 });
 

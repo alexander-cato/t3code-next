@@ -366,6 +366,15 @@ const layerOrchestratorServiceProvided = Layer.merge(
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
+const layerProjectOrchestratorProvisioning = OrchestratorService.layerProvisionProjects.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerOrchestratorServiceProvided,
+      ProjectStore.layer,
+      OrchestrationEventStore.layer,
+    ),
+  ),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -492,6 +501,7 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   layerOrchestratorServiceProvided,
+  layerProjectOrchestratorProvisioning,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,

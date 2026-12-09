@@ -87,6 +87,21 @@ export class ProjectStoreV2 extends Context.Service<
   {
     /** Call inside the commit transaction. */
     readonly apply: (event: ApplicationProjectEvent) => Effect.Effect<void, ProjectStoreV2Error>;
+    readonly requestOrchestrator: (
+      projectId: ProjectId,
+      awaitingClone: boolean,
+    ) => Effect.Effect<void, ProjectStoreV2Error>;
+    readonly releaseOrchestratorAfterClone: (
+      projectId: ProjectId,
+    ) => Effect.Effect<void, ProjectStoreV2Error>;
+    readonly pendingOrchestrators: Effect.Effect<ReadonlyArray<ProjectId>, ProjectStoreV2Error>;
+    readonly pendingOrchestratorClones: Effect.Effect<
+      ReadonlyArray<{ readonly projectId: ProjectId; readonly workspaceRoot: string }>,
+      ProjectStoreV2Error
+    >;
+    readonly clearOrchestratorRequest: (
+      projectId: ProjectId,
+    ) => Effect.Effect<void, ProjectStoreV2Error>;
     readonly get: (
       projectId: ProjectId,
       options?: { readonly includeDeleted?: boolean },
@@ -292,6 +307,7 @@ export const make = Effect.gen(function* () {
       if (Option.isNone(existing)) return;
       const row = existing.value;
       if (event.type === "project.deleted") {
+        yield* clearOrchestratorRequest(row.projectId);
         return yield* upsertRow({
           ...row,
           deletedAt: event.payload.deletedAt,
@@ -321,8 +337,52 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const clearOrchestratorRequest = Effect.fn("ProjectStoreV2.clearOrchestratorRequest")(function* (
+    projectId: ProjectId,
+  ) {
+    yield* sql`DELETE FROM pending_project_orchestrators WHERE project_id = ${projectId}`.pipe(
+      mapError("clearOrchestratorRequest"),
+    );
+  });
+
   return ProjectStoreV2.of({
     apply,
+    requestOrchestrator: Effect.fn("ProjectStoreV2.requestOrchestrator")(
+      function* (projectId, awaitingClone) {
+        yield* sql`
+        INSERT INTO pending_project_orchestrators (project_id, awaiting_clone)
+        VALUES (${projectId}, ${awaitingClone ? 1 : 0})
+      `.pipe(mapError("requestOrchestrator"));
+      },
+    ),
+    releaseOrchestratorAfterClone: Effect.fn("ProjectStoreV2.releaseOrchestratorAfterClone")(
+      function* (projectId) {
+        yield* sql`
+          UPDATE pending_project_orchestrators SET awaiting_clone = 0
+          WHERE project_id = ${projectId}
+        `.pipe(mapError("releaseOrchestratorAfterClone"));
+      },
+    ),
+    pendingOrchestrators: sql<{ readonly projectId: ProjectId }>`
+      SELECT pending.project_id AS projectId
+      FROM pending_project_orchestrators AS pending
+      JOIN projection_projects AS project ON project.project_id = pending.project_id
+      WHERE pending.awaiting_clone = 0 AND project.deleted_at IS NULL AND project.archived_at IS NULL
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.map(({ projectId }) => projectId)),
+      mapError("pendingOrchestrators"),
+    ),
+    pendingOrchestratorClones: sql<{
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+    }>`
+      SELECT pending.project_id AS projectId, project.workspace_root AS workspaceRoot
+      FROM pending_project_orchestrators AS pending
+      JOIN projection_projects AS project ON project.project_id = pending.project_id
+      WHERE pending.awaiting_clone = 1 AND project.deleted_at IS NULL
+    `.pipe(NodeSqliteClient.readOnly, mapError("pendingOrchestratorClones")),
+    clearOrchestratorRequest,
     get,
     list,
     findActiveByWorkspaceRoot,
