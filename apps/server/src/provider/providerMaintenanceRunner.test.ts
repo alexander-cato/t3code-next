@@ -1103,6 +1103,8 @@ it.effect(
     const calls: string[] = [];
     let channelVersion: string | null = "1.5.22";
     let markLatestBrokenOnLookup = false;
+    let changeOwnerOnLookup = false;
+    let ownerChanged = false;
     const baseManifest: ModelManifest.ModelManifestData = {
       version: 1,
       currentModels: {},
@@ -1129,6 +1131,7 @@ it.effect(
           updateCommand: "agy update",
           latestVersion: null,
           lookupLatestVersion: Effect.sync(() => {
+            if (changeOwnerOnLookup) ownerChanged = true;
             if (markLatestBrokenOnLookup) {
               currentManifest = {
                 ...baseManifest,
@@ -1154,7 +1157,15 @@ it.effect(
       const updater = yield* makeTestRunner(
         {
           ...registry,
-          getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(capabilities),
+          getProviderMaintenanceCapabilitiesForInstance: () =>
+            Effect.sync(() =>
+              ownerChanged
+                ? makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: CODEX_DRIVER,
+                    packageName: null,
+                  })
+                : capabilities,
+            ),
           setProviderMaintenanceActionState: (input) =>
             registry
               .setProviderMaintenanceActionState(input)
@@ -1172,11 +1183,16 @@ it.effect(
 
       const runWithPostDrainVersion = (
         nextVersion: string | null,
-        options?: { readonly breakDuringRecheck?: boolean },
+        options?: {
+          readonly breakDuringRecheck?: boolean;
+          readonly changeOwnerDuringRecheck?: boolean;
+        },
       ) =>
         Effect.gen(function* () {
           currentManifest = baseManifest;
           markLatestBrokenOnLookup = false;
+          changeOwnerOnLookup = false;
+          ownerChanged = false;
           channelVersion = "1.5.22";
           waitingForDrain = Deferred.makeUnsafe<void>();
           const workStarted = Deferred.makeUnsafe<void>();
@@ -1197,6 +1213,7 @@ it.effect(
           yield* Deferred.await(waitingForDrain);
           channelVersion = nextVersion;
           markLatestBrokenOnLookup = options?.breakDuringRecheck ?? false;
+          changeOwnerOnLookup = options?.changeOwnerDuringRecheck ?? false;
           yield* Deferred.succeed(releaseWork, undefined);
           yield* Fiber.join(activeWork);
           return yield* Fiber.join(updateFiber);
@@ -1205,6 +1222,16 @@ it.effect(
       const unverified = yield* runWithPostDrainVersion(null);
       assert.strictEqual(unverified.providers[0]?.updateState?.status, "failed");
       assert.match(unverified.providers[0]?.updateState?.message ?? "", /Could not verify/);
+      assert.deepStrictEqual(calls, []);
+
+      const ownerChangedDuringLookup = yield* runWithPostDrainVersion("1.5.22", {
+        changeOwnerDuringRecheck: true,
+      });
+      assert.strictEqual(ownerChangedDuringLookup.providers[0]?.updateState?.status, "failed");
+      assert.match(
+        ownerChangedDuringLookup.providers[0]?.updateState?.message ?? "",
+        /installation changed/,
+      );
       assert.deepStrictEqual(calls, []);
 
       const withdrawn = yield* runWithPostDrainVersion("1.5.25");

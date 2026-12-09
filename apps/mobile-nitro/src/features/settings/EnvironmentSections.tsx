@@ -470,6 +470,10 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                   !provider.versionAdvisory.canUpdate
                     ? m(msg("Update this provider on the environment's machine."))
                     : undefined,
+                  provider.versionAdvisory?.status === "behind_latest" &&
+                  !provider.versionAdvisory.canUpdate
+                    ? (provider.versionAdvisory.updateCommand ?? undefined)
+                    : undefined,
                 ]}
               />
               {canUpdateProvider(provider) ? (

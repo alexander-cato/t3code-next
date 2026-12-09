@@ -14,7 +14,7 @@ To set it up from Settings:
 
 - **Remote sign-in**: Paste the temporary code (or full URL) from Google's completion page into T3 Code's code field.
 - **Manual binary**: T3 Code prefers a compatible `agy` on `PATH` and falls back to the managed runtime. To pin a specific executable, install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Binary path**.
-- **Updates**: Outdated standalone `PATH` installs (writable native `~/.local/bin/agy` or `%LOCALAPPDATA%\agy\bin\agy.exe`, updated via `agy update`) and managed runtimes update with your other providers from the sidebar **Update** button (see [Updating](updating.md)) or provider settings; package-managed, wrapped, read-only, or custom-path installs must be updated manually. T3 Code requires Antigravity **1.5.1+** (1.5.22+ recommended); running managed threads finish on their original runtime.
+- **Updates**: Update managed runtimes and supported standalone `agy` installs on `PATH` from the sidebar **Update** button (see [Updating](updating.md)) or provider settings. Standalone updates use `agy update` for writable installs at Google's default location and verified Google-signed standalone binaries at `/opt/homebrew/bin/agy` or `/usr/local/bin/agy` on macOS. Use the original installer for package-managed, wrapped, read-only, or explicitly configured executables. T3 Code requires Antigravity **1.5.1+** (1.5.22+ recommended), and running managed threads finish on their original runtime.
 
 ### Sign-in methods
 

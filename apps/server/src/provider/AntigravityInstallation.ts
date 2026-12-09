@@ -13,9 +13,11 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -85,6 +87,11 @@ const encodeInstalledRelease = Schema.encodeEffect(Schema.fromJsonString(Install
 const decodeInstalledRelease = Schema.decodeEffect(Schema.fromJsonString(InstalledRelease));
 const decodeInstallVersion = Schema.decodeUnknownOption(TrimmedNonEmptyString);
 
+class StandaloneMacCliProofKey extends Data.Class<{
+  readonly executablePath: string;
+  readonly fingerprint: string;
+}> {}
+
 export class AntigravityInstallationError extends Schema.TaggedError<AntigravityInstallationError>()(
   "AntigravityInstallationError",
   {
@@ -137,6 +144,10 @@ interface AntigravityInstallationService {
   readonly checkForUpdate: Effect.Effect<void>;
   /** Re-fetches Google's raw CLI channel version, even if withdrawn, for update-runner checks. */
   readonly fetchChannelVersion: Effect.Effect<string | null>;
+  readonly verifyStandaloneMacCli: (
+    executablePath: string,
+    fresh: boolean,
+  ) => Effect.Effect<boolean>;
   readonly invalidateUpdateCheck: Effect.Effect<void>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
@@ -672,6 +683,61 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.catchDefect(() => Effect.succeed({ output: null, retryable: false })),
     // Transient spawn/stream errors retry after the cooldown instead of poisoning the cache.
     Effect.orElseSucceed(() => ({ output: null, retryable: true })),
+  );
+
+  const verifyGoogleStandaloneCli = Effect.fn("AntigravityInstallation.verifyGoogleStandaloneCli")(
+    function* (executablePath: string) {
+      // Brew links its binaries to its keg. The macOS receipt database also records files from pkg installers.
+      const receipt = yield* runExternalProbeCommand(
+        "/usr/sbin/pkgutil",
+        ["--file-info", executablePath],
+        { LC_ALL: "C" },
+        true,
+      );
+      const lines = receipt.output?.trimEnd().split("\n");
+      if (
+        lines?.length !== 2 ||
+        !lines[0]?.startsWith("volume: ") ||
+        lines[1] !== `path: ${executablePath}`
+      ) {
+        return false;
+      }
+      const requirement =
+        'anchor apple generic and identifier "cli" and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "EQHXZ8M8AV"';
+      const signature = yield* runExternalProbeCommand(
+        "/usr/bin/codesign",
+        ["--verify", "--strict", "--all-architectures", `-R=${requirement}`, executablePath],
+        { LC_ALL: "C" },
+        false,
+      );
+      return signature.output !== null;
+    },
+  );
+  const standaloneMacCliProofs = yield* Cache.make({
+    capacity: 4,
+    timeToLive: "1 hour",
+    lookup: ({ executablePath }: StandaloneMacCliProofKey) =>
+      verifyGoogleStandaloneCli(executablePath),
+  });
+  const verifyStandaloneMacCli = Effect.fn("AntigravityInstallation.verifyStandaloneMacCli")(
+    function* (executablePath: string, fresh: boolean) {
+      if (
+        platform !== "darwin" ||
+        (executablePath !== "/opt/homebrew/bin/agy" && executablePath !== "/usr/local/bin/agy") ||
+        (yield* fs.realPath(executablePath)) !== executablePath
+      ) {
+        return false;
+      }
+      const info = yield* fs.stat(executablePath);
+      if (info.type !== "File" || Option.getOrUndefined(info.nlink) !== 1n) return false;
+      const key = new StandaloneMacCliProofKey({
+        executablePath,
+        fingerprint: localBinaryFingerprint({ realExecutablePath: executablePath, info }),
+      });
+      if (fresh) yield* Cache.invalidate(standaloneMacCliProofs, key);
+      return yield* Cache.get(standaloneMacCliProofs, key);
+    },
+    Effect.orElseSucceed(() => false),
   );
 
   // Hashing reads every process.env value, each a scan of the environment. Launcher results
@@ -1875,6 +1941,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchChannelVersion,
+    verifyStandaloneMacCli,
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;
       localProbeCache.clear();

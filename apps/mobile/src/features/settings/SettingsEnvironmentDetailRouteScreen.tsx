@@ -439,9 +439,16 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           ) : null}
                           {provider.versionAdvisory?.status === "behind_latest" &&
                           !provider.versionAdvisory.canUpdate ? (
-                            <Text className="text-sm text-foreground-muted">
-                              <T>Update this provider on the environment's machine.</T>
-                            </Text>
+                            <>
+                              <Text className="text-sm text-foreground-muted">
+                                <T>Update this provider on the environment's machine.</T>
+                              </Text>
+                              {provider.versionAdvisory.updateCommand ? (
+                                <Text selectable className="text-sm text-foreground-muted">
+                                  {provider.versionAdvisory.updateCommand}
+                                </Text>
+                              ) : null}
+                            </>
                           ) : null}
                         </View>
                         {canUpdateEnvironmentProvider(provider) ? (

@@ -28,6 +28,7 @@ import {
   resolveSelfInvocation,
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { shellSingleQuote } from "@t3tools/ssh/command";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -215,12 +216,14 @@ const resolveAntigravityPathMaintenance = Effect.fn(
   readonly userHome: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
+  readonly verifyStandaloneMacCli: (executablePath: string) => Effect.Effect<boolean>;
 }): Effect.fn.Return<ProviderMaintenanceCapabilities> {
-  const manual = (installPath?: string) =>
+  const manual = (installPath?: string, manualCommand?: string) =>
     makeManualOnlyProviderMaintenanceCapabilities({
       provider: DRIVER,
       packageName: null,
       ...(installPath ? { installPath } : {}),
+      ...(manualCommand ? { manualCommand } : {}),
     });
   const realCommandPath = yield* input.fileSystem
     .realPath(input.executablePath)
@@ -228,12 +231,16 @@ const resolveAntigravityPathMaintenance = Effect.fn(
   if (realCommandPath === null) {
     return manual(input.executablePath);
   }
-  const commandPaths = [input.executablePath, realCommandPath];
-  if (
-    commandPaths.some(isNixStoreCommandPath) ||
-    homebrewOwnershipFromCommandPath(realCommandPath) !== null
-  ) {
+  if ([input.executablePath, realCommandPath].some(isNixStoreCommandPath)) {
     return manual(realCommandPath);
+  }
+  const homebrew = homebrewOwnershipFromCommandPath(realCommandPath);
+  if (homebrew !== null) {
+    const brew = shellSingleQuote(input.path.join(homebrew.prefix, "bin", "brew"));
+    const command = /^[a-z0-9][a-z0-9+_.@-]*$/iu.test(homebrew.name)
+      ? `${brew} upgrade --${homebrew.kind} ${homebrew.name}`
+      : undefined;
+    return manual(realCommandPath, command);
   }
   const launcher = yield* isLauncherExecutable({
     realExecutablePath: realCommandPath,
@@ -259,16 +266,19 @@ const resolveAntigravityPathMaintenance = Effect.fn(
       : yield* input.fileSystem
           .realPath(localAppData)
           .pipe(Effect.orElseSucceed(() => localAppData));
+  const officialPath = isAntigravityOfficialStandalonePath({
+    realCommandPath,
+    platform: input.platform,
+    userHome: input.userHome,
+    realUserHome,
+    localAppData,
+    realLocalAppData,
+    path: input.path,
+  });
   if (
-    !isAntigravityOfficialStandalonePath({
-      realCommandPath,
-      platform: input.platform,
-      userHome: input.userHome,
-      realUserHome,
-      localAppData,
-      realLocalAppData,
-      path: input.path,
-    })
+    !officialPath &&
+    (input.executablePath !== realCommandPath ||
+      !(yield* input.verifyStandaloneMacCli(realCommandPath)))
   ) {
     return manual(realCommandPath);
   }
@@ -328,15 +338,18 @@ function withVersionAdvisory(input: {
   if (activeObservation?.executable.source === "path") {
     const currentVersion = activeObservation.executable.version ?? snapshot.version;
     if (!currentVersion || manifestLatestVersion === null) return snapshot;
+    const versionAdvisory = createProviderVersionAdvisory({
+      driver: DRIVER,
+      currentVersion,
+      latestVersion: manifestLatestVersion,
+      checkedAt: snapshot.checkedAt,
+      maintenanceCapabilities: activeObservation.pathMaintenance ?? manualAntigravityMaintenance,
+    });
     return {
       ...snapshot,
-      versionAdvisory: createProviderVersionAdvisory({
-        driver: DRIVER,
-        currentVersion,
-        latestVersion: manifestLatestVersion,
-        checkedAt: snapshot.checkedAt,
-        maintenanceCapabilities: activeObservation.pathMaintenance ?? manualAntigravityMaintenance,
-      }),
+      versionAdvisory: versionAdvisory.canUpdate
+        ? { ...versionAdvisory, message: null }
+        : versionAdvisory,
     };
   }
   if (state.installedVersion == null || state.version === null) return snapshot;
@@ -554,6 +567,8 @@ export const AntigravityDriver: ProviderDriver<
             userHome,
             fileSystem,
             path,
+            verifyStandaloneMacCli: (executablePath) =>
+              installation.verifyStandaloneMacCli(executablePath, true),
           });
         }
         if (resolved.value.source === "managed") {
@@ -1011,6 +1026,8 @@ export const AntigravityDriver: ProviderDriver<
               userHome,
               fileSystem,
               path,
+              verifyStandaloneMacCli: (executablePath) =>
+                installation.verifyStandaloneMacCli(executablePath, false),
             })
           : undefined;
       if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
