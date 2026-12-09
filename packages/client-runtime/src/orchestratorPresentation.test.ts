@@ -22,6 +22,7 @@ import {
   orchestratorChatStatusLabel,
   orchestratorHubChats,
   orchestratorProjectActivityLabel,
+  orchestratorProjectActivityPreview,
   orchestratorsFromThreads,
   projectStandingKey,
   projectStandings,
@@ -218,6 +219,28 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
   expect(label([running, ci, review, approval])).toBe("1 chat working · CI · 2 checks pending");
   expect(label([ci, review])).toBe("CI · 2 checks pending");
   expect(label([review])).toBe("Awaiting review");
+  const hostWithChecks = { ...ci, id: host.id };
+  const merging = chat("merging", {
+    pullRequests: [
+      {
+        ...pullRequest,
+        snapshot: { ...pullRequest.snapshot, reviewDecision: null },
+        watch: { ...watch, checksPending: false, until: "merged" },
+      },
+    ],
+  });
+  const preview = orchestratorProjectActivityPreview(
+    [hostWithChecks, running, approval, merging, review, ci],
+    host.id,
+    3,
+  );
+  expect(preview.entries.map(({ chat, status }) => [chat.id, status.phase])).toEqual([
+    [running.id, "working"],
+    [ci.id, "ci"],
+    [review.id, "review"],
+  ]);
+  expect(preview.host).toBe(hostWithChecks);
+  expect(preview.remaining).toBe(2);
   expect(label([{ ...running, blockedOnThreadWait: true }])).toBe("Waiting for an agent");
   expect(label([], { ...chat("orchestrator:release"), remoteWorking: true })).toBe(
     "Waiting for an agent",

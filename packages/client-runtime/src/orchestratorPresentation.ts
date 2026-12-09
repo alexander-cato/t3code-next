@@ -247,6 +247,46 @@ export function orchestratorHubChatCount(state: "working" | "idle", count: numbe
   return state === "working" ? m(msg`${{ count }} in progress`) : m(msg`${{ count }} open`);
 }
 
+export function orchestratorProjectActivityPreview(
+  working: ReadonlyArray<EnvironmentThreadShell>,
+  hostThreadId: ThreadId,
+  limit: number,
+) {
+  type Entry = { chat: EnvironmentThreadShell; status: OrchestratorChatStatus };
+  const preview: Entry[] = [];
+  let running: Entry | undefined;
+  let checks: Entry | undefined;
+  let review: Entry | undefined;
+  const host = working.find((chat) => chat.id === hostThreadId);
+  for (const chat of working) {
+    if (chat === host) continue;
+    const status = orchestratorChatStatus(chat);
+    const entry = { chat, status };
+    if (preview.length < limit) preview.push(entry);
+    if (status.phase === "working") running ??= entry;
+    if (status.phase === "ci") checks ??= entry;
+    if (status.phase === "review") review ??= entry;
+    if (preview.length === limit && running && checks && review) break;
+  }
+  // Keep running work, CI, and review visible when they compete for space.
+  return {
+    entries: [...new Set([running, checks, review, ...preview])]
+      .filter((entry) => entry !== undefined)
+      .slice(0, limit),
+    host,
+    remaining: Math.max(0, working.length - Number(host !== undefined) - limit),
+  };
+}
+
+export function orchestratorProjectActivityHostLabel(host: EnvironmentThreadShell, m: M) {
+  const phase = orchestratorChatStatusLabel(orchestratorChatStatus(host), m);
+  return m(msg`Orchestrator · ${{ phase }}`);
+}
+
+export function orchestratorProjectActivityOverflowLabel(count: number, m: M) {
+  return m(msg`Show ${{ count }} more`);
+}
+
 export function orchestratorProjectActivityLabel(
   working: ReadonlyArray<EnvironmentThreadShell>,
   m: M,

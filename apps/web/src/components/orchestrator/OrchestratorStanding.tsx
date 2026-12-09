@@ -4,7 +4,10 @@ import {
   type ProjectStanding,
   orchestratorHubChatCount,
   orchestratorHubChats,
+  orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
+  orchestratorProjectActivityOverflowLabel,
+  orchestratorProjectActivityPreview,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -46,6 +49,7 @@ import {
   OrchestratorChatPopoverRow,
   RelativeTime,
 } from "./OrchestratorChats";
+import { OrchestratorActivity } from "./OrchestratorActivity";
 import { OrchestratorListening } from "./OrchestratorListening";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
@@ -84,6 +88,11 @@ export function OrchestratorStanding({
     listed && shellStatus === "live"
       ? orchestratorProjectActivityLabel(chats.working, messages)
       : null;
+  const preview =
+    activity === null
+      ? null
+      : orchestratorProjectActivityPreview(chats.working, threadRef.threadId, 3);
+  const hasPreview = preview !== null && preview.entries.length > 0;
   const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, false, Schema.Boolean);
   const brief = useBrief(projectRef, !collapsed);
   const isHubOpen = useRightPanelStore(
@@ -106,7 +115,24 @@ export function OrchestratorStanding({
           </span>
           {standing || totalOpenCount > 0 ? (
             <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <ChatCounts threadRef={threadRef} chats={chats} activity={activity} />
+              <ChatCounts
+                threadRef={threadRef}
+                chats={chats}
+                activity={hasPreview ? null : activity}
+              />
+              {hasPreview && preview.host !== undefined ? (
+                <ChatCount
+                  threadRef={threadRef}
+                  chats={[preview.host]}
+                  state="working"
+                  activity={orchestratorProjectActivityHostLabel(preview.host, messages)}
+                />
+              ) : null}
+              {preview !== null && preview.remaining > 0 ? (
+                <Button size="xs" variant="ghost-muted" onClick={() => openAllChats(threadRef)}>
+                  {orchestratorProjectActivityOverflowLabel(preview.remaining, messages)}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           <div className="ms-auto flex items-center gap-1">
@@ -164,12 +190,18 @@ export function OrchestratorStanding({
             </SharedTooltipTrigger>
           </div>
         </div>
+        {hasPreview ? <OrchestratorActivity hostRef={threadRef} entries={preview.entries} /> : null}
         {collapsed ? null : (
           <BriefText threadRef={threadRef} brief={brief} hasChats={totalOpenCount > 0} />
         )}
       </div>
     </section>
   );
+}
+
+function openAllChats(threadRef: ScopedThreadRef) {
+  useOrchestratorPanelStore.getState().showAllChats(threadRef);
+  useRightPanelStore.getState().open(threadRef, "hub");
 }
 
 /** Watching has a model write it, so only while the user can see it. Null until the first answer. */
@@ -319,8 +351,7 @@ function ChatCount({
             variant="ghost"
             onClick={() => {
               setOpen(false);
-              useOrchestratorPanelStore.getState().showAllChats(threadRef);
-              useRightPanelStore.getState().open(threadRef, "hub");
+              openAllChats(threadRef);
             }}
           >
             <T>All chats</T>
