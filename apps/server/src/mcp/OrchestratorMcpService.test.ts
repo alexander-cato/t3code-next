@@ -1494,14 +1494,16 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect.each([
-    { name: "default", timeoutMs: undefined, budgetMs: 30_000 },
-    { name: "capped", timeoutMs: 3_600_000, budgetMs: 45_000 },
+    { name: "default", timeoutMs: undefined, budgetMs: 30_000, longThreadWaitBudgetMs: 240_000 },
+    { name: "capped", timeoutMs: 3_600_000, budgetMs: 45_000, longThreadWaitBudgetMs: 240_000 },
   ])("returns task and thread handles at the $name wait budget", (scenario) =>
     Effect.gen(function* () {
       const subscribed = yield* Deferred.make<void>();
       const returned = yield* Deferred.make<void>();
       const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const threadWaitBudgets = yield* Ref.make<ReadonlyArray<number | undefined>>([]);
+      const threadWaitCalls = yield* Ref.make<
+        ReadonlyArray<{ readonly timeoutMs: number; readonly returnOnWaiting: boolean | undefined }>
+      >([]);
       const task = {
         id: taskId,
         threadId: parentThreadId,
@@ -1526,6 +1528,26 @@ describe("OrchestratorMcpService provider resolution", () => {
             Effect.succeed(
               threadId === parentThreadId ? parentProjection([task]) : childProjection,
             ),
+          getThreadShell: (threadId) =>
+            Effect.succeed({ id: threadId, projectId, deletedAt: null } as never),
+          getProjectThreadRecords: ({ threadId }) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? parentProjection([task])
+                : ({
+                    ...childProjection,
+                    thread: {
+                      ...childProjection.thread,
+                      projectId,
+                      lineage: {
+                        parentThreadId,
+                        relationshipToParent: "subagent",
+                        rootThreadId: parentThreadId,
+                      },
+                      forkedFrom: { type: "node", nodeId: taskId },
+                    },
+                  } as unknown as OrchestrationV2ThreadProjection),
+            ),
           getThreadEventSequence: () => Effect.succeed(0),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: () =>
@@ -1534,9 +1556,10 @@ describe("OrchestratorMcpService provider resolution", () => {
               Stream.concat(Stream.never),
             ),
           waitForThread: (input) =>
-            Ref.update(threadWaitBudgets, (budgets) => [...budgets, input.timeoutMs]).pipe(
-              Effect.as({ threadId: parentThreadId, run: null, timedOut: true }),
-            ),
+            Ref.update(threadWaitCalls, (calls) => [
+              ...calls,
+              { timeoutMs: input.timeoutMs, returnOnWaiting: input.returnOnWaiting },
+            ]).pipe(Effect.as({ threadId: parentThreadId, run: null, timedOut: true })),
           dispatch: (command) =>
             Ref.update(dispatched, (commands) => [...commands, command]).pipe(
               Effect.as({
@@ -1580,7 +1603,11 @@ describe("OrchestratorMcpService provider resolution", () => {
         });
 
         yield* service.waitForThread(scope, { threadId: parentThreadId, ...budget });
-        assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+        yield* service.waitForThread(scope, { threadId: childThreadId, ...budget });
+        assert.deepEqual(yield* Ref.get(threadWaitCalls), [
+          { timeoutMs: scenario.longThreadWaitBudgetMs, returnOnWaiting: true },
+          { timeoutMs: scenario.budgetMs, returnOnWaiting: undefined },
+        ]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
     }),
   );

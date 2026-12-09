@@ -203,6 +203,8 @@ export interface ThreadManagementWaitInput {
    * its agent waits to be woken, and submit it from a later turn.
    */
   readonly untilOutput?: boolean;
+  /** Return promptly when the target run enters `waiting` (needs an answer or approval). */
+  readonly returnOnWaiting?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
@@ -1306,14 +1308,16 @@ const make = Effect.gen(function* () {
       const resultRun = yield* delegatedWorkResult;
       return { ...current, settled: resultRun !== undefined, resultRun };
     });
+    const isDone = (current: Effect.Success<ReturnType<typeof evaluate>>) =>
+      current.settled || (input.returnOnWaiting === true && current.run.status === "waiting");
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,
       run: current.run,
-      timedOut: !current.settled,
+      timedOut: !isDone(current),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);
-    if (initial.settled) return settledResult(initial);
+    if (isDone(initial)) return settledResult(initial);
 
     // A declined continuation records no event, so its effect settling wakes
     // the wait too.
@@ -1354,7 +1358,7 @@ const make = Effect.gen(function* () {
         : Stream.empty,
     ).pipe(
       Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
-      Stream.filter((current) => current.settled),
+      Stream.filter(isDone),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
     );

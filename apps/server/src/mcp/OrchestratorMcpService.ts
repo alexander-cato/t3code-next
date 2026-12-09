@@ -159,6 +159,11 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 const MAX_WAIT_TIMEOUT_MS = 45_000;
+// Local providers configured with 65-minute MCP tool timeouts (Codex, Claude) can hold a
+// non-waking top-level t3_thread_wait up to 4 min (inside the 5 min prompt-cache TTL) instead
+// of polling at full context every 45 s.
+const LONG_THREAD_WAIT_TIMEOUT_MS = 4 * 60 * 1_000;
+const LONG_MCP_TOOL_TIMEOUT_DRIVERS = new Set<string>(["codex", "claudeAgent"]);
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
 const TASK_WAKE_EVENTS = [
@@ -4064,17 +4069,33 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      const callerDriver =
+        scope.client === undefined && scope.thread !== undefined
+          ? (yield* loadProviders).find(
+              (provider) => provider.instanceId === scope.thread?.providerInstanceId,
+            )?.driver
+          : undefined;
+      const isOwnedChildThread =
+        parent !== undefined &&
+        target.thread.lineage?.parentThreadId === parent.thread.id &&
+        target.thread.lineage.relationshipToParent === "subagent";
+      const useLongWaitBudget =
+        !isOwnedChildThread &&
+        callerDriver !== undefined &&
+        LONG_MCP_TOOL_TIMEOUT_DRIVERS.has(callerDriver);
+      const maxTimeoutMs = useLongWaitBudget ? LONG_THREAD_WAIT_TIMEOUT_MS : MAX_WAIT_TIMEOUT_MS;
+      const defaultTimeoutMs = useLongWaitBudget
+        ? LONG_THREAD_WAIT_TIMEOUT_MS
+        : DEFAULT_WAIT_TIMEOUT_MS;
       const result = yield* threadManagement
         .waitForThread({
           projectId: target.thread.projectId,
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
-          timeoutMs: Math.min(
-            MAX_WAIT_TIMEOUT_MS,
-            Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
-          ),
+          timeoutMs: Math.min(maxTimeoutMs, Math.max(1, input.timeoutMs ?? defaultTimeoutMs)),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
+          ...(useLongWaitBudget ? { returnOnWaiting: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
       const status = result.run === null ? "idle" : runOutcome(result.run);

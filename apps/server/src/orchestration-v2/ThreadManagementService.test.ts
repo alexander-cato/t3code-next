@@ -962,6 +962,76 @@ it.effect(
     }),
 );
 
+it.effect("returnOnWaiting wakes promptly when the run enters waiting", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:waiting");
+    const threadId = ThreadId.make("thread:thread-management:waiting");
+    const runId = RunId.make("run:thread-management:waiting");
+    const subscribed = yield* Deferred.make<void>();
+    const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    let status: OrchestrationV2Run["status"] = "running";
+    const currentRun = () => ({ id: runId, ordinal: 1, status }) as unknown as OrchestrationV2Run;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: () => Effect.succeed(false),
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "run.updated"
+              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.fromQueue(events)),
+                )
+              : Stream.never,
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs: [currentRun()],
+                }) as unknown as OrchestrationV2ThreadProjection,
+            ),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const fiber = yield* service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId,
+        timeoutMs: 240_000,
+        returnOnWaiting: true,
+      })
+      .pipe(Effect.forkChild);
+    yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
+    status = "waiting";
+    yield* Queue.offer(events, {
+      sequence: 1,
+      event: { type: "run.updated", threadId, payload: currentRun() },
+    } as unknown as OrchestrationV2StoredEvent);
+    expect(yield* Fiber.join(fiber)).toMatchObject({
+      timedOut: false,
+      run: { id: runId, status: "waiting" },
+    });
+
+    // Without returnOnWaiting, a waiting run still holds until timeout.
+    const defaultWait = yield* service
+      .waitForThread({ projectId, threadId, runId, timeoutMs: 1_000 })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(defaultWait)).toMatchObject({
+      timedOut: true,
+      run: { id: runId, status: "waiting" },
+    });
+  }),
+);
+
 it.effect.each([
   "live",
   "no-match",
