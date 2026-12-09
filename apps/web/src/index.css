@@ -2885,6 +2885,20 @@ html[data-window-translucency="true"] [data-slot="sidebar-inset"] {
   background-color: color-mix(in srgb, var(--background) var(--window-tint), transparent);
 }
 
+/* Match terminal text to the workspace backing, including when the panel is portaled. */
+html[data-window-translucency="true"]
+  [data-slot="sidebar-inset"]
+  [data-thread-terminal-drawer][data-terminal-owner],
+html[data-window-translucency="true"]
+  [data-preview-panel-mode="sheet"]
+  [data-thread-terminal-drawer][data-terminal-owner="right-panel"],
+html[data-window-translucency="true"] [data-terminal-font-preview] {
+  --terminal-background: transparent;
+  --terminal-foreground: var(--contrast-foreground);
+  --terminal-cursor: var(--contrast-foreground);
+  --terminal-selection-background: color-mix(in srgb, var(--contrast-foreground) 20%, transparent);
+}
+
 /* A CSS backdrop filter over the transparent Electron canvas samples the native
    material incorrectly. Give floating surfaces their own backing in this mode. */
 html[data-window-translucency="true"]
@@ -2897,8 +2911,68 @@ html[data-window-translucency="true"] :is(.dropdown-glass, .dialog-glass) {
   background-color: var(--popover);
 }
 
-html[data-window-translucency="true"] .surface-glass {
+html[data-window-translucency="true"] .surface-glass:not([data-slot="composer-context-strip"]) {
   background-color: var(--background);
+}
+
+/* A pending question and its reply need backing over the scrolling timeline. */
+html[data-window-translucency="true"] [data-chat-composer-top-drawer]::before,
+html[data-window-translucency="true"]
+  [data-chat-composer-form]:has([data-chat-composer-top-drawer])
+  [data-chat-composer-main-surface] {
+  background-color: var(--chat-composer-attached-surface, var(--chat-composer-glass-surface));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Keep the bare context row transparent over the single workspace tint, and mask
+   scrolling timeline rows out before they reach it. */
+html[data-window-translucency="true"] [data-slot="composer-context-strip"] {
+  background: transparent;
+}
+
+html[data-window-translucency="true"]
+  [data-chat-canvas]:has([data-slot="composer-context-strip"])
+  .messages-timeline-scroll {
+  --timeline-bottom-clear: calc(3.5rem + env(safe-area-inset-bottom));
+  --timeline-bottom-fade: calc(5rem + env(safe-area-inset-bottom));
+  --timeline-mask-gradient: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - var(--timeline-bottom-fade)),
+    transparent calc(100% - var(--timeline-bottom-clear)),
+    transparent 100%
+  );
+  -webkit-mask-image: var(--timeline-mask-gradient), linear-gradient(black, black);
+  -webkit-mask-position: left, right;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size:
+    calc(100% - var(--app-scrollbar-width)) 100%,
+    var(--app-scrollbar-width) 100%;
+  mask-image: var(--timeline-mask-gradient), linear-gradient(black, black);
+  mask-position: left, right;
+  mask-repeat: no-repeat;
+  mask-size:
+    calc(100% - var(--app-scrollbar-width)) 100%,
+    var(--app-scrollbar-width) 100%;
+}
+
+html[data-window-translucency="true"]
+  [data-chat-canvas]:has([data-slot="composer-context-strip"])
+  .messages-timeline-scroll.topbar-scroll-fade {
+  --timeline-mask-gradient: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgb(0 0 0 / 10%) calc(var(--workspace-titlebar-scroll-fade-height) * 0.1),
+    rgb(0 0 0 / 30%) calc(var(--workspace-titlebar-scroll-fade-height) * 0.24),
+    rgb(0 0 0 / 58%) calc(var(--workspace-titlebar-scroll-fade-height) * 0.42),
+    rgb(0 0 0 / 82%) calc(var(--workspace-titlebar-scroll-fade-height) * 0.62),
+    rgb(0 0 0 / 96%) calc(var(--workspace-titlebar-scroll-fade-height) * 0.82),
+    black var(--workspace-titlebar-scroll-fade-height),
+    black calc(100% - var(--timeline-bottom-fade)),
+    transparent calc(100% - var(--timeline-bottom-clear)),
+    transparent 100%
+  );
 }
 
 html[data-window-translucency="true"] .alert-glass {

@@ -50,6 +50,25 @@ function cssColor(color: GhosttyColor): string {
   return `rgb(${color.r}, ${color.g}, ${color.b})`;
 }
 
+function relativeLuminance({ r, g, b }: GhosttyColor): number {
+  const linearize = (channel: number) => {
+    const normalized = channel / 255;
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b);
+}
+
+function contrastRatio(left: number, right: number): number {
+  return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05);
+}
+
+function contrastingScreenColor(luminance: number, snapshot: GhosttySnapshot): GhosttyColor {
+  return contrastRatio(luminance, relativeLuminance(snapshot.foreground)) >=
+    contrastRatio(luminance, relativeLuminance(snapshot.background))
+    ? snapshot.foreground
+    : snapshot.background;
+}
+
 function sameTextStyle(left: GhosttyCell, right: GhosttyCell): boolean {
   // Selection only tints the background; splitting text runs shifts glyph spacing when advances differ from cell width.
   return (
@@ -251,6 +270,7 @@ export function renderGhosttySnapshot(options: {
   readonly selectionBackground?: string;
   readonly hoveredLinkRange?: GhosttyCellRange | null;
   readonly originY?: number;
+  readonly transparentBackground?: boolean;
 }): void {
   const {
     context,
@@ -264,9 +284,11 @@ export function renderGhosttySnapshot(options: {
     previousCursorY,
   } = options;
   const focused = options.focused ?? true;
+  const reversedTranslucentTheme = options.transparentBackground === true && snapshot.reverseVideo;
   const selectionBackground = options.selectionBackground ?? DEFAULT_SELECTION_BACKGROUND;
   const hoveredLinkRange = options.hoveredLinkRange ?? null;
   const originY = options.originY ?? padding;
+  const transparentBackground = options.transparentBackground === true && !snapshot.reverseVideo;
   // Rows start on whole device pixels and clear the full canvas width, so repainting
   // a row replaces every pixel the last frame drew in it, including a cursor's edges.
   const transform = context.getTransform();
@@ -291,8 +313,12 @@ export function renderGhosttySnapshot(options: {
   if (forceFull) {
     context.save();
     context.resetTransform();
-    context.fillStyle = cssColor(snapshot.background);
-    context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+    if (transparentBackground) {
+      context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+    } else {
+      context.fillStyle = cssColor(snapshot.background);
+      context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+    }
     context.restore();
   }
 
@@ -303,34 +329,48 @@ export function renderGhosttySnapshot(options: {
     const top = rowTop(rowIndex);
     const height = rowTop(rowIndex + 1) - top;
 
-    context.fillStyle = cssColor(snapshot.background);
-    context.fillRect(0, top, rowWidth, height);
+    if (transparentBackground) {
+      context.clearRect(0, top, rowWidth, height);
+    } else {
+      context.fillStyle = cssColor(snapshot.background);
+      context.fillRect(0, top, rowWidth, height);
+    }
 
     let backgroundStart = 0;
     while (backgroundStart < row.cells.length) {
       const first = row.cells[backgroundStart];
       if (!first) break;
+      const paintBackground =
+        first.hasBackground &&
+        (transparentBackground || !ghosttyColorsEqual(first.background, snapshot.background));
       let backgroundEnd = backgroundStart + 1;
       while (backgroundEnd < row.cells.length) {
         const next = row.cells[backgroundEnd];
         if (
           !next ||
           next.selected !== first.selected ||
+          (transparentBackground && next.hasBackground !== first.hasBackground) ||
           !ghosttyColorsEqual(next.background, first.background)
         ) {
           break;
         }
         backgroundEnd += 1;
       }
-      if (first.selected || !ghosttyColorsEqual(first.background, snapshot.background)) {
+      if (first.selected || paintBackground) {
         const left = padding + backgroundStart * metrics.width;
         const width = (backgroundEnd - backgroundStart) * metrics.width;
-        if (!ghosttyColorsEqual(first.background, snapshot.background)) {
+        if (paintBackground) {
           context.fillStyle = cssColor(first.background);
           context.fillRect(left, top, width, height);
         }
         if (first.selected) {
-          context.fillStyle = selectionBackground;
+          let fill = selectionBackground;
+          if (reversedTranslucentTheme) {
+            const backing = first.hasBackground ? first.background : snapshot.background;
+            const { r, g, b } = contrastingScreenColor(relativeLuminance(backing), snapshot);
+            fill = `rgba(${r}, ${g}, ${b}, 0.2)`;
+          }
+          context.fillStyle = fill;
           context.fillRect(left, top, width, height);
         }
       }
@@ -423,27 +463,37 @@ export function renderGhosttySnapshot(options: {
     const top = rowTop(snapshot.cursorY);
     const height = rowTop(snapshot.cursorY + 1) - top;
     const cells = snapshot.rowData[snapshot.cursorY]?.cells ?? [];
+    const cell = cells[snapshot.cursorX];
     const wide = isWideGlyph(cells, snapshot.cursorX);
     const width = wide ? metrics.width * 2 : metrics.width;
-    context.fillStyle = cssColor(snapshot.cursor);
+    let cursor = snapshot.cursor;
+    let cursorText = snapshot.background;
+    if (reversedTranslucentTheme) {
+      cursorText = cell?.hasBackground ? cell.background : snapshot.background;
+      const luminance = relativeLuminance(cursorText);
+      if (contrastRatio(luminance, relativeLuminance(cursor)) < 3) {
+        cursor = contrastingScreenColor(luminance, snapshot);
+      }
+    }
+    const cursorColor = cssColor(cursor);
+    context.fillStyle = cursorColor;
     if (!focused || snapshot.cursorStyle === 3) {
-      context.strokeStyle = cssColor(snapshot.cursor);
+      context.strokeStyle = cursorColor;
       context.strokeRect(left + 0.5, top + 0.5, width - 1, height - 1);
     } else if (snapshot.cursorStyle === 0) {
       context.fillRect(left, top, 2, height);
     } else if (snapshot.cursorStyle === 2) {
       context.fillRect(left, top + height - 2, width, 2);
     } else {
-      const cell = cells[snapshot.cursorX];
       context.fillRect(left, top, width, height);
-      context.fillStyle = cssColor(snapshot.background);
+      context.fillStyle = cssColor(cursorText);
       if (cell?.text && !cell.invisible) {
         const powerlineShape = POWERLINE_SHAPES.get(cell.text);
         if (powerlineShape) {
           drawPowerlineShape(
             context,
             powerlineShape,
-            cssColor(snapshot.background),
+            cssColor(cursorText),
             left,
             top,
             metrics.width,

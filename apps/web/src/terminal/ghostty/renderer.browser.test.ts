@@ -10,6 +10,7 @@ const blank: GhosttyCell = {
   wide: 0,
   foreground: { r: 0, g: 0, b: 0 },
   background,
+  hasBackground: false,
   bold: false,
   italic: false,
   invisible: false,
@@ -59,6 +60,7 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
       rows: 3,
       foreground: { r: 0, g: 0, b: 0 },
       background,
+      reverseVideo: false,
       cursor: { r: 0, g: 0, b: 0 },
       cursorX: 2,
       cursorY: 1,
@@ -80,5 +82,124 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
 
     renderGhosttySnapshot({ ...options, forceFull: false, cursorOn: false, previousCursorY: 1 });
     expect(pixelsOffBackground(context)).toBe(0);
+  });
+
+  it.each([false, true])(
+    "keeps reverse-video cursor and selection visible when cell inverse is %s",
+    (inverse) => {
+      const context = scaledContext(scale);
+      const cell = inverse
+        ? { ...blank, foreground: background, background: blank.foreground, hasBackground: true }
+        : blank;
+      const snapshot: GhosttySnapshot = {
+        cols: 3,
+        rows: 1,
+        foreground: blank.foreground,
+        background,
+        reverseVideo: true,
+        cursor: background,
+        cursorX: 0,
+        cursorY: 0,
+        cursorVisible: true,
+        cursorBlinking: false,
+        cursorStyle: 1,
+        dirtyRows: new Set([0]),
+        rowData: [
+          {
+            cells: [{ ...cell, text: "X" }, { ...cell, selected: true }, cell],
+            text: "X",
+            isWrapContinuation: false,
+            wrapsToNext: false,
+          },
+        ],
+      };
+      const pixelAt = (x: number) =>
+        Array.from(context.getImageData(Math.floor(x * scale), Math.floor(18 * scale), 1, 1).data);
+      renderGhosttySnapshot({
+        ...layout,
+        context,
+        snapshot,
+        forceFull: true,
+        cursorOn: true,
+        selectionBackground: "rgba(255, 255, 255, 0.2)",
+        transparentBackground: true,
+      });
+      expect(pixelAt(6)).toEqual(inverse ? [255, 255, 255, 255] : [0, 0, 0, 255]);
+      expect(pixelAt(15)).toEqual(inverse ? [51, 51, 51, 255] : [204, 204, 204, 255]);
+      expect(pixelAt(23)).toEqual(inverse ? [0, 0, 0, 255] : [255, 255, 255, 255]);
+    },
+  );
+
+  it("clears default background cells to transparent while keeping explicit ANSI fills", () => {
+    const context = scaledContext(scale);
+    const explicitFill = { r: 24, g: 92, b: 180 };
+    const snapshot = (cursorVisible: boolean): GhosttySnapshot => ({
+      cols: 3,
+      rows: 2,
+      foreground: { r: 0, g: 0, b: 0 },
+      background,
+      reverseVideo: false,
+      cursor: { r: 0, g: 0, b: 0 },
+      cursorX: 0,
+      cursorY: 1,
+      cursorVisible,
+      cursorBlinking: true,
+      cursorStyle: 1,
+      dirtyRows: new Set([1]),
+      rowData: [
+        {
+          cells: [
+            blank,
+            { ...blank, hasBackground: true },
+            { ...blank, background: explicitFill, hasBackground: true },
+          ],
+          text: "",
+          isWrapContinuation: false,
+          wrapsToNext: false,
+        },
+        {
+          cells: [blank, blank, blank],
+          text: "",
+          isWrapContinuation: false,
+          wrapsToNext: false,
+        },
+      ],
+    });
+    const pixelAt = (cssX: number, cssY: number) => {
+      const transform = context.getTransform();
+      return Array.from(
+        context.getImageData(Math.floor(cssX * transform.a), Math.floor(cssY * transform.d), 1, 1)
+          .data,
+      );
+    };
+
+    renderGhosttySnapshot({
+      ...layout,
+      context,
+      snapshot: snapshot(true),
+      forceFull: true,
+      cursorOn: true,
+      transparentBackground: true,
+    });
+    // Padding and default-background cells stay transparent; explicit cell background paints opaque.
+    expect(pixelAt(1, 1)[3]).toBe(0);
+    expect(pixelAt(6, 12)[3]).toBe(0);
+    expect(pixelAt(15, 12)).toEqual([255, 255, 255, 255]);
+    expect(pixelAt(23, 12)).toEqual([explicitFill.r, explicitFill.g, explicitFill.b, 255]);
+    // Block cursor paints opaque on row 1, col 0.
+    expect(pixelAt(6, 28)[3]).toBe(255);
+
+    // Dirty-row redraw clears the previous cursor back to transparent.
+    renderGhosttySnapshot({
+      ...layout,
+      context,
+      snapshot: snapshot(false),
+      forceFull: false,
+      cursorOn: false,
+      previousCursorY: 1,
+      transparentBackground: true,
+    });
+    expect(pixelAt(6, 28)[3]).toBe(0);
+    expect(pixelAt(15, 12)).toEqual([255, 255, 255, 255]);
   });
 });

@@ -197,6 +197,7 @@ describe("GhosttyTerminalCore snapshots", () => {
       wide: 0,
       foreground: { r: 123, g: 45, b: 67 },
       background: { r: 9, g: 8, b: 7 },
+      hasBackground: true,
       bold: true,
       italic: true,
       invisible: true,
@@ -247,6 +248,16 @@ describe("GhosttyTerminalCore snapshots", () => {
       { text: "E", foreground: { r: 255, g: 255, b: 255 }, background: { r: 0, g: 0, b: 0 } },
       { text: "", foreground: { r: 255, g: 255, b: 255 }, background: { r: 0, g: 0, b: 0 } },
     ]);
+  });
+
+  it("distinguishes explicit and inverse cell fills from the default background", async () => {
+    const core = await createCore();
+    core.write("A\x1b[48;2;0;0;0mB\x1b[49mC\x1b[7mD");
+
+    const { background, rowData } = core.snapshot();
+    const cells = rowData[0]!.cells;
+    expect(cells.slice(0, 4).map((cell) => cell.hasBackground)).toEqual([false, true, false, true]);
+    expect(cells[1]!.background).toEqual(background);
   });
 
   it("paints ANSI colors from the theme palette and repaints them when the theme or a program changes colors", async () => {

@@ -131,6 +131,7 @@ describe("GhosttyTerminalSurface visibility", () => {
       restore() {},
       save() {},
       setTransform() {},
+      clearRect: (...args: number[]) => paint("clearRect", args),
       fillRect: (...args: number[]) => paint("fillRect", args),
       strokeRect: (...args: number[]) => paint("strokeRect", args),
       fillText: (...args: [string, number, number, number?]) => paint("fillText", args),
@@ -267,6 +268,32 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("paints the full reverse-video backing until DEC mode 5 resets", async () => {
+    const harness = createHarness();
+    const surface = await harness.create({
+      theme: {
+        foreground: { r: 240, g: 240, b: 240 },
+        background: { r: 20, g: 20, b: 20 },
+        cursor: { r: 240, g: 240, b: 240 },
+        transparentBackground: true,
+      },
+    });
+    const canvasBounds = [0, 0, harness.canvas.width, harness.canvas.height];
+    expect(harness.paint).toHaveBeenCalledWith("clearRect", canvasBounds);
+    harness.paint.mockClear();
+
+    surface.write("\x1b[?5hReversed");
+    harness.flushFrame();
+    expect(harness.renderedSnapshot.background).toEqual({ r: 240, g: 240, b: 240 });
+    expect(harness.paint).toHaveBeenCalledWith("fillRect", canvasBounds);
+    expect(harness.paint).not.toHaveBeenCalledWith("clearRect", canvasBounds);
+    harness.paint.mockClear();
+
+    surface.write("\x1b[?5l");
+    harness.flushFrame();
+    expect(harness.paint).toHaveBeenCalledWith("clearRect", canvasBounds);
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
@@ -543,6 +570,7 @@ const cell = (text: string): GhosttyCell => ({
   wide: 0,
   foreground: { r: 255, g: 255, b: 255 },
   background: { r: 0, g: 0, b: 0 },
+  hasBackground: false,
   bold: false,
   italic: false,
   invisible: false,

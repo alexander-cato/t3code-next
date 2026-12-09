@@ -751,10 +751,12 @@ export class GhosttyTerminalSurface {
     updateAccessibleNames();
     mount.replaceChildren(canvas, input, scrollbar);
 
-    const context = canvas.getContext("2d", { alpha: false });
+    const context = canvas.getContext("2d");
     if (!context) throw new Error("Canvas 2D is unavailable");
-    context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (!options.theme.transparentBackground) {
+      context.fillStyle = `rgb(${options.theme.background.r}, ${options.theme.background.g}, ${options.theme.background.b})`;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
     const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
     try {
       const fontSize = terminalFontSize(options.font?.size);
@@ -2148,10 +2150,14 @@ export class GhosttyTerminalSurface {
       this.canvasConfigured = true;
       this.canvasDevicePixelRatio = canvasConfiguration.ratio;
     }
-    const previousBackground = this.snapshot?.background;
+    const previousSnapshot = this.snapshot;
     this.snapshot = this.core.snapshot();
-    // Only a full render repaints the padding around the rows in the new default background.
-    if (previousBackground && !ghosttyColorsEqual(previousBackground, this.snapshot.background)) {
+    // Padding needs a full repaint whenever the backing color or opacity changes.
+    if (
+      previousSnapshot &&
+      (previousSnapshot.reverseVideo !== this.snapshot.reverseVideo ||
+        !ghosttyColorsEqual(previousSnapshot.background, this.snapshot.background))
+    ) {
       this.forceFullRender = true;
     }
     if (!this.blinkEnabled()) this.cursorOn = true;
@@ -2185,6 +2191,7 @@ export class GhosttyTerminalSurface {
       previousCursorY: this.renderedCursorY,
       focused: this.focused,
       hoveredLinkRange: this.hoveredLink?.range ?? null,
+      transparentBackground: this.theme.transparentBackground === true,
       ...(this.theme.selectionBackground !== undefined
         ? { selectionBackground: this.theme.selectionBackground }
         : {}),

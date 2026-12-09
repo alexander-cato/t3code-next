@@ -12,6 +12,7 @@ const GHOSTTY_OUT_OF_SPACE = -3;
 // Match Ghostty's default scrollback-limit.
 const MAX_SCROLLBACK_BYTES = 10_000_000;
 const PALETTE_BYTES = 256 * 3;
+const DEC_REVERSE_VIDEO_MODE = 5;
 // wasm32 size_t.
 const USIZE_BYTES = 4;
 // wasm32 GhosttyCodepointBuffer { ptr, cap, len }.
@@ -132,6 +133,7 @@ export interface GhosttyTheme {
   readonly cursor: GhosttyColor;
   readonly palette?: readonly GhosttyColor[];
   readonly selectionBackground?: string;
+  readonly transparentBackground?: boolean;
 }
 
 export interface GhosttyCell {
@@ -139,6 +141,7 @@ export interface GhosttyCell {
   readonly wide: number;
   readonly foreground: GhosttyColor;
   readonly background: GhosttyColor;
+  readonly hasBackground: boolean;
   readonly bold: boolean;
   readonly italic: boolean;
   readonly invisible: boolean;
@@ -160,6 +163,7 @@ export interface GhosttySnapshot {
   readonly rows: number;
   readonly foreground: GhosttyColor;
   readonly background: GhosttyColor;
+  readonly reverseVideo: boolean;
   readonly cursor: GhosttyColor;
   readonly cursorX: number;
   readonly cursorY: number;
@@ -1054,6 +1058,7 @@ export class GhosttyTerminalCore {
       rows: rowCount,
       foreground,
       background,
+      reverseVideo: this.modeEnabled(DEC_REVERSE_VIDEO_MODE),
       cursor,
       cursorX,
       cursorY,
@@ -1289,8 +1294,10 @@ export class GhosttyTerminalCore {
       if (written < 3) this.assertSuccess("ghostty_render_state_row_cells_get_multi", result);
       const graphemeLength = queryView.getUint32(this.cellQuery + CELL_QUERY.graphemesLength, true);
       const selected = queryView.getUint8(this.cellQuery + CELL_QUERY.selected) !== 0;
-      let background =
-        written >= 4 ? this.readColor(this.cellQuery + CELL_QUERY.background) : defaultBackground;
+      const explicitBackground = written >= 4;
+      let background = explicitBackground
+        ? this.readColor(this.cellQuery + CELL_QUERY.background)
+        : defaultBackground;
       let foreground =
         written === 5
           ? this.readColor(this.cellQuery + CELL_QUERY.foreground)
@@ -1347,7 +1354,8 @@ export class GhosttyTerminalCore {
       const flags = this.runtime
         .memoryDataView()
         .getUint16(this.style + styleFields.flags!.offset, true);
-      if ((flags & STYLE_FLAG.inverse) !== 0) {
+      const inverse = (flags & STYLE_FLAG.inverse) !== 0;
+      if (inverse) {
         [foreground, background] = [background, foreground];
       }
       if ((flags & STYLE_FLAG.faint) !== 0) {
@@ -1358,6 +1366,7 @@ export class GhosttyTerminalCore {
         wide,
         foreground,
         background,
+        hasBackground: explicitBackground || inverse,
         bold: (flags & STYLE_FLAG.bold) !== 0,
         italic: (flags & STYLE_FLAG.italic) !== 0,
         invisible: (flags & STYLE_FLAG.invisible) !== 0,
@@ -1537,6 +1546,7 @@ export class GhosttyTerminalCore {
       wide: 0,
       foreground,
       background,
+      hasBackground: false,
       bold: false,
       italic: false,
       invisible: false,
