@@ -30,6 +30,9 @@ const McpElicitationMetadata = Schema.Struct({
     ),
   ),
 });
+const isComputerUseElicitationMetadata = Schema.is(
+  Schema.Struct({ connector_id: Schema.Literal("computer-use"), tool_name: Schema.String }),
+);
 const McpElicitationFormField = Schema.Struct({
   type: Schema.optionalKey(NullableMcpElicitationString),
   title: Schema.optionalKey(NullableMcpElicitationString),
@@ -114,7 +117,11 @@ function isMcpElicitationPersistenceField(
 
 export function describeMcpElicitation(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
-): { readonly appName: string; readonly options: ReadonlyArray<ProviderApprovalOption> } {
+): {
+  readonly appName: string;
+  readonly options: ReadonlyArray<ProviderApprovalOption>;
+  readonly toolName?: string | undefined;
+} {
   const metadata = isMcpElicitationMetadata(payload._meta) ? payload._meta : undefined;
   const appName =
     metadata?.app_name ??
@@ -151,6 +158,9 @@ export function describeMcpElicitation(
 
   return {
     appName,
+    ...(payload.serverName === "cua_repl" && isComputerUseElicitationMetadata(payload._meta)
+      ? { toolName: payload._meta.tool_name }
+      : {}),
     options: [
       { decision: "cancel", label: "Cancel" },
       { decision: "decline", label: "Decline" },
