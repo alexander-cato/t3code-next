@@ -6,9 +6,11 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
 import * as Option from "effect/Option";
@@ -115,6 +117,17 @@ export type GitHubApiError =
   | GitHubApiNotFoundError
   | GitHubApiResponseError
   | SourceControlRateLimit.SourceControlRateLimitPausedError;
+
+export function isConnectTimeout(error: unknown): boolean {
+  if (!HttpClientError.isHttpClientError(error) || error.reason._tag !== "TransportError") {
+    return false;
+  }
+  const cause = error.reason.cause;
+  const connectError = Predicate.hasProperty(cause, "cause") ? cause.cause : cause;
+  return (
+    Predicate.hasProperty(connectError, "code") && connectError.code === "UND_ERR_CONNECT_TIMEOUT"
+  );
+}
 
 export function gitHubApiUrls(host: string): { readonly rest: string; readonly graphql: string } {
   const normalized = normalizeHost(host);
