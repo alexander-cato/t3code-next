@@ -347,7 +347,7 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined) {
+  if (item?.type !== "notification" || childThreadId === undefined || item.sourceQuestion) {
     return <WorkEntryLogRow {...props} />;
   }
   const ctx = use(TimelineRowCtx);
@@ -413,6 +413,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
       ? workEntry.projectedItem.item
+      : undefined;
+  const sourceQuestion =
+    workEntry.projectedItem?.item.type === "notification"
+      ? workEntry.projectedItem.item.sourceQuestion
       : undefined;
   const notifiedSubagentThreadId =
     workEntry.projectedItem?.item.type === "notification"
@@ -805,7 +809,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <T>Open chat</T>
             </button>
           ) : null}
-          {notifiedSubagentThreadId ? (
+          {sourceQuestion ? (
+            <InlineButton
+              onClick={(event) => {
+                event.stopPropagation();
+                ctx.onOpenThread(sourceQuestion.threadId, ctx.activeThreadEnvironmentId);
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              <T>Open chat</T>
+            </InlineButton>
+          ) : notifiedSubagentThreadId ? (
             <InlineButton
               aria-label={gt`Open subagent thread`}
               onClick={(event) => {

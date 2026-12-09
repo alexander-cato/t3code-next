@@ -6,6 +6,7 @@ import {
   makeOrchestratorThreadId,
   MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Notification,
   type OrchestrationV2ThreadShell,
   type Orchestrator,
   type OrchestratorContextResult,
@@ -41,6 +42,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { questionHandoffInstructions } from "../orchestration-v2/questionHandoff.ts";
 import { workerToolTypes } from "../orchestration-v2/workerHealth.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -108,6 +110,7 @@ interface News {
   readonly text: string | null;
   readonly outcome: "completed" | "failed" | "updated";
   readonly resultRunId?: RunId;
+  readonly sourceQuestion?: NonNullable<OrchestrationV2Notification["sourceQuestion"]>;
   readonly dueAt: number;
 }
 
@@ -267,14 +270,15 @@ const make = Effect.gen(function* () {
     const request = shell.pendingRuntimeRequest;
     if (request !== null) {
       // Only the user can approve something or fill in a secret.
-      return request.userOnly === true || request.kind !== "user_input"
-        ? null
-        : ({
-            key: `request:${request.id}`,
-            text: `is waiting for an answer. Read it with t3_pending_request (threadId ${shell.id}, requestId ${request.id}).`,
-            outcome: "updated",
-            dueAt: 0,
-          } satisfies News);
+      if (request.userOnly === true || request.kind !== "user_input") return null;
+      const sourceQuestion = { threadId: shell.id, requestId: request.id };
+      return {
+        key: `request:${request.id}`,
+        text: `asked a question. ${questionHandoffInstructions(sourceQuestion)}`,
+        sourceQuestion,
+        outcome: "updated",
+        dueAt: 0,
+      } satisfies News;
     }
     const startedAt = shell.activityRunStartedAt ?? shell.latestRunStartedAt ?? null;
     if (
@@ -350,11 +354,18 @@ const make = Effect.gen(function* () {
     // Repeating the same report after a crash replays the command instead of waking it twice. A
     // refusal is replayed as well, so the next try needs another id.
     const refused = refusals.get(orchestrator.id)?.count ?? 0;
-    const keys = reports.map(({ news }) => news.key).toSorted();
+    const keys = reports
+      .map(({ news }) =>
+        news.sourceQuestion === undefined
+          ? news.key
+          : `${news.sourceQuestion.threadId} ${news.key}`,
+      )
+      .toSorted();
     const id = `orchestrator-news:${OrchestratorContext.digest(
       `${orchestrator.id} ${keys.join(" ")}${refused === 0 ? "" : ` ${refused}`}`,
     )}`;
     const only = reports.length === 1 ? first : undefined;
+    const sourceQuestion = only?.news.sourceQuestion;
     const now = yield* Clock.currentTimeMillis;
     yield* threads
       .dispatch({
@@ -368,6 +379,7 @@ const make = Effect.gen(function* () {
             kind: "subagent",
             ...(only === undefined ? {} : { childThreadId: only.shell.id }),
           },
+          ...(sourceQuestion === undefined ? {} : { sourceQuestion }),
           outcome: reports.some(({ news }) => news.outcome === "failed")
             ? "failed"
             : (only?.news.outcome ?? "updated"),
@@ -375,11 +387,13 @@ const make = Effect.gen(function* () {
             only === undefined
               ? `${reports.length} agents have news`
               : `${only.shell.title.trim() || "Agent"} ${
-                  only.news.outcome === "completed"
-                    ? "finished"
-                    : only.news.outcome === "failed"
-                      ? "failed"
-                      : "needs attention"
+                  sourceQuestion !== undefined
+                    ? "asked a question"
+                    : only.news.outcome === "completed"
+                      ? "finished"
+                      : only.news.outcome === "failed"
+                        ? "failed"
+                        : "needs attention"
                 }`,
         },
         attachments: [],
@@ -438,7 +452,9 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
-    yield* tell(orchestrator, reports);
+    // Give each question its own command identity and a link to its original prompt.
+    const question = reports.find(({ news }) => news.sourceQuestion !== undefined);
+    yield* tell(orchestrator, question === undefined ? reports : [question]);
   });
 
   const sweep = Effect.gen(function* () {

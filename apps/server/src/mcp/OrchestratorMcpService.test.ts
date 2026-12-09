@@ -1473,8 +1473,15 @@ describe("OrchestratorMcpService provider resolution", () => {
           if (wake === "parent completion") assert.equal(result.summary, "done");
         } else {
           assert.equal(result.status, "running");
-          if (wake === "child question") assert.isTrue(result.hasPendingQuestion);
-          else {
+          if (wake === "child question") {
+            assert.isTrue(result.hasPendingQuestion);
+            assert.include(
+              result.next,
+              `threadId ${childThreadId}, and requestId request:mcp-wait-answer`,
+            );
+            assert.include(result.next, "when the task or existing instructions already answer it");
+            assert.include(result.next, "direct the user to the original prompt");
+          } else {
             assert.deepEqual(result.pendingApproval, {
               requestId: "request:mcp-wait-answer",
               kind: "command",

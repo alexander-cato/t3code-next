@@ -2653,6 +2653,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     messageId: MessageId,
     notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
   ) {
+    if (notification?.source.kind === "subagent" && notification.sourceQuestion !== undefined) {
+      const question = notification.sourceQuestion;
+      const request = yield* projectionStore
+        .getRuntimeRequest(question.threadId, question.requestId)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: question.threadId, cause }),
+          ),
+        );
+      return request?.kind !== "user_input" || request.status !== "pending";
+    }
     if (notification?.source.kind !== "delegated_task" || notification.outcome !== "updated")
       return false;
     const source = notification.source;
@@ -12859,6 +12870,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (runtimeRequest.status !== "pending") {
+        if (
+          runtimeRequest.status === "resolved" &&
+          runtimeRequest.kind === "user_input" &&
+          runtimeRequest.answers !== undefined &&
+          command.answers !== undefined &&
+          command.decision === undefined
+        ) {
+          return;
+        }
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -18288,6 +18308,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.background-work.settle" ||
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
+          // Another client may have already recorded and delivered the answer.
+          command.type === "runtime-request.respond" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||

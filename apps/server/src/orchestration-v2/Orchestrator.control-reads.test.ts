@@ -891,6 +891,19 @@ it.effect(
               },
             ],
           );
+          const retryId = CommandId.make("respond:from-another-view");
+          yield* orchestrator.dispatch({
+            type: "runtime-request.respond",
+            commandId: retryId,
+            threadId,
+            requestId,
+            answers: { text: "A different answer" },
+          });
+          assert.deepEqual(
+            yield* projections.getRuntimeResponseContext(threadId, requestId),
+            response,
+          );
+          assert.deepEqual(yield* outbox.listByCommandId(retryId), []);
         }
       }
       yield* orchestrator.dispatch({
@@ -1362,6 +1375,7 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
             taskIds: [task.id],
             childThreadId: task.childThreadId!,
           },
+          sourceQuestion: { threadId: task.childThreadId!, requestId: asyncQuestion.payload.id },
           outcome: "updated",
           summary: 'Delegated task "Research the sources" has a question',
         },
@@ -1565,6 +1579,10 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       kind: "delegated_task",
       taskIds: [followup.delegatedTaskId],
       childThreadId: task.childThreadId!,
+    });
+    assert.deepEqual(followupWake.notification?.sourceQuestion, {
+      threadId: task.childThreadId,
+      requestId: followupQuestion.payload.id,
     });
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );

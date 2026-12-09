@@ -348,7 +348,31 @@ it.effect(
           ann,
           working("run:1", { status: "waiting", pendingRuntimeRequest: request("which", false) }),
         );
-        expect((yield* Queue.take(reports)).text).toContain("requestId which");
+        const question = yield* Queue.take(reports);
+        expect(question.text).toContain("requestId which");
+        expect(question.notification?.sourceQuestion).toEqual({
+          threadId: ann,
+          requestId: "which",
+        });
+
+        yield* change(
+          ann,
+          working("run:1", { status: "waiting", pendingRuntimeRequest: request("which", false) }),
+        );
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+
+        yield* change(
+          ann,
+          working("run:1", {
+            status: "waiting",
+            pendingRuntimeRequest: request("which-again", false),
+          }),
+        );
+        const nextQuestion = yield* Queue.take(reports);
+        expect(nextQuestion.commandId).not.toBe(question.commandId);
+        expect(nextQuestion.notification?.summary).toBe(question.notification?.summary);
+        expect(nextQuestion.notification?.sourceQuestion?.requestId).toBe("which-again");
 
         yield* change(ann, working("run:1"));
         yield* TestClock.adjust("25 minutes");
