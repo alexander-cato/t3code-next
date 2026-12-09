@@ -24338,5 +24338,8 @@
   "cafe9e02fde581a7": "Durchlauf fertig",
   "ac5b7003b1638ef3": "Agenten im Hub öffnen",
   "3011037c5a0837df": "Nach einem Durchlauf bleibt der Chat offen.",
-  "da9c5812f6e05f0b": [["listed"], " von ", ["total"]]
+  "da9c5812f6e05f0b": [["listed"], " von ", ["total"]],
+  "9490c04b2acceb8e": "Versionshinweise werden geladen…",
+  "77ca5ea58b63cccb": "Einige Versionshinweise zu diesem Update sind nicht verfügbar.",
+  "1e38c29b9949110c": "Versionshinweise"
 }
