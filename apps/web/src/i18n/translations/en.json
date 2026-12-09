@@ -23702,16 +23702,6 @@
   "08c76d4c09eae370": "Needs you",
   "20b60fe98e8985f4": ["Hide ", ["title"], " agents"],
   "6ef54890df00d135": ["Show ", ["title"], " agents"],
-  "45ec29abaff16073": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show all ", ["count"], " agents"],
-        "other": ["Show all ", ["count"], " agents"]
-      }
-    ]
-  ],
   "992964b05d7e0781": "update CCode on that machine",
   "bbfdd26ab5bc84dd": [
     "CCode is still on ",
@@ -23949,5 +23939,12 @@
   "14553b1ed5d29e15": [["count"], " open"],
   "9f6c523d5c8281ea": "In progress",
   "72267bb9f452bc76": "Other open chats",
-  "bcb216330e993827": "Settled agents"
+  "bcb216330e993827": "Settled agents",
+  "da9c5812f6e05f0b": [["listed"], " of ", ["total"]],
+  "92d173d8315814db": "No settled agents yet.",
+  "b847eb8dfc1d8bf0": "Chats can settle automatically after inactivity or when a pull request closes or merges. Use Un-settle in a chat to put it back in the open list.",
+  "2b448d067cea2d63": "Look in the sidebar's Settled shelf for older chats. Sidebar filters apply there.",
+  "cafe9e02fde581a7": "Turn done",
+  "ac5b7003b1638ef3": "Open agents in Hub",
+  "3011037c5a0837df": "Finishing a turn leaves the chat open."
 }

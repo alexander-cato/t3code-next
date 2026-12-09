@@ -24097,16 +24097,6 @@
   "08c76d4c09eae370": "Braucht dich",
   "20b60fe98e8985f4": ["Agenten von ", ["title"], " ausblenden"],
   "6ef54890df00d135": ["Agenten von ", ["title"], " anzeigen"],
-  "45ec29abaff16073": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Agent anzeigen"],
-        "other": ["Alle ", ["count"], " Agenten anzeigen"]
-      }
-    ]
-  ],
   "992964b05d7e0781": "CCode auf diesem Rechner aktualisieren",
   "bbfdd26ab5bc84dd": [
     "CCode ist noch auf ",
@@ -24341,5 +24331,12 @@
   "14553b1ed5d29e15": [["count"], " offen"],
   "9f6c523d5c8281ea": "In Arbeit",
   "72267bb9f452bc76": "Weitere offene Chats",
-  "bcb216330e993827": "Erledigte Agenten"
+  "bcb216330e993827": "Erledigte Agenten",
+  "92d173d8315814db": "Noch keine erledigten Agenten.",
+  "b847eb8dfc1d8bf0": "Chats können nach Inaktivität oder beim Schließen oder Mergen eines Pull Requests automatisch als erledigt markiert werden. Wähle im Chat „Erledigt aufheben“, um ihn wieder in der Liste offener Chats anzuzeigen.",
+  "2b448d067cea2d63": "Ältere Chats findest du in der Seitenleiste unter „Erledigt“. Dort gelten die Seitenleistenfilter.",
+  "cafe9e02fde581a7": "Durchlauf fertig",
+  "ac5b7003b1638ef3": "Agenten im Hub öffnen",
+  "3011037c5a0837df": "Nach einem Durchlauf bleibt der Chat offen.",
+  "da9c5812f6e05f0b": [["listed"], " von ", ["total"]]
 }

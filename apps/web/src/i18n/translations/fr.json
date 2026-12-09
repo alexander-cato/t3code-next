@@ -24141,16 +24141,6 @@
   "08c76d4c09eae370": "Vous attendent",
   "20b60fe98e8985f4": ["Masquer les agents de ", ["title"]],
   "6ef54890df00d135": ["Afficher les agents de ", ["title"]],
-  "45ec29abaff16073": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Afficher ", ["count"], " agent"],
-        "other": ["Afficher les ", ["count"], " agents"]
-      }
-    ]
-  ],
   "992964b05d7e0781": "mettez à jour CCode sur cette machine",
   "bbfdd26ab5bc84dd": [
     "CCode est toujours en ",
@@ -24388,5 +24378,12 @@
   "14553b1ed5d29e15": [["count"], " ouverts"],
   "9f6c523d5c8281ea": "En cours",
   "72267bb9f452bc76": "Autres chats ouverts",
-  "bcb216330e993827": "Agents clôturés"
+  "bcb216330e993827": "Agents clôturés",
+  "92d173d8315814db": "Aucun agent clôturé pour le moment.",
+  "b847eb8dfc1d8bf0": "Un chat peut se clore automatiquement après une période d’inactivité ou à la fermeture ou à la fusion d’une pull request. Choisissez « Rouvrir » dans le chat pour le remettre dans la liste des chats ouverts.",
+  "2b448d067cea2d63": "Retrouvez les anciens chats dans la section « Clos » de la barre latérale. Les filtres de la barre latérale s’y appliquent.",
+  "cafe9e02fde581a7": "Tour terminé",
+  "ac5b7003b1638ef3": "Ouvrir les agents dans le Hub",
+  "3011037c5a0837df": "Le chat reste ouvert à la fin d’un tour.",
+  "da9c5812f6e05f0b": [["listed"], " sur ", ["total"]]
 }

@@ -23866,16 +23866,6 @@
   "08c76d4c09eae370": "Behöver dig",
   "20b60fe98e8985f4": ["Dölj agenter för ", ["title"]],
   "6ef54890df00d135": ["Visa agenter för ", ["title"]],
-  "45ec29abaff16073": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Visa ", ["count"], " agent"],
-        "other": ["Visa alla ", ["count"], " agenter"]
-      }
-    ]
-  ],
   "992964b05d7e0781": "uppdatera CCode på den datorn",
   "bbfdd26ab5bc84dd": [
     "CCode har fortfarande ",
@@ -24113,5 +24103,12 @@
   "14553b1ed5d29e15": [["count"], " öppna"],
   "9f6c523d5c8281ea": "Pågår",
   "72267bb9f452bc76": "Andra öppna chattar",
-  "bcb216330e993827": "Avklarade agenter"
+  "bcb216330e993827": "Avklarade agenter",
+  "92d173d8315814db": "Inga avklarade agenter ännu.",
+  "b847eb8dfc1d8bf0": "Chattar kan markeras som klara automatiskt efter inaktivitet eller när en pull request stängs eller slås ihop. Välj ”Markera som ej klar” i chatten för att lägga tillbaka den i listan över öppna chattar.",
+  "2b448d067cea2d63": "Leta efter äldre chattar under ”Klara” i sidofältet. Sidofältets filter gäller där.",
+  "cafe9e02fde581a7": "Omgång klar",
+  "ac5b7003b1638ef3": "Öppna agenter i Hub",
+  "3011037c5a0837df": "Chatten förblir öppen när en omgång är klar.",
+  "da9c5812f6e05f0b": [["listed"], " av ", ["total"]]
 }
