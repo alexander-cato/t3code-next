@@ -84,6 +84,7 @@ import {
   SettingsIcon,
   MonitorIcon,
   NotebookPenIcon,
+  PenToolIcon,
   DownloadIcon,
   InboxIcon,
   PinIcon,
@@ -1759,6 +1760,18 @@ function OpenCommandPaletteDialog(props: {
         icon: <NotebookPenIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           useRightPanelStore.getState().open(threadRef, "notes");
+        },
+      });
+    }
+    if (activeThreadServerConfig?.environment.capabilities.designs === true) {
+      actionItems.push({
+        kind: "action",
+        value: "action:open-design",
+        searchTerms: ["design", "canvas", "mockup", "layout", "frame", "png", "sketch"],
+        title: gt`Open design canvas`,
+        icon: <PenToolIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          useRightPanelStore.getState().open(threadRef, "design");
         },
       });
     }

@@ -3330,6 +3330,11 @@ export default function ChatView(props: ChatViewProps) {
   const openNotesStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "notes");
   });
+  const designOffered =
+    !embedded && isServerThread && serverConfig?.environment.capabilities.designs === true;
+  const openDesignStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "design");
+  });
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
   const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
@@ -4799,6 +4804,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddHub={isOrchestratorChat ? openHubStable : undefined}
           hubProjectId={isOrchestratorChat ? (activeProjectRef?.projectId ?? null) : null}
           onAddNotes={notesOffered ? openNotesStable : undefined}
+          onAddDesign={designOffered ? openDesignStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}

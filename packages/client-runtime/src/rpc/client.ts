@@ -76,6 +76,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.threadNotesSubscribe
   | typeof WS_METHODS.dailyRecapsSubscribe
+  | typeof WS_METHODS.designsSubscribeLibrary
+  | typeof WS_METHODS.designsSubscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport

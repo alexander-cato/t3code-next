@@ -57,6 +57,7 @@ import {
   Monitor,
   Network,
   NotebookPen,
+  PenTool,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -193,6 +194,8 @@ export interface RightPanelTabsProps {
   onAddHub?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
+  /** Absent where designs are not offered, such as on an older server. */
+  onAddDesign?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -387,6 +390,8 @@ function RightPanelEmptyState(props: {
   onAddHub?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
+  /** Absent where designs are not offered, such as on an older server. */
+  onAddDesign?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -502,6 +507,19 @@ function RightPanelEmptyState(props: {
             available: true,
             disabledReason: "",
             onClick: props.onAddNotes,
+          },
+        ]
+      : []),
+    ...(props.onAddDesign
+      ? [
+          {
+            label: msg({ context: "right panel tab with the project's design canvases" })`Design`,
+            description: msg("Sketch layouts on a canvas you and the agent both edit."),
+            icon: PenTool,
+            shortcut: "G",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesign,
           },
         ]
       : []),
@@ -704,6 +722,10 @@ function surfaceTitle(
       return resolve(
         msg({ context: "right panel tab with the thread's notes and pinned messages" })`Notes`,
       );
+    case "design":
+      return resolve(
+        msg({ context: "right panel tab with the project's design canvases" })`Design`,
+      );
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -812,6 +834,8 @@ function SurfaceIcon({
       return <HubTabIcon environmentId={environmentId} projectId={hubProjectId} />;
     case "notes":
       return <NotebookPen className="size-3 shrink-0" />;
+    case "design":
+      return <PenTool className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1520,6 +1544,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddDesign
+      ? [
+          {
+            label: msg({ context: "right panel tab with the project's design canvases" })`Design`,
+            icon: PenTool,
+            shortcut: "G",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesign,
+          },
+        ]
+      : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -2040,6 +2076,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddSideChat={props.onAddSideChat}
             onAddHub={props.onAddHub}
             onAddNotes={props.onAddNotes}
+            onAddDesign={props.onAddDesign}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
