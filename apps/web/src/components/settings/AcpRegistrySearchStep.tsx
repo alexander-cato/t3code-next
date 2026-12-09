@@ -181,7 +181,6 @@ export function AcpRegistrySearchStep({
   const normalizedQuery = query.trim().toLowerCase();
   const showOhMyPi =
     onLocalConfiguration !== undefined &&
-    results !== null &&
     (normalizedQuery.length === 0 || OH_MY_PI_SEARCH_TEXT.includes(normalizedQuery));
   const isInitialSearch = search.isPending && results === null;
   const isRefreshing = search.isPending && results !== null;
@@ -272,7 +271,7 @@ export function AcpRegistrySearchStep({
         </div>
       ) : null}
 
-      {results ? (
+      {results || showOhMyPi ? (
         resultCount === 0 ? (
           <div className="flex min-h-28 flex-col items-center justify-center rounded-2xl border border-dashed px-4 text-center">
             <p className="text-sm font-medium">
@@ -304,7 +303,7 @@ export function AcpRegistrySearchStep({
                   </Button>
                 </AgentRow>
               ) : null}
-              {results.map((agent) => (
+              {results?.map((agent) => (
                 <AcpRegistryAgentRow
                   agent={agent}
                   alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}

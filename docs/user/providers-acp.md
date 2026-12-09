@@ -13,7 +13,7 @@ T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automa
 
 ## Factory Droid and Oh My Pi
 
-- **Factory Droid**: Search the registry for **Factory Droid** and click **Add**. Sign in with **Login** (a pairing code you confirm in your browser), or choose **Factory API Key** and add `FACTORY_API_KEY` to the instance's **Environment**.
+- **Factory Droid**: Search the registry for **Factory Droid** and click **Add** (it installs through npm, so `npm` must be on the T3 Code server's `PATH`). Sign in with **Login** (a pairing code you confirm in your browser), or choose **Factory API Key** and add `FACTORY_API_KEY` to the instance's **Environment**.
 - **Oh My Pi**: Install `omp` on the machine running T3 Code, then click **Add** next to **Oh My Pi** in the same list. It fills in the local command `omp acp`; enter a full path instead if `omp` is not on that machine's `PATH`. Oh My Pi uses the provider logins and API keys already set up in `omp`.
 
 ## Installation and updates
