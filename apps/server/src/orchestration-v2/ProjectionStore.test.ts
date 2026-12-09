@@ -2937,6 +2937,88 @@ const recordsThreadCreated = (threadId: ThreadId) =>
     },
   }) as never;
 
+it.effect("projects quiet managed outcomes without removing the thread or its activity", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const owner = ThreadId.make("orchestrator:notification-test");
+    const owned = ThreadId.make("thread:notification-owned");
+    const attached = ThreadId.make("thread:notification-attached");
+    const ordinary = ThreadId.make("thread:notification-ordinary");
+    let ordinal = 0;
+    const endRun = (threadId: ThreadId, status: "completed" | "failed", report = false) => {
+      const index = ++ordinal;
+      return store.apply({
+        id: EventId.make(`event:notification-test:${index}`),
+        type: "run.created",
+        threadId,
+        occurredAt: recordsAt(index),
+        payload: {
+          id: RunId.make(`run:notification-test:${index}`),
+          threadId,
+          ordinal: index,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(
+            report ? "message:orchestrator-news:test" : `message:test:${index}`,
+          ),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status,
+          requestedAt: recordsAt(index - 1),
+          startedAt: recordsAt(index - 1),
+          completedAt: recordsAt(index),
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+    };
+    for (const threadId of [owner, owned, attached, ordinary]) {
+      yield* store.apply(recordsThreadCreated(threadId));
+      yield* endRun(threadId, "completed");
+    }
+    yield* sql`INSERT INTO orchestrator_agents (thread_id, orchestrator_thread_id, added_by, added_at)
+      VALUES (${owned}, ${owner}, 'orchestrator', ${DateTime.formatIso(recordsAt(0))}),
+             (${attached}, ${owner}, 'user', ${DateTime.formatIso(recordsAt(0))})`;
+
+    const assertOutcome = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      status: "completed" | "failed",
+      quiet: boolean,
+    ) {
+      const expected = quiet ? true : undefined;
+      const shell = yield* store.getThreadShell(threadId);
+      assert.equal(shell?.status, status);
+      assert.equal(shell?.quietCompletion, expected);
+      const awareness = (yield* store.getAgentAwarenessSnapshot(threadId)).threads[0]!;
+      assert.equal(awareness.quietCompletion, expected);
+      const published = projectThreadAwarenessV2({
+        environmentId: EnvironmentId.make("test"),
+        project: { title: "Test" },
+        thread: awareness,
+      });
+      assert.equal(published?.phase, status);
+      assert.equal(published?.suppressAlert, expected);
+    });
+    yield* assertOutcome(owned, "completed", true);
+    yield* assertOutcome(attached, "completed", false);
+    yield* assertOutcome(ordinary, "completed", false);
+    yield* assertOutcome(owner, "completed", false);
+    yield* endRun(owner, "completed", true);
+    yield* assertOutcome(owner, "completed", true);
+    yield* endRun(owned, "failed");
+    yield* assertOutcome(owned, "failed", false);
+    yield* endRun(owner, "failed", true);
+    yield* assertOutcome(owner, "failed", false);
+    yield* endRun(owned, "failed");
+    yield* assertOutcome(owned, "failed", false);
+    yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${owned}`;
+    yield* endRun(owned, "completed");
+    yield* assertOutcome(owned, "completed", false);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const queryPlan = Effect.fn("queryPlan")(function* (statement: string | undefined) {
   assert.isDefined(statement);
   const sql = yield* SqlClient.SqlClient;

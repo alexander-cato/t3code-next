@@ -4,6 +4,7 @@ import {
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
+  isOrchestratorThreadId,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
@@ -1463,6 +1464,8 @@ type ShellThreadRow = {
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
+  readonly latest_run_orchestrator_report: number;
+  readonly orchestrator_owned: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
@@ -2222,6 +2225,14 @@ export function threadShellFromProjection(
       ),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
+    ...(latestRun?.status === "completed" &&
+    isOrchestratorThreadId(projection.thread.id) &&
+    latestRun.userMessageId?.startsWith("message:orchestrator-news:") &&
+    !projection.messages.some(
+      (message) => message.runId === latestRun.id && message.createdBy === "user",
+    )
+      ? { quietCompletion: true as const }
+      : {}),
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     activityRunStatus: activityRun?.status ?? null,
@@ -2378,6 +2389,7 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly quietCompletion: OrchestrationV2ThreadShell["quietCompletion"];
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
@@ -2564,6 +2576,7 @@ function shellFromState(input: {
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
+    ...(input.state.quietCompletion ? { quietCompletion: true } : {}),
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     activityRunStatus: input.state.activityRunStatus,
@@ -10510,6 +10523,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       LIMIT 1
     )`;
 
+    const userSteeredShellRun = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages steer
+        WHERE steer.run_id = ${run}.run_id
+          AND json_extract(steer.payload_json, '$.createdBy') = 'user'
+      )`;
+    };
+
     // Mirrors isBackgroundWakeRunForShell. Stored sources keep the legacy encoding, where a
     // command is background_command and a subagent is background_task with work "subagent".
     const isBackgroundWakeShellRun = (alias: string) => {
@@ -10522,11 +10544,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(wake.payload_json, '$.notification.source.work') IS NULL
           AND json_extract(wake.payload_json, '$.notification.outcome') = 'updated'
           AND json_extract(wake.payload_json, '$.delegatedCompletion') IS NULL
-      ) AND NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_messages steer
-        WHERE steer.run_id = ${run}.run_id
-          AND json_extract(steer.payload_json, '$.createdBy') = 'user'
-      )`;
+      ) AND NOT ${userSteeredShellRun(alias)}`;
     };
 
     const selectShellThreadRows = (
@@ -10598,6 +10616,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
+              (
+                t.thread_id GLOB 'orchestrator:*'
+                AND json_extract(presented.payload_json, '$.userMessageId') GLOB 'message:orchestrator-news:*'
+                AND NOT ${userSteeredShellRun("presented")}
+              ) AS latest_run_orchestrator_report,
+              owner.thread_id IS NOT NULL AS orchestrator_owned,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               (
@@ -10741,6 +10765,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t
+            LEFT JOIN orchestrator_agents membership
+              ON membership.thread_id = t.thread_id AND membership.added_by = 'orchestrator'
+            LEFT JOIN orchestration_v2_projection_threads owner
+              ON owner.thread_id = membership.orchestrator_thread_id
+              AND owner.archived_at IS NULL AND owner.deleted_at IS NULL
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
               FROM orchestration_v2_projection_runs r
@@ -11516,6 +11545,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          quietCompletion:
+            latestRunStatus === "completed" &&
+            (row.orchestrator_owned === 1 || row.latest_run_orchestrator_report === 1)
+              ? (true as const)
+              : undefined,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
             activeRun:
@@ -11935,6 +11969,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latestRunCompletedAt: state.latestRunCompletedAt,
               latestRunStopRequested: state.latestRunStopRequested,
               latestRunBackgroundWake: state.latestRunBackgroundWake,
+              ...(state.quietCompletion ? { quietCompletion: true } : {}),
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
             })),
