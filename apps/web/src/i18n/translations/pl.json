@@ -25975,5 +25975,17 @@
   "da9c5812f6e05f0b": [["listed"], " z ", ["total"]],
   "9490c04b2acceb8e": "Wczytywanie informacji o wydaniu…",
   "77ca5ea58b63cccb": "Część informacji o tym wydaniu jest niedostępna.",
-  "1e38c29b9949110c": "Informacje o wydaniu"
+  "1e38c29b9949110c": "Informacje o wydaniu",
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat w trakcie pracy"],
+        "other": [["count"], " czatu w trakcie pracy"],
+        "few": [["count"], " czaty w trakcie pracy"],
+        "many": [["count"], " czatów w trakcie pracy"]
+      }
+    ]
+  ]
 }
