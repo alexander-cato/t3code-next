@@ -1,4 +1,18 @@
 {
+  "c82710ef0955d648": ["Öppna orkestrerare för ", ["project"]],
+  "65a5315bfc192910": [
+    ["label"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver dig"],
+        "other": [["count"], " behöver dig"]
+      }
+    ],
+    ")"
+  ],
   "58340a699c9ec941": "Sidochatt",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],

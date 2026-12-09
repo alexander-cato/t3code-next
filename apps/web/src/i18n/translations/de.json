@@ -1,4 +1,18 @@
 {
+  "c82710ef0955d648": ["Orchestrator für ", ["project"], " öffnen"],
+  "65a5315bfc192910": [
+    ["label"],
+    " (",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht dich"],
+        "other": [["count"], " brauchen dich"]
+      }
+    ],
+    ")"
+  ],
   "58340a699c9ec941": "Nebenchat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],

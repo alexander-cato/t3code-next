@@ -2,6 +2,7 @@ import {
   type EnvironmentOrchestrator,
   type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -12,9 +13,12 @@ import { makeThreadFixture } from "../../test-fixtures";
 import type { Project } from "../../types";
 import {
   arrangeSidebarOrchestrators,
+  folderVisibleOrchestratorRows,
   ORCHESTRATOR_AGENT_PREVIEW_COUNT,
   ORCHESTRATOR_PROJECT_COUNT,
   orchestratorRowStatus,
+  pickPrimaryOrchestratorRow,
+  resolveOrchestratorFolderDot,
   type OrchestratorRowStatus,
   sidebarOrchestratorThreadKeys,
 } from "./SidebarOrchestrators.logic";
@@ -134,16 +138,28 @@ describe("arrangeSidebarOrchestrators", () => {
     p16: { kind: "needs-you", count: 1 },
     p17: { kind: "quiet", activeAt: "2026-12-01T00:00:00.000Z" },
   };
-  const projects = list(
+  const projectsWithOrchestrators = list(
     ids.map((id) => project(id)),
-    [orchestrator("p18"), orchestrator("p19", ["agent"])],
+    ids.map((id) => orchestrator(id, id === "p19" ? ["agent"] : [])),
   );
   const statusOf = (row: OrchestratorProject) => statuses[row.project.title] ?? null;
 
-  it("shows the first projects, then only those that are pressing or open", () => {
+  it("hides inactive projects without orchestrators when unscoped, while keeping allRows for folders and picker", () => {
+    const inactiveProjects = list(
+      ids.slice(0, 5).map((id) => project(id)),
+      [],
+    );
+    const arranged = arrange(inactiveProjects, { statusOf });
+    expect(arranged.rows).toEqual([]);
+    expect(arranged.allRows.map((row) => row.project.title)).toEqual(ids.slice(0, 5));
+    expect(arranged.moreCount).toBe(0);
+    expect(arranged.needsYouCount).toBe(0);
+  });
+
+  it("shows active orchestrators up to the preview count, then only pressing or open ones", () => {
     const first = ids.slice(0, ORCHESTRATOR_PROJECT_COUNT);
     const shown = (openThreadKey: string | null, showAll = false) =>
-      arrange(projects, { statusOf, openThreadKey, showAll });
+      arrange(projectsWithOrchestrators, { statusOf, openThreadKey, showAll });
     const short = shown(null);
     expect(short.rows.map((row) => row.project.title)).toEqual([...first, "p12", "p14", "p16"]);
     expect(short).toMatchObject({ moreCount: 9, needsYouCount: 3 });
@@ -152,10 +168,12 @@ describe("arrangeSidebarOrchestrators", () => {
     expect(shown(null, true)).toMatchObject({ moreCount: 9, rows: { length: 20 } });
   });
 
-  it("scopes by the orchestrator's project, so its agents follow it", () => {
-    const scoped = (key: string) => arrange(projects, { scopedProjectKeys: new Set([key]) }).rows;
+  it("includes scoped projects even before their orchestrator exists", () => {
+    const mixed = list([project("p0"), project("p19")], [orchestrator("p19", ["agent"])]);
+    const scoped = (key: string) => arrange(mixed, { scopedProjectKeys: new Set([key]) }).rows;
     expect(scoped("env:other")).toEqual([]);
-    expect(scoped("env:p19")).toHaveLength(1);
+    expect(scoped("env:p0").map((row) => row.project.title)).toEqual(["p0"]);
+    expect(scoped("env:p19").map((row) => row.project.title)).toEqual(["p19"]);
   });
 
   it("lists agents in play once expanded, and always the open one", () => {
@@ -177,6 +195,64 @@ describe("arrangeSidebarOrchestrators", () => {
       }).rows[0]?.agents,
     ).toHaveLength(agentIds.length - 1);
   });
+});
+
+it("keeps the open chat reachable but removes other agent rows from a collapsed folder", () => {
+  const rows = list([project("app")], [orchestrator("app", ["open", "other"])]);
+  const visibleKeys = (collapsed: boolean, openThreadKey: string) =>
+    sidebarOrchestratorThreadKeys(
+      folderVisibleOrchestratorRows(
+        arrange(rows, { expandedKeys: ["env:app"], openThreadKey }).allRows,
+        collapsed,
+        openThreadKey,
+      ),
+    );
+
+  expect(visibleKeys(false, "env:open")).toEqual(["env:o-app", "env:open", "env:other"]);
+  expect(visibleKeys(true, "env:open")).toEqual(["env:o-app", "env:open"]);
+  expect(visibleKeys(true, "env:o-app")).toEqual(["env:o-app"]);
+  expect(visibleKeys(true, "env:unrelated")).toEqual([]);
+});
+
+it("uses every checkout's status for a project folder", () => {
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("o-app"));
+  const read = { threadRef, status: { kind: "idle", count: 1 }, hasUnread: false } as const;
+  const unread = { ...read, hasUnread: true };
+  const waiting = { ...read, status: { kind: "needs-you", count: 1 } } as const;
+
+  expect(resolveOrchestratorFolderDot([read, unread], true)).toBe("unread");
+  expect(resolveOrchestratorFolderDot([read, unread], false)).toBeNull();
+  expect(resolveOrchestratorFolderDot([read, read], true)).toBeNull();
+  expect(resolveOrchestratorFolderDot([unread, waiting], true)).toBe("attention");
+  expect(resolveOrchestratorFolderDot([{ ...waiting, threadRef: null }], false)).toBeNull();
+});
+
+it("opens the most urgent orchestrator unless a chat in the group is already open", () => {
+  const projects = list([project("a"), project("b")], [orchestrator("a"), orchestrator("b")]);
+  const rows = arrange(projects, {
+    statusOf: (project) => ({
+      kind: project.project.title === "a" ? "working" : "needs-you",
+      count: 1,
+    }),
+  }).allRows;
+
+  expect(resolveOrchestratorFolderDot(rows, false)).toBe("attention");
+  expect(pickPrimaryOrchestratorRow(rows, null)?.project.title).toBe("b");
+  expect(pickPrimaryOrchestratorRow(rows, "env:o-a")?.project.title).toBe("a");
+});
+
+it("clears the folder's unread dot when the unread agent leaves its visible rows", () => {
+  const agentId = ThreadId.make("agent");
+  const rows = list([project("app")], [orchestrator("app", [agentId])]);
+  const isUnread = (ref: { threadId: ThreadId }) => ref.threadId === agentId;
+  const shown = arrange(rows, { isUnread }).allRows;
+  const hidden = arrange(rows, {
+    isUnread,
+    hiddenThreadKeys: new Set([threadKey({ environmentId, threadId: agentId })]),
+  }).allRows;
+
+  expect(resolveOrchestratorFolderDot(shown, true)).toBe("unread");
+  expect(resolveOrchestratorFolderDot(hidden, true)).toBeNull();
 });
 
 describe("orchestratorRowStatus", () => {

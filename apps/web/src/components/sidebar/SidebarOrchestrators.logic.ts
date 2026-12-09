@@ -12,8 +12,10 @@ import type { OrchestratorProject } from "../../orchestratorProjects";
 export const ORCHESTRATOR_PROJECT_COUNT = 8;
 export const ORCHESTRATOR_AGENT_PREVIEW_COUNT = 8;
 
+const PRESSING_CHAT_STATES = ["needs-you", "failed", "working"] as const;
+
 /** Open chats' states, most pressing first. */
-export const OPEN_CHAT_STATES = ["needs-you", "failed", "working", "idle"] as const;
+export const OPEN_CHAT_STATES = [...PRESSING_CHAT_STATES, "idle"] as const;
 export type OpenChatState = (typeof OPEN_CHAT_STATES)[number];
 
 export type OrchestratorRowStatus =
@@ -42,16 +44,97 @@ export interface SidebarOrchestratorRow extends OrchestratorProject {
   /** Null until the chat is first opened. */
   readonly threadRef: ScopedThreadRef | null;
   readonly status: OrchestratorRowStatus | null;
+  /** True when the orchestrator or an unsettled agent has an unseen completion. */
+  readonly hasUnread: boolean;
   readonly expanded: boolean;
   /** Every agent still in play. */
   readonly agents: ReadonlyArray<OrchestratorAgent>;
   readonly listedAgents: ReadonlyArray<OrchestratorAgent>;
 }
 
-/** Arranges the sidebar section. `openThreadKey` is a `scopedThreadKey`. */
+export function isOrchestratorRowOpen(
+  row: Pick<SidebarOrchestratorRow, "threadRef" | "ref" | "orchestrator">,
+  openThreadKey: string | null,
+): boolean {
+  if (openThreadKey === null) return false;
+  if (row.threadRef !== null && scopedThreadKey(row.threadRef) === openThreadKey) return true;
+  return (
+    row.orchestrator?.agents.some(
+      (agent) =>
+        scopedThreadKey(scopeThreadRef(row.ref.environmentId, agent.threadId)) === openThreadKey,
+    ) ?? false
+  );
+}
+
+export function isOrchestratorRowPressing(row: Pick<SidebarOrchestratorRow, "status">): boolean {
+  return PRESSING_CHAT_STATES.some((kind) => row.status?.kind === kind);
+}
+
+function findPressingOrchestrator<Row extends Pick<SidebarOrchestratorRow, "threadRef" | "status">>(
+  rows: readonly Row[],
+): Row | undefined {
+  for (const kind of PRESSING_CHAT_STATES) {
+    const row = rows.find(
+      (candidate) => candidate.threadRef !== null && candidate.status?.kind === kind,
+    );
+    if (row !== undefined) return row;
+  }
+  return undefined;
+}
+
+export function pickPrimaryOrchestratorRow(
+  rows: readonly SidebarOrchestratorRow[],
+  openThreadKey: string | null,
+): SidebarOrchestratorRow | null {
+  return (
+    rows.find((row) => isOrchestratorRowOpen(row, openThreadKey)) ??
+    findPressingOrchestrator(rows) ??
+    rows.find((row) => row.threadRef !== null) ??
+    rows[0] ??
+    null
+  );
+}
+
+export function resolveOrchestratorFolderDot(
+  rows: ReadonlyArray<Pick<SidebarOrchestratorRow, "threadRef" | "status" | "hasUnread">>,
+  collapsed: boolean,
+) {
+  const kind = findPressingOrchestrator(rows)?.status?.kind;
+  if (kind === "needs-you") return "attention";
+  if (kind === "failed" || kind === "working") return kind;
+  return collapsed && rows.some((row) => row.threadRef !== null && row.hasUnread) ? "unread" : null;
+}
+
+/** A collapsed folder keeps only the rows needed to show its current chat. */
+export function folderVisibleOrchestratorRows(
+  rows: readonly SidebarOrchestratorRow[],
+  folderCollapsed: boolean,
+  openThreadKey: string | null,
+): ReadonlyArray<SidebarOrchestratorRow & { readonly threadRef: ScopedThreadRef }> {
+  return rows.flatMap((row) => {
+    if (row.threadRef === null) return [];
+    const existing = { ...row, threadRef: row.threadRef };
+    if (!folderCollapsed) return [existing];
+    if (!isOrchestratorRowOpen(row, openThreadKey)) return [];
+    return [
+      {
+        ...existing,
+        expanded: false,
+        listedAgents: row.listedAgents.filter(
+          (agent) =>
+            scopedThreadKey(scopeThreadRef(row.ref.environmentId, agent.threadId)) ===
+            openThreadKey,
+        ),
+      },
+    ];
+  });
+}
+
+/** Arranges orchestrator rows for both the compact default-mode strip and project folders. `openThreadKey` is a `scopedThreadKey`. */
 export function arrangeSidebarOrchestrators(input: {
   readonly projects: ReadonlyArray<OrchestratorProject>;
   readonly statusOf: (project: OrchestratorProject) => OrchestratorRowStatus | null;
+  readonly isUnread?: (ref: ScopedThreadRef) => boolean;
   /** Project keys, or null for every project. */
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** By `threadKey`: threads the tag filter hides, and snoozed ones, which have their own shelf. */
@@ -60,49 +143,63 @@ export function arrangeSidebarOrchestrators(input: {
   readonly showAll: boolean;
   readonly openThreadKey: string | null;
 }): {
+  /** Rows for the compact default-mode strip (only active orchestrators or scoped projects). */
   readonly rows: ReadonlyArray<SidebarOrchestratorRow>;
-  /** Projects the short list leaves out, whether or not it is showing all. */
+  /** Every orchestrator-capable project row, for folder headers and the project picker. */
+  readonly allRows: ReadonlyArray<SidebarOrchestratorRow>;
+  /** Active rows the short list leaves out, whether or not it is showing all. */
   readonly moreCount: number;
-  /** Chats that need the user, the left out rows' included. */
+  /** Chats that need the user across active rows, the left out rows' included. */
   readonly needsYouCount: number;
 } {
   const isOpen = (ref: ScopedThreadRef) => scopedThreadKey(ref) === input.openThreadKey;
-  const all = input.projects
-    .filter(({ key }) => input.scopedProjectKeys?.has(key) !== false)
-    .map((project): SidebarOrchestratorRow => {
-      const { environmentId } = project.ref;
-      const agentRef = (agent: OrchestratorAgent) => scopeThreadRef(environmentId, agent.threadId);
-      const agents = (project.orchestrator?.agents ?? []).filter(
-        (agent) => !agent.settled && !input.hiddenThreadKeys.has(threadKey(agentRef(agent))),
-      );
-      const expanded = input.expandedKeys.includes(project.key);
-      return {
-        ...project,
-        threadRef:
-          project.orchestrator && scopeThreadRef(environmentId, project.orchestrator.threadId),
-        status: input.statusOf(project),
-        expanded,
-        agents,
-        // The open agent stays listed, however far down or folded away it is.
-        listedAgents: agents.filter(
-          (agent, index) =>
-            (expanded && index < ORCHESTRATOR_AGENT_PREVIEW_COUNT) || isOpen(agentRef(agent)),
-        ),
-      };
-    });
-  const short = all.filter(
-    ({ status, threadRef, ref, orchestrator }, index) =>
-      index < ORCHESTRATOR_PROJECT_COUNT ||
-      (status !== null && status.kind !== "quiet" && status.kind !== "idle") ||
-      (threadRef !== null && isOpen(threadRef)) ||
-      orchestrator?.agents.some((agent) =>
-        isOpen(scopeThreadRef(ref.environmentId, agent.threadId)),
+  const allRows = input.projects.map((project): SidebarOrchestratorRow => {
+    const { environmentId } = project.ref;
+    const agentRef = (agent: OrchestratorAgent) => scopeThreadRef(environmentId, agent.threadId);
+    const agents = (project.orchestrator?.agents ?? []).filter(
+      (agent) => !agent.settled && !input.hiddenThreadKeys.has(threadKey(agentRef(agent))),
+    );
+    const expanded = input.expandedKeys.includes(project.key);
+    const threadRef =
+      project.orchestrator && scopeThreadRef(environmentId, project.orchestrator.threadId);
+    const hasUnread =
+      (threadRef !== null && input.isUnread?.(threadRef) === true) ||
+      agents.some((agent) => input.isUnread?.(agentRef(agent)) === true);
+    return {
+      ...project,
+      threadRef,
+      status: input.statusOf(project),
+      hasUnread,
+      expanded,
+      agents,
+      // The open agent stays listed, however far down or folded away it is.
+      listedAgents: agents.filter(
+        (agent, index) =>
+          (expanded && index < ORCHESTRATOR_AGENT_PREVIEW_COUNT) || isOpen(agentRef(agent)),
       ),
+    };
+  });
+  const scoped = allRows.filter(({ key }) => input.scopedProjectKeys?.has(key) !== false);
+  // Only show projects that actually have an active orchestrator chat, active/waiting agents,
+  // an open orchestrator/agent thread, or are explicitly scoped by the project filter.
+  const active = scoped.filter(
+    (row) =>
+      row.orchestrator !== null ||
+      row.agents.length > 0 ||
+      isOrchestratorRowOpen(row, input.openThreadKey) ||
+      (input.scopedProjectKeys !== null && input.scopedProjectKeys.has(row.key)),
+  );
+  const short = active.filter(
+    (row, index) =>
+      index < ORCHESTRATOR_PROJECT_COUNT ||
+      isOrchestratorRowPressing(row) ||
+      isOrchestratorRowOpen(row, input.openThreadKey),
   );
   return {
-    rows: input.showAll ? all : short,
-    moreCount: all.length - short.length,
-    needsYouCount: all.reduce(
+    rows: input.showAll ? active : short,
+    allRows,
+    moreCount: active.length - short.length,
+    needsYouCount: active.reduce(
       (total, { status }) => total + (status?.kind === "needs-you" ? status.count : 0),
       0,
     ),

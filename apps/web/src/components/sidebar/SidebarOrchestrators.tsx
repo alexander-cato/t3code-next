@@ -1,12 +1,14 @@
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { orchestratorAgentState } from "@t3tools/client-runtime/orchestrator-presentation";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { ContextMenuSource, ScopedThreadRef } from "@t3tools/contracts";
+import type { ContextMenuSource, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon } from "lucide-react";
-import { useGT, plural, part } from "gt-react";
+import { ChevronDownIcon, NetworkIcon, PlusIcon } from "lucide-react";
+import { part, plural, useGT } from "gt-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -17,7 +19,6 @@ import { ensureOrchestrator } from "../../orchestratorActions";
 import { orchestratorProjects } from "../../orchestratorProjects";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { useHiddenThreadKeys, useQuietThreadShells } from "../../state/entities";
 import {
   useOrchestratorArrangement,
@@ -30,6 +31,7 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   arrangeSidebarOrchestrators,
   orchestratorRowStatus,
@@ -52,7 +54,7 @@ const ACTIVE_ROW_CLASS_NAME =
 const MORE_ROW_CLASS_NAME =
   "flex h-8 w-full cursor-pointer items-center rounded-md text-left text-sm text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** The section's rows and what the rest of the sidebar needs to know about them. */
+/** Orchestrator rows and lookup maps shared by default mode, project folders, and the project picker. */
 export function useSidebarOrchestrators(input: {
   readonly projectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -80,6 +82,11 @@ export function useSidebarOrchestrators(input: {
           thread,
         ]),
   );
+  const hasUnread = (key: string, shell: EnvironmentThreadShell) =>
+    hasUnseenCompletion({
+      ...shell,
+      lastVisitedAt: resolveThreadLastVisitedAt(shell.lastVisitedAt, lastVisitedAtById[key]),
+    });
   const arranged = arrangeSidebarOrchestrators({
     projects: orchestratorProjects({ groups: input.projectGroups, environmentIds, orchestrators }),
     statusOf: ({ key, ref, orchestrator }) => {
@@ -91,16 +98,15 @@ export function useSidebarOrchestrators(input: {
         ownKey && shell
           ? {
               shell,
-              unread: hasUnseenCompletion({
-                ...shell,
-                lastVisitedAt: resolveThreadLastVisitedAt(
-                  shell.lastVisitedAt,
-                  lastVisitedAtById[ownKey],
-                ),
-              }),
+              unread: hasUnread(ownKey, shell),
             }
           : null,
       );
+    },
+    isUnread: (ref) => {
+      const key = scopedThreadKey(ref);
+      const shell = threadByKey.get(key);
+      return shell !== undefined && hasUnread(key, shell);
     },
     scopedProjectKeys: input.scopedProjectKeys,
     hiddenThreadKeys,
@@ -108,8 +114,10 @@ export function useSidebarOrchestrators(input: {
     showAll,
     openThreadKey: input.openThreadKey,
   });
+  const rowByKey = new Map(arranged.allRows.map((row) => [row.key, row] as const));
   return {
     ...arranged,
+    rowByKey,
     threadByKey,
     threadKeys: section.collapsed ? [] : sidebarOrchestratorThreadKeys(arranged.rows),
     collapsed: section.collapsed,
@@ -126,8 +134,10 @@ export function useSidebarOrchestrators(input: {
   };
 }
 
-interface SidebarOrchestratorsProps {
-  readonly section: ReturnType<typeof useSidebarOrchestrators>;
+export type SidebarOrchestratorsState = ReturnType<typeof useSidebarOrchestrators>;
+
+interface SidebarOrchestratorsSharedProps {
+  readonly section: SidebarOrchestratorsState;
   readonly openThreadKey: string | null;
   readonly revealRef: (row: HTMLElement | null, key: string) => (() => void) | undefined;
   readonly onNavigate: (ref: ScopedThreadRef) => void;
@@ -144,16 +154,23 @@ interface SidebarOrchestratorsProps {
   ) => void;
 }
 
-/** Every project's orchestrator, with where the project stands. */
-export function SidebarOrchestrators(props: SidebarOrchestratorsProps) {
+interface SidebarActiveOrchestratorsProps extends SidebarOrchestratorsSharedProps {
+  readonly onNewThreadInProject: (projectRef: ScopedProjectRef) => void;
+}
+
+/**
+ * Compact integrated projects strip for default sidebar mode. Renders only for projects
+ * that have an active orchestrator chat, active/waiting agents, or are currently scoped.
+ */
+export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProps) {
   const gt = useGT();
   const { section } = props;
   if (section.rows.length === 0) return null;
   return (
-    <section ref={attachSidebarTree} aria-label={gt`Orchestrators`} className="mb-2 shrink-0">
+    <section ref={attachSidebarTree} aria-label={gt`Projects`} className="mb-2 shrink-0">
       <div className="mx-0.5">
         <CollapsibleSectionHeader
-          data-sidebar-row="shelf:orchestrators"
+          data-sidebar-row="shelf:projects"
           expanded={!section.collapsed}
           onClick={section.toggleCollapsed}
           accessory={
@@ -162,13 +179,13 @@ export function SidebarOrchestrators(props: SidebarOrchestratorsProps) {
             ) : undefined
           }
         >
-          {gt`Orchestrators`}
+          {gt`Projects`}
         </CollapsibleSectionHeader>
       </div>
       {section.collapsed ? null : (
         <ul className="flex flex-col gap-px">
           {section.rows.map((row) => (
-            <ProjectRow key={row.key} {...props} row={row} />
+            <ActiveProjectRow key={row.key} {...props} row={row} />
           ))}
           {section.moreCount > 0 ? (
             <li className="list-none">
@@ -190,10 +207,97 @@ export function SidebarOrchestrators(props: SidebarOrchestratorsProps) {
   );
 }
 
-function ProjectRow({
+/**
+ * Pinned Orchestrator row (plus its expandable active agent chats) rendered directly at the
+ * top of an expanded project folder in folder sidebar mode.
+ */
+export function SidebarFolderOrchestratorRows({
   row,
+  folderRowId,
+  folderCollapsed,
+  showEnvironmentLabel = false,
   ...props
-}: SidebarOrchestratorsProps & { readonly row: SidebarOrchestratorRow }) {
+}: Omit<SidebarOrchestratorsSharedProps, "onProjectContextMenu"> & {
+  readonly row: SidebarOrchestratorRow & { readonly threadRef: ScopedThreadRef };
+  readonly folderRowId: string;
+  readonly folderCollapsed: boolean;
+  readonly showEnvironmentLabel?: boolean;
+}) {
+  const gt = useGT();
+  const { agents, listedAgents, expanded, status, threadRef } = row;
+  const { title } = row.project;
+  const hiddenCount = agents.length - listedAgents.length;
+  const rowId = `folder-orchestrator:${row.key}`;
+  const canToggleAgents = !folderCollapsed && agents.length > 0;
+  return (
+    <>
+      <li className="relative list-none" data-testid="sidebar-folder-orchestrator">
+        <ThreadRow
+          rowId={rowId}
+          parentId={folderRowId}
+          threadKey={scopedThreadKey(threadRef)}
+          openThreadKey={props.openThreadKey}
+          revealRef={props.revealRef}
+          className={cn(
+            "h-8 gap-2 px-(--sidebar-row-content-inset) ps-3.5",
+            canToggleAgents && "pe-9 sm:pe-8",
+          )}
+          onOpen={() => props.onNavigate(threadRef)}
+          onContextMenu={(position, source) =>
+            props.onThreadContextMenu(threadRef, position, source)
+          }
+        >
+          <NetworkIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="min-w-0 truncate font-medium text-compact">{gt`Orchestrator`}</span>
+            {showEnvironmentLabel && row.project.environmentLabel ? (
+              <span className="min-w-0 shrink-[2] truncate text-sidebar-muted-foreground text-xs">
+                {row.project.environmentLabel}
+              </span>
+            ) : null}
+          </span>
+          <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
+            {status === null ? null : status.kind === "quiet" ? (
+              <RelativeTime at={status.activeAt} />
+            ) : (
+              <ChatStateCount state={status.kind} count={status.count} />
+            )}
+          </span>
+        </ThreadRow>
+        {canToggleAgents ? (
+          <span className="absolute inset-y-0 end-1 flex items-center">
+            <Button
+              data-sidebar-action-for={rowId}
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-expanded={expanded}
+              aria-label={expanded ? gt`Hide ${{ title }} agents` : gt`Show ${{ title }} agents`}
+              onClick={() => props.section.toggleAgents(row.key)}
+            >
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("size-3 transition-transform", !expanded && "-rotate-90")}
+              />
+            </Button>
+          </span>
+        ) : null}
+      </li>
+      <OrchestratorAgentRows
+        row={row}
+        parentRowId={rowId}
+        indentClassName="ps-11"
+        hiddenCount={hiddenCount}
+        {...props}
+      />
+    </>
+  );
+}
+
+function ActiveProjectRow({
+  row,
+  onNewThreadInProject,
+  ...props
+}: SidebarActiveOrchestratorsProps & { readonly row: SidebarOrchestratorRow }) {
   const gt = useGT();
   const [opening, setOpening] = useState(false);
   const { agents, listedAgents, expanded, status, threadRef } = row;
@@ -213,14 +317,17 @@ function ProjectRow({
   };
   return (
     <>
-      <li className="relative list-none">
+      <li className="group/active-project relative list-none">
         <ThreadRow
           rowId={rowId}
           threadKey={threadRef && scopedThreadKey(threadRef)}
           active={opening}
           openThreadKey={props.openThreadKey}
           revealRef={props.revealRef}
-          className={cn("h-8 px-(--sidebar-row-content-inset)", agents.length > 0 && "pe-7.5")}
+          className={cn(
+            "h-8 px-(--sidebar-row-content-inset)",
+            agents.length > 0 ? "pe-16 sm:pe-14" : "pe-9 sm:pe-8",
+          )}
           onOpen={() => void open()}
           onContextMenu={(position, source) =>
             threadRef
@@ -251,8 +358,24 @@ function ProjectRow({
             )}
           </span>
         </ThreadRow>
-        {agents.length > 0 ? (
-          <span className="absolute inset-y-0 end-1 flex items-center">
+        <span className="absolute inset-y-0 end-1 flex items-center gap-0.5">
+          <span className="opacity-0 focus-within:opacity-100 group-hover/active-project:opacity-100 pointer-coarse:opacity-100">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  data-sidebar-action-for={rowId}
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`New thread in ${{ project: title }}`}
+                  onClick={() => onNewThreadInProject(row.ref)}
+                />
+              }
+              label={gt`New thread in ${{ project: title }}`}
+            >
+              <PlusIcon aria-hidden className="size-3.5" />
+            </SharedTooltipTrigger>
+          </span>
+          {agents.length > 0 ? (
             <Button
               data-sidebar-action-for={rowId}
               size="icon-xs"
@@ -266,9 +389,39 @@ function ProjectRow({
                 className={cn("size-3 transition-transform", !expanded && "-rotate-90")}
               />
             </Button>
-          </span>
-        ) : null}
+          ) : null}
+        </span>
       </li>
+      <OrchestratorAgentRows
+        row={row}
+        parentRowId={rowId}
+        indentClassName="ps-9"
+        hiddenCount={hiddenCount}
+        {...props}
+      />
+    </>
+  );
+}
+
+function OrchestratorAgentRows({
+  row,
+  parentRowId,
+  indentClassName,
+  hiddenCount,
+  ...props
+}: Pick<
+  SidebarOrchestratorsSharedProps,
+  "section" | "openThreadKey" | "revealRef" | "onNavigate" | "onThreadContextMenu"
+> & {
+  readonly row: SidebarOrchestratorRow;
+  readonly parentRowId: string;
+  readonly indentClassName: string;
+  readonly hiddenCount: number;
+}) {
+  const gt = useGT();
+  const { agents, listedAgents, expanded, threadRef } = row;
+  return (
+    <>
       {listedAgents.map((agent) => {
         const ref = scopeThreadRef(row.ref.environmentId, agent.threadId);
         const key = scopedThreadKey(ref);
@@ -277,11 +430,11 @@ function ProjectRow({
           <li key={key} className="list-none">
             <ThreadRow
               rowId={key}
-              parentId={rowId}
+              parentId={parentRowId}
               threadKey={key}
               openThreadKey={props.openThreadKey}
               revealRef={props.revealRef}
-              className="h-8 px-2.5 ps-9"
+              className={cn("h-8 px-2.5", indentClassName)}
               onOpen={() => props.onNavigate(ref)}
               onContextMenu={(position, source) => props.onThreadContextMenu(ref, position, source)}
             >
@@ -297,13 +450,13 @@ function ProjectRow({
         <li className="list-none">
           <button
             type="button"
-            data-sidebar-row={`${rowId}:more`}
-            data-sidebar-parent={rowId}
+            data-sidebar-row={`${parentRowId}:more`}
+            data-sidebar-parent={parentRowId}
             onClick={() => {
               useRightPanelStore.getState().open(threadRef, "hub");
               props.onNavigate(threadRef);
             }}
-            className={cn(MORE_ROW_CLASS_NAME, "ps-9")}
+            className={cn(MORE_ROW_CLASS_NAME, indentClassName)}
           >
             {gt`${plural({ count: agents.length }, { one: part`Show all ${{ count: agents.length }} agents`, other: part`Show all ${{ count: agents.length }} agents` })}`}
           </button>
@@ -324,7 +477,7 @@ function ThreadRow({
   onOpen,
   onContextMenu,
   children,
-}: Pick<SidebarOrchestratorsProps, "openThreadKey" | "revealRef"> & {
+}: Pick<SidebarOrchestratorsSharedProps, "openThreadKey" | "revealRef"> & {
   readonly rowId: string;
   readonly parentId?: string;
   /** Null before the chat exists. */
