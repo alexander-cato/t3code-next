@@ -127,8 +127,6 @@ export type DesignCreateInput = typeof DesignCreateInput.Type;
 export const DesignUpdateInput = Schema.Struct({
   designId: DesignId,
   name: Schema.optionalKey(DesignName),
-  /** Clears every layer before `layers` apply. */
-  replace: Schema.optionalKey(Schema.Boolean),
   layers: Schema.optionalKey(DesignLayerChanges),
 });
 export type DesignUpdateInput = typeof DesignUpdateInput.Type;

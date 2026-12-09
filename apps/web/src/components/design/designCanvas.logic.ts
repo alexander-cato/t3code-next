@@ -1,5 +1,7 @@
 import type { DesignLayer, DesignLayerId } from "@t3tools/contracts";
 
+import { randomUUID } from "~/lib/utils";
+
 export const DESIGN_FONT_FAMILY = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 export const DESIGN_DEFAULT_TEXT_COLOR = "#111827";
 export const DESIGN_DEFAULT_FONT_SIZE = 16;
@@ -81,13 +83,34 @@ export function wrapText(
   return lines;
 }
 
-/** Ids short enough to read in a tool result, unique within the design. */
-export function nextLayerId(layers: ReadonlyArray<DesignLayer>, kind: DesignLayer["kind"]): string {
-  const taken = new Set(layers.map((layer) => layer.id));
-  for (let index = 1; ; index += 1) {
-    const id = `${kind}-${index}`;
-    if (!taken.has(id)) return id;
+/** Random, so two quick adds never pick the same id before the first one lands. */
+export function newLayerId(kind: DesignLayer["kind"]): string {
+  return `${kind}-${randomUUID().slice(0, 8)}`;
+}
+
+/** A frame and everything inside it, with the frame moved to where it sits on the canvas. */
+export function standaloneFrame(
+  layers: ReadonlyArray<DesignLayer>,
+  frameId: DesignLayerId,
+): DesignLayer[] {
+  const origin = absoluteBounds(layers, frameId);
+  if (origin === null) return [];
+  const inside = new Set<DesignLayerId>([frameId]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const layer of layers) {
+      if (layer.parentId !== undefined && inside.has(layer.parentId) && !inside.has(layer.id)) {
+        inside.add(layer.id);
+        grew = true;
+      }
+    }
   }
+  return layers.flatMap((layer) => {
+    if (!inside.has(layer.id)) return [];
+    if (layer.id !== frameId) return [layer];
+    const { parentId: _parentId, ...frame } = layer;
+    return [{ ...frame, x: origin.x, y: origin.y }];
+  });
 }
 
 export function pngFilename(name: string): string {

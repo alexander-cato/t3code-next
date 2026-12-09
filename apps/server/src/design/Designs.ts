@@ -171,9 +171,7 @@ const make = Effect.gen(function* () {
 
   const update = Effect.fn("Designs.update")(function* (input: DesignUpdateInput) {
     const current = yield* read(input.designId);
-    const applied = applyDesignChanges(current.layers, input.layers ?? [], {
-      replace: input.replace,
-    });
+    const applied = applyDesignChanges(current.layers, input.layers ?? []);
     if ("problem" in applied) {
       return yield* new DesignError({ message: applied.problem, designId: input.designId });
     }

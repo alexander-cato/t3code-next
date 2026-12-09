@@ -9,7 +9,14 @@ import {
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import { msg, T, useGT } from "gt-react";
 import {
   CircleIcon,
   DownloadIcon,
@@ -21,6 +28,7 @@ import {
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 
+import { m } from "~/i18n/messages";
 import { observeResize } from "~/lib/observeResize";
 import { designEnvironment } from "~/state/designs";
 import { useThreadShell } from "~/state/entities";
@@ -30,6 +38,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   absoluteBounds,
   DESIGN_DEFAULT_FONT_SIZE,
@@ -38,12 +47,29 @@ import {
   DESIGN_LINE_HEIGHT,
   designBounds,
   layersByParent,
-  nextLayerId,
+  newLayerId,
   pngFilename,
+  standaloneFrame,
 } from "./designCanvas.logic";
 import { renderDesignPng } from "./designExport";
 
 const CANVAS_GUTTER = 24;
+
+function saved(result: AtomCommandResult<unknown, unknown>) {
+  return result._tag === "Success";
+}
+
+function reportFailure(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: m(msg("The design change was not saved.")),
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+    }),
+  );
+}
 
 /** The thread's project's designs: pick one, see it, select layers and edit them. */
 export function DesignPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -69,7 +95,8 @@ function DesignLibraryView(props: {
       input: { projectId: props.projectId },
     }),
   );
-  const create = useAtomCommand(designEnvironment.create, "design create");
+  const create = useAtomCommand(designEnvironment.create, { reportFailure: false });
+  const canEdit = useAtomValue(designEnvironment.update.permissionAtom(props.environmentId));
   const [chosenId, setChosenId] = useState<DesignId | null>(null);
   const designs = query.data?.designs ?? [];
   // The newest design shows until one is picked, so an agent's new design appears on its own.
@@ -85,6 +112,7 @@ function DesignLibraryView(props: {
       },
     });
     if (result._tag === "Success") setChosenId(result.value.id);
+    else reportFailure(result);
   };
 
   if (query.error !== null && query.data === null) {
@@ -119,10 +147,12 @@ function DesignLibraryView(props: {
             </SelectPopup>
           </Select>
         ) : null}
-        <Button size="xs" variant="ghost" onClick={() => void createDesign()}>
-          <PlusIcon aria-hidden="true" />
-          <T>New design</T>
-        </Button>
+        {canEdit ? (
+          <Button size="xs" variant="ghost" onClick={() => void createDesign()}>
+            <PlusIcon aria-hidden="true" />
+            <T>New design</T>
+          </Button>
+        ) : null}
       </div>
       {shownId === null ? (
         query.data === null ? null : (
@@ -136,7 +166,12 @@ function DesignLibraryView(props: {
           </div>
         )
       ) : (
-        <DesignEditor key={shownId} environmentId={props.environmentId} designId={shownId} />
+        <DesignEditor
+          key={shownId}
+          environmentId={props.environmentId}
+          designId={shownId}
+          canEdit={canEdit}
+        />
       )}
     </div>
   );
@@ -145,6 +180,7 @@ function DesignLibraryView(props: {
 function DesignEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly designId: DesignId;
+  readonly canEdit: boolean;
 }) {
   const gt = useGT();
   const query = useEnvironmentQuery(
@@ -153,8 +189,8 @@ function DesignEditor(props: {
       input: { designId: props.designId },
     }),
   );
-  const update = useAtomCommand(designEnvironment.update, "design edit");
-  const remove = useAtomCommand(designEnvironment.delete, "design delete");
+  const update = useAtomCommand(designEnvironment.update, { reportFailure: false });
+  const remove = useAtomCommand(designEnvironment.delete, { reportFailure: false });
   const [selectedId, setSelectedId] = useState<DesignLayerId | null>(null);
   const [exporting, setExporting] = useState(false);
   const design = query.data;
@@ -165,24 +201,43 @@ function DesignEditor(props: {
   }
   const selected = design.layers.find((layer) => layer.id === selectedId) ?? null;
 
-  const change = (changes: ReadonlyArray<DesignLayerChange>, extra?: { readonly name: string }) =>
-    update({
+  const change = async (
+    changes: ReadonlyArray<DesignLayerChange>,
+    extra?: { readonly name: string },
+  ) => {
+    const result = await update({
       environmentId: props.environmentId,
       input: { designId: design.id, layers: changes, ...extra },
     });
+    reportFailure(result);
+    return result;
+  };
 
   const addLayer = (kind: DesignLayer["kind"]) => {
-    const id = nextLayerId(design.layers, kind);
+    const id = newLayerId(kind);
     // New layers go into the selected frame, or the frame around the selected layer.
     const parentId =
       selected?.kind === "frame" ? selected.id : (selected?.parentId ?? topFrameId(design));
-    const base = { id, kind, x: 40, y: 40, ...(parentId ? { parentId } : {}) };
+    const size =
+      kind === "text"
+        ? { width: 320, height: 40 }
+        : kind === "frame"
+          ? { width: 400, height: 300 }
+          : { width: 160, height: 120 };
+    // Each new sibling steps down and right, so it never lands exactly on the last one,
+    // but stays inside a small parent frame.
+    const parent = design.layers.find((layer) => layer.id === parentId);
+    const step =
+      40 + 24 * (design.layers.filter((layer) => layer.parentId === parentId).length % 10);
+    const x = parent ? Math.min(step, Math.max(0, parent.width - size.width)) : step;
+    const y = parent ? Math.min(step, Math.max(0, parent.height - size.height)) : step;
+    const base = { id, kind, x, y, ...size, ...(parentId ? { parentId } : {}) };
     const layer: DesignLayerChange =
       kind === "text"
-        ? { ...base, width: 320, height: 40, text: gt`Text`, fontSize: 24 }
+        ? { ...base, text: gt`Text`, fontSize: 24 }
         : kind === "frame"
-          ? { ...base, width: 400, height: 300, fill: "#ffffff", stroke: "#e5e7eb" }
-          : { ...base, width: 160, height: 120, fill: "#93c5fd", radius: kind === "rect" ? 8 : 0 };
+          ? { ...base, fill: "#ffffff", stroke: "#e5e7eb" }
+          : { ...base, fill: "#93c5fd", radius: kind === "rect" ? 8 : 0 };
     void change([layer]).then((result) => {
       if (result._tag === "Success") setSelectedId(id);
     });
@@ -195,11 +250,12 @@ function DesignEditor(props: {
   };
 
   const exportPng = async () => {
-    const target = selected?.kind === "frame" ? absoluteBounds(design.layers, selected.id) : null;
-    const bounds = target ?? designBounds(design.layers);
+    const exported =
+      selected?.kind === "frame" ? standaloneFrame(design.layers, selected.id) : design.layers;
+    const bounds = designBounds(exported);
     if (bounds === null) return;
     setExporting(true);
-    const blob = await renderDesignPng(design.layers, bounds).catch(() => null);
+    const blob = await renderDesignPng(exported, bounds).catch(() => null);
     setExporting(false);
     if (blob === null) return;
     const url = URL.createObjectURL(blob);
@@ -216,38 +272,42 @@ function DesignEditor(props: {
   return (
     <>
       <div className="flex items-center gap-0.5 border-b px-2 py-1">
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt`Add frame`}
-          onClick={() => addLayer("frame")}
-        >
-          <FrameIcon aria-hidden="true" />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt`Add rectangle`}
-          onClick={() => addLayer("rect")}
-        >
-          <SquareIcon aria-hidden="true" />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt`Add ellipse`}
-          onClick={() => addLayer("ellipse")}
-        >
-          <CircleIcon aria-hidden="true" />
-        </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt`Add text`}
-          onClick={() => addLayer("text")}
-        >
-          <TypeIcon aria-hidden="true" />
-        </Button>
+        {props.canEdit ? (
+          <>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Add frame`}
+              onClick={() => addLayer("frame")}
+            >
+              <FrameIcon aria-hidden="true" />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Add rectangle`}
+              onClick={() => addLayer("rect")}
+            >
+              <SquareIcon aria-hidden="true" />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Add ellipse`}
+              onClick={() => addLayer("ellipse")}
+            >
+              <CircleIcon aria-hidden="true" />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Add text`}
+              onClick={() => addLayer("text")}
+            >
+              <TypeIcon aria-hidden="true" />
+            </Button>
+          </>
+        ) : null}
         <span className="flex-1" />
         <Button
           size="xs"
@@ -258,39 +318,45 @@ function DesignEditor(props: {
           <DownloadIcon aria-hidden="true" />
           {selected?.kind === "frame" ? gt`Export frame` : gt`Export PNG`}
         </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost-destructive"
-          aria-label={gt`Delete design`}
-          onClick={() => {
-            if (window.confirm(gt`Delete ${{ name: design.name }}? This cannot be undone.`)) {
-              void remove({ environmentId: props.environmentId, input: { designId: design.id } });
-            }
-          }}
-        >
-          <Trash2Icon aria-hidden="true" />
-        </Button>
+        {props.canEdit ? (
+          <Button
+            size="icon-xs"
+            variant="ghost-destructive"
+            aria-label={gt`Delete design`}
+            onClick={() => {
+              if (window.confirm(gt`Delete ${{ name: design.name }}? This cannot be undone.`)) {
+                void remove({
+                  environmentId: props.environmentId,
+                  input: { designId: design.id },
+                }).then(reportFailure);
+              }
+            }}
+          >
+            <Trash2Icon aria-hidden="true" />
+          </Button>
+        ) : null}
       </div>
       <DesignCanvas
         design={design}
         selectedId={selectedId}
         onSelect={setSelectedId}
-        onDelete={removeSelected}
+        onDelete={props.canEdit ? removeSelected : undefined}
       />
       <div className="flex max-h-[45%] min-h-0 shrink-0 border-t">
         <LayerList design={design} selectedId={selectedId} onSelect={setSelectedId} />
         <div className="min-w-0 flex-1 overflow-y-auto p-2">
           {selected === null ? (
             <DesignProperties
-              key={`${design.id}:${design.name}`}
               design={design}
-              onRename={(name) => void change([], { name })}
+              readOnly={!props.canEdit}
+              onRename={(name) => change([], { name }).then(saved)}
             />
           ) : (
             <LayerProperties
-              key={`${selected.id}:${design.revision}`}
+              key={selected.id}
               layer={selected}
-              onChange={(set) => void change([{ id: selected.id, ...set }])}
+              readOnly={!props.canEdit}
+              onChange={(set) => change([{ id: selected.id, ...set }]).then(saved)}
               onDelete={removeSelected}
             />
           )}
@@ -308,7 +374,8 @@ function DesignCanvas(props: {
   readonly design: Design;
   readonly selectedId: DesignLayerId | null;
   readonly onSelect: (id: DesignLayerId | null) => void;
-  readonly onDelete: () => void;
+  /** Absent when this session may not edit designs. */
+  readonly onDelete: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [width, setWidth] = useState(0);
@@ -335,7 +402,11 @@ function DesignCanvas(props: {
       onPointerDown={() => props.onSelect(null)}
       onKeyDown={(event) => {
         if (event.key === "Escape") props.onSelect(null);
-        if ((event.key === "Delete" || event.key === "Backspace") && props.selectedId !== null) {
+        if (
+          (event.key === "Delete" || event.key === "Backspace") &&
+          props.selectedId !== null &&
+          props.onDelete
+        ) {
           event.preventDefault();
           props.onDelete();
         }
@@ -414,8 +485,11 @@ function layerStyle(layer: DesignLayer): CSSProperties {
     width: layer.width,
     height: layer.height,
     overflow: "hidden",
-    background: layer.fill,
-    border: layer.stroke && strokeWidth > 0 ? `${strokeWidth}px solid ${layer.stroke}` : undefined,
+    // Not `background`: that would also load an image URL a design names.
+    backgroundColor: layer.fill,
+    // An inset outline, unlike a border, leaves children and text where the export puts them.
+    outline: layer.stroke && strokeWidth > 0 ? `${strokeWidth}px solid ${layer.stroke}` : undefined,
+    outlineOffset: layer.stroke && strokeWidth > 0 ? -strokeWidth : undefined,
     borderRadius: layer.kind === "ellipse" ? "50%" : layer.radius,
     opacity: layer.opacity,
     padding: layer.kind === "frame" ? undefined : layer.padding,
@@ -482,7 +556,8 @@ function LayerKindIcon({ kind }: { readonly kind: DesignLayer["kind"] }) {
 
 function DesignProperties(props: {
   readonly design: Design;
-  readonly onRename: (name: string) => void;
+  readonly readOnly: boolean;
+  readonly onRename: (name: string) => Promise<boolean>;
 }) {
   const gt = useGT();
   return (
@@ -490,9 +565,10 @@ function DesignProperties(props: {
       <TextField
         label={gt`Name`}
         value={props.design.name}
-        onCommit={(name) => {
-          if (name.trim().length > 0) props.onRename(name.trim());
-        }}
+        readOnly={props.readOnly}
+        onCommit={(name) =>
+          name.trim().length > 0 ? props.onRename(name.trim()) : Promise.resolve(false)
+        }
       />
       <p className="text-xs text-muted-foreground">
         <T>Select a layer on the canvas or in the list to edit it.</T>
@@ -505,15 +581,18 @@ type LayerPatch = Omit<DesignLayerChange, "id" | "remove">;
 
 function LayerProperties(props: {
   readonly layer: DesignLayer;
-  readonly onChange: (set: LayerPatch) => void;
+  readonly readOnly: boolean;
+  /** Resolves false when the change was not saved. */
+  readonly onChange: (set: LayerPatch) => Promise<boolean>;
   readonly onDelete: () => void;
 }) {
   const gt = useGT();
-  const { layer, onChange } = props;
+  const { layer, onChange, readOnly } = props;
   const number = (key: "x" | "y" | "width" | "height", label: string) => (
     <NumberField
       label={label}
       value={layer[key]}
+      readOnly={readOnly}
       onCommit={(value) => onChange({ [key]: value })}
     />
   );
@@ -525,6 +604,7 @@ function LayerProperties(props: {
     <NumberField
       label={label}
       value={layer[key] ?? fallback}
+      readOnly={readOnly}
       onCommit={(value) => onChange({ [key]: value })}
     />
   );
@@ -533,6 +613,7 @@ function LayerProperties(props: {
       label={label}
       value={layer[key] ?? ""}
       swatch={layer[key]}
+      readOnly={readOnly}
       onCommit={(value) => onChange({ [key]: value.trim() })}
     />
   );
@@ -545,6 +626,7 @@ function LayerProperties(props: {
           size="icon-xs"
           variant="ghost-destructive"
           aria-label={gt`Delete layer`}
+          disabled={readOnly}
           onClick={props.onDelete}
         >
           <Trash2Icon aria-hidden="true" />
@@ -553,6 +635,7 @@ function LayerProperties(props: {
       <TextField
         label={gt`Name`}
         value={layer.name ?? ""}
+        readOnly={readOnly}
         onCommit={(name) => onChange({ name })}
       />
       <div className="grid grid-cols-2 gap-2">
@@ -577,10 +660,16 @@ function LayerProperties(props: {
               size="sm"
               rows={3}
               maxLength={DESIGN_TEXT_MAX_LENGTH}
+              key={layer.text ?? ""}
+              readOnly={readOnly}
               defaultValue={layer.text ?? ""}
               onBlur={(event) => {
-                const text = event.currentTarget.value;
-                if (text !== (layer.text ?? "")) onChange({ text });
+                const field = event.currentTarget;
+                if (readOnly || field.value === (layer.text ?? "")) return;
+                const draft = field.value;
+                void onChange({ text: draft }).then((ok) => {
+                  if (!ok && field.value === draft) field.value = layer.text ?? "";
+                });
               }}
             />
           </label>
@@ -597,11 +686,19 @@ function LayerProperties(props: {
 function NumberField(props: {
   readonly label: string;
   readonly value: number;
-  readonly onCommit: (value: number) => void;
+  readonly readOnly: boolean;
+  readonly onCommit: (value: number) => Promise<boolean>;
 }) {
-  const commit = (raw: string) => {
+  const shown = String(Math.round(props.value * 100) / 100);
+  const commit = (field: HTMLInputElement) => {
+    const raw = field.value;
     const value = Number(raw);
-    if (raw.trim() !== "" && Number.isFinite(value) && value !== props.value) props.onCommit(value);
+    // Compared with the rounded text shown, so leaving an untouched field never rewrites it.
+    if (props.readOnly || raw === shown || raw.trim() === "" || !Number.isFinite(value)) return;
+    // A failed save restores the saved value unless the user has typed past the rejected one.
+    void props.onCommit(value).then((ok) => {
+      if (!ok && field.value === raw) field.value = shown;
+    });
   };
   return (
     <label className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -609,10 +706,13 @@ function NumberField(props: {
       <Input
         size="compact"
         type="number"
-        defaultValue={String(Math.round(props.value * 100) / 100)}
-        onBlur={(event) => commit(event.currentTarget.value)}
+        // Keyed by value so a revision from the agent or another tab replaces the shown value.
+        key={props.value}
+        readOnly={props.readOnly}
+        defaultValue={shown}
+        onBlur={(event) => commit(event.currentTarget)}
         onKeyDown={(event) => {
-          if (event.key === "Enter") commit(event.currentTarget.value);
+          if (event.key === "Enter") commit(event.currentTarget);
         }}
       />
     </label>
@@ -623,10 +723,15 @@ function TextField(props: {
   readonly label: string;
   readonly value: string;
   readonly swatch?: string | undefined;
-  readonly onCommit: (value: string) => void;
+  readonly readOnly: boolean;
+  readonly onCommit: (value: string) => Promise<boolean>;
 }) {
-  const commit = (value: string) => {
-    if (value !== props.value) props.onCommit(value);
+  const commit = (field: HTMLInputElement) => {
+    const draft = field.value;
+    if (props.readOnly || draft === props.value) return;
+    void props.onCommit(draft).then((ok) => {
+      if (!ok && field.value === draft) field.value = props.value;
+    });
   };
   return (
     <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
@@ -635,17 +740,19 @@ function TextField(props: {
           <span
             aria-hidden="true"
             className="size-3 shrink-0 rounded-sm border"
-            style={{ background: props.swatch }}
+            style={{ backgroundColor: props.swatch }}
           />
         ) : null}
         {props.label}
       </span>
       <Input
         size="compact"
+        key={props.value}
+        readOnly={props.readOnly}
         defaultValue={props.value}
-        onBlur={(event) => commit(event.currentTarget.value)}
+        onBlur={(event) => commit(event.currentTarget)}
         onKeyDown={(event) => {
-          if (event.key === "Enter") commit(event.currentTarget.value);
+          if (event.key === "Enter") commit(event.currentTarget);
         }}
       />
     </label>

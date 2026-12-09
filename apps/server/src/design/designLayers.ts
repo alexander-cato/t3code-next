@@ -5,13 +5,12 @@ import {
   type DesignLayerId,
 } from "@t3tools/contracts";
 
-/** Applies each change in order to `current` (or to nothing, with `replace`); returns a problem instead. */
+/** Applies each change in order to `current`; returns a problem instead when the result cannot render. */
 export function applyDesignChanges(
   current: ReadonlyArray<DesignLayer>,
   changes: ReadonlyArray<DesignLayerChange>,
-  options: { readonly replace?: boolean | undefined } = {},
 ): { readonly layers: ReadonlyArray<DesignLayer> } | { readonly problem: string } {
-  let layers: DesignLayer[] = options.replace === true ? [] : [...current];
+  let layers: DesignLayer[] = [...current];
   for (const change of changes) {
     const index = layers.findIndex((layer) => layer.id === change.id);
     if (change.remove === true) {

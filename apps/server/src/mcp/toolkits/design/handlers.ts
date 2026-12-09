@@ -75,34 +75,31 @@ export const layer = McpToolAccess.toLayer(DesignToolkit, {
     }),
   ),
   // Designs belong to a project, not a thread, and change nothing an agent runs.
-  t3_design_write: McpToolAccess.writes(
-    ({ projectId, designId, name, replace, layers }) =>
-      Effect.gen(function* () {
-        const target = yield* targetProject(projectId);
-        const designs = yield* Designs.Designs;
-        if (designId === undefined) {
-          if (name === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "Name the new design, or pass designId to revise one.",
-            });
-          }
-          const created = yield* designs
-            .create({ projectId: target, name, ...(layers === undefined ? {} : { layers }) })
-            .pipe(Effect.mapError(invalid));
-          return summary(created);
+  t3_design_write: McpToolAccess.writes(({ projectId, designId, name, layers }) =>
+    Effect.gen(function* () {
+      const target = yield* targetProject(projectId);
+      const designs = yield* Designs.Designs;
+      if (designId === undefined) {
+        if (name === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Name the new design, or pass designId to revise one.",
+          });
         }
-        yield* designInProject(target, designId);
-        const updated = yield* designs
-          .update({
-            designId,
-            ...(name === undefined ? {} : { name }),
-            ...(replace === undefined ? {} : { replace }),
-            ...(layers === undefined ? {} : { layers }),
-          })
+        const created = yield* designs
+          .create({ projectId: target, name, ...(layers === undefined ? {} : { layers }) })
           .pipe(Effect.mapError(invalid));
-        return summary(updated);
-      }),
-    { linkedCallers: "allowed" },
+        return summary(created);
+      }
+      yield* designInProject(target, designId);
+      const updated = yield* designs
+        .update({
+          designId,
+          ...(name === undefined ? {} : { name }),
+          ...(layers === undefined ? {} : { layers }),
+        })
+        .pipe(Effect.mapError(invalid));
+      return summary(updated);
+    }),
   ),
 });
