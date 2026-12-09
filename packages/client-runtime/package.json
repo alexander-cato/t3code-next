@@ -484,6 +484,10 @@
       "types": "./src/state/threadNotes.ts",
       "default": "./src/state/threadNotes.ts"
     },
+    "./state/designs": {
+      "types": "./src/state/designs.ts",
+      "default": "./src/state/designs.ts"
+    },
     "./state/inbox-buckets": {
       "types": "./src/state/inboxBuckets.ts",
       "default": "./src/state/inboxBuckets.ts"

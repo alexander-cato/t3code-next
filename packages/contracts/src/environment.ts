@@ -114,6 +114,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   orchestrators: Schema.optionalKey(Schema.Boolean),
   /** Thread notes, pinned messages, daily recaps, and the side chat model and idle expiry settings. */
   threadNotes: Schema.optionalKey(Schema.Boolean),
+  /** Answers `designs.*`: each project's design canvases, which agents edit with `t3_design_*`. */
+  designs: Schema.optionalKey(Schema.Boolean),
   vcsBranchStatus: Schema.optionalKey(Schema.Boolean),
   /** Every protocol-2 server sends this; older mobile builds still read it. */
   inlineMessageContext: Schema.optionalKey(Schema.Boolean),
