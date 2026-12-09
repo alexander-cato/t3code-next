@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   orchestratorChatStatus,
   orchestratorChatStatusLabel,
@@ -16,7 +16,6 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { useLayoutEffect, useRef } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
@@ -369,26 +368,9 @@ function SettledAgents({
   readonly olderAgentCount: number;
 }) {
   const gt = useGT();
-  const key = threadKey(threadRef);
-  const reveal = useOrchestratorPanelStore((state) => state.revealSettledByThreadKey[key]);
-  const details = useRef<HTMLDetailsElement>(null);
-  const summary = useRef<HTMLElement>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens and focuses the native disclosure after sidebar navigation
-  useLayoutEffect(() => {
-    if (!reveal || !details.current) return;
-    details.current.open = true;
-    summary.current?.focus();
-    useOrchestratorPanelStore.getState().clearSettledReveal(threadRef);
-  }, [reveal, threadRef]);
-
   return (
-    <details ref={details} className="border-border/50 border-t px-1 pt-2 text-xs">
-      <summary
-        ref={summary}
-        data-thread-entry-focus={scopedThreadKey(threadRef)}
-        className="cursor-pointer text-muted-foreground"
-      >
+    <details className="border-border/50 border-t px-1 pt-2 text-xs">
+      <summary className="cursor-pointer text-muted-foreground">
         <T>Settled agents</T>{" "}
         <span className="tabular-nums">
           {olderAgentCount > 0
