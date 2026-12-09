@@ -97,6 +97,7 @@ export interface AgentAwarenessState {
   readonly modelTitle: string;
   readonly updatedAt: string;
   readonly deepLink: string;
+  readonly suppressAlert?: true;
 }
 
 function buildAgentAwarenessDeepLink(input: {
@@ -120,6 +121,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "modelSelection"
     | "pendingBackgroundTasks"
     | "pendingRuntimeRequest"
+    | "quietCompletion"
     | "settledOverride"
     | "status"
     | "title"
@@ -178,6 +180,7 @@ export function projectThreadAwarenessV2(
         : DateTime.max(thread.updatedAt, subagentRequest.updatedAt),
     ),
     deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
+    ...(phase === "completed" && thread.quietCompletion ? { suppressAlert: true as const } : {}),
   };
 }
 

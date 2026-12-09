@@ -142,6 +142,8 @@ export const RelayAgentActivityState = Schema.Struct({
   modelTitle: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
+  /** The host routes this update internally. Show its activity without alerting. */
+  suppressAlert: Schema.optional(Schema.Literal(true)),
 });
 export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
 
@@ -155,6 +157,7 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   status: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
+  suppressAlert: RelayAgentActivityState.fields.suppressAlert,
 });
 export type RelayAgentActivityAggregateRow = typeof RelayAgentActivityAggregateRow.Type;
 

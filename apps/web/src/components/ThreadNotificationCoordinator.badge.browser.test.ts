@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -121,6 +121,7 @@ const thread = {
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   pendingRequestId: "request-1",
+  quietCompletion: undefined as OrchestrationV2ThreadShell["quietCompletion"],
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
@@ -151,6 +152,7 @@ function toV2ThreadShell(input: typeof thread) {
     createdBy: "user",
     creationSource: "web",
     latestRunId: latestTurn.turnId,
+    quietCompletion: input.quietCompletion,
     activeRunId: null,
     status:
       latestTurn.state === "completed"
@@ -309,6 +311,70 @@ it("mutes a project only on its own environment and resumes alerts after unmutin
   );
   expect(TestNotification.sent).toHaveLength(2);
 });
+
+it.each([true, false])(
+  "alerts for requests and failures while keeping managed completions quiet (focused: %s)",
+  async (inFocus) => {
+    await using app = setup();
+    focused = inFocus;
+    state.inApp = true;
+    state.mode = "notifications-and-sound";
+    const outcome = (
+      id: string,
+      status: "completed" | "error",
+      quiet = false,
+    ): Partial<typeof thread> => ({
+      id,
+      title: id,
+      latestTurn: { turnId: "turn", state: status, completedAt: "2026-09-13T07:00:01.000Z" },
+      quietCompletion: quiet ? true : undefined,
+    });
+    state.shells.set("one", shell({ id: "owned" }, { id: "attached" }, { id: "lead" }));
+    app.start();
+    const owned = outcome("owned", "completed", true);
+    const attached = outcome("attached", "completed");
+    const lead = outcome("lead", "completed", true);
+    const titles = () =>
+      inFocus
+        ? state.toast.mock.calls.map(([toast]) => toast.title)
+        : TestNotification.sent.map(({ title }) => title);
+    state.shells.set("one", shell(owned, attached, lead));
+    expect(titles()).toEqual(["Thread completed"]);
+
+    const approval = { id: "owned", hasPendingApprovals: true, pendingRequestId: "approval" };
+    state.shells.set("one", shell(approval, attached, lead));
+    state.shells.set("one", shell({ ...approval, title: "Renamed" }, attached, lead));
+    state.shells.set(
+      "one",
+      shell(
+        {
+          ...approval,
+          hasPendingApprovals: false,
+          hasPendingUserInput: true,
+          pendingRequestId: "input",
+        },
+        attached,
+        lead,
+      ),
+    );
+    state.shells.set("one", shell(outcome("owned", "error"), attached, lead));
+    state.shells.set("one", shell(outcome("owned", "error"), attached, lead));
+
+    expect(titles()).toEqual([
+      "Thread completed",
+      "Approval needed",
+      "Input needed",
+      "Thread failed",
+    ]);
+    expect(state.sound).toHaveBeenCalledTimes(4);
+    if (inFocus) state.toast.mock.calls[1]?.[0].actionProps.onClick();
+    else TestNotification.sent[1]?.dispatchEvent(new Event("click"));
+    expect(state.navigate).toHaveBeenCalledWith({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: "one", threadId: "owned" },
+    });
+  },
+);
 
 it.each([false])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",

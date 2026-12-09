@@ -1,4 +1,8 @@
-import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
+import type {
+  OrchestrationV2RunStatus,
+  OrchestrationV2ThreadShell,
+  RunId,
+} from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
@@ -21,6 +25,7 @@ export interface BackgroundThreadSnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
+  readonly quietCompletion?: OrchestrationV2ThreadShell["quietCompletion"];
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
@@ -110,7 +115,12 @@ export function nextBackgroundThreadAnnouncement(
     // cancelled before it started) isn't the thread finishing. The shell then
     // only reports the latest run, so the working run's own ending stays quiet.
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
-    if (outcome !== null && thread.runId !== before.settledRunId && !anotherRunWorking) {
+    if (
+      outcome !== null &&
+      (thread.runStatus !== "completed" || !thread.quietCompletion) &&
+      thread.runId !== before.settledRunId &&
+      !anotherRunWorking
+    ) {
       announcements.push(resolve(msg`${{ status: outcome }}: ${{ title: thread.title }}`));
     }
   }

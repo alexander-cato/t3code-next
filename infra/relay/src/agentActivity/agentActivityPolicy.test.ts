@@ -4,6 +4,7 @@ import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
   attentionTransitionRows,
+  alertForTerminalAggregate,
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -90,4 +91,22 @@ describe("shared agent activity policy", () => {
     ).toBe(false);
     expect(shouldAlertForActivity({ ...input, nowMs: 180_000 })).toBe(false);
   });
+
+  it.each(["completed", "failed"] as const)(
+    "keeps a managed %s outcome on the activity card, even when it is the last agent",
+    (phase) => {
+      const managed = { ...state, phase, suppressAlert: true as const };
+      const previousAggregate = aggregate([state]);
+      const nextAggregate = aggregate([managed]);
+      const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
+      expect(nextAggregate.activeCount).toBe(0);
+      expect(nextAggregate.activities).toMatchObject([{ phase, threadId: state.threadId }]);
+      expect(terminalTransitionRows(input)).toEqual([]);
+      expect(alertForTerminalAggregate({ aggregate: nextAggregate, preferences })).toBeNull();
+      expect(shouldAlertForActivity({ ...managed, preferences, nowMs: 0 })).toBe(false);
+      expect(
+        terminalTransitionRows({ ...input, nextAggregate: aggregate([{ ...state, phase }]) }),
+      ).toHaveLength(1);
+    },
+  );
 });

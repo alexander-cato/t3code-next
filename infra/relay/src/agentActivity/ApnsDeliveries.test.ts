@@ -318,6 +318,81 @@ describe("ApnsDeliveries", () => {
     }).pipe(Effect.provide(layerFor({ attempts, queuedJobs })));
   });
 
+  it.effect("shows the last managed result without a Live Activity or standalone alert", () => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const managed = { ...state, phase: "completed" as const, suppressAlert: true as const };
+    const completed = {
+      ...aggregate,
+      activeCount: 0,
+      activities: [
+        {
+          ...aggregate.activities[0]!,
+          phase: managed.phase,
+          status: "Done",
+          suppressAlert: true as const,
+        },
+      ],
+    };
+    return Effect.gen(function* () {
+      const delivery = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* delivery.sendForTarget({
+        target: {
+          ...target,
+          push_token: "companion-token",
+          last_aggregate_json: JSON.stringify(aggregate),
+        },
+        aggregate: completed,
+        state: managed,
+        nowMs: 1_000,
+      });
+      yield* delivery.sendForTarget({
+        target: { ...target, push_token: "companion-token", activity_push_token: null },
+        aggregate: completed,
+        state: managed,
+        nowMs: 1_000,
+      });
+      expect(queuedJobs).toMatchObject([
+        { payload: { kind: "live_activity_update", aggregate: completed } },
+      ]);
+      expect(queuedJobs[0]?.payload.alert ?? null).toBeNull();
+    }).pipe(Effect.provide(layerFor({ attempts, queuedJobs })));
+  });
+
+  it.effect("skips a queued completion alert when the current activity has gone quiet", () => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const finished = { ...state, phase: "completed" as const };
+    const completed = {
+      ...aggregate,
+      activeCount: 0,
+      activities: [{ ...aggregate.activities[0]!, phase: finished.phase, status: "Done" }],
+    };
+    const device = { ...target, last_aggregate_json: JSON.stringify(aggregate) };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.sendForTarget({
+        target: device,
+        aggregate: completed,
+        state: finished,
+        nowMs: 0,
+      });
+      expect(queuedJobs[0]?.payload.alert).toMatchObject({ title: state.threadTitle });
+      yield* deliveries.processSignedJob(queuedJobs[0]!);
+      expect(attempts).toMatchObject([{ apnsReason: "Stale agent activity state skipped." }]);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          queuedJobs,
+          config: signingConfig,
+          currentTargets: [device],
+          activityStates: [{ ...finished, suppressAlert: true }],
+        }),
+      ),
+    );
+  });
+
   it.effect(
     "queues an alert while ending an active Live Activity when only Live Activities are disabled",
     () => {
