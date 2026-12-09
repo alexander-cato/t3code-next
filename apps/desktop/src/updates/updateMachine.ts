@@ -53,8 +53,10 @@ export function reduceDesktopUpdateStateOnCheckStart(
   checkedAt: string,
 ): DesktopUpdateState {
   const hasDownloadedUpdate = state.downloadedVersion !== null;
+  const { releaseNotesStatus, ...checking } = withoutTrackMismatch(state);
   return {
-    ...withoutTrackMismatch(state),
+    ...checking,
+    ...(hasDownloadedUpdate && releaseNotesStatus ? { releaseNotesStatus } : {}),
     status: "checking",
     checkedAt,
     releaseNotes: hasDownloadedUpdate ? state.releaseNotes : [],
@@ -137,8 +139,13 @@ export function reduceDesktopUpdateStateOnNoUpdate(
     };
   }
 
+  const {
+    releaseNotesStatus: _notesStatus,
+    earlyBuildVersion: _early,
+    ...upToDate
+  } = withoutTrackMismatch(state);
   return {
-    ...withoutTrackMismatch(state),
+    ...upToDate,
     status: "up-to-date",
     availableVersion: null,
     downloadedVersion: null,

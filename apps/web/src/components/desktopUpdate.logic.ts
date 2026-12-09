@@ -36,6 +36,10 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
   return state.downloadedVersion ?? state.availableVersion;
 }
 
+export function hasDesktopUpdateReleaseNotes(state: DesktopUpdateState): boolean {
+  return state.releaseNotes.length > 0 || state.releaseNotesStatus !== undefined;
+}
+
 export function getDesktopUpdateReleaseUrl(
   state: Pick<DesktopUpdateState, "earlyBuildVersion">,
   version: string | null,

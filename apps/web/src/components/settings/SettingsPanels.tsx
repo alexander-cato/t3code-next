@@ -48,6 +48,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateInstallConfirmationMessage,
+  hasDesktopUpdateReleaseNotes,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
@@ -102,6 +103,8 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SidebarUpdateReleaseNotes } from "../sidebar/SidebarUpdateReleaseNotes";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -356,7 +359,25 @@ function AboutVersionSection() {
       <SettingsRow
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
-        description={description}
+        description={
+          updateState &&
+          (action !== "none" || updateState.status === "downloading") &&
+          hasDesktopUpdateReleaseNotes(updateState) ? (
+            <>
+              {description}{" "}
+              <Popover>
+                <PopoverTrigger render={<Button size="xs" variant="link" />}>
+                  <T>Release notes</T>
+                </PopoverTrigger>
+                <PopoverPopup align="start" padding="compact">
+                  <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={updateState} />
+                </PopoverPopup>
+              </Popover>
+            </>
+          ) : (
+            description
+          )
+        }
         managed={updatesDenial}
         control={
           <Tooltip>

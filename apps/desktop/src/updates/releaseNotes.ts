@@ -1,24 +1,46 @@
 import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@t3tools/contracts";
 
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
-interface ElectronReleaseNoteInfo {
-  readonly version: string;
-  readonly note: string | null | undefined;
+export interface ReleaseNoteChange {
+  readonly text: string;
+  readonly sha?: string | undefined;
 }
 
-function isElectronReleaseNoteInfo(value: unknown): value is ElectronReleaseNoteInfo {
+export interface VersionedReleaseNotes {
+  readonly version: string;
+  readonly note?: string | null | undefined;
+  readonly changes?: ReadonlyArray<ReleaseNoteChange> | undefined;
+  readonly releasedAt?: string | undefined;
+}
+
+function isVersionedReleaseNotes(value: unknown): value is VersionedReleaseNotes {
   if (typeof value !== "object" || value === null) return false;
-  const candidate = value as { readonly version?: unknown; readonly note?: unknown };
+  const candidate = value as {
+    readonly version?: unknown;
+    readonly note?: unknown;
+    readonly changes?: unknown;
+    readonly releasedAt?: unknown;
+  };
   return (
     typeof candidate.version === "string" &&
-    (typeof candidate.note === "string" || candidate.note === null || candidate.note === undefined)
+    (typeof candidate.note === "string" ||
+      candidate.note === null ||
+      candidate.note === undefined) &&
+    (candidate.releasedAt === undefined || typeof candidate.releasedAt === "string") &&
+    (candidate.changes === undefined ||
+      (Array.isArray(candidate.changes) &&
+        candidate.changes.every(
+          (item: unknown) =>
+            typeof item === "object" &&
+            item !== null &&
+            "text" in item &&
+            typeof item.text === "string" &&
+            (!("sha" in item) || typeof item.sha === "string"),
+        )))
   );
 }
-
-const MAX_RELEASE_NOTE_GROUPS = 6;
-const MAX_RELEASE_NOTE_ITEMS_PER_GROUP = 8;
-const MAX_RELEASE_NOTE_ITEM_LENGTH = 220;
 
 const HTML_ENTITY_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
   ["amp", "&"],
@@ -54,26 +76,36 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
-function stripMarkup(input: string, keepBold = false): string {
-  const markdown = decodeHtmlEntities(
-    input
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<li\b[^>]*>/gi, "\n- ")
-      .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
-      .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
-      .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<[^>]*>/g, "")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
-  );
-  return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
+function linkedPullRequest(text: string): string | undefined {
+  const pullUrl = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/i;
+  const attribution = text.split(/\sby\s+(?:<a\b[^>]*>)?@[-\w]+(?:<\/a>)?\s+in\s+/i).at(-1);
+  const link = pullUrl.exec(attribution ?? "") ?? pullUrl.exec(text);
+  return link ? `pr:${link[1]?.toLowerCase()}#${link[2]}` : undefined;
 }
 
-function truncateReleaseNoteItem(item: string): string {
-  if (item.length <= MAX_RELEASE_NOTE_ITEM_LENGTH) return item;
-  return `${item
-    .slice(0, MAX_RELEASE_NOTE_ITEM_LENGTH - 3)
-    .replace(/\p{Surrogate}$/u, "")
-    .trimEnd()}...`;
+interface NoteLine extends ReleaseNoteChange {
+  readonly pullRequest?: string | undefined;
+}
+
+function releaseNoteLines(input: string, keepBold = false): ReadonlyArray<NoteLine> {
+  return input
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
+    .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
+    .split("\n")
+    .map((line) => {
+      const markdown = decodeHtmlEntities(
+        line
+          .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
+      );
+      return {
+        text: keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1"),
+        pullRequest: linkedPullRequest(line),
+      };
+    });
 }
 
 function normalizeReleaseNoteLine(line: string): string {
@@ -91,25 +123,23 @@ function isIgnoredReleaseNoteLine(line: string): boolean {
     normalized === "whats changed" ||
     normalized.startsWith("compare: ") ||
     normalized.includes("/compare/") ||
-    // The feed's HTML footer loses its compare URL to stripMarkup, leaving only the range.
+    // The feed's HTML footer loses its compare URL, leaving only the range.
     /^full changelog: \S+\.\.\.\S+$/.test(normalized)
   );
 }
 
-type ExtractedReleaseNoteItems = Omit<DesktopUpdateReleaseNote, "version" | "releasedAt">;
+type ExtractedReleaseNoteItems = Pick<DesktopUpdateReleaseNote, "intro" | "stats" | "footer"> & {
+  readonly changes: ReadonlyArray<NoteLine>;
+};
 
 /** Older generated notes have a highlights paragraph followed by a separate list of fixes. */
 function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
   let stats: string | undefined;
   let footer: string | undefined;
   const intro: string[] = [];
-  const items: string[] = [];
-  for (const rawLine of stripMarkup(summary, true).split("\n")) {
-    const line = rawLine
-      .trim()
-      .replace(/\s+/g, " ")
-      .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
-      .trim();
+  const changes: NoteLine[] = [];
+  for (const { text, pullRequest } of releaseNoteLines(summary, true)) {
+    const line = text.trim().replace(/\s+/g, " ");
     const plain = line.replace(/\*\*([^*]+)\*\*/g, "$1");
     if (/^### Plus \d+ more /.test(plain)) {
       footer = plain.slice(4);
@@ -121,43 +151,68 @@ function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
       continue;
     }
     if (/^[-*]\s+/.test(line)) {
-      items.push(line.replace(/^[-*]\s+/, ""));
+      changes.push({ text: line.replace(/^[-*]\s+/, ""), pullRequest });
     } else {
       intro.push(plain);
     }
   }
   return {
-    items,
-    totalItems: items.length + intro.length,
+    changes,
     ...(intro.length > 0 ? { intro: intro.join(" ") } : {}),
     ...(stats ? { stats } : {}),
     ...(footer ? { footer } : {}),
   };
 }
 
-function extractReleaseNoteItems(note: string | null | undefined): ExtractedReleaseNoteItems {
-  if (!note) return { items: [], totalItems: 0 };
-
-  // Generated summaries fold GitHub's full list under this exact <details> block.
-  const summaryEnd = note.search(/<details>\s*<summary>\s*Full changelog\s*<\/summary>/i);
-  if (summaryEnd >= 0) return extractReleaseNoteSummary(note.slice(0, summaryEnd));
-  const items: string[] = [];
-  let totalItems = 0;
-  for (const rawLine of stripMarkup(note).split("\n")) {
-    const item = rawLine
+function extractChangeList(note: string): ExtractedReleaseNoteItems {
+  const changes: NoteLine[] = [];
+  for (const { text, pullRequest } of releaseNoteLines(note)) {
+    const item = text
       .trim()
       .replace(/^[-*]\s+/, "")
       .replace(/^\d+[.)]\s+/, "")
       .replace(/\s+/g, " ");
     const normalized = normalizeReleaseNoteLine(item);
     if (normalized === "new contributors" || normalized === "full changelog") break;
-    if (/^#{1,6}\s+/.test(item)) continue;
-    if (isIgnoredReleaseNoteLine(item)) continue;
-    totalItems += 1;
-    items.push(truncateReleaseNoteItem(item));
-    if (items.length > MAX_RELEASE_NOTE_ITEMS_PER_GROUP) items.shift();
+    if (/^#{1,6}\s+/.test(item) || isIgnoredReleaseNoteLine(item)) continue;
+    changes.push({ text: item, pullRequest });
   }
-  return { items: items.toReversed(), totalItems };
+  return { changes: changes.toReversed() };
+}
+
+function extractReleaseNoteItems(note: string | null | undefined): ExtractedReleaseNoteItems {
+  if (!note) return { changes: [] };
+
+  const folded = /<details>\s*<summary>\s*Full changelog\s*<\/summary>/i.exec(note);
+  if (!folded) return extractChangeList(note);
+  const fullStart = folded.index + folded[0].length;
+  const fullEnd = note.toLowerCase().indexOf("</details>", fullStart);
+  const full = fullEnd === -1 ? "" : note.slice(fullStart, fullEnd);
+  // CCode folds links to source comparisons here. Upstream folds the actual list of changes.
+  return /(?:^|\n)\s*#{1,6}\s+What'?s Changed\b/i.test(full)
+    ? extractChangeList(full)
+    : extractReleaseNoteSummary(note.slice(0, folded.index));
+}
+
+function changeKey(item: string): string {
+  return normalizeReleaseNoteLine(
+    item
+      .replace(/\*\*/g, "")
+      .replace(/^(?:CCode|T3 Code \(Upstream\)):\s*/i, "")
+      .replace(/\s+by @[-\w]+ in \S+$/i, "")
+      .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
+      .replace(/^(?:feat|fix|perf|revert)(?:\([^)]+\))?!?:\s*/i, "")
+      .replace(/[.!]$/, ""),
+  );
+}
+
+function changeIdentity(change: NoteLine, repository: string | undefined): string | undefined {
+  const link = change.pullRequest ?? linkedPullRequest(change.text);
+  if (link !== undefined) return link;
+  const number = /(?:\(#(\d+)\)|\sby\s+@[-\w]+ in #(\d+))[.!]?$/.exec(change.text);
+  const pullRequest = number?.[1] ?? number?.[2];
+  if (pullRequest !== undefined) return `pr:${repository?.toLowerCase() ?? ""}#${pullRequest}`;
+  return change.sha ? `commit:${change.sha}` : undefined;
 }
 
 // The update feed dates only the offered version; prerelease versions carry their UTC build day.
@@ -167,11 +222,6 @@ function resolveReleasedAt(version: string, offeredVersion: string, releaseDate?
   if (version === offeredVersion && releaseDate) return releaseDate;
   const day = PRERELEASE_BUILD_DAY.exec(version);
   return day ? `${day[1]}-${day[2]}-${day[3]}` : undefined;
-}
-
-interface NormalizedDesktopUpdateReleaseNotes {
-  readonly releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
-  readonly omittedReleaseCount: number;
 }
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -190,36 +240,94 @@ export function releaseNotesOfOfferedVersion(info: {
   return namesVersion.test(info.releaseName) ? info.releaseNotes : undefined;
 }
 
-/** fullChangelog includes all greater semvers, so preview cuts sort above nightlies of the same base version. */
+export function isReleaseOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
+  return (
+    parseSemver(version) !== null &&
+    cliReleaseChannelOf(version) !== "preview" &&
+    desktopUpdateChannelOf(version) === channel
+  );
+}
+
+export function isVersionInUpdateRange(
+  version: string,
+  currentVersion: string,
+  offeredVersion: string,
+): boolean {
+  return compareSemverVersions(currentVersion, offeredVersion) < 0
+    ? compareSemverVersions(version, currentVersion) > 0 &&
+        compareSemverVersions(version, offeredVersion) <= 0
+    : version === offeredVersion;
+}
+
 export function normalizeDesktopUpdateReleaseNotes(
   releaseNotes: unknown,
-  fallbackVersion: string,
+  currentVersion: string,
+  offeredVersion: string,
   channel: DesktopUpdateChannel,
   releaseDate?: string,
-): NormalizedDesktopUpdateReleaseNotes {
-  const rawNotes = (
+  repository?: string,
+): ReadonlyArray<DesktopUpdateReleaseNote> {
+  const rawNotes =
     typeof releaseNotes === "string"
-      ? [{ version: fallbackVersion, note: releaseNotes }]
+      ? [{ version: offeredVersion, note: releaseNotes }]
       : Array.isArray(releaseNotes)
-        ? releaseNotes.filter(isElectronReleaseNoteInfo)
-        : []
-  ).filter((entry) => desktopUpdateChannelOf(entry.version) === channel);
+        ? releaseNotes.filter(isVersionedReleaseNotes)
+        : [];
+  const byVersion = new Map<string, VersionedReleaseNotes>();
+  for (const entry of rawNotes) {
+    if (
+      (entry.note || entry.changes?.length) &&
+      (entry.version === offeredVersion || isReleaseOnTrack(entry.version, channel)) &&
+      isVersionInUpdateRange(entry.version, currentVersion, offeredVersion) &&
+      !byVersion.has(entry.version)
+    ) {
+      byVersion.set(entry.version, entry);
+    }
+  }
 
-  const normalizedNotes = rawNotes.flatMap((entry) => {
-    const note = extractReleaseNoteItems(entry.note);
-    if (note.totalItems === 0 && !note.stats) return [];
-    const releasedAt = resolveReleasedAt(entry.version, fallbackVersion, releaseDate);
-    return [
-      {
-        version: entry.version,
-        ...note,
-        ...(releasedAt ? { releasedAt } : {}),
-      },
-    ];
-  });
+  const knownByTitle = new Map<string, string | null>();
+  const parsed = [...byVersion.values()]
+    .sort((a, b) => compareSemverVersions(a.version, b.version))
+    .map((entry) => {
+      const { changes: authoredChanges, ...note } = extractReleaseNoteItems(entry.note);
+      const changes = entry.changes?.toReversed() ?? authoredChanges;
+      const keyed = changes.map((change) => {
+        const title = changeKey(change.text);
+        const identity = changeIdentity(change, repository);
+        if (identity !== undefined) {
+          const previous = knownByTitle.get(title);
+          knownByTitle.set(
+            title,
+            previous === undefined || previous === identity ? identity : null,
+          );
+        }
+        return { title, identity, text: change.text };
+      });
+      return { entry, note, keyed };
+    });
 
-  return {
-    releaseNotes: normalizedNotes.slice(0, MAX_RELEASE_NOTE_GROUPS),
-    omittedReleaseCount: Math.max(0, normalizedNotes.length - MAX_RELEASE_NOTE_GROUPS),
-  };
+  const seen = new Set<string>();
+  // Attribute an overlapping change to the first release in which it appeared.
+  return parsed
+    .flatMap(({ entry, note, keyed }) => {
+      const items = keyed.flatMap(({ title, identity, text }) => {
+        const key = identity ?? knownByTitle.get(title) ?? `title:${title}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [text.replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")];
+      });
+      if (items.length === 0 && !note.intro) return [];
+      const releasedAt =
+        entry.releasedAt ?? resolveReleasedAt(entry.version, offeredVersion, releaseDate);
+      return [
+        {
+          version: entry.version,
+          ...note,
+          items,
+          totalItems: items.length + (note.intro ? 1 : 0),
+          ...(releasedAt ? { releasedAt } : {}),
+        },
+      ];
+    })
+    .reverse();
 }
