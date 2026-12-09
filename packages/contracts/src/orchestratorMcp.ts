@@ -596,7 +596,7 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   threadId: ThreadId,
   runId: Schema.optional(RunId),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
-    description: "Default 30000, max 45000.",
+    description: "Ms cap; omit for longest.",
   }),
   untilDelegatedWorkSettled: Schema.optional(
     Schema.Boolean.annotate({

@@ -5035,6 +5035,103 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect(
+    "forwards serviceTier on thread/start and thread/resume and keeps a 15-minute idle timeout",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const scenario = "codex-service-tier-thread-params";
+          const nativeThreadId = `native-${scenario}-thread`;
+          const secondNativeThreadId = `native-${scenario}-second`;
+          const preamble = codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "unused-turn",
+            prompt: "unused-prompt",
+          }).slice(0, 5);
+          const secondStartReply = codexReplayPreamble({
+            nativeThreadId: secondNativeThreadId,
+            nativeTurnId: "unused-turn",
+            prompt: "unused-prompt",
+          }).find((entry) => entry.type === "emit_inbound" && entry.label === "thread/start");
+          if (secondStartReply?.type !== "emit_inbound") {
+            throw new Error("expected thread/start reply");
+          }
+          const transcript = makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble,
+              {
+                type: "expect_outbound",
+                label: "thread/start with serviceTier",
+                frame: {
+                  id: 3,
+                  method: "thread/start",
+                  params: {
+                    serviceTier: "default",
+                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                  },
+                },
+              },
+              {
+                ...secondStartReply,
+                label: "thread/start with serviceTier",
+                frame: { ...(secondStartReply.frame as Record<string, unknown>), id: 3 },
+              },
+              {
+                type: "expect_outbound",
+                label: "thread/resume with serviceTier",
+                frame: {
+                  id: 4,
+                  method: "thread/resume",
+                  params: {
+                    threadId: secondNativeThreadId,
+                    excludeTurns: true,
+                    serviceTier: "fast",
+                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "thread/resume with serviceTier",
+                frame: {
+                  id: 4,
+                  result: { thread: { id: secondNativeThreadId, updatedAt: 1782622450 } },
+                },
+              },
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          assert.equal(harness.runtime.idleTimeoutMs, 15 * 60_000);
+          const started = yield* harness.runtime.ensureThread({
+            threadId: ThreadId.make(`thread-${scenario}-second`),
+            modelSelection: {
+              ...CODEX_TEST_MODEL_SELECTION,
+              options: [{ id: "serviceTier", value: "default" }],
+            },
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          });
+          yield* harness.runtime.resumeThread({
+            providerThread: started,
+            modelSelection: {
+              ...CODEX_TEST_MODEL_SELECTION,
+              options: [{ id: "serviceTier", value: "fast" }],
+            },
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          });
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+  );
+
   // regression: a thread loaded without its effort ignored a higher turn/start effort
   it.effect("resumes and forks a thread at the selected reasoning effort", () =>
     Effect.gen(function* () {
