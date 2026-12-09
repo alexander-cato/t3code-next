@@ -15560,6 +15560,7 @@
   "f26ff5861e819ae9": "Weitere Anbieter",
   "b52d5696e3dd83ca": "Manuell eingeben",
   "c3f9fa259cdecbbd": ["Eine installierte ACP-Programmdatei auf ", ["environment"], " ausführen."],
+  "13808b1bb5acbf32": "Führt das installierte omp im ACP-Modus aus.",
   "75f79257fbe9b637": "Gib eine offizielle Registry-ID und ggf. eine lokale Programmdatei oder Auth-Überschreibung ein.",
   "27fc1a3908e0c7bd": ["Dokumentation für ", ["name"], " (", ["id"], ") öffnen"],
   "9d8cb9dccddedf93": ["Quellcode für ", ["name"], " (", ["id"], ") öffnen"],

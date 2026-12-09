@@ -55,7 +55,11 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
   AcpRegistrySearchStep: ((props: {
     onPrepared: (agent: AcpRegistrySearchAgent) => void;
     onManualConfiguration: () => void;
-    onLocalConfiguration: () => void;
+    onLocalConfiguration: (preset?: {
+      label: string;
+      commandPath: string;
+      commandArgs: ReadonlyArray<string>;
+    }) => void;
   }) => (
     <div>
       <button type="button" onClick={() => props.onPrepared(preparedAgent)}>
@@ -64,8 +68,20 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
       <button type="button" onClick={props.onManualConfiguration}>
         Enter registry agent
       </button>
-      <button type="button" onClick={props.onLocalConfiguration}>
+      <button type="button" onClick={() => props.onLocalConfiguration()}>
         Use local command
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          props.onLocalConfiguration({
+            label: "Oh My Pi",
+            commandPath: "omp",
+            commandArgs: ["acp"],
+          })
+        }
+      >
+        Use Oh My Pi
       </button>
     </div>
   )) as never,
@@ -234,6 +250,30 @@ describe("AddProviderInstanceDialog environment routing", () => {
       },
     });
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
+    expect(signInStep()).toBeNull();
+  });
+
+  it("prefills a local command preset that can still be edited before saving", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use Oh My Pi");
+    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe("omp");
+    expect(input('input[aria-label="Argument 1"]').value).toBe("acp");
+    await click("Next");
+    expect(input("#add-provider-label").value).toBe("Oh My Pi");
+    await click("Add instance");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "acpRegistry_oh_my_pi",
+      instance: {
+        driver: "acpRegistry",
+        enabled: true,
+        displayName: "Oh My Pi",
+        config: { source: "local", commandPath: "omp", commandArgs: ["acp"] },
+      },
+    });
     expect(signInStep()).toBeNull();
   });
 });
