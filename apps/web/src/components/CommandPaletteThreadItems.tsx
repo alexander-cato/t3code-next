@@ -18,6 +18,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
+import {
+  OrchestratorOwnershipMark,
+  useThreadOwnership,
+} from "./orchestrator/OrchestratorOwnershipMark";
 
 import {
   applyProviderInstanceSettings,
@@ -113,6 +117,14 @@ type PaletteActiveThread = {
   readonly id: ThreadId;
 };
 
+function PaletteThreadOwnership({ thread }: { readonly thread: PaletteActiveThread }) {
+  const ownership = useThreadOwnership({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
+  return ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />;
+}
+
 /**
  * Every visible thread as a palette item. Its own hook, so the rows are cached on the
  * threads alone and keep their identity while the query changes.
@@ -141,7 +153,12 @@ function useThreadActionItems(input: {
       ...(activeThread ? { activeThread } : {}),
       projectByKey,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-      renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
+      renderLeadingContent: (thread) => (
+        <>
+          <ThreadRowLeadingStatus thread={thread} />
+          <PaletteThreadOwnership thread={thread} />
+        </>
+      ),
       renderTrailingContent: (thread) => (
         <>
           <PaletteThreadPullRequestNumber thread={thread} />

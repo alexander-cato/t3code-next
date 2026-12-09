@@ -31,15 +31,28 @@ it("nests orchestrators and agents in play, and leaves settled agents in the thr
         projectId,
         title: "Checkout",
         createdAt: "2026-12-08T00:00:00.000Z",
-        agents: [agent("open", false), agent("done", true)],
+        agents: [
+          agent("open", false),
+          { ...agent("attached", false), addedBy: "user" },
+          agent("done", true),
+        ],
         olderAgentCount: 0,
         contextUpdatedAt: null,
       },
     ],
   };
   const arranged = arrangeOrchestrators([[environmentId, list]]);
-  expect([...arranged.nestedThreadKeys]).toEqual([key("orchestrator:a"), key("open")]);
+  expect([...arranged.nestedThreadKeys]).toEqual([
+    key("orchestrator:a"),
+    key("open"),
+    key("attached"),
+  ]);
   expect(arranged.ownerByThreadKey.get(key("done"))?.title).toBe("Checkout");
+  expect(arranged.ownerByThreadKey.get(key("attached"))?.title).toBe("Checkout");
+  expect([...arranged.ownedThreadTitleByKey]).toEqual([
+    [key("open"), "Checkout"],
+    [key("done"), "Checkout"],
+  ]);
   // Filtered to another project, where the orchestrator has no row to list its agent under.
   expect([...nestedThreadKeysIn(arranged, new Set(["env:elsewhere"]))]).toEqual([
     key("orchestrator:a"),

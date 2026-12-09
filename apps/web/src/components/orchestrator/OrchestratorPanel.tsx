@@ -103,7 +103,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId } = threadRef;
   const projectId = useQuietThreadShell(threadRef)?.projectId;
   const standings = useProjectStandings();
-  const { ownerByThreadKey } = useOrchestratorArrangement();
+  const { ownerByThreadKey, ownedThreadTitleByKey } = useOrchestratorArrangement();
   const projects = useProjects();
   const { settleThread } = useThreadActions();
   const canSetAgent = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
@@ -138,15 +138,11 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
     );
   }
 
-  const isOwnedAgent = (chat: { readonly id: ScopedThreadRef["threadId"] }) =>
+  const isAgent = (chat: { readonly id: ScopedThreadRef["threadId"] }) =>
     ownerByThreadKey.get(threadKey(scopeThreadRef(environmentId, chat.id)))?.threadId ===
     threadRef.threadId;
 
-  const { agentGroups, otherChats, counts } = partitionOrchestratorChats(
-    chats,
-    isOwnedAgent,
-    filter,
-  );
+  const { agentGroups, otherChats, counts } = partitionOrchestratorChats(chats, isAgent, filter);
   const showFilterBar = counts.agents > 0 || counts.needsYou > 0;
   const showNeedsYouFilter = counts.needsYou > 0 || filter === "needs-you";
 
@@ -237,6 +233,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
                         chat={chat}
                         state={state}
                         isAgent
+                        ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
                         otherProjectTitle={projectTitleFor(chat.projectId)}
                         canSettle={canSettle}
                         canToggleAgent={canSetAgent}
@@ -277,6 +274,7 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
                     chat={chat}
                     state={state}
                     isAgent={false}
+                    ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
                     canSettle={canSettle}
                     canToggleAgent={eligible}
                     onSettle={() => void handleSettle(ref)}

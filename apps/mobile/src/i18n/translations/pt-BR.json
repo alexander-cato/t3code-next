@@ -11829,7 +11829,6 @@
   "4ea55a4b7c0c714f": "Chats",
   "849cb5f34ffccc35": "Ouvindo",
   "b0b8205aa2592bd7": "Contexto",
-  "f21d2e7f898817fd": "Agente",
   "ef4e8ef2caca3c9d": "Remover do orquestrador",
   "3277d73c9d44dfe2": "Adicionar ao orquestrador",
   "65ff7a73d8dec280": "Mostrar todos os chats",
@@ -14191,5 +14190,6 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "ff8bd18cbf2f6d19": ["Pertence a ", ["orchestrator"]]
 }

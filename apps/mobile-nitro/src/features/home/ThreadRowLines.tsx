@@ -104,6 +104,21 @@ const BADGE_PRESSABLE_LAYOUT = {
 const FADE_OPACITY = 0.55;
 const FADE_STYLE = { opacity: FADE_OPACITY } as const;
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
+const OWNERSHIP_LAYOUT = { maxWidth: 96, flexShrink: 0 } as const;
+
+export function ThreadOwnershipLabel(props: { readonly label: string; readonly color: string }) {
+  return (
+    <Text
+      fontSize={11}
+      fontWeight="medium"
+      color={props.color}
+      numberOfLines={1}
+      layout={OWNERSHIP_LAYOUT}
+    >
+      {props.label}
+    </Text>
+  );
+}
 
 export interface ThreadRowPrDisplay {
   readonly icon: string;
@@ -117,6 +132,7 @@ export interface ThreadRowItemContent {
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly ownershipLabel?: string | undefined;
   readonly titleDimmed?: boolean;
   /** Draws the title at regular weight: the row is busy, or read with nothing new. */
   readonly recede?: boolean;
@@ -195,8 +211,8 @@ export function renderThreadRowToken(
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
 
   switch (token.id) {
-    case "title":
-      return (
+    case "title": {
+      const title = (
         <Text
           fontSize={16}
           lineHeight={TITLE_LINE_HEIGHT}
@@ -210,6 +226,15 @@ export function renderThreadRowToken(
           {content.title}
         </Text>
       );
+      return content.ownershipLabel === undefined ? (
+        title
+      ) : (
+        <View layout={INLINE_ROW_LAYOUT}>
+          <View layout={FLEX_SHRINK_LAYOUT}>{title}</View>
+          <ThreadOwnershipLabel label={content.ownershipLabel} color={foreground} />
+        </View>
+      );
+    }
     case "projectIcon": {
       if (content.project === null) return null;
       const favicon = (

@@ -22217,7 +22217,6 @@
   ],
   "2f2ea701220e5166": [["time"], "に更新"],
   "b51f8e87e82a372b": ["Open pull request #", ["number"]],
-  "8ed77b44945416ea": "エージェント",
   "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
   "aad5a5d9845ece1b": ["Settle ", ["title"]],
   "bc730a7814edc269": "Peek in right panel",
@@ -23151,5 +23150,6 @@
   "938f9378f49f86f8": "デバッグ (F5)",
   "f7e5677382908df8": "デバッグ中",
   "77b7aa6cc8323d47": "問題",
-  "f47cf498d7790c76": "このファイルに問題はありません"
+  "f47cf498d7790c76": "このファイルに問題はありません",
+  "ff8bd18cbf2f6d19": [["orchestrator"], " が所有"]
 }

@@ -60,6 +60,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
+import { useOrchestratorOwnedThreadTitle } from "../../state/orchestrators.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -85,6 +86,7 @@ import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
   renderThreadRowToken,
+  ThreadOwnershipLabel,
   ThreadRowLines,
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
@@ -658,6 +660,7 @@ interface ThreadCardLive {
 }
 
 interface ThreadCardProps {
+  readonly ownershipLabel?: string | undefined;
   readonly thread: EnvironmentThreadShell;
   readonly wokeAt: string | null;
   readonly pinned: boolean;
@@ -765,6 +768,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
+        ownershipLabel: props.ownershipLabel,
         titleDimmed: thread.titleRegeneration != null,
         recede: card.recede,
         fade: card.fade,
@@ -989,6 +993,9 @@ function defaultThreadCard(
         >
           {thread.title}
         </Text>
+        {props.ownershipLabel === undefined ? null : (
+          <ThreadOwnershipLabel label={props.ownershipLabel} color={tone.foreground} />
+        )}
         <View layout={STATUS_CLUSTER_LAYOUT}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -1143,6 +1150,12 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item, context } = props;
   const { thread, variant } = item.item;
+  const owner = useOrchestratorOwnedThreadTitle({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
+  const orchestrator = owner?.trim() || m(msg`Orchestrator`);
+  const ownershipLabel = owner === undefined ? undefined : m(msg`Owned by ${{ orchestrator }}`);
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;
@@ -1491,6 +1504,7 @@ function ThreadListRowView(props: ThreadRowData) {
         {(usesCustomLayout || outline ? threadCardLines : defaultThreadCard)(
           {
             thread,
+            ownershipLabel,
             wokeAt: item.item.wokeAt,
             pinned: item.item.pinned,
             hasQueuedMessages: item.hasQueuedMessages,
@@ -1558,6 +1572,9 @@ function ThreadListRowView(props: ThreadRowData) {
             />
           )}
         </View>
+        {ownershipLabel === undefined ? null : (
+          <ThreadOwnershipLabel label={ownershipLabel} color={tone.foreground} />
+        )}
         {hostPressure === null ? null : (
           <ThreadHostPressureIcon
             note={hostPressure}
@@ -1636,6 +1653,9 @@ function ThreadListRowView(props: ThreadRowData) {
     </>
   );
   if (selectionMode) {
+    const selectionTitle = multiSelected
+      ? m(msg`${{ title: thread.title }} (selected)`)
+      : m(msg`${{ title: thread.title }} (not selected)`);
     return (
       <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
@@ -1644,9 +1664,7 @@ function ThreadListRowView(props: ThreadRowData) {
           onSelect={() => {}}
           onPress={() => context.onToggleMultiSelect(thread)}
           accessibilityTitle={
-            multiSelected
-              ? m(msg`${{ title: thread.title }} (selected)`)
-              : m(msg`${{ title: thread.title }} (not selected)`)
+            ownershipLabel === undefined ? selectionTitle : `${selectionTitle}, ${ownershipLabel}`
           }
         />
       </View>

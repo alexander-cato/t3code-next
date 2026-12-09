@@ -18,6 +18,7 @@ import type { OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
 import {
   CHAT_ATTENTION_LABELS,
   type ChatPullRequestPill,
@@ -159,13 +160,13 @@ export function OrchestratorChatPopoverRow({
   hostRef,
   chat,
   state,
-  isAgent,
+  ownerTitle,
   onOpen,
 }: {
   readonly hostRef: ScopedThreadRef;
   readonly chat: EnvironmentThreadShell;
   readonly state: OpenChatState;
-  readonly isAgent: boolean;
+  readonly ownerTitle: string | null;
   readonly onOpen?: () => void;
 }) {
   const gt = useGT();
@@ -175,6 +176,7 @@ export function OrchestratorChatPopoverRow({
   const attention = state === "needs-you" ? chatAttentionReason(chat) : null;
   const pr = chatPullRequestPill(chat);
   const activityAt = chatActivityTimestamp(chat);
+  const ownership = useOrchestratorOwnership(ownerTitle);
 
   const peek = () => {
     onOpen?.();
@@ -200,6 +202,7 @@ export function OrchestratorChatPopoverRow({
       >
         <span className="flex min-w-0 items-center gap-2">
           <ChatStateDot state={state} label />
+          {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-foreground">
             {chat.title}
           </span>
@@ -207,17 +210,12 @@ export function OrchestratorChatPopoverRow({
             <RelativeTime at={activityAt} />
           </span>
         </span>
-        {attention !== null || pr !== null || chat.branch !== null || isAgent ? (
+        {attention !== null || pr !== null || chat.branch !== null ? (
           <span className="flex flex-wrap items-center gap-1.5 pl-3.5 text-2xs text-muted-foreground">
             {attention !== null ? (
               <Badge size="sm" variant="warning">
                 {messages(CHAT_ATTENTION_LABELS[attention])}
               </Badge>
-            ) : null}
-            {isAgent ? (
-              <span className="shrink-0">
-                {gt({ context: "a chat that works for the orchestrator" })`Agent`}
-              </span>
             ) : null}
             {chat.branch !== null ? (
               <span className="inline-flex max-w-28 items-center gap-0.5 truncate font-mono">
@@ -256,6 +254,7 @@ export function OrchestratorChatCard({
   chat,
   state,
   isAgent,
+  ownerTitle,
   otherProjectTitle,
   canSettle,
   canToggleAgent,
@@ -266,6 +265,7 @@ export function OrchestratorChatCard({
   readonly chat: EnvironmentThreadShell;
   readonly state: OpenChatState;
   readonly isAgent: boolean;
+  readonly ownerTitle: string | null;
   readonly otherProjectTitle?: string | undefined;
   readonly canSettle: boolean;
   readonly canToggleAgent: boolean;
@@ -276,6 +276,7 @@ export function OrchestratorChatCard({
   const messages = useMessages();
   const router = useRouter();
   const trigger = useSideThreadTrigger();
+  const ownership = useOrchestratorOwnership(ownerTitle);
 
   const attention = state === "needs-you" ? chatAttentionReason(chat) : null;
   const pr = chatPullRequestPill(chat);
@@ -294,7 +295,7 @@ export function OrchestratorChatCard({
     <div
       className={cn(
         "group/chat-card relative rounded-lg border px-2.5 py-2 transition-colors",
-        isAgent
+        ownership !== null
           ? "border-border/50 bg-background/40 hover:border-border hover:bg-accent/35"
           : "border-transparent hover:border-border/60 hover:bg-accent/35",
       )}
@@ -315,6 +316,7 @@ export function OrchestratorChatCard({
           })}
         >
           <ChatStateDot state={state} label />
+          {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <span dir="auto" className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
             {chat.title}
           </span>

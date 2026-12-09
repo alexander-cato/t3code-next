@@ -2,12 +2,12 @@ import "~/index.css";
 
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  arrangeOrchestrators,
   type EnvironmentOrchestrator,
   type OrchestratorArrangement,
   type ProjectStanding,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
@@ -46,6 +46,7 @@ const mockState = vi.hoisted(() => ({
   arrangement: {
     orchestrators: [] as EnvironmentOrchestrator[],
     ownerByThreadKey: new Map<string, EnvironmentOrchestrator>(),
+    ownedThreadTitleByKey: new Map<string, string>(),
     nestedThreadKeys: new Set<string>(),
   } as OrchestratorArrangement,
   shells: [] as EnvironmentThreadShell[],
@@ -174,6 +175,7 @@ function setup() {
   mockState.arrangement = {
     orchestrators: [],
     ownerByThreadKey: new Map(),
+    ownedThreadTitleByKey: new Map(),
     nestedThreadKeys: new Set(),
   };
   mockState.shells = [];
@@ -265,7 +267,7 @@ function seedProjectChats() {
         threadId: waitingAgent.id,
         projectId,
         title: waitingAgent.title,
-        addedBy: "user",
+        addedBy: "orchestrator",
         settled: false,
       },
       {
@@ -294,14 +296,7 @@ function seedProjectChats() {
       },
     ],
   ]);
-  mockState.arrangement = {
-    orchestrators: [owner],
-    ownerByThreadKey: new Map([
-      [threadKey(scopeThreadRef(environmentId, waitingAgent.id)), owner],
-      [threadKey(scopeThreadRef(environmentId, idleAgent.id)), owner],
-    ]),
-    nestedThreadKeys: new Set(),
-  };
+  mockState.arrangement = arrangeOrchestrators([[environmentId, { orchestrators: [owner] }]]);
   mockState.shells = [mockState.quietShell!, waitingAgent, idleAgent];
   return { waitingAgent, idleAgent, otherProjectChat, owner };
 }
@@ -348,9 +343,17 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(screen.getByText("Other project chats")).toBeVisible();
     await expect.element(screen.getByText("Question")).toBeVisible();
     await expect.element(screen.getByText("#108")).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("button", { name: /Owned by Server orchestrator/ })
+          .getByText(waitingAgent.title),
+      )
+      .toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: /Agents/i }));
     await expect.element(screen.getByText(waitingAgent.title)).toBeVisible();
+    await expect.element(screen.getByText(idleAgent.title)).toBeVisible();
     await expect.element(screen.getByText(otherProjectChat.title)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Needs you 1" }));

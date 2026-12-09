@@ -23359,7 +23359,6 @@
   ],
   "2f2ea701220e5166": ["Mis à jour ", ["time"]],
   "b51f8e87e82a372b": ["Open pull request #", ["number"]],
-  "8ed77b44945416ea": "Agent",
   "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
   "aad5a5d9845ece1b": ["Settle ", ["title"]],
   "bc730a7814edc269": "Peek in right panel",
@@ -24320,5 +24319,6 @@
   "938f9378f49f86f8": "Déboguer (F5)",
   "f7e5677382908df8": "Débogage en cours",
   "77b7aa6cc8323d47": "Problèmes",
-  "f47cf498d7790c76": "Aucun problème dans ce fichier"
+  "f47cf498d7790c76": "Aucun problème dans ce fichier",
+  "ff8bd18cbf2f6d19": ["Appartient à ", ["orchestrator"]]
 }
