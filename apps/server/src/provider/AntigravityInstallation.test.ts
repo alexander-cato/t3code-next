@@ -266,6 +266,77 @@ const expectPreviousRelease = Effect.fn("test.expectPreviousAntigravityRelease")
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity installation", (it) => {
+  it.effect(
+    "requires fresh Google signature and package ownership evidence before updating flat macOS agy",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const executablePath = "/opt/homebrew/bin/agy";
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-owner-" });
+        const fixture = path.join(root, "agy");
+        yield* fs.writeFileString(fixture, "native agy fixture", { mode: 0o755 });
+        const fileSystem = FileSystem.FileSystem.of({
+          ...fs,
+          realPath: (file) => (file === executablePath ? Effect.succeed(file) : fs.realPath(file)),
+          stat: (file) => fs.stat(file === executablePath ? fixture : file),
+        });
+        let hasPackageReceipt = false;
+        let isGoogleSigned = true;
+        let signatureChecks = 0;
+        const processResult = (output: string, status: number) => {
+          const exitCode = ChildProcessSpawner.ExitCode(status);
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              stdin: Sink.drain,
+              stdout: Stream.succeed(new TextEncoder().encode(output)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              exitCode: Effect.succeed(exitCode),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        };
+        const { installation } = yield* makeHarness({
+          platform: "darwin",
+          fileSystem,
+          spawner: ChildProcessSpawner.make((command) =>
+            Effect.suspend(() => {
+              if (command._tag !== "StandardCommand" || command.args.at(-1) !== executablePath) {
+                return Effect.die("Unexpected ownership probe");
+              }
+              if (command.command === "/usr/sbin/pkgutil") {
+                const output = `volume: /\npath: ${executablePath}\n${hasPackageReceipt ? "pkgid: test.pkg\n" : ""}`;
+                return processResult(output, 0);
+              }
+              if (command.command === "/usr/bin/codesign") {
+                signatureChecks++;
+                return processResult("", isGoogleSigned ? 0 : 1);
+              }
+              return Effect.die("Unexpected ownership probe executable");
+            }),
+          ),
+        });
+
+        expect(yield* installation.verifyStandaloneMacCli(executablePath, false)).toBe(true);
+        expect(yield* installation.verifyStandaloneMacCli(executablePath, false)).toBe(true);
+        expect(signatureChecks).toBe(1);
+        hasPackageReceipt = true;
+        expect(yield* installation.verifyStandaloneMacCli(executablePath, true)).toBe(false);
+        expect(signatureChecks).toBe(1);
+        hasPackageReceipt = false;
+        isGoogleSigned = false;
+        expect(yield* installation.verifyStandaloneMacCli(executablePath, true)).toBe(false);
+        expect(signatureChecks).toBe(2);
+      }),
+  );
+
   it.effect.each([...new Set(["win32", hostPlatform])] as NodeJS.Platform[])(
     "replaces a managed runtime from before the Antigravity CLI on %s",
     (platform) =>

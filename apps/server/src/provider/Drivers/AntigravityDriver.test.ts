@@ -104,6 +104,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly pathRuntime?: boolean;
     readonly installState?: ProviderInstallState;
     readonly manifestVersion?: string | null;
+    readonly verifyStandaloneMacCli?: (executablePath: string) => Effect.Effect<boolean>;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
     /** Replaces the chat default that the bundled manifest names. */
@@ -239,6 +240,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
     checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
     fetchChannelVersion: SubscriptionRef.get(manifestVersion),
+    verifyStandaloneMacCli: options.verifyStandaloneMacCli ?? (() => Effect.succeed(false)),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
     }),
@@ -817,6 +819,43 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "offers an update for a verified Google standalone agy outside the default installer directory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-custom-bin-" });
+        const executablePath = yield* fs
+          .realPath(root)
+          .pipe(Effect.map((dir) => path.join(dir, "agy")));
+        yield* fs.writeFileString(executablePath, "\xcf\xfa\xed\xfe-fixture-agy", { mode: 0o755 });
+        const h = yield* makeHarness({
+          manifestVersion: "1.5.27",
+          verifyStandaloneMacCli: (candidate) => Effect.succeed(candidate === executablePath),
+        });
+        h.controls.selected = {
+          executablePath,
+          source: "path",
+          version: "1.5.13",
+          managedVersionDirectory: null,
+        };
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.5.13",
+          latestVersion: "1.5.27",
+          canUpdate: true,
+          updateCommand: "agy update",
+          message: null,
+        });
+        expect((yield* h.instance.snapshot.resolveMaintenance()).update).toMatchObject({
+          executable: executablePath,
+          args: ["update"],
+        });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "keeps package-managed, wrapped, read-only, and non-standard PATH agy installs manual-only",
     () =>
       Effect.gen(function* () {
@@ -844,6 +883,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         yield* fs.makeDirectory(path.dirname(brewTarget), { recursive: true });
         yield* fs.writeFileString(brewTarget, "\x7fELF-brew-agy", { mode: 0o755 });
+        const brewPrefix = yield* fs.realPath(path.join(fakeHome, "opt", "homebrew"));
         const brewLink = path.join(fakeHome, "brew-bin", "agy");
         yield* fs.makeDirectory(path.dirname(brewLink), { recursive: true });
         yield* fs.symlink(brewTarget, brewLink);
@@ -863,10 +903,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           },
         });
 
-        for (const [candidate, expectedInstallPath] of [
-          [wrapperPath, realWrapperPath],
-          [brewLink, realBrewTarget],
-          [customDirBinary, realCustomBinary],
+        for (const [candidate, expectedInstallPath, manualCommand] of [
+          [wrapperPath, realWrapperPath, null],
+          [
+            brewLink,
+            realBrewTarget,
+            `${shellQuote(path.join(brewPrefix, "bin", "brew"))} upgrade --formula agy`,
+          ],
+          [customDirBinary, realCustomBinary, null],
         ] as const) {
           h.controls.selected = {
             executablePath: candidate,
@@ -882,7 +926,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             currentVersion: "1.5.11",
             latestVersion: "1.5.18",
             canUpdate: false,
-            updateCommand: null,
+            updateCommand: manualCommand,
           });
           expect(snapshot.versionAdvisory?.message).toContain(expectedInstallPath);
           const maintenance = yield* h.instance.snapshot.resolveMaintenance();
