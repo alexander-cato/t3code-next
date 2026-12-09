@@ -17,7 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import { ExternalLinkIcon, SearchIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { m } from "../../i18n/messages";
@@ -41,6 +41,21 @@ function errorMessage(error: unknown): string {
 }
 
 const ACP_REGISTRY_SEARCH_DEBOUNCE_MS = 300;
+
+export interface LocalAcpPreset {
+  readonly label: string;
+  readonly commandPath: string;
+  readonly commandArgs: ReadonlyArray<string>;
+}
+
+// Oh My Pi is not in the ACP Registry; it ships its own ACP server as `omp acp`.
+const OH_MY_PI_PRESET: LocalAcpPreset = {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, never translated
+  label: "Oh My Pi",
+  commandPath: "omp",
+  commandArgs: ["acp"],
+};
+const OH_MY_PI_SEARCH_TEXT = "oh my pi ohmypi omp";
 const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
   providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
 );
@@ -137,7 +152,7 @@ interface AcpRegistrySearchStepProps {
   readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>>;
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
-  readonly onLocalConfiguration?: () => void;
+  readonly onLocalConfiguration?: (preset?: LocalAcpPreset) => void;
 }
 
 export function AcpRegistrySearchStep({
@@ -163,9 +178,13 @@ export function AcpRegistrySearchStep({
 
   const results =
     search.data?.agents.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
+  const normalizedQuery = query.trim().toLowerCase();
+  const showOhMyPi =
+    onLocalConfiguration !== undefined &&
+    (normalizedQuery.length === 0 || OH_MY_PI_SEARCH_TEXT.includes(normalizedQuery));
   const isInitialSearch = search.isPending && results === null;
   const isRefreshing = search.isPending && results !== null;
-  const resultCount = results?.length ?? 0;
+  const resultCount = (results?.length ?? 0) + (showOhMyPi ? 1 : 0);
 
   return (
     <section className="grid gap-3" aria-labelledby="acp-registry-search-heading">
@@ -214,7 +233,7 @@ export function AcpRegistrySearchStep({
         {onLocalConfiguration ? (
           <Button
             disabled={preparingId !== null}
-            onClick={onLocalConfiguration}
+            onClick={() => onLocalConfiguration()}
             size="sm"
             type="button"
             variant="outline"
@@ -252,8 +271,8 @@ export function AcpRegistrySearchStep({
         </div>
       ) : null}
 
-      {results ? (
-        results.length === 0 ? (
+      {results || showOhMyPi ? (
+        resultCount === 0 ? (
           <div className="flex min-h-28 flex-col items-center justify-center rounded-2xl border border-dashed px-4 text-center">
             <p className="text-sm font-medium">
               <T>No compatible agents found</T>
@@ -265,7 +284,26 @@ export function AcpRegistrySearchStep({
         ) : (
           <ScrollArea scrollFade className="max-h-64">
             <div className="pr-2.5">
-              {results.map((agent) => (
+              {showOhMyPi ? (
+                <AgentRow
+                  name={OH_MY_PI_PRESET.label}
+                  description={gt`Runs your installed omp in ACP mode.`}
+                  aboutUrl="https://omp.sh"
+                  iconAgentId={undefined}
+                  iconUrl={undefined}
+                >
+                  <Button
+                    aria-label={gt`Add ${{ name: OH_MY_PI_PRESET.label }}`}
+                    disabled={!canManageProviders || preparingId !== null}
+                    onClick={() => onLocalConfiguration?.(OH_MY_PI_PRESET)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    {gt({ context: "verb, adds an agent" })`Add`}
+                  </Button>
+                </AgentRow>
+              ) : null}
+              {results?.map((agent) => (
                 <AcpRegistryAgentRow
                   agent={agent}
                   alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}
@@ -280,6 +318,69 @@ export function AcpRegistrySearchStep({
         )
       ) : null}
     </section>
+  );
+}
+
+function AgentRow({
+  name,
+  description,
+  aboutUrl,
+  iconAgentId,
+  iconUrl,
+  children,
+}: {
+  readonly name: string;
+  readonly description: string | null;
+  readonly aboutUrl: string | null;
+  readonly iconAgentId: string | undefined;
+  readonly iconUrl: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  return (
+    <article className="min-w-0 py-2.5">
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3">
+          <ProviderInstanceIcon
+            driverKind={ProviderDriverKind.make("acpRegistry")}
+            displayName={name}
+            acpRegistryAgentId={iconAgentId}
+            acpRegistryIconUrl={iconUrl}
+            iconClassName="size-6 rounded-md text-muted-foreground"
+          />
+          <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{name}</h4>
+          {description ? (
+            <p className="col-start-2 mt-0.5 truncate text-xs text-muted-foreground">
+              {description}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {aboutUrl ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`About ${{ name }}`}
+                  render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
+                >
+                  <ExternalLinkIcon />
+                </Button>
+              }
+              label={
+                <>
+                  <T>
+                    About <Var>{name}</Var>
+                  </T>
+                </>
+              }
+            />
+          ) : null}
+          {children}
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -298,70 +399,35 @@ function AcpRegistryAgentRow({
 }) {
   const gt = useGT();
   const progressLabel = agent.distribution === "binary" ? gt`Downloading` : gt`Preparing`;
-  const aboutUrl = agent.website || agent.repository;
   return (
-    <article className="min-w-0 py-2.5">
-      <div className="flex min-w-0 items-center justify-between gap-3">
-        <div className="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3">
-          <ProviderInstanceIcon
-            driverKind={ProviderDriverKind.make("acpRegistry")}
-            displayName={agent.name}
-            acpRegistryAgentId={agent.id}
-            acpRegistryIconUrl={agent.icon ?? undefined}
-            iconClassName="size-6 rounded-md text-muted-foreground"
-          />
-          <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{agent.name}</h4>
-          {agent.description ? (
-            <p className="col-start-2 mt-0.5 truncate text-xs text-muted-foreground">
-              {agent.description}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {aboutUrl ? (
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`About ${{ name: agent.name }}`}
-                  render={<a href={aboutUrl} target="_blank" rel="noreferrer" />}
-                >
-                  <ExternalLinkIcon />
-                </Button>
-              }
-              label={
-                <>
-                  <T>
-                    About <Var>{agent.name}</Var>
-                  </T>
-                </>
-              }
-            />
-          ) : null}
-          <Button
-            aria-label={
-              alreadyAdded
-                ? gt`Already added ${{ name: agent.name }}`
-                : isPreparing
-                  ? agent.distribution === "binary"
-                    ? gt`Downloading ${{ name: agent.name }}`
-                    : gt`Preparing ${{ name: agent.name }}`
-                  : gt`Add ${{ name: agent.name }}`
-            }
-            disabled={!canAdd || alreadyAdded}
-            onClick={() => onAdd(agent)}
-            size="xs"
-            variant={isPreparing ? "secondary" : "outline"}
-          >
-            {alreadyAdded
-              ? gt`Added`
-              : isPreparing
-                ? progressLabel
-                : gt({ context: "verb, adds an agent" })`Add`}
-          </Button>
-        </div>
-      </div>
-    </article>
+    <AgentRow
+      name={agent.name}
+      description={agent.description}
+      aboutUrl={agent.website || agent.repository}
+      iconAgentId={agent.id}
+      iconUrl={agent.icon ?? undefined}
+    >
+      <Button
+        aria-label={
+          alreadyAdded
+            ? gt`Already added ${{ name: agent.name }}`
+            : isPreparing
+              ? agent.distribution === "binary"
+                ? gt`Downloading ${{ name: agent.name }}`
+                : gt`Preparing ${{ name: agent.name }}`
+              : gt`Add ${{ name: agent.name }}`
+        }
+        disabled={!canAdd || alreadyAdded}
+        onClick={() => onAdd(agent)}
+        size="xs"
+        variant={isPreparing ? "secondary" : "outline"}
+      >
+        {alreadyAdded
+          ? gt`Added`
+          : isPreparing
+            ? progressLabel
+            : gt({ context: "verb, adds an agent" })`Add`}
+      </Button>
+    </AgentRow>
   );
 }

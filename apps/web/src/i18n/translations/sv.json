@@ -15426,6 +15426,7 @@
   "c269e209043238c5": "Visa mer",
   "f26ff5861e819ae9": "Fler leverantörer",
   "b52d5696e3dd83ca": "Ange manuellt",
+  "13808b1bb5acbf32": "Kör den installerade omp i ACP-läge.",
   "c3f9fa259cdecbbd": ["Kör en installerad ACP-fil på ", ["environment"], "."],
   "75f79257fbe9b637": "Ange ett officiellt register-ID och eventuell lokal körbar fil eller autentiseringsöverstyrning.",
   "27fc1a3908e0c7bd": ["Öppna dokumentationen för ", ["name"], " (", ["id"], ")"],
