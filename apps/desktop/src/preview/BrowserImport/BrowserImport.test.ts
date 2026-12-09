@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Cipher from "effect/crypto/Cipher";
 import * as Digest from "effect/crypto/Digest";
 import * as Kdf from "effect/crypto/Kdf";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as BrowserSession from "../BrowserSession.ts";
@@ -259,6 +260,7 @@ describe("BrowserImport.importCookies", () => {
 describe("BrowserImport.readHistory", () => {
   it.effect("reads the chosen profile's committed history and strips sensitive URL parts", () =>
     Effect.gen(function* () {
+      yield* TestClock.setTime(1_600_000_004_000);
       const { importer, root } = yield* withImporter();
       const sourceProfileDirectory = "Default";
       const filename = `${root}/${sourceProfileDirectory}/History`;

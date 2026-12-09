@@ -1,5 +1,6 @@
 import { BROWSER_HISTORY_IMPORT_LIMIT, type ImportedBrowserHistoryEntry } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { BrowserImportEngine } from "./Sources.ts";
@@ -36,6 +37,7 @@ export const readHistoryDatabase = Effect.fn("BrowserImport.readHistoryDatabase"
             where length(item.url) <= 2048
             order by visit.visit_time desc, visit.id desc limit ${CANDIDATE_LIMIT}
           `;
+    const now = yield* Clock.currentTimeMillis;
     const entries = new Map<string, ImportedBrowserHistoryEntry>();
     for (const row of rows) {
       if (typeof row.url !== "string" || typeof row.visited !== "number") continue;
@@ -49,7 +51,7 @@ export const readHistoryDatabase = Effect.fn("BrowserImport.readHistoryDatabase"
           ? row.visited * 1000 + SAFARI_EPOCH_MS
           : row.visited / 1000 - (engine === "chromium" ? CHROMIUM_EPOCH_MS : 0);
       const lastVisitedAt = Math.trunc(at);
-      if (!Number.isSafeInteger(lastVisitedAt) || lastVisitedAt <= 0 || lastVisitedAt > Date.now())
+      if (!Number.isSafeInteger(lastVisitedAt) || lastVisitedAt <= 0 || lastVisitedAt > now)
         continue;
       const title = typeof row.title === "string" ? row.title.trim().slice(0, 512) : "";
       entries.set(url.href, { url: url.href, lastVisitedAt, ...(title ? { title } : {}) });
