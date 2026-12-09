@@ -2915,6 +2915,13 @@ html[data-window-translucency="true"] .surface-glass:not([data-slot="composer-co
   background-color: var(--background);
 }
 
+/* Custom themes can give the raised surface a translucent color. */
+html[data-window-translucency="true"] [data-composer-command-drawer]::before {
+  background-color: oklch(from var(--chat-composer-attached-surface) l c h / 1);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* A pending question and its reply need backing over the scrolling timeline. */
 html[data-window-translucency="true"] [data-chat-composer-top-drawer]::before,
 html[data-window-translucency="true"]
