@@ -130,6 +130,7 @@ const layerTest = Layer.mergeAll(
   ),
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
+  ProjectionStore.layer,
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,
 ).pipe(
@@ -1753,6 +1754,150 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
 it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
   "subagent follow-ups",
   (it) => {
+    it.effect.each([false, true])(
+      "shows the parent failure while a failed review's delivery is pending (active sibling: %s)",
+      (withSibling) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          const now = yield* DateTime.now;
+          const name = withSibling ? "failed-review-with-sibling" : "failed-review";
+          const threadId = ThreadId.make(`thread:${name}-parent`);
+          const projectId = ProjectId.make(`project:${name}`);
+          const runId = RunId.make(`run:${name}-parent`);
+          const rootNodeId = NodeId.make(`node:${name}-parent-root`);
+          yield* seedParentWithTerminalTask({
+            threadId,
+            projectId,
+            runId,
+            rootNodeId,
+            taskId: NodeId.make(`node:${name}-seed`),
+            deliveryState: "acknowledged",
+            parentRunStatus: "running",
+            now,
+          });
+          const child = (role: string) =>
+            delegateChild({
+              threadId,
+              projectId,
+              runId,
+              rootNodeId,
+              name: `${name}-${role}`,
+              turnItem: true,
+              now,
+            });
+          const review = yield* child("review");
+          const sibling = withSibling ? yield* child("active-review") : null;
+          const fail = (run: OrchestrationV2Run, message: string, code: string | null) =>
+            sink.write({
+              events: [
+                {
+                  id: EventId.make(`event:${run.id}:error`),
+                  type: "turn-item.updated",
+                  threadId: run.threadId,
+                  runId: run.id,
+                  ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make(`turn-item:${run.id}:error`),
+                    type: "error",
+                    threadId: run.threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    status: "failed",
+                    title: "Provider error",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                    failure: { class: "provider_error", message, code, retryable: null },
+                  },
+                },
+                {
+                  ...runEvent({
+                    threadId: run.threadId,
+                    runId: run.id,
+                    ordinal: run.ordinal,
+                    status: "failed",
+                    now,
+                  }),
+                  payload: { ...run, status: "failed", completedAt: now },
+                },
+              ],
+            });
+
+          const startFailure =
+            "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.";
+          yield* fail(review.run, startFailure, null);
+          let wake = yield* requests.take;
+          while (wake.threadId !== threadId) wake = yield* requests.take;
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(before.runs[0]?.status, "running");
+          assert.equal(
+            before.subagents.find((task) => task.id === review.task.id)?.result,
+            startFailure,
+          );
+          assert.equal(
+            before.turnItems.find((item) => item.nodeId === review.task.id)?.status,
+            "failed",
+          );
+          const revoked = "Fatal error: application network permission was revoked";
+          yield* fail(before.runs[0]!, revoked, "other");
+
+          const shell = yield* orchestrator.getThreadShell(threadId);
+          assert.equal(shell?.status, "failed");
+          assert.equal(shell?.lastError, revoked);
+          assert.deepEqual(
+            shell?.pendingBackgroundTasks?.map((task) =>
+              task.kind === "subagent" ? task.childThreadId : task.kind,
+            ),
+            sibling === null ? [] : [sibling.childThreadId],
+          );
+          const snapshot = yield* orchestrator.getShellSnapshot();
+          assert.deepEqual(
+            snapshot.threads.find((thread) => thread.id === threadId)?.pendingBackgroundTasks,
+            shell?.pendingBackgroundTasks,
+          );
+          if (!withSibling) {
+            const moveGuard = yield* store.getThreadShell(threadId, {
+              includeFailedDeliveryHolds: true,
+            });
+            assert.equal(moveGuard?.pendingBackgroundTasks?.[0]?.kind, "subagent");
+            const [settlement] = yield* store.getSettlementCandidates(threadId);
+            assert.equal(settlement?.pendingBackgroundTasks?.[0]?.kind, "subagent");
+          }
+
+          const delivery = wake.delegatedCompletion!;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:${delivery.messageId}`),
+            threadId,
+            messageId: delivery.messageId,
+            text: "Delegated review failed.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: runId,
+              generation: delivery.generation,
+              taskIds: [review.task.id],
+            },
+          });
+          const parent = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            parent.runs.filter((run) => run.userMessageId === delivery.messageId).length,
+            1,
+          );
+        }),
+    );
+
     it.effect("keeps an idle parent waiting until each finished task's wake is dispatched", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;

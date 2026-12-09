@@ -775,9 +775,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /** Background subagents outlive their turn and still change the checkout a move would pack. */
+  /** A move freezes the source, so outstanding delegates and reserved wakes must finish first. */
   const subagentsStillWork = (threadId: ThreadId) =>
-    threads.getThreadShell(threadId).pipe(
+    projections.getThreadShell(threadId, { includeFailedDeliveryHolds: true }).pipe(
       Effect.map(
         (shell) => shell?.pendingBackgroundTasks?.some((task) => task.kind === "subagent") ?? false,
       ),
