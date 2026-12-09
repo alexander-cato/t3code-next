@@ -1141,13 +1141,19 @@ function readAcpMcpFallbackCall(command: string): { tool: string; args: string }
     text.lastIndexOf("\u2028"),
     text.lastIndexOf("\u2029"),
   );
-  const toolToken = /[\s"']+([A-Za-z0-9_.-]+)(?=\s|$)\s*/uy;
   for (const marker of text.matchAll(ACP_MCP_FALLBACK_MARKER)) {
-    toolToken.lastIndex = marker.index + marker[0].length;
-    const tool = toolToken.exec(text)?.[1];
+    let toolStart = marker.index + marker[0].length;
+    while (/^[\s"']$/u.test(text.charAt(toolStart))) toolStart++;
+
+    let toolEnd = toolStart;
+    while (/^[A-Za-z0-9_.-]$/u.test(text.charAt(toolEnd))) toolEnd++;
+    if (toolEnd === toolStart || text.charAt(toolEnd).trim() !== "") continue;
+
+    let argsStart = toolEnd;
+    while (argsStart < text.length && text.charAt(argsStart).trim() === "") argsStart++;
     // Arguments must fit on one line, after any whitespace separating them from the tool.
-    if (tool !== undefined && toolToken.lastIndex > lastLineBreak) {
-      return { tool, args: text.slice(toolToken.lastIndex) };
+    if (argsStart > lastLineBreak) {
+      return { tool: text.slice(toolStart, toolEnd), args: text.slice(argsStart) };
     }
   }
   return undefined;

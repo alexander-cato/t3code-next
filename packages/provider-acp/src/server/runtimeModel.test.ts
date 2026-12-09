@@ -1065,7 +1065,7 @@ describe("extractMcpToolCallIdentity", () => {
     expect(
       extractMcpToolCallIdentity(toolCall, {
         embeddedTerminalCommands: [
-          'acp-mcp-call discarded_tool {"task":"y"}\nnode entry.ts acp-mcp-call delegate_task\n  \'{"task":"x"}\'  ',
+          'acp-mcp-call discarded_tool {"task":"y"}\nnode entry.ts acp-mcp-call\tdelegate_task\n  \'{"task":"x"}\'  ',
         ],
       }),
     ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
