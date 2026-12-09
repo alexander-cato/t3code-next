@@ -229,7 +229,8 @@ function ProjectChats({
     hostStatus !== null &&
     filter === "all" &&
     host?.latestRun != null &&
-    !chats["needs-you"].some((chat) => chat.id === host.id);
+    !chats["needs-you"].includes(host) &&
+    !chats.working.includes(host);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-2.5">
       {showFilterBar ? (

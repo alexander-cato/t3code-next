@@ -1,8 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectStanding,
   orchestratorHubChatCount,
   orchestratorHubChats,
+  orchestratorProjectActivityLabel,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -16,7 +18,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronUpIcon, NetworkIcon } from "lucide-react";
+import { ActivityIcon, ChevronUpIcon, NetworkIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -31,6 +33,7 @@ import {
 } from "../../state/orchestrators";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentShellStatus } from "../../state/shell";
 import ChatMarkdown from "../ChatMarkdown";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
 import { Button, type ButtonVariant } from "../ui/button";
@@ -64,7 +67,10 @@ export function OrchestratorStanding({
   readonly projectRef: ScopedProjectRef;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const standing = useProjectStandings().get(projectStandingKey(projectRef));
+  const listed = useAtomValue(orchestratorEnvironment.isListedOrchestratorAtom(threadRef));
+  const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
   const canWriteSourceControl = useEnvironmentScope(
     threadRef.environmentId,
     AuthSourceControlWriteScope,
@@ -74,6 +80,10 @@ export function OrchestratorStanding({
     useQuietThreadShell(threadRef),
     canWriteSourceControl,
   );
+  const activity =
+    listed && shellStatus === "live"
+      ? orchestratorProjectActivityLabel(chats.working, messages)
+      : null;
   const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, false, Schema.Boolean);
   const brief = useBrief(projectRef, !collapsed);
   const isHubOpen = useRightPanelStore(
@@ -91,9 +101,12 @@ export function OrchestratorStanding({
     >
       <div className="@container mx-auto w-full max-w-(--chat-content-max-width)">
         <div className="flex min-h-9 flex-wrap items-center gap-1 py-1.5">
+          <span role="status" className="sr-only">
+            {activity}
+          </span>
           {standing || totalOpenCount > 0 ? (
-            <div className="flex flex-wrap items-center gap-1">
-              <ChatCounts threadRef={threadRef} chats={chats} />
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <ChatCounts threadRef={threadRef} chats={chats} activity={activity} />
             </div>
           ) : null}
           <div className="ms-auto flex items-center gap-1">
@@ -225,30 +238,42 @@ function BriefText({
 function ChatCounts({
   threadRef,
   chats,
+  activity,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly chats: ProjectStanding["chats"];
+  readonly activity: string | null;
 }) {
-  const states = OPEN_CHAT_STATES.filter((state) => chats[state].length > 0);
-  return states.length === 0 ? (
-    <span className="px-1 text-muted-foreground text-xs">
-      <T>No open chats</T>
-    </span>
-  ) : (
-    states.map((state) => (
-      <ChatCount key={state} threadRef={threadRef} chats={chats[state]} state={state} />
-    ))
-  );
+  if (OPEN_CHAT_STATES.every((state) => chats[state].length === 0)) {
+    return (
+      <span className="px-1 text-muted-foreground text-xs">
+        <T>No open chats</T>
+      </span>
+    );
+  }
+  return OPEN_CHAT_STATES.filter((state) =>
+    state === "working" ? activity !== null : chats[state].length > 0,
+  ).map((state) => (
+    <ChatCount
+      key={state}
+      threadRef={threadRef}
+      chats={chats[state]}
+      state={state}
+      activity={state === "working" ? activity : null}
+    />
+  ));
 }
 
 function ChatCount({
   threadRef,
   chats,
   state,
+  activity,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly chats: ProjectStanding["chats"][OpenChatState];
   readonly state: OpenChatState;
+  readonly activity: string | null;
 }) {
   const messages = useMessages();
   const gt = useGT();
@@ -256,9 +281,19 @@ function ChatCount({
   const { ownedThreadTitleByKey } = useOrchestratorArrangement();
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="xs" variant={STATUS_PILL_VARIANT[state]} />}>
-        <ChatStateDot state={state} />
-        {state === "working" || state === "idle" ? (
+      <PopoverTrigger
+        render={
+          <Button
+            size={state === "working" ? "sm-multiline" : "xs"}
+            variant={STATUS_PILL_VARIANT[state]}
+            className="max-w-full"
+          />
+        }
+      >
+        {state === "working" ? <ActivityIcon aria-hidden /> : <ChatStateDot state={state} />}
+        {state === "working" ? (
+          <span className="min-w-0 wrap-anywhere tabular-nums">{activity}</span>
+        ) : state === "idle" ? (
           <span className="tabular-nums">
             {orchestratorHubChatCount(state, chats.length, messages)}
           </span>
