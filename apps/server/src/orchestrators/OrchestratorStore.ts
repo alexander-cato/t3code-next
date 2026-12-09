@@ -84,6 +84,7 @@ export class OrchestratorStore extends Context.Service<
     readonly orchestrators: Effect.Effect<
       ReadonlyArray<Pick<Orchestrator, "threadId" | "projectId" | "title" | "createdAt">>
     >;
+    readonly hasOrchestratorHistory: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** Their unarchived agents, newest first. One query, since the list is read on every change. */
     readonly listedAgents: Effect.Effect<ReadonlyArray<ListedAgent>>;
     readonly agents: Effect.Effect<ReadonlyArray<AgentRow>>;
@@ -216,6 +217,18 @@ const make = Effect.gen(function* () {
           (row, index) => rows.findIndex((other) => other.projectId === row.projectId) === index,
         ),
       ),
+    ),
+    hasOrchestratorHistory: Effect.fn("OrchestratorStore.hasOrchestratorHistory")(
+      function* (projectId) {
+        const rows = yield* sql`
+        SELECT 1
+        FROM orchestration_v2_projection_threads
+        WHERE project_id = ${projectId}
+          AND thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;'
+        LIMIT 1
+      `.pipe(Effect.orDie);
+        return rows.length > 0;
+      },
     ),
     listedAgents,
     agents: sql<AgentRow>`

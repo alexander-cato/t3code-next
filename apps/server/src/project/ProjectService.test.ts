@@ -534,9 +534,14 @@ it.layer(layerTest)("ProjectService", (it) => {
         title: "Retry",
         workspaceRoot: "/work/retry",
       };
-      const first = yield* service.create(input);
-      const retried = yield* service.create(input);
+      const [first, retried] = yield* Effect.all([service.create(input), service.create(input)], {
+        concurrency: "unbounded",
+      });
       assert.deepEqual(retried, first);
+      const [request] = yield* sql<{ awaiting_clone: number }>`
+        SELECT awaiting_clone FROM pending_project_orchestrators WHERE project_id = ${projectId}
+      `;
+      assert.equal(request?.awaiting_clone, 0);
       const updateInput = {
         commandId: CommandId.make("command:retry:update"),
         projectId,
@@ -568,6 +573,31 @@ it.layer(layerTest)("ProjectService", (it) => {
       );
       for (const row of committed) assert.equal(row.receipt_sequence, row.sequence);
       assert.isTrue(Option.getOrThrow(yield* service.getById(projectId)).autoPull);
+    }),
+  );
+
+  it.effect("provisions a clone only after its completion has committed", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const projectId = ProjectId.make("project:pending-clone");
+      const input = {
+        commandId: CommandId.make("command:pending-clone:create"),
+        projectId,
+        title: "Pending clone",
+        workspaceRoot: "/work/pending-clone",
+        orchestratorProvisioning: "after-clone" as const,
+      };
+      yield* service.create(input);
+      const pending = Effect.flatMap(ProjectStore.make, (store) => store.pendingOrchestrators);
+      assert.notInclude(yield* pending, projectId);
+
+      yield* service.update({
+        commandId: CommandId.make("command:pending-clone:done"),
+        projectId,
+        completedClone: true,
+      });
+      yield* service.create(input);
+      assert.include(yield* pending, projectId);
     }),
   );
 

@@ -338,6 +338,7 @@ const make = Effect.gen(function* () {
           projectId: ProjectId.make(id),
           title: "No project",
           workspaceRoot,
+          orchestratorProvisioning: "skip",
         })
         .pipe(
           // bootstrap reads before locking; racing creates return the winner in a conflict.

@@ -329,6 +329,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       getShell: unused,
       listShells: unused,
       topologyRevision: Effect.succeed(0),
+      withProjectLock: (_projectId, effect) => effect,
       getById: () => Effect.succeedSome(project),
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),

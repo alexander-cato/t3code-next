@@ -3944,6 +3944,7 @@ export const layerWsRpc = (
                   title: project.title,
                   workspaceRoot: project.workspaceRoot,
                   createWorkspaceRootIfMissing: true,
+                  orchestratorProvisioning: "after-clone",
                 })
                 .pipe(
                   Effect.asVoid,
@@ -3962,6 +3963,7 @@ export const layerWsRpc = (
                   projectService.update({
                     commandId: CommandId.make(`project-clone-done:${project.projectId}`),
                     projectId: project.projectId,
+                    completedClone: true,
                   }),
                 ),
                 Effect.andThen(refreshGitStatus(project.workspaceRoot)),

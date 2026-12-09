@@ -5,6 +5,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
   isListedThreadLineage,
+  isOrchestratorThreadId,
   type ModelSelection,
   type Project,
   ProjectId,
@@ -290,7 +291,10 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     const { project } = bootstrapped;
     bootstrapProjectCreated = bootstrapped.created;
     const existingThread = (yield* threads.listActiveShellIndex()).find(
-      (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
+      (thread) =>
+        thread.projectId === project.id &&
+        isListedThreadLineage(thread.lineage) &&
+        !isOrchestratorThreadId(thread.id),
     );
     if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;

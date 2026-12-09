@@ -246,6 +246,7 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    readonly orchestratorRequest?: "create" | "await-clone" | "clone-completed";
     /** Runs before a new command commits, outside the transaction; a failure commits nothing. */
     readonly beforeCommit?: Effect.Effect<void, unknown>;
   }) => Effect.Effect<
@@ -991,6 +992,14 @@ const layerBase: Layer.Layer<
           }
           const event = yield* eventStore.appendProjectEvent(input.event);
           yield* projectStore.apply(event);
+          if (input.orchestratorRequest === "clone-completed") {
+            yield* projectStore.releaseOrchestratorAfterClone(input.projectId);
+          } else if (input.orchestratorRequest !== undefined) {
+            yield* projectStore.requestOrchestrator(
+              input.projectId,
+              input.orchestratorRequest === "await-clone",
+            );
+          }
           const receipt = { ...reserved, resultSequence: event.sequence };
           yield* commandReceipts.upsert(receipt);
           return { receipt, event };

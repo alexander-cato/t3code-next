@@ -30,20 +30,24 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { questionHandoffInstructions } from "../orchestration-v2/questionHandoff.ts";
 import { workerToolTypes } from "../orchestration-v2/workerHealth.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -81,6 +85,13 @@ const WATCHED_EVENTS: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set(
 
 const isOrchestratorError = Schema.is(OrchestratorError);
 
+const isUsableProvider = (provider: ServerProvider, settings: Settings, projectId: ProjectId) =>
+  provider.enabled &&
+  provider.installed &&
+  provider.auth.status !== "unauthenticated" &&
+  isProviderAvailable(provider) &&
+  resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
+
 const firstUsableModel = (
   providers: ReadonlyArray<ServerProvider>,
   settings: Settings,
@@ -89,14 +100,7 @@ const firstUsableModel = (
   for (const provider of providers) {
     const models = provider.models.filter((model) => !model.isCustom);
     const model = models.find((model) => model.isDefault) ?? models[0] ?? provider.models[0];
-    if (
-      model !== undefined &&
-      provider.enabled &&
-      provider.installed &&
-      provider.auth.status !== "unauthenticated" &&
-      isProviderAvailable(provider) &&
-      resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId)
-    ) {
+    if (model !== undefined && isUsableProvider(provider, settings, projectId)) {
       return { instanceId: provider.instanceId, model: model.slug };
     }
   }
@@ -127,6 +131,8 @@ export class OrchestratorService extends Context.Service<
     readonly subscribe: Stream.Stream<OrchestratorList>;
     /** The project's orchestrator chat, created when it has none in use. Starts no turn. */
     readonly open: (projectId: ProjectId) => Effect.Effect<ThreadId, OrchestratorError>;
+    /** True once the request is satisfied. A project awaiting a provider may try again. */
+    readonly provision: (projectId: ProjectId) => Effect.Effect<boolean, OrchestratorError>;
     readonly setAgent: (
       input: OrchestratorSetAgentInput,
       addedBy?: AgentRow["addedBy"],
@@ -531,23 +537,32 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const open = Effect.fn("OrchestratorService.open")(
-    function* (projectId: ProjectId) {
+  const ensureChat = Effect.fn("OrchestratorService.ensureChat")(
+    function* (projectId: ProjectId, automatic: boolean) {
       const existing = (yield* store.orchestrators).find((row) => row.projectId === projectId);
       if (existing !== undefined) return existing.threadId;
       const project = yield* projects.getById(projectId);
       if (Option.isNone(project)) {
+        if (automatic) return null;
         return yield* new OrchestratorError({ message: "This project is unavailable." });
       }
+      if (automatic && project.value.archivedAt != null) return undefined;
+      if (automatic && (yield* store.hasOrchestratorHistory(projectId))) return null;
       const defaults = resolveProjectSettings(
         yield* serverSettings.getSettings,
         projectId,
         project.value,
       ).settings;
       const available = yield* providers.getProviders;
+      const configured = defaults.defaultModelSelection;
+      const defaultSelection =
+        automatic &&
+        configured !== null &&
+        !resolveProjectProviderInstanceEnabled(defaults, projectId, configured.instanceId)
+          ? null
+          : configured;
       const selection = resolveNewThreadModelSelection({
-        defaultSelection:
-          defaults.defaultModelSelection ?? firstUsableModel(available, defaults, projectId),
+        defaultSelection: defaultSelection ?? firstUsableModel(available, defaults, projectId),
         fallbackSelection: defaults.fallbackModelSelection,
         providers: available,
         settings: defaults,
@@ -555,10 +570,20 @@ const make = Effect.gen(function* () {
         now: yield* Clock.currentTimeMillis,
       }).selection;
       if (selection == null) {
+        if (automatic) return undefined;
         return yield* new OrchestratorError({
           message: "Set up a provider in Settings before opening an orchestrator.",
         });
       }
+      if (
+        automatic &&
+        !available.some(
+          (provider) =>
+            provider.instanceId === selection.instanceId &&
+            isUsableProvider(provider, defaults, projectId),
+        )
+      )
+        return undefined;
       const uuid = yield* randomUuidV4;
       const threadId = makeOrchestratorThreadId(uuid);
       yield* launches.launch({
@@ -572,7 +597,7 @@ const make = Effect.gen(function* () {
         runtimeMode: defaults.defaultRuntimeMode,
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
-        createdBy: "user",
+        createdBy: automatic ? "system" : "user",
         creationSource: "server",
       });
       yield* store.adopt(threadId, projectId);
@@ -580,9 +605,15 @@ const make = Effect.gen(function* () {
       yield* publish;
       return threadId;
     },
-    lock.withPermits(1),
+    (effect, projectId) => projects.withProjectLock(projectId, lock.withPermits(1)(effect)),
     publicError("Could not open the orchestrator."),
   );
+
+  const open = Effect.fn("OrchestratorService.open")(function* (projectId: ProjectId) {
+    const threadId = yield* ensureChat(projectId, false);
+    if (threadId != null) return threadId;
+    return yield* new OrchestratorError({ message: "This project is unavailable." });
+  });
 
   const setAgent = Effect.fn("OrchestratorService.setAgent")(
     function* (input: OrchestratorSetAgentInput, addedBy: AgentRow["addedBy"] = "user") {
@@ -642,6 +673,9 @@ const make = Effect.gen(function* () {
       Stream.filter((list): list is OrchestratorList => list !== null),
     ),
     open,
+    provision: Effect.fn("OrchestratorService.provision")(function* (projectId) {
+      return (yield* ensureChat(projectId, true)) !== undefined;
+    }),
     setAgent,
     launchAgent,
     context: Effect.fn("OrchestratorService.context")(function* (id) {
@@ -672,3 +706,93 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(OrchestratorService, make);
+
+export const layerProvisionProjects = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const orchestrators = yield* OrchestratorService;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const wake = yield* Queue.dropping<void>(1);
+
+    yield* forkParked(
+      Effect.gen(function* () {
+        const afterSequence = yield* events.latestApplicationSequence;
+        yield* Queue.offer(wake, undefined);
+        yield* events
+          .streamProjectedApplicationEvents({
+            afterSequence,
+            project: ({ sequence }) => ({ sequence }),
+            filter: (event) =>
+              "aggregateKind" in event &&
+              (event.type === "project.created" || event.type === "project.meta-updated"),
+          })
+          .pipe(Stream.runForEach(() => Queue.offer(wake, undefined)));
+      }).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not watch for new projects", { cause }),
+        ),
+        Effect.retry(Schedule.spaced(SWEEP_INTERVAL)),
+      ),
+    );
+
+    const provision = Effect.fn("OrchestratorService.provisionPendingProject")(function* (
+      projectId: ProjectId,
+    ) {
+      if (yield* orchestrators.provision(projectId)) {
+        yield* projects.clearOrchestratorRequest(projectId);
+      }
+    });
+    const recoverClones = Effect.gen(function* () {
+      for (const { projectId, workspaceRoot } of yield* projects.pendingOrchestratorClones) {
+        // Git publishes the index only after checking out the working tree.
+        const index = yield* fs.stat(path.join(workspaceRoot, ".git", "index")).pipe(Effect.option);
+        if (
+          Option.isSome(index) &&
+          index.value.type === "File" &&
+          (yield* clones.get(projectId)) === null
+        ) {
+          yield* projects.releaseOrchestratorAfterClone(projectId);
+        }
+      }
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not recover completed clones for provisioning", { cause }),
+      ),
+    );
+    const drain = Effect.gen(function* () {
+      const pending = yield* projects.pendingOrchestrators;
+      yield* Effect.forEach(
+        pending,
+        (projectId) =>
+          provision(projectId).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not provision a project's orchestrator", {
+                projectId,
+                cause,
+              }),
+            ),
+          ),
+        { discard: true },
+      );
+      return pending.length > 0;
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read pending project orchestrators", { cause }).pipe(
+          Effect.as(true),
+        ),
+      ),
+      Effect.flatMap((hasPending) =>
+        hasPending
+          ? Queue.take(wake).pipe(
+              Effect.timeoutOrElse({ duration: SWEEP_INTERVAL, orElse: () => Effect.void }),
+            )
+          : Queue.take(wake),
+      ),
+      Effect.forever,
+    );
+    yield* forkParked(Effect.andThen(recoverClones, drain));
+  }),
+);
