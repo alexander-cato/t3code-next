@@ -14242,5 +14242,16 @@
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "ff8bd18cbf2f6d19": ["Gehört zu ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Gehört zu ", ["orchestrator"]],
+  "906ecafc1232517a": "Vollständigen Text ausblenden",
+  "a1643f381aed9651": "Vollständigen Text anzeigen",
+  "07b9e6ca8d785d94": "Aktion",
+  "7b3d8a0f4282aa0f": "Befehl",
+  "02639aaf61cf528c": "Dateiziel",
+  "19b5de43dfdebc14": "Werkzeug",
+  "b988238c186b2d71": "Arbeitsverzeichnis",
+  "e861546c2df47d46": "Grund",
+  "4c4641da89267638": "Diese Anfrage enthält keinen Befehl.",
+  "fa68a93a0f8057bd": "Diese Anfrage enthält kein Ziel.",
+  "31966434d202cc84": "Vollständiger Text"
 }

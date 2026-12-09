@@ -3,6 +3,7 @@ import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/co
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   fullAccessOverrideExplanation,
+  providerApprovalRows,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -16,6 +17,7 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
+import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
 function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
@@ -26,6 +28,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
+  const providerDetails = approval.pushHooks ? undefined : providerApprovalRows(approval, messages);
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
@@ -41,6 +44,8 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
         </>
+      ) : providerDetails ? (
+        <ProviderApprovalDetails {...providerDetails} />
       ) : (
         <ApprovalText text={approval.detail || approval.requestKind} />
       )}

@@ -14254,5 +14254,16 @@
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "ff8bd18cbf2f6d19": ["Appartient à ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Appartient à ", ["orchestrator"]],
+  "906ecafc1232517a": "Masquer le texte intégral",
+  "a1643f381aed9651": "Afficher le texte intégral",
+  "07b9e6ca8d785d94": "Opération",
+  "7b3d8a0f4282aa0f": "Commande",
+  "02639aaf61cf528c": "Fichier cible",
+  "19b5de43dfdebc14": "Outil",
+  "b988238c186b2d71": "Répertoire de travail",
+  "e861546c2df47d46": "Motif",
+  "4c4641da89267638": "La commande est indisponible dans cette demande.",
+  "fa68a93a0f8057bd": "La cible est indisponible dans cette demande.",
+  "31966434d202cc84": "Texte intégral"
 }

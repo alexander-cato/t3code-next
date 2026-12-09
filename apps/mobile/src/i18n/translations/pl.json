@@ -15308,5 +15308,16 @@
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "ff8bd18cbf2f6d19": ["Należy do: ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Należy do: ", ["orchestrator"]],
+  "906ecafc1232517a": "Ukryj pełny tekst",
+  "a1643f381aed9651": "Pokaż pełny tekst",
+  "07b9e6ca8d785d94": "Operacja",
+  "7b3d8a0f4282aa0f": "Polecenie",
+  "02639aaf61cf528c": "Plik docelowy",
+  "19b5de43dfdebc14": "Narzędzie",
+  "b988238c186b2d71": "Katalog roboczy",
+  "e861546c2df47d46": "Powód",
+  "4c4641da89267638": "Polecenie jest niedostępne w tym żądaniu.",
+  "fa68a93a0f8057bd": "Cel jest niedostępny w tym żądaniu.",
+  "31966434d202cc84": "Pełny tekst"
 }

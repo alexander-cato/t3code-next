@@ -23882,5 +23882,13 @@
   "f7e5677382908df8": "Debugging",
   "77b7aa6cc8323d47": "Problems",
   "f47cf498d7790c76": "No problems in this file",
-  "ff8bd18cbf2f6d19": ["Owned by ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Owned by ", ["orchestrator"]],
+  "07b9e6ca8d785d94": "Operation",
+  "02639aaf61cf528c": "File target",
+  "19b5de43dfdebc14": "Tool",
+  "b988238c186b2d71": "Working directory",
+  "e861546c2df47d46": "Reason",
+  "4c4641da89267638": "Command unavailable in this request.",
+  "fa68a93a0f8057bd": "Target unavailable in this request.",
+  "c36ec93c4265afa5": "Full text"
 }

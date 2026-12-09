@@ -14054,5 +14054,16 @@
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]],
+  "906ecafc1232517a": "Dölj hela texten",
+  "a1643f381aed9651": "Visa hela texten",
+  "07b9e6ca8d785d94": "Åtgärd",
+  "7b3d8a0f4282aa0f": "Kommando",
+  "02639aaf61cf528c": "Målfil",
+  "19b5de43dfdebc14": "Verktyg",
+  "b988238c186b2d71": "Arbetskatalog",
+  "e861546c2df47d46": "Orsak",
+  "4c4641da89267638": "Kommandot är inte tillgängligt i den här begäran.",
+  "fa68a93a0f8057bd": "Målet är inte tillgängligt i den här begäran.",
+  "31966434d202cc84": "Hela texten"
 }

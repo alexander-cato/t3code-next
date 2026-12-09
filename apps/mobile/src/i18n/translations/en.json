@@ -13977,5 +13977,16 @@
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "ff8bd18cbf2f6d19": ["Owned by ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Owned by ", ["orchestrator"]],
+  "906ecafc1232517a": "Hide full text",
+  "a1643f381aed9651": "Show full text",
+  "07b9e6ca8d785d94": "Operation",
+  "7b3d8a0f4282aa0f": "Command",
+  "02639aaf61cf528c": "File target",
+  "19b5de43dfdebc14": "Tool",
+  "b988238c186b2d71": "Working directory",
+  "e861546c2df47d46": "Reason",
+  "4c4641da89267638": "Command unavailable in this request.",
+  "fa68a93a0f8057bd": "Target unavailable in this request.",
+  "31966434d202cc84": "Full text"
 }
