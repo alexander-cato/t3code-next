@@ -10,6 +10,8 @@ Open a row to read a short summary of the project: what needs you, what is in pr
 
 The summary is written by your text generation model when you open the orchestrator, and again while you have it open and chats change. Projects you aren't looking at use nothing.
 
+Open the Hub’s **Chats** view to see each chat’s current phase, including pending CI checks and reviews on linked pull requests. **Needs you** lists questions, approvals, and other requests that need your input. Open a chat from that section to respond.
+
 ## Direct the work
 
 Tell the orchestrator what you want done, or ask it a question such as "what should I pick up first?". It answers questions itself and starts an agent for each piece of work. In a Git project, each agent gets its own worktree from the default branch.

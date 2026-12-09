@@ -25047,10 +25047,6 @@
   "680337937372a7c5": "Click to return to orchestrator",
   "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orkiestrator",
-  "eef9435a897018e9": "Zatwierdzenie",
-  "888e40973bca5a8e": "Pytanie",
-  "30a2f239dccfc132": "Plan gotowy",
-  "56e75a2fbb7b29d4": "Guest message",
   "4151749a9ae6d74e": "Podgląd jest dostępny tylko w aplikacji komputerowej CCode.",
   "dc1111d0b75e3bae": "Ta karta jest otwarta w aplikacji komputerowej CCode.",
   "4cffe0f9a80897e1": [
@@ -25950,5 +25946,36 @@
   "e861546c2df47d46": "Powód",
   "4c4641da89267638": "Polecenie jest niedostępne w tym żądaniu.",
   "fa68a93a0f8057bd": "Cel jest niedostępny w tym żądaniu.",
-  "c36ec93c4265afa5": "Pełny tekst"
+  "c36ec93c4265afa5": "Pełny tekst",
+  "79ebf44dd5ccdc02": "Wymaga Twojego działania",
+  "d7384fe73b0435f6": "Wiadomość od gościa",
+  "ee540a7b06dc9a0b": "Wymagana akceptacja CI",
+  "5fd3e9d8430ef53c": "W kolejce",
+  "93b12ed72067f593": "Oczekiwanie na agenta",
+  "323003401d5ef334": "Oczekiwanie na CI",
+  "16168a57b56cd61b": "Konflikty scalania",
+  "d03f0261e0fef489": "Wymagany rebase",
+  "eb25e783391a191f": "CI nie powiodło się",
+  "996080586fda2494": "Szkic pull requesta",
+  "5fd976cf4c845daa": "Oczekiwanie na scalenie",
+  "4882257026f24af1": "Tura zakończona",
+  "8e4718c779c60cce": "Rozliczone",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekująca kontrola"],
+        "other": [["count"], " oczekujących kontroli"],
+        "few": [["count"], " oczekujące kontrole"],
+        "many": [["count"], " oczekujących kontroli"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " w toku"],
+  "14553b1ed5d29e15": [["count"], " otwartych"],
+  "9f6c523d5c8281ea": "W toku",
+  "72267bb9f452bc76": "Pozostałe otwarte czaty",
+  "bcb216330e993827": "Rozliczeni agenci"
 }

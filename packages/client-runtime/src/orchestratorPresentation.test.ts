@@ -1,16 +1,37 @@
-import { EnvironmentId, type OrchestratorList, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestratorList,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { mFallback } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
 import {
   arrangeOrchestrators,
+  createOrchestratorRequestReasonAtom,
   nestedThreadKeysIn,
   orchestratorAgentState,
+  orchestratorChatStatus,
+  orchestratorChatStatusDetail,
+  orchestratorChatStatusLabel,
+  orchestratorHubChats,
   orchestratorsFromThreads,
   projectStandingKey,
   projectStandings,
 } from "./orchestratorPresentation.ts";
 import { threadKey } from "./state/entities.ts";
-import type { EnvironmentThreadShell } from "./state/models.ts";
+import {
+  presentThreadShell,
+  type EnvironmentThreadShell,
+  type ThreadStructureVisibleTurnItem,
+} from "./state/models.ts";
+import { v2MessageRow, v2Now, v2ThreadShell } from "./state/orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("env");
 const projectId = ProjectId.make("project");
@@ -84,6 +105,195 @@ it("finds each project's newest orchestrator among cached threads until the serv
 it("falls back to the listed state for a chat the client has not loaded", () => {
   expect(orchestratorAgentState(agent("done", true), undefined)).toBe("settled");
   expect(orchestratorAgentState(agent("open", false), undefined)).toBe("idle");
+});
+
+it("keeps review and running CI out of the Hub's user attention list", () => {
+  const at = "2026-12-08T14:30:00.000Z";
+  const pullRequest = {
+    host: "github.com",
+    repository: "acme/app",
+    number: 12,
+    url: "https://github.com/acme/app/pull/12",
+    source: "agent",
+    linkedAt: at,
+    stack: null,
+    snapshot: {
+      state: "open",
+      title: "Release",
+      headBranch: "release",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: at,
+      syncedAt: at,
+      reviewDecision: "review-required",
+    },
+  } as const satisfies ThreadPullRequestLink;
+  const watch = {
+    startedAt: at,
+    headSha: "abcdef",
+    failedChecks: [],
+    passed: false,
+    passedChecks: [],
+    remarksThrough: at,
+    remarkIds: [],
+    conflicting: false,
+    wakes: 0,
+    checksPending: true,
+    pendingCheckCount: 2,
+  } as const satisfies ThreadPullRequestLink["watch"];
+  const chat = (name: string, patch: Partial<EnvironmentThreadShell> = {}) => ({
+    ...presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id: ThreadId.make(name),
+      latestRunId: RunId.make(name),
+      status: "completed",
+    }),
+    ...patch,
+  });
+  const ci = chat("ci", { pullRequests: [{ ...pullRequest, watch }] });
+  const review = chat("review", { pullRequests: [pullRequest] });
+  const host = chat("orchestrator:release", {
+    hasPendingUserInput: true,
+    pendingUserInputAt: at,
+    pendingBackgroundTasks: [
+      {
+        kind: "monitor",
+        taskId: "auth",
+        needsUserAction: true,
+        description: "Sign in to the release registry.",
+      },
+    ],
+  });
+  const approval = chat("ci-approval", {
+    pullRequests: [
+      {
+        ...pullRequest,
+        number: 11,
+        url: "https://github.com/acme/app/pull/11",
+        watch: { ...watch, awaitingApproval: ["External deploy"] },
+      },
+      {
+        ...pullRequest,
+        watch: { ...watch, awaitingApproval: ["Release deploy"], viewerCanApproveWorkflows: true },
+      },
+    ],
+  });
+  const standing = {
+    chats: { "needs-you": [], working: [], idle: [ci, review, approval], failed: [] },
+    lastActiveAt: null,
+  };
+  const { working, "needs-you": attention } = orchestratorHubChats(standing, host, false);
+  expect(working).toEqual([ci, review, approval]);
+  expect(attention).toEqual([host]);
+  expect(orchestratorHubChats(standing, host, true)["needs-you"]).toEqual([host, approval]);
+  expect(
+    orchestratorHubChats(
+      standing,
+      { ...host, snoozedAt: at, snoozedUntil: "2099-01-01T00:00:00.000Z" },
+      true,
+    )["needs-you"],
+  ).toEqual([approval]);
+  expect(orchestratorChatStatusLabel(orchestratorChatStatus(ci), mFallback)).toBe(
+    "CI · 2 checks pending",
+  );
+  expect(orchestratorChatStatus(review).phase).toBe("review");
+  expect(orchestratorChatStatusDetail(orchestratorChatStatus(host))).toBe(
+    "Sign in to the release registry.",
+  );
+  expect(orchestratorChatStatusDetail(orchestratorChatStatus(approval))).toBe("Release deploy");
+});
+
+it("previews the first question from the side chat that asked it", () => {
+  const shell = presentThreadShell(environmentId, v2ThreadShell);
+  const parent = { ...shell, pendingSubagentRequest: "user_input" as const };
+  const child = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: ThreadId.make("side-chat"),
+    lineage: { ...v2ThreadShell.lineage, sideChat: true },
+    pendingRuntimeRequest: {
+      kind: "user_input",
+      id: RuntimeRequestId.make("release"),
+      createdAt: v2Now,
+    },
+  });
+  const request = (question: string) => ({
+    requestId: RuntimeRequestId.make(question),
+    createdAt: "2026-12-08T14:30:00.000Z",
+    questions: [{ id: question, header: "Release", question, options: [], multiSelect: false }],
+    responseCapability: "live" as const,
+    dismissible: false,
+  });
+  const reason = createOrchestratorRequestReasonAtom({
+    childThreadInputsAtom: () => Atom.make([child]),
+    quietThreadShellAtom: () => Atom.make(child),
+    pendingRequestsAtom: (ref) =>
+      Atom.make(
+        ref.threadId === child.id
+          ? {
+              approvals: [],
+              userInputs: [request("When should we release?"), request("Who should review?")],
+            }
+          : null,
+      ),
+    quietVisibleTurnItemsAtom: () => Atom.make([]),
+  });
+  expect(AtomRegistry.make().get(reason(parent))).toBe("When should we release?");
+});
+
+it("tracks the current user-only request past a coordinator question and a cached child shell", () => {
+  const shell = presentThreadShell(environmentId, v2ThreadShell);
+  const parent = { ...shell, pendingSubagentRequest: "user_input" as const };
+  const coordinatorQuestion = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: ThreadId.make("coordinator-question"),
+    lineage: { ...v2ThreadShell.lineage, relationshipToParent: "subagent" },
+    status: "running",
+    pendingRuntimeRequest: {
+      kind: "user_input",
+      id: RuntimeRequestId.make("internal"),
+      createdAt: v2Now,
+    },
+  });
+  const linkChild = (id: string) =>
+    presentThreadShell(environmentId, {
+      ...coordinatorQuestion.source,
+      id: ThreadId.make("link-child"),
+      pendingRuntimeRequest: {
+        kind: "user_input",
+        id: RuntimeRequestId.make(id),
+        createdAt: v2Now,
+        userOnly: true,
+      },
+    });
+  const linkRow = (id: string): ThreadStructureVisibleTurnItem => {
+    const row = v2MessageRow(id, 1);
+    if (row.item.type !== "user_message") throw new Error("Expected a user message fixture");
+    return {
+      ...row,
+      item: {
+        ...row.item,
+        id: TurnItemId.make(id),
+        type: "link_request",
+        linkStatus: "pending",
+        reason: id,
+      },
+    };
+  };
+  const oldChild = linkChild("Old sign-in request");
+  const currentChild = Atom.make(oldChild);
+  const reason = createOrchestratorRequestReasonAtom({
+    childThreadInputsAtom: () => Atom.make([coordinatorQuestion, oldChild]),
+    quietThreadShellAtom: (ref) =>
+      ref.threadId === oldChild.id ? currentChild : Atom.make(coordinatorQuestion),
+    pendingRequestsAtom: () => Atom.make(null),
+    quietVisibleTurnItemsAtom: () =>
+      Atom.make([linkRow("Old sign-in request"), linkRow("New sign-in request")]),
+  });
+  const registry = AtomRegistry.make();
+  const atom = reason(parent);
+  expect(registry.get(atom)).toBe("Old sign-in request");
+  registry.set(currentChild, linkChild("New sign-in request"));
+  expect(registry.get(atom)).toBe("New sign-in request");
 });
 
 it("counts a project's own chats, and agents for the project whose orchestrator runs them", () => {

@@ -7,7 +7,10 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { m, type MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  orchestratorHubChats,
+  projectStandingKey,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -30,8 +33,10 @@ import type {
   ProjectId,
   PullRequestState,
   ResolvedKeybindingsConfig,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -116,6 +121,7 @@ import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
 import { useProjectStandings } from "~/state/orchestrators";
+import { useEnvironmentScope } from "~/state/session";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import {
   pullRequestEnvironment,
@@ -206,8 +212,8 @@ export interface RightPanelTabsProps {
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
-  /** Project id of the orchestrator hosting a hub tab, for attention indicators. */
-  hubProjectId?: ProjectId | null;
+  /** Orchestrator hosting a hub tab, for attention indicators. */
+  hubThreadRef?: ScopedThreadRef | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   children: ReactNode;
 }
@@ -791,7 +797,7 @@ function SurfaceIcon({
   previewCapturedUrl,
   theme,
   environmentId,
-  hubProjectId,
+  hubThreadRef,
   pullRequestStatusSeed,
 }: {
   surface: RightPanelSurface;
@@ -799,7 +805,7 @@ function SurfaceIcon({
   previewCapturedUrl: string | null;
   theme: "light" | "dark";
   environmentId: EnvironmentId | null;
-  hubProjectId: ProjectId | null;
+  hubThreadRef: ScopedThreadRef | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
 }) {
   switch (surface.kind) {
@@ -831,7 +837,7 @@ function SurfaceIcon({
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "hub":
-      return <HubTabIcon environmentId={environmentId} projectId={hubProjectId} />;
+      return <HubTabIcon threadRef={hubThreadRef} />;
     case "notes":
       return <NotebookPen className="size-3 shrink-0" />;
     case "design":
@@ -875,18 +881,27 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
-// Static dots: a hub tab can stay open for a whole session.
-function HubTabIcon(props: { environmentId: EnvironmentId | null; projectId: ProjectId | null }) {
+function useHubTabChats(threadRef: ScopedThreadRef | null) {
+  const shell = useQuietThreadShell(threadRef);
+  const canWrite = useEnvironmentScope(
+    threadRef?.environmentId ?? null,
+    AuthSourceControlWriteScope,
+  );
   const standings = useProjectStandings();
   const standing =
-    props.environmentId !== null && props.projectId !== null
+    shell !== null
       ? standings.get(
-          projectStandingKey({ environmentId: props.environmentId, projectId: props.projectId }),
+          projectStandingKey({ environmentId: shell.environmentId, projectId: shell.projectId }),
         )
       : undefined;
-  const needsYouCount = standing?.chats["needs-you"].length ?? 0;
-  const failedCount = standing?.chats.failed.length ?? 0;
-  const dotClass = needsYouCount > 0 ? "bg-warning" : failedCount > 0 ? "bg-error" : null;
+  return orchestratorHubChats(standing, shell, canWrite);
+}
+
+// Static dots: a hub tab can stay open for a whole session.
+function HubTabIcon({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
+  const chats = useHubTabChats(threadRef);
+  const dotClass =
+    chats["needs-you"].length > 0 ? "bg-warning" : chats.failed.length > 0 ? "bg-error" : null;
   return (
     <>
       <Network className="size-3 shrink-0" />
@@ -900,12 +915,9 @@ function HubTabIcon(props: { environmentId: EnvironmentId | null; projectId: Pro
   );
 }
 
-function HubTabAttentionBadge(props: { environmentId: EnvironmentId; projectId: ProjectId }) {
+function HubTabAttentionBadge({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const standing = useProjectStandings().get(
-    projectStandingKey({ environmentId: props.environmentId, projectId: props.projectId }),
-  );
-  const needsYouCount = standing?.chats["needs-you"].length ?? 0;
+  const needsYouCount = useHubTabChats(threadRef)["needs-you"].length;
   if (needsYouCount === 0) return null;
   return (
     <span className="ms-1 shrink-0 font-medium text-2xs text-warning-foreground tabular-nums">
@@ -1165,7 +1177,7 @@ function RightPanelTab(
     previewCapturedUrl: string | null;
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
-    hubProjectId: ProjectId | null;
+    hubThreadRef: ScopedThreadRef | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     renaming: boolean;
     canRename: boolean;
@@ -1226,7 +1238,7 @@ function RightPanelTab(
           previewCapturedUrl={props.previewCapturedUrl}
           theme={props.theme}
           environmentId={props.environmentId}
-          hubProjectId={props.hubProjectId}
+          hubThreadRef={props.hubThreadRef}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
         />
         {props.pending ? (
@@ -1309,13 +1321,8 @@ function RightPanelTab(
               <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
                 {title}
               </span>
-              {surface.kind === "hub" &&
-              props.environmentId !== null &&
-              props.hubProjectId !== null ? (
-                <HubTabAttentionBadge
-                  environmentId={props.environmentId}
-                  projectId={props.hubProjectId}
-                />
+              {surface.kind === "hub" && props.hubThreadRef !== null ? (
+                <HubTabAttentionBadge threadRef={props.hubThreadRef} />
               ) : null}
             </button>
           }
@@ -1907,7 +1914,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       previewCapturedUrl={favicon.capturedUrl}
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
-                      hubProjectId={props.hubProjectId ?? null}
+                      hubThreadRef={props.hubThreadRef ?? null}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}

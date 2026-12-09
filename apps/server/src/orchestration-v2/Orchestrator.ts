@@ -1012,6 +1012,8 @@ function withUntil(
 
 const withoutChecksAnswer = ({
   checksPending: _answer,
+  pendingCheckCount: _count,
+  viewerCanApproveWorkflows: _approval,
   ...watch
 }: ThreadPullRequestWatch): ThreadPullRequestWatch => watch;
 

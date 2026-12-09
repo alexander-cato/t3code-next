@@ -1,16 +1,23 @@
+import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  orchestratorChatStatus,
+  orchestratorChatStatusDetail,
+  orchestratorChatStatusLabel,
+  orchestratorHubChats,
   type EnvironmentOrchestrator,
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -34,19 +41,20 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { relativeTime } from "../../lib/time";
-import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useProject, useProjects } from "../../state/entities";
+import { useNavigateToPullRequest, useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { useProject, useProjects, useQuietThreadShell } from "../../state/entities";
 import {
   orchestratorEnvironment,
   useOrchestratorArrangement,
   useCanSetOrchestratorAgent,
   useOrchestrator,
+  useOrchestratorHubHost,
   useProjectStanding,
 } from "../../state/orchestrators";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
+import { orchestratorRequestReasonAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
@@ -141,6 +149,7 @@ function ActionRow(props: {
   readonly label: string;
   readonly description?: string;
   readonly ownerTitle?: string | undefined;
+  readonly meta?: ReactNode;
   readonly onPress: (() => void) | undefined;
   readonly action: {
     readonly title: string;
@@ -157,11 +166,20 @@ function ActionRow(props: {
       <View className="min-w-0 flex-1">
         <RowPressable
           accessibilityRole="button"
-          accessibilityLabel={[props.label, description].filter(Boolean).join(", ")}
+          accessibilityLabel={
+            props.meta === undefined
+              ? [props.label, description].filter(Boolean).join(", ")
+              : undefined
+          }
           disabled={props.onPress === undefined}
           onPress={props.onPress}
         >
-          <ListRowLayout icon={props.icon} label={props.label} description={description} />
+          <ListRowLayout
+            icon={props.icon}
+            label={props.label}
+            description={description}
+            meta={props.meta}
+          />
         </RowPressable>
       </View>
       {action === null ? null : (
@@ -202,21 +220,29 @@ function Chats(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const projects = useProjects();
-  const { environmentId, projectId } = props.orchestrator;
+  const { environmentId, projectId, threadId } = props.orchestrator;
   const standing = useProjectStanding({ environmentId, projectId });
   const { ownedThreadTitleByKey } = useOrchestratorArrangement();
+  const host = useOrchestratorHubHost(useQuietThreadShell(props.orchestrator));
+  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const chatsByState = orchestratorHubChats(standing, host, canWriteSourceControl);
+  const openPullRequest = useNavigateToPullRequest({ replace: true });
+  const settled = props.orchestrator.agents.filter((agent) => agent.settled);
+  const [showSettled, setShowSettled] = useState(false);
   const canSet = useCanSetOrchestratorAgent(environmentId);
   const setAgent = useSetOrchestratorAgent();
   const agentIds = new Set(props.orchestrator.agents.map((agent) => agent.threadId));
   const sections = PROJECT_CHAT_STATES.flatMap((state) => {
-    const chats = standing?.chats[state] ?? [];
+    const chats = chatsByState[state];
     return chats.length === 0 || (props.state !== null && props.state !== state)
       ? []
       : [{ state, chats }];
   });
+  const hostStatus = host === null ? null : orchestratorChatStatus(host);
   return (
     <>
-      {sections.length > 0 ? null : props.state === null ? (
+      {sections.length > 0 || (props.state === null && settled.length > 0) ? null : props.state ===
+        null ? (
         <Note>
           <T>No open chats. Tell the orchestrator what you want done.</T>
         </Note>
@@ -225,11 +251,43 @@ function Chats(props: {
           <T>No chats in this state now.</T>
         </Note>
       )}
+      {props.state === null &&
+      host?.latestRun &&
+      hostStatus !== null &&
+      !chatsByState["needs-you"].includes(host) ? (
+        <Note>{gt`Orchestrator · ${{ status: orchestratorChatStatusLabel(hostStatus, m) }}`}</Note>
+      ) : null}
       {sections.map(({ state, chats }) => (
-        <ListSection key={state} title={m(PROJECT_CHAT_STATE_COPY[state].label)}>
+        <ListSection
+          key={state}
+          title={
+            state === "working"
+              ? gt`In progress`
+              : state === "idle"
+                ? gt`Other open chats`
+                : m(PROJECT_CHAT_STATE_COPY[state].label)
+          }
+        >
           {chats.map((chat) => {
             const ref = { environmentId, threadId: chat.id };
             const isAgent = agentIds.has(chat.id);
+            const ownChat = threadId === chat.id;
+            const status = orchestratorChatStatus(chat);
+            const action =
+              !canSet || ownChat
+                ? null
+                : isAgent
+                  ? {
+                      title: gt`Remove from orchestrator`,
+                      destructive: true,
+                      run: () => void setAgent.remove(ref),
+                    }
+                  : canBeAgent(chat)
+                    ? {
+                        title: gt`Add to orchestrator`,
+                        run: () => void setAgent.add(ref, projectId),
+                      }
+                    : null;
             return (
               <ActionRow
                 key={chat.id}
@@ -237,6 +295,8 @@ function Chats(props: {
                 label={chat.title}
                 ownerTitle={ownedThreadTitleByKey.get(threadKey(ref))}
                 description={chatDescription(
+                  orchestratorChatStatusLabel(status, m),
+                  "pr" in status && status.pr ? `#${status.pr.number}` : null,
                   chat.projectId === projectId
                     ? null
                     : projects.find(
@@ -246,30 +306,59 @@ function Chats(props: {
                 )}
                 onPress={() => {
                   void Haptics.selectionAsync();
+                  if (state === "needs-you" && status.phase === "ci-approval") {
+                    void openPullRequest(status.pr.url, {
+                      environmentId,
+                      projectId: chat.projectId,
+                    });
+                    return;
+                  }
+                  if (ownChat) {
+                    navigation.goBack();
+                    return;
+                  }
                   // Replaces this sheet, so Back returns to the page under it.
                   navigation.dispatch(StackActions.replace("Thread", ref));
                 }}
-                action={
-                  !canSet
-                    ? null
-                    : isAgent
-                      ? {
-                          title: gt`Remove from orchestrator`,
-                          destructive: true,
-                          run: () => void setAgent.remove(ref),
-                        }
-                      : canBeAgent(chat)
-                        ? {
-                            title: gt`Add to orchestrator`,
-                            run: () => void setAgent.add(ref, projectId),
-                          }
-                        : null
+                meta={
+                  status.phase === "approval" || status.phase === "question" ? (
+                    <PendingChatReason chat={chat} />
+                  ) : (
+                    <ChatReason detail={orchestratorChatStatusDetail(status)} />
+                  )
                 }
+                action={action}
               />
             );
           })}
         </ListSection>
       ))}
+      {props.state === null && settled.length > 0 ? (
+        <ListSection>
+          <ListActionRow
+            icon="checkmark.circle"
+            label={
+              showSettled
+                ? gt`Hide settled agents`
+                : gt`Show settled agents (${{ count: settled.length }})`
+            }
+            onPress={() => setShowSettled(!showSettled)}
+          />
+          {showSettled
+            ? settled.map((agent) => (
+                <ListRow
+                  key={agent.threadId}
+                  label={agent.title}
+                  onPress={() =>
+                    navigation.dispatch(
+                      StackActions.replace("Thread", { environmentId, threadId: agent.threadId }),
+                    )
+                  }
+                />
+              ))
+            : null}
+        </ListSection>
+      ) : null}
       {props.state === null ? null : (
         <ListSection>
           <ListActionRow
@@ -281,6 +370,18 @@ function Chats(props: {
       )}
     </>
   );
+}
+
+function PendingChatReason({ chat }: { readonly chat: EnvironmentThreadShell }) {
+  return <ChatReason detail={useAtomValue(orchestratorRequestReasonAtom(chat))} />;
+}
+
+function ChatReason({ detail }: { readonly detail: string | undefined }) {
+  return detail ? (
+    <Text textRole="footnote" className="text-foreground-muted">
+      {detail}
+    </Text>
+  ) : null;
 }
 
 function Listening({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrator }) {

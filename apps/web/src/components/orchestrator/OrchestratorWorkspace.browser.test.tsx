@@ -100,6 +100,7 @@ vi.mock("../../state/orchestrators", () => {
       },
     },
     useProjectStandings: () => mockState.standings,
+    useOrchestrator: () => mockState.arrangement.orchestrators[0] ?? null,
     useOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorShells: () => mockState.shells,
     useOrchestratorEnvironmentIds: () => [environmentId],
@@ -321,7 +322,7 @@ describe("OrchestratorWorkspace", () => {
     ).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: /1 needs you/i }));
-    await expect.element(screen.getByText("Question")).toBeVisible();
+    await expect.element(screen.getByText("Input needed")).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: `Peek ${waitingAgent.title} in right panel` }),
     );
@@ -341,7 +342,7 @@ describe("OrchestratorWorkspace", () => {
 
     await expect.element(screen.getByText("Orchestrator agents")).toBeVisible();
     await expect.element(screen.getByText("Other project chats")).toBeVisible();
-    await expect.element(screen.getByText("Question")).toBeVisible();
+    await expect.element(screen.getByText("Input needed")).toBeVisible();
     await expect.element(screen.getByText("#108")).toBeVisible();
     await expect
       .element(

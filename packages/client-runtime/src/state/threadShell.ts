@@ -190,6 +190,14 @@ function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentReq
 const asksParent = (thread: OrchestrationV2ThreadShell) =>
   subagentRequest(thread) !== null || sideChatRequest(thread) !== null;
 
+export function childThreadUserRequest(
+  thread: OrchestrationV2ThreadShell,
+): PendingSubagentRequest | null {
+  if (thread.lineage.sideChat === true) return sideChatRequest(thread);
+  const request = rolledUpRequest(thread, subagentRequest(thread));
+  return request === "user_only_input" ? "user_input" : request === "approval" ? request : null;
+}
+
 /**
  * The threads to flag for a subagent's live approval, up its
  * subagent chain and through a side chat to its parent. `delegated` are tasks this

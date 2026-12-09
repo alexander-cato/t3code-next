@@ -7,17 +7,24 @@ import {
   type OrchestratorList,
   type ProjectId,
   type ScheduledTask,
+  type ScopedThreadRef,
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
+import { Atom } from "effect/reactivity";
+import { msg, part, plural, type M } from "gt-i18n";
 
 import { threadKey } from "./state/entities.ts";
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
-import type { EnvironmentThreadShell } from "./state/models.ts";
+import type { EnvironmentThreadShell, ThreadStructureVisibleTurnItem } from "./state/models.ts";
 import { effectiveSnoozed } from "./state/threadSettled.ts";
 import { isThreadWorking } from "./state/threadInbox.ts";
+import type { PendingThreadRequests } from "./state/threadRequests.ts";
+import { childThreadUserRequest } from "./state/threadShell.ts";
+import { resolveThreadCurrentPullRequestLink, truncateEnd } from "./threadPullRequests.ts";
 
 export interface EnvironmentOrchestrator extends Orchestrator {
   readonly environmentId: EnvironmentId;
@@ -127,6 +134,263 @@ export function orchestratorAgentState(
   if (threadNeedsUser(shell)) return "needs-you";
   if (isThreadWorking(shell)) return "working";
   return shell.latestRun?.status === "failed" ? "failed" : "idle";
+}
+
+export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
+  const links = visibleThreadPullRequests(chat.pullRequests ?? []);
+  const open = links.filter(
+    (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",
+  );
+  const workflowHolds = open.filter((link) => (link.watch?.awaitingApproval?.length ?? 0) > 0);
+  const approval =
+    workflowHolds.find((link) => link.watch?.viewerCanApproveWorkflows === true) ??
+    workflowHolds[0];
+  const ci =
+    open.find((link) => link.watch?.checksPending === true) ??
+    open.find(
+      (link) => link.watch?.checksPending !== false && link.snapshot?.checksState === "pending",
+    );
+  const pr = resolveThreadCurrentPullRequestLink(open);
+  const task = chat.pendingBackgroundTasks.find((item) => item.needsUserAction === true);
+
+  if (chat.settledOverride === "settled") return { phase: "settled" } as const;
+  if (chat.hasPendingApprovals || chat.pendingSubagentRequest === "approval") {
+    return { phase: "approval" } as const;
+  }
+  if (task !== undefined) return { phase: "blocked", detail: task.description } as const;
+  if (chat.hasPendingUserInput || chat.pendingSubagentRequest === "user_input") {
+    return { phase: "question" } as const;
+  }
+  if (chat.interactionMode === "plan" && chat.hasActionableProposedPlan) {
+    return { phase: "plan" } as const;
+  }
+  if ((chat.pendingGuestMessageCount ?? 0) > 0) return { phase: "guest" } as const;
+  if (approval !== undefined) return { phase: "ci-approval", pr: approval } as const;
+
+  const runtime = chat.runtime?.status ?? chat.latestRun?.status;
+  if (chat.remoteWorking) return { phase: "working" } as const;
+  if (runtime === "preparing" || runtime === "queued" || runtime === "starting") {
+    return { phase: runtime } as const;
+  }
+  if (chat.blockedOnThreadWait === true) return { phase: "agent-wait" } as const;
+  if (runtime === "running") return { phase: "working" } as const;
+  if (runtime === "failed") return { phase: "failed", detail: chat.runtime?.lastError } as const;
+  if (ci !== undefined) return { phase: "ci", pr: ci } as const;
+  if (pr?.snapshot?.mergeability === "conflicting" || pr?.watch?.conflicting === true) {
+    return { phase: "conflicts", pr } as const;
+  }
+  if (pr?.snapshot?.rebaseRequired === true || pr?.watch?.rebaseRequired === true) {
+    return { phase: "rebase", pr } as const;
+  }
+  if (
+    pr &&
+    (pr.snapshot?.checksState === "failing" ||
+      (pr.snapshot?.checksState == null && (pr.watch?.failedChecks.length ?? 0) > 0))
+  ) {
+    return { phase: "checks-failed", pr } as const;
+  }
+  if (pr?.snapshot?.reviewDecision === "changes-requested") {
+    return { phase: "changes-requested", pr } as const;
+  }
+  if (pr?.snapshot?.isDraft === true) return { phase: "draft", pr } as const;
+  if (pr?.snapshot?.reviewDecision === "review-required") {
+    return { phase: "review", pr } as const;
+  }
+  if (pr?.watch?.until === "merged") return { phase: "merge-wait", pr } as const;
+  if (runtime === "waiting" || isThreadWorking(chat)) return { phase: "waiting" } as const;
+  if (chat.latestRun?.status === "completed") return { phase: "complete" } as const;
+  return { phase: "idle" } as const;
+}
+
+type OrchestratorChatStatus = ReturnType<typeof orchestratorChatStatus>;
+
+const STATUS_COPY = {
+  approval: msg("Approval needed"),
+  blocked: msg("Blocked on you"),
+  question: msg("Input needed"),
+  plan: msg("Plan ready"),
+  guest: msg("Guest message"),
+  "ci-approval": msg("CI approval needed"),
+  preparing: msg("Preparing"),
+  queued: msg("Queued"),
+  starting: msg("Starting"),
+  working: msg("Working"),
+  "agent-wait": msg("Waiting for an agent"),
+  failed: msg("Run failed"),
+  ci: msg("Waiting for CI"),
+  conflicts: msg("Merge conflicts"),
+  rebase: msg("Rebase required"),
+  "checks-failed": msg("CI failed"),
+  "changes-requested": msg("Changes requested"),
+  draft: msg("Draft pull request"),
+  review: msg("Awaiting review"),
+  "merge-wait": msg("Awaiting merge"),
+  waiting: msg("Waiting"),
+  complete: msg("Turn complete"),
+  idle: msg("Idle"),
+  settled: msg("Settled"),
+} as const satisfies Record<OrchestratorChatStatus["phase"], unknown>;
+
+export function orchestratorChatStatusLabel(status: OrchestratorChatStatus, m: M) {
+  if (status.phase === "ci") {
+    const count = status.pr.watch?.pendingCheckCount;
+    if (count !== undefined) {
+      return m(
+        msg`CI · ${plural({ count }, { one: part`${{ count }} check pending`, other: part`${{ count }} checks pending` })}`,
+      );
+    }
+  }
+  return m(STATUS_COPY[status.phase]);
+}
+
+export function orchestratorHubChatCount(state: "working" | "idle", count: number, m: M) {
+  return state === "working" ? m(msg`${{ count }} in progress`) : m(msg`${{ count }} open`);
+}
+
+export function orchestratorChatStatusDetail(
+  status: OrchestratorChatStatus,
+  requests: PendingThreadRequests | null = null,
+): string | undefined {
+  let detail =
+    status.phase === "question"
+      ? requests?.userInputs[0]?.questions[0]?.question
+      : status.phase === "approval"
+        ? (requests?.approvals[0]?.reason ?? requests?.approvals[0]?.detail)
+        : "detail" in status
+          ? status.detail
+          : undefined;
+  if (status.phase === "ci-approval") {
+    detail = status.pr.watch?.awaitingApproval?.find((key) => parseUrl(key) === null);
+  }
+  return conciseOrchestratorReason(detail);
+}
+
+function conciseOrchestratorReason(reason: string | null | undefined) {
+  return reason ? truncateEnd(reason.replace(/\s+/g, " ").trim(), 240) : undefined;
+}
+
+function orchestratorUserOnlyRequestReason(
+  chat: EnvironmentThreadShell,
+  rows: ReadonlyArray<ThreadStructureVisibleTurnItem>,
+) {
+  const request = chat.source.pendingRuntimeRequest;
+  if (request?.userOnly !== true) return undefined;
+  const item = rows.find((row) => String(row.item.id) === String(request.id))?.item;
+  return item?.type === "secret_request" || item?.type === "link_request"
+    ? conciseOrchestratorReason(item.reason)
+    : undefined;
+}
+
+export function createOrchestratorRequestReasonAtom(input: {
+  readonly childThreadInputsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly quietThreadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
+  readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
+  readonly quietVisibleTurnItemsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<ThreadStructureVisibleTurnItem>>;
+}) {
+  return Atom.family((chat: EnvironmentThreadShell) =>
+    Atom.make((get) => {
+      const status = orchestratorChatStatus(chat);
+      const ownRequest =
+        status.phase === "approval" ? chat.hasPendingApprovals : chat.hasPendingUserInput;
+      const ref = { environmentId: chat.environmentId, threadId: chat.id };
+      const kind = status.phase === "approval" ? "approval" : "user_input";
+      let requester = ownRequest ? chat : null;
+      if (!ownRequest) {
+        for (const child of get(input.childThreadInputsAtom(ref))) {
+          const current = get(
+            input.quietThreadShellAtom({ environmentId: child.environmentId, threadId: child.id }),
+          );
+          if (current !== null && childThreadUserRequest(current.source) === kind) {
+            requester = current;
+            break;
+          }
+        }
+      }
+      if (requester === null) return undefined;
+      const target = { environmentId: requester.environmentId, threadId: requester.id };
+      const requestStatus = requester === chat ? status : orchestratorChatStatus(requester);
+      if (requester.source.pendingRuntimeRequest?.userOnly === true) {
+        return orchestratorUserOnlyRequestReason(
+          requester,
+          get(input.quietVisibleTurnItemsAtom(target)),
+        );
+      }
+      if (requestStatus.phase === "blocked") return orchestratorChatStatusDetail(requestStatus);
+      return orchestratorChatStatusDetail(requestStatus, get(input.pendingRequestsAtom(target)));
+    }).pipe(Atom.setIdleTTL(0)),
+  );
+}
+
+function orchestratorHubBucket(
+  status: OrchestratorChatStatus,
+  canWriteSourceControl: boolean,
+): keyof ProjectStanding["chats"] {
+  switch (status.phase) {
+    case "approval":
+    case "question":
+    case "plan":
+    case "guest":
+    case "blocked":
+      return "needs-you";
+    case "ci-approval":
+      return canWriteSourceControl && status.pr.watch?.viewerCanApproveWorkflows === true
+        ? "needs-you"
+        : "working";
+    case "preparing":
+    case "queued":
+    case "starting":
+    case "working":
+    case "agent-wait":
+    case "ci":
+    case "review":
+    case "merge-wait":
+    case "waiting":
+      return "working";
+    case "failed":
+    case "checks-failed":
+      return "failed";
+    default:
+      return "idle";
+  }
+}
+
+export function orchestratorHubHost(host: EnvironmentThreadShell | null) {
+  return host === null || effectiveSnoozed(host, { now: DateTime.formatIso(DateTime.nowUnsafe()) })
+    ? null
+    : host;
+}
+
+export function orchestratorHubChats(
+  standing: ProjectStanding | null | undefined,
+  hostChat: EnvironmentThreadShell | null,
+  canWriteSourceControl: boolean,
+) {
+  const host = orchestratorHubHost(hostChat);
+  const chats: Record<keyof ProjectStanding["chats"], EnvironmentThreadShell[]> = {
+    "needs-you": [],
+    working: [],
+    failed: [],
+    idle: [],
+  };
+  if (
+    host !== null &&
+    orchestratorHubBucket(orchestratorChatStatus(host), canWriteSourceControl) === "needs-you"
+  ) {
+    chats["needs-you"].push(host);
+  }
+  if (standing) {
+    for (const rows of Object.values(standing.chats)) {
+      for (const chat of rows)
+        chats[orchestratorHubBucket(orchestratorChatStatus(chat), canWriteSourceControl)].push(
+          chat,
+        );
+    }
+  }
+  return chats;
 }
 
 /** One thing that wakes an orchestrator without the user: a schedule, webhook or watched PR. */

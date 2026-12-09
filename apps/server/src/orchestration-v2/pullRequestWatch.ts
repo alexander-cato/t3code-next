@@ -60,6 +60,8 @@ export function evaluatePullRequestWatch(
     | "checks"
     | "mergeability"
     | "viewer"
+    | "viewerPermissions"
+    | "workflowApprovalsRequired"
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
@@ -87,6 +89,7 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const pendingCheckCount = checks.filter((check) => check.status === "pending").length;
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
@@ -310,6 +313,14 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
+      ...(!unread && detail.headSha != null && pendingCheckCount > 0 && { pendingCheckCount }),
+      ...(detail.headSha != null &&
+        awaiting.length > 0 &&
+        (detail.workflowApprovalsRequired ?? 0) > 0 &&
+        detail.capabilities.actions.includes("approve-workflows") &&
+        detail.viewerPermissions.actions.includes("approve-workflows") && {
+          viewerCanApproveWorkflows: true,
+        }),
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,

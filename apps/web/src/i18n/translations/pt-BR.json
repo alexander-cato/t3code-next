@@ -23378,10 +23378,6 @@
   "680337937372a7c5": "Click to return to orchestrator",
   "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orquestrador",
-  "eef9435a897018e9": "Aprovação",
-  "888e40973bca5a8e": "Pergunta",
-  "30a2f239dccfc132": "Plano pronto",
-  "56e75a2fbb7b29d4": "Guest message",
   "4151749a9ae6d74e": "A pré-visualização só está disponível no app para desktop do CCode.",
   "dc1111d0b75e3bae": "Esta aba está aberta no app para desktop do CCode.",
   "4cffe0f9a80897e1": [
@@ -24250,5 +24246,34 @@
   "e861546c2df47d46": "Motivo",
   "4c4641da89267638": "O comando não está disponível nesta solicitação.",
   "fa68a93a0f8057bd": "O destino não está disponível nesta solicitação.",
-  "c36ec93c4265afa5": "Texto completo"
+  "c36ec93c4265afa5": "Texto completo",
+  "79ebf44dd5ccdc02": "Aguardando sua ação",
+  "d7384fe73b0435f6": "Mensagem de convidado",
+  "ee540a7b06dc9a0b": "CI requer aprovação",
+  "5fd3e9d8430ef53c": "Na fila",
+  "93b12ed72067f593": "Aguardando um agente",
+  "323003401d5ef334": "Aguardando CI",
+  "16168a57b56cd61b": "Conflitos de mesclagem",
+  "d03f0261e0fef489": "Rebase necessário",
+  "eb25e783391a191f": "Falha na CI",
+  "996080586fda2494": "Rascunho de pull request",
+  "5fd976cf4c845daa": "Aguardando mesclagem",
+  "4882257026f24af1": "Turno concluído",
+  "8e4718c779c60cce": "Resolvido",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verificação pendente"],
+        "other": [["count"], " verificações pendentes"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " em andamento"],
+  "14553b1ed5d29e15": [["count"], " abertos"],
+  "9f6c523d5c8281ea": "Em andamento",
+  "72267bb9f452bc76": "Outros chats abertos",
+  "bcb216330e993827": "Agentes resolvidos"
 }
