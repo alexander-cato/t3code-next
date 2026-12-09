@@ -15540,6 +15540,7 @@
   "c269e209043238c5": "Mostrar mais",
   "f26ff5861e819ae9": "Mais provedores",
   "b52d5696e3dd83ca": "Informar manualmente",
+  "13808b1bb5acbf32": "Executa o omp instalado no modo ACP.",
   "c3f9fa259cdecbbd": ["Execute um executável ACP instalado em ", ["environment"], "."],
   "75f79257fbe9b637": "Informe um ID oficial do registro e qualquer substituição local de executável ou autenticação.",
   "27fc1a3908e0c7bd": ["Abrir a documentação de ", ["name"], " (", ["id"], ")"],

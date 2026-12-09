@@ -15578,6 +15578,7 @@
   "f26ff5861e819ae9": "Plus de fournisseurs",
   "b52d5696e3dd83ca": "Saisir manuellement",
   "c3f9fa259cdecbbd": ["Exécuter un exécutable ACP installé sur ", ["environment"], "."],
+  "13808b1bb5acbf32": "Exécute l'omp installé en mode ACP.",
   "75f79257fbe9b637": "Saisissez un ID du registre officiel et, si besoin, un exécutable local ou un remplacement d’authentification.",
   "27fc1a3908e0c7bd": ["Ouvrir la documentation de ", ["name"], " (", ["id"], ")"],
   "9d8cb9dccddedf93": ["Ouvrir le code source de ", ["name"], " (", ["id"], ")"],

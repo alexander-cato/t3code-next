@@ -15315,6 +15315,7 @@
   "f26ff5861e819ae9": "More providers",
   "b52d5696e3dd83ca": "Enter manually",
   "c3f9fa259cdecbbd": ["Run an installed ACP executable on ", ["environment"], "."],
+  "13808b1bb5acbf32": "Runs your installed omp in ACP mode.",
   "75f79257fbe9b637": "Enter an official registry ID and any local executable or auth override.",
   "27fc1a3908e0c7bd": ["Open documentation for ", ["name"], " (", ["id"], ")"],
   "9d8cb9dccddedf93": ["Open source for ", ["name"], " (", ["id"], ")"],

@@ -15498,6 +15498,7 @@
   "f26ff5861e819ae9": "Más proveedores",
   "b52d5696e3dd83ca": "Introducir manualmente",
   "c3f9fa259cdecbbd": ["Ejecuta un ejecutable ACP instalado en ", ["environment"], "."],
+  "13808b1bb5acbf32": "Ejecuta el omp instalado en modo ACP.",
   "75f79257fbe9b637": "Introduce un ID oficial del registro y cualquier ejecutable local o ajuste de autenticación que lo sustituya.",
   "27fc1a3908e0c7bd": ["Abrir la documentación de ", ["name"], " (", ["id"], ")"],
   "9d8cb9dccddedf93": ["Abrir el código fuente de ", ["name"], " (", ["id"], ")"],
