@@ -121,6 +121,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
+import { BrowserHistoryImportSetting } from "./BrowserHistoryImportSetting";
 import type { ImportOutcome } from "./browserImportWizard.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -1825,6 +1826,7 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser" title={gt`Browsing`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
+          <BrowserHistoryImportSetting />
           <BrowserLinkTargetSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
         <BrowserAutoShowFloatingPreviewSetting />

@@ -9,6 +9,8 @@ import type {
   BrowserImportResult,
   BrowserImportSource,
   BrowserImportSourceId,
+  DesktopPreviewReadBrowserHistoryInput,
+  ImportedBrowserHistoryEntry,
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
@@ -1452,6 +1454,10 @@ export interface DesktopPreviewBridge {
   sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>;
   onPortForwards: (listener: (forwards: ReadonlyArray<DesktopPortForward>) => void) => () => void;
   listBrowserImportSources: () => Promise<ReadonlyArray<BrowserImportSource>>;
+  listBrowserHistoryImportSources: () => Promise<ReadonlyArray<BrowserImportSource>>;
+  readBrowserHistory: (
+    input: DesktopPreviewReadBrowserHistoryInput,
+  ) => Promise<ReadonlyArray<ImportedBrowserHistoryEntry>>;
   importBrowserCookies: (input: {
     readonly environmentId: EnvironmentId;
     readonly sourceId: BrowserImportSourceId;

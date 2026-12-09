@@ -217,5 +217,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
     >(previewMethod);
   }
   yield* ipc.handle(PreviewIpc.listBrowserImportSources);
+  yield* ipc.handle(PreviewIpc.listBrowserHistoryImportSources);
+  yield* ipc.handle(PreviewIpc.readBrowserHistory);
   yield* ipc.handle(PreviewIpc.importBrowserCookies);
 });

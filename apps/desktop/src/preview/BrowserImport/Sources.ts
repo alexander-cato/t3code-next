@@ -28,6 +28,7 @@ export interface BrowserImportSourceDefinition {
   readonly engine: BrowserImportEngine;
   readonly platforms: ReadonlyArray<NodeJS.Platform>;
   readonly userDataDirectory: (context: BrowserImportPathContext) => string | undefined;
+  readonly windowsHistorySegments?: ReadonlyArray<string>;
   readonly alternateLinuxRoots?: (context: BrowserImportPathContext) => ReadonlyArray<string>;
   readonly keychainService?: string;
   readonly keychainAccount?: string;
@@ -48,6 +49,7 @@ const chromiumSource = (input: {
   readonly linuxSegments?: ReadonlyArray<string>;
   readonly linuxSecretApplication?: string;
   readonly windowsSegments?: ReadonlyArray<string>;
+  readonly windowsHistorySegments?: ReadonlyArray<string>;
 }): BrowserImportSourceDefinition => ({
   id: input.id,
   name: input.name,
@@ -59,6 +61,9 @@ const chromiumSource = (input: {
   ],
   keychainService: input.keychainService,
   keychainAccount: input.keychainAccount,
+  ...(input.windowsHistorySegments === undefined
+    ? {}
+    : { windowsHistorySegments: input.windowsHistorySegments }),
   ...(input.linuxSecretApplication === undefined
     ? {}
     : { linuxSecretApplication: input.linuxSecretApplication }),
@@ -89,6 +94,7 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainAccount: "Chrome",
     macSegments: ["Google", "Chrome"],
     linuxSegments: ["google-chrome"],
+    windowsHistorySegments: ["Google", "Chrome", "User Data"],
     linuxSecretApplication: "chrome",
   }),
   chromiumSource({
@@ -98,6 +104,7 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainAccount: "Chromium",
     macSegments: ["Chromium"],
     linuxSegments: ["chromium"],
+    windowsHistorySegments: ["Chromium", "User Data"],
     linuxSecretApplication: "chromium",
   }),
   chromiumSource({
@@ -107,6 +114,7 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainAccount: "Microsoft Edge",
     macSegments: ["Microsoft Edge"],
     linuxSegments: ["microsoft-edge"],
+    windowsHistorySegments: ["Microsoft", "Edge", "User Data"],
     linuxSecretApplication: "msedge",
   }),
   chromiumSource({
@@ -116,6 +124,7 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainAccount: "Brave",
     macSegments: ["BraveSoftware", "Brave-Browser"],
     linuxSegments: ["BraveSoftware", "Brave-Browser"],
+    windowsHistorySegments: ["BraveSoftware", "Brave-Browser", "User Data"],
     linuxSecretApplication: "brave",
   }),
   chromiumSource({
@@ -125,6 +134,7 @@ export const BROWSER_IMPORT_SOURCES: ReadonlyArray<BrowserImportSourceDefinition
     keychainAccount: "Vivaldi",
     macSegments: ["Vivaldi"],
     linuxSegments: ["vivaldi"],
+    windowsHistorySegments: ["Vivaldi", "User Data"],
     // Vivaldi stores its Linux libsecret key under Chrome's application name.
     linuxSecretApplication: "chrome",
   }),
@@ -243,6 +253,37 @@ export const resolveCookieDatabase = Effect.fnUntraced(function* (
   }
   return undefined;
 });
+
+export const resolveHistoryDatabase = Effect.fnUntraced(function* (
+  definition: BrowserImportSourceDefinition,
+  context: BrowserImportPathContext,
+  profileDirectory: string,
+) {
+  const root = definition.userDataDirectory(context);
+  if (root === undefined) return undefined;
+  const { path } = context;
+  const profilePath = path.isAbsolute(profileDirectory)
+    ? profileDirectory
+    : path.join(root, profileDirectory);
+  const database =
+    definition.engine === "safari"
+      ? path.join(context.home, "Library", "Safari", "History.db")
+      : path.join(profilePath, definition.engine === "firefox" ? "places.sqlite" : "History");
+  return (yield* databaseFileExists(database)) ? database : undefined;
+});
+
+export function historySourceDefinition(
+  definition: BrowserImportSourceDefinition,
+  context: BrowserImportPathContext,
+): BrowserImportSourceDefinition {
+  const segments = definition.windowsHistorySegments;
+  if (context.platform !== "win32" || segments === undefined) return definition;
+  return {
+    ...definition,
+    userDataDirectory: ({ localAppData, path }) =>
+      localAppData === undefined ? undefined : path.join(localAppData, ...segments),
+  };
+}
 
 /** Install* sections select defaults, not profiles; only ProfileN blocks describe profiles. */
 export function parseFirefoxProfiles(
@@ -447,13 +488,26 @@ const listSafariProfiles = Effect.fnUntraced(function* (
 const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
+  data: "cookies" | "history",
 ): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
   const fileSystem = yield* FileSystem.FileSystem;
   const root = definition.userDataDirectory(context);
   if (root === undefined) return [];
 
+  const resolveDatabase = data === "history" ? resolveHistoryDatabase : resolveCookieDatabase;
+  const findProfilesWithDatabase = (profiles: ReadonlyArray<BrowserImportSourceProfile>) =>
+    Effect.filter(profiles, (profile) =>
+      resolveDatabase(definition, context, profile.directory).pipe(Effect.map(Boolean)),
+    );
+  const withDetails = (profiles: ReadonlyArray<BrowserImportSourceProfile>) =>
+    data === "history"
+      ? findProfilesWithDatabase(profiles)
+      : withCookieCounts(definition, context, profiles);
+
   if (definition.engine === "safari") {
-    return yield* listSafariProfiles(context, root);
+    return data === "history"
+      ? yield* findProfilesWithDatabase([{ directory: ".", name: definition.name }])
+      : yield* listSafariProfiles(context, root);
   }
 
   if (definition.engine === "firefox") {
@@ -461,17 +515,13 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
       Effect.map((ini) => parseFirefoxProfiles(ini, context.path, root)),
       Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
     );
-    // Declared profiles may be stale or never launched; scan for unlisted stores if none has a cookie database.
+    // Declared profiles may be stale or never launched; scan if none has the database.
     if (declared.length > 0) {
-      const found = yield* Effect.forEach(declared, (profile) =>
-        Effect.forEach(
-          cookieDatabaseCandidatePaths(definition, context, profile.directory),
-          (candidate) => databaseFileExists(candidate),
-        ).pipe(Effect.map((results) => (results.some(Boolean) ? profile : undefined))),
-      );
-      const withDatabase = found.filter((profile) => profile !== undefined);
+      const withDatabase = yield* findProfilesWithDatabase(declared);
       if (withDatabase.length > 0) {
-        return yield* withCookieCounts(definition, context, withDatabase);
+        return data === "history"
+          ? withDatabase
+          : yield* withCookieCounts(definition, context, withDatabase);
       }
     }
 
@@ -480,17 +530,13 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     const scanned = yield* fileSystem
       .readDirectory(fallbackDirectory)
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-    const found = yield* Effect.forEach(scanned, (entry) => {
-      const directory = context.platform === "linux" ? entry : context.path.join("Profiles", entry);
-      return resolveCookieDatabase(definition, context, directory).pipe(
-        Effect.map((database) => (database === undefined ? undefined : { directory, name: entry })),
-      );
-    });
-    return yield* withCookieCounts(
-      definition,
-      context,
-      found.filter((profile) => profile !== undefined),
+    const found = yield* findProfilesWithDatabase(
+      scanned.filter(isSafeProfileDirectory).map((name) => ({
+        directory: context.platform === "linux" ? name : context.path.join("Profiles", name),
+        name,
+      })),
     );
+    return data === "history" ? found : yield* withCookieCounts(definition, context, found);
   }
 
   const declared = yield* fileSystem.readFileString(context.path.join(root, "Local State")).pipe(
@@ -503,32 +549,30 @@ const listSourceProfilesInDirectory = Effect.fnUntraced(function* (
     ),
     Effect.orElseSucceed(() => [] as ReadonlyArray<BrowserImportSourceProfile>),
   );
-  if (declared.length > 0) return yield* withCookieCounts(definition, context, declared);
+  if (declared.length > 0) {
+    const withMetadata = yield* withDetails(declared);
+    if (data === "cookies" || withMetadata.length > 0) return withMetadata;
+  }
 
   const entries = yield* fileSystem
     .readDirectory(root)
     .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-  const found = yield* Effect.forEach(entries.filter(isSafeProfileDirectory), (directory) =>
-    resolveCookieDatabase(definition, context, directory).pipe(
-      Effect.map((database) =>
-        database === undefined ? undefined : { directory, name: directory },
-      ),
-    ),
+  const found = yield* findProfilesWithDatabase(
+    entries.filter(isSafeProfileDirectory).map((directory) => ({ directory, name: directory })),
   );
-  return yield* withCookieCounts(
-    definition,
-    context,
-    found.filter((profile) => profile !== undefined),
-  );
+  if (data === "cookies") return yield* withCookieCounts(definition, context, found);
+  if (found.length > 0) return found;
+  return yield* findProfilesWithDatabase([{ directory: ".", name: definition.name }]);
 });
 
 /** Keep alternate-root profile paths absolute so cookie reads and locks use the correct installation. */
 export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProfiles")(function* (
   definition: BrowserImportSourceDefinition,
   context: BrowserImportPathContext,
+  data: "cookies" | "history" = "cookies",
 ): Effect.fn.Return<ReadonlyArray<BrowserImportSourceProfile>, never, FileSystem.FileSystem> {
   if (definition.engine !== "firefox" || context.platform !== "linux") {
-    return yield* listSourceProfilesInDirectory(definition, context);
+    return yield* listSourceProfilesInDirectory(definition, context, data);
   }
 
   const root = definition.userDataDirectory(context);
@@ -539,6 +583,7 @@ export const listSourceProfiles = Effect.fn("BrowserImportSources.listSourceProf
     const found = yield* listSourceProfilesInDirectory(
       { ...definition, userDataDirectory: () => directory },
       context,
+      data,
     );
     for (const profile of found) {
       const absolute = context.path.resolve(directory, profile.directory);

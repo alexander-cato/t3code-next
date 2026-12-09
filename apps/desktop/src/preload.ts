@@ -499,6 +499,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     openDevTools: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_OPEN_DEVTOOLS_CHANNEL, { tabId }),
     listBrowserImportSources: () => ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_SOURCES_CHANNEL),
+    listBrowserHistoryImportSources: () =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_HISTORY_SOURCES_CHANNEL),
+    readBrowserHistory: (input) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_READ_BROWSER_HISTORY_CHANNEL, input),
     importBrowserCookies: (input) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_IMPORT_COOKIES_CHANNEL, input),
     clearCookies: (environmentId, profileId) =>

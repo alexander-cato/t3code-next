@@ -115,6 +115,28 @@ function resetStores(): () => void {
 }
 
 describe("useBrowserHistoryStore", () => {
+  it("merges a repeat import into one project without replacing fresher visits", async () => {
+    resetBrowserHistoryForTests();
+    const store = useBrowserHistoryStore.getState();
+    store.recordVisit("destination", "https://existing.test", 10);
+    store.setTitleForUrl("destination", "https://existing.test", "Current");
+    store.recordVisit("other-project", "https://other.test", 20);
+    const incoming = [
+      { url: "https://imported.test/", title: "Imported", lastVisitedAt: 9 },
+      { url: "https://existing.test/", title: "Older", lastVisitedAt: 8 },
+    ];
+    await store.importVisits("destination", incoming);
+    await store.importVisits("destination", incoming);
+
+    expect(useBrowserHistoryStore.getState().byProjectKey).toEqual({
+      destination: [
+        { url: "https://existing.test/", title: "Current", lastVisitedAt: 10 },
+        incoming[0],
+      ],
+      "other-project": [{ url: "https://other.test/", lastVisitedAt: 20 }],
+    });
+  });
+
   beforeEach(resetStores);
 
   it("titles only pages already in history when they settle", () => {
