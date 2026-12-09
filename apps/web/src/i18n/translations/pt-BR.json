@@ -24028,16 +24028,6 @@
   "08c76d4c09eae370": "Precisam de você",
   "20b60fe98e8985f4": ["Ocultar agentes de ", ["title"]],
   "6ef54890df00d135": ["Mostrar agentes de ", ["title"]],
-  "45ec29abaff16073": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar ", ["count"], " agente"],
-        "other": ["Mostrar todos os ", ["count"], " agentes"]
-      }
-    ]
-  ],
   "992964b05d7e0781": "atualize o CCode nessa máquina",
   "bbfdd26ab5bc84dd": [
     "O CCode ainda está na ",
@@ -24275,5 +24265,12 @@
   "14553b1ed5d29e15": [["count"], " abertos"],
   "9f6c523d5c8281ea": "Em andamento",
   "72267bb9f452bc76": "Outros chats abertos",
-  "bcb216330e993827": "Agentes resolvidos"
+  "bcb216330e993827": "Agentes resolvidos",
+  "92d173d8315814db": "Ainda não há agentes resolvidos.",
+  "b847eb8dfc1d8bf0": "Um chat pode ser concluído automaticamente após um período de inatividade ou quando um pull request é fechado ou mesclado. Selecione «Reabrir» no chat para voltar a exibi-lo na lista de chats abertos.",
+  "2b448d067cea2d63": "Procure os chats mais antigos na seção Concluídas da barra lateral. Os filtros da barra lateral se aplicam ali.",
+  "cafe9e02fde581a7": "Turno concluído",
+  "ac5b7003b1638ef3": "Abrir agentes no Hub",
+  "3011037c5a0837df": "O chat continua aberto após o fim de um turno.",
+  "da9c5812f6e05f0b": [["listed"], " de ", ["total"]]
 }

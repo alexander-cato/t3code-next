@@ -25722,18 +25722,6 @@
   "08c76d4c09eae370": "Potrzebuje Ciebie",
   "20b60fe98e8985f4": ["Ukryj agentów ", ["title"]],
   "6ef54890df00d135": ["Pokaż agentów ", ["title"]],
-  "45ec29abaff16073": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Pokaż ", ["count"], " agenta"],
-        "few": ["Pokaż wszystkich ", ["count"], " agentów"],
-        "many": ["Pokaż wszystkich ", ["count"], " agentów"],
-        "other": ["Pokaż wszystkich ", ["count"], " agentów"]
-      }
-    ]
-  ],
   "992964b05d7e0781": "zaktualizuj CCode na tym komputerze",
   "bbfdd26ab5bc84dd": [
     "CCode jest nadal na ",
@@ -25977,5 +25965,12 @@
   "14553b1ed5d29e15": [["count"], " otwartych"],
   "9f6c523d5c8281ea": "W toku",
   "72267bb9f452bc76": "Pozostałe otwarte czaty",
-  "bcb216330e993827": "Rozliczeni agenci"
+  "bcb216330e993827": "Rozliczeni agenci",
+  "92d173d8315814db": "Nie ma jeszcze rozliczonych agentów.",
+  "b847eb8dfc1d8bf0": "Czat może zostać automatycznie dokończony po okresie bezczynności albo po zamknięciu lub scaleniu pull requesta. Wybierz w czacie „Cofnij dokończenie”, aby przywrócić go na listę otwartych czatów.",
+  "2b448d067cea2d63": "Starsze czaty znajdziesz w sekcji „Dokończone” na pasku bocznym. Obowiązują tam filtry paska bocznego.",
+  "cafe9e02fde581a7": "Tura zakończona",
+  "ac5b7003b1638ef3": "Otwórz agentów w Hubie",
+  "3011037c5a0837df": "Po zakończeniu tury czat pozostaje otwarty.",
+  "da9c5812f6e05f0b": [["listed"], " z ", ["total"]]
 }

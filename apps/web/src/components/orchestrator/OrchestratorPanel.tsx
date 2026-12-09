@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   orchestratorChatStatus,
   orchestratorChatStatusLabel,
@@ -11,10 +11,12 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  type OrchestratorAgent,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
+import { useLayoutEffect, useRef } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
@@ -128,7 +130,10 @@ function ProjectChats({
   const shell = useQuietThreadShell(threadRef);
   const host = orchestratorHubHost(shell);
   const projectId = shell?.projectId;
-  const settled = useOrchestrator(threadRef)?.agents.filter((agent) => agent.settled) ?? [];
+  const orchestrator = useOrchestrator(threadRef);
+  const settled = orchestrator?.agents.filter((agent) => agent.settled) ?? [];
+  const olderAgentCount = orchestrator?.olderAgentCount ?? 0;
+  const hasAgents = (orchestrator?.agents.length ?? 0) > 0 || olderAgentCount > 0;
   const { ownerByThreadKey, ownedThreadTitleByKey } = useOrchestratorArrangement();
   const projects = useProjects();
   const { settleThread } = useThreadActions();
@@ -151,7 +156,7 @@ function ProjectChats({
   };
 
   if (
-    settled.length === 0 &&
+    !hasAgents &&
     OPEN_CHAT_STATES.every((state) => chats[state].length === 0) &&
     !host?.latestRun
   ) {
@@ -282,7 +287,7 @@ function ProjectChats({
 
       {agentGroups.length === 0 &&
       otherChats.length === 0 &&
-      (settled.length === 0 || filter === "needs-you") &&
+      ((settled.length === 0 && olderAgentCount === 0) || filter === "needs-you") &&
       !showHostStatus ? (
         <div className="grid justify-items-center gap-2 px-4 py-8 text-center text-sm">
           <p className="text-muted-foreground">
@@ -346,27 +351,83 @@ function ProjectChats({
           <ul className="grid gap-1">{otherWork.map(renderChat)}</ul>
         </section>
       ) : null}
-      {filter !== "needs-you" && settled.length > 0 ? (
-        <details className="border-border/50 border-t px-1 pt-2 text-xs">
-          <summary className="cursor-pointer text-muted-foreground">
-            <T>Settled agents</T> <span className="tabular-nums">{settled.length}</span>
-          </summary>
-          <ul className="mt-1 grid gap-0.5">
-            {settled.map((agent) => (
-              <li key={agent.threadId}>
-                <Link
-                  to="/$environmentId/$threadId"
-                  params={buildThreadRouteParams(scopeThreadRef(environmentId, agent.threadId))}
-                  className="block truncate rounded-sm px-1 py-1.5 text-sm hover:bg-accent/50"
-                  dir="auto"
-                >
-                  {agent.title}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </details>
+      {filter !== "needs-you" && hasAgents ? (
+        <SettledAgents threadRef={threadRef} agents={settled} olderAgentCount={olderAgentCount} />
       ) : null}
     </div>
+  );
+}
+
+function SettledAgents({
+  threadRef,
+  agents,
+  olderAgentCount,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly agents: readonly OrchestratorAgent[];
+  readonly olderAgentCount: number;
+}) {
+  const gt = useGT();
+  const key = threadKey(threadRef);
+  const reveal = useOrchestratorPanelStore((state) => state.revealSettledByThreadKey[key]);
+  const details = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens and focuses the native disclosure after sidebar navigation
+  useLayoutEffect(() => {
+    if (!reveal || !details.current) return;
+    details.current.open = true;
+    summary.current?.focus();
+    useOrchestratorPanelStore.getState().clearSettledReveal(threadRef);
+  }, [reveal, threadRef]);
+
+  return (
+    <details ref={details} className="border-border/50 border-t px-1 pt-2 text-xs">
+      <summary
+        ref={summary}
+        data-thread-entry-focus={scopedThreadKey(threadRef)}
+        className="cursor-pointer text-muted-foreground"
+      >
+        <T>Settled agents</T>{" "}
+        <span className="tabular-nums">
+          {olderAgentCount > 0
+            ? gt`${{ listed: agents.length }} of ${{ total: agents.length + olderAgentCount }}`
+            : agents.length}
+        </span>
+      </summary>
+      {agents.length > 0 ? (
+        <ul className="mt-1 grid gap-0.5">
+          {agents.map((agent) => (
+            <li key={agent.threadId}>
+              <Link
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(
+                  scopeThreadRef(threadRef.environmentId, agent.threadId),
+                )}
+                className="block truncate rounded-sm px-1 py-1.5 text-sm hover:bg-accent/50"
+                dir="auto"
+              >
+                {agent.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-muted-foreground">
+          <T>No settled agents yet.</T>
+        </p>
+      )}
+      <p className="mt-2 text-muted-foreground">
+        <T>
+          Chats can settle automatically after inactivity or when a pull request closes or merges.
+          Use Un-settle in a chat to put it back in the open list.
+        </T>
+      </p>
+      {olderAgentCount > 0 ? (
+        <p className="mt-2 text-muted-foreground">
+          <T>Look in the sidebar's Settled shelf for older chats. Sidebar filters apply there.</T>
+        </p>
+      ) : null}
+    </details>
   );
 }
