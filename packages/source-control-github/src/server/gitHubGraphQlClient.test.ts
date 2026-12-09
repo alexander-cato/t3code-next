@@ -4,7 +4,12 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/http";
+import {
+  HttpClient,
+  HttpClientError,
+  HttpClientResponse,
+  type HttpClientRequest,
+} from "effect/http";
 import { GraphQLClient, GraphQLResolver } from "effect/graphql";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
@@ -13,6 +18,7 @@ import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 import { PullRequestBatchesGraphQLGroup } from "./pullRequestBatches.graphql.ts";
+import { PullRequestMutationsGraphQLGroup } from "./pullRequestMutations.graphql.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
@@ -24,7 +30,9 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
 function harness(
-  respond: (request: HttpClientRequest.HttpClientRequest) => Response,
+  respond: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => Response | HttpClientError.HttpClientError,
   options?: { readonly appToken?: string },
 ) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
@@ -49,7 +57,10 @@ function harness(
       HttpClient.HttpClient,
       HttpClient.make((request) => {
         requests.push(request);
-        return Effect.succeed(HttpClientResponse.fromWeb(request, respond(request)));
+        const response = respond(request);
+        return HttpClientError.isHttpClientError(response)
+          ? Effect.fail(response)
+          : Effect.succeed(HttpClientResponse.fromWeb(request, response));
       }),
     ),
     GitHubQuota.layer,
@@ -93,6 +104,37 @@ const readStats = (host: string, number = 7) =>
 const stats = { additions: 3, deletions: 1 };
 
 describe("GitHubGraphQlAuth", () => {
+  it.effect("retries a timed-out query once and sends a timed-out mutation only once", () => {
+    let attempt = 0;
+    const { layer, requests } = harness((request) => {
+      if (++attempt === 2) return json({ data: { _0_repository: { pullRequest: stats } } });
+      const cause = Object.assign(new Error("Connect Timeout Error"), {
+        code: "UND_ERR_CONNECT_TIMEOUT",
+      });
+      return new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request,
+          cause: new TypeError("fetch failed", { cause }),
+        }),
+      });
+    });
+    return Effect.gen(function* () {
+      expect(yield* readStats("github.com")).toEqual({ repository: { pullRequest: stats } });
+      const client = yield* GraphQLClient.make(
+        PullRequestMutationsGraphQLGroup.middleware(GitHubGraphQlClient.GitHubGraphQlAuth),
+      ).pipe(Effect.provide(GitHubGraphQlClient.layer));
+      const failure = yield* client.AddComment({ subjectId: "PR_7", body: "Comment" }).pipe(
+        Effect.provideService(GitHubGraphQlClient.GitHubGraphQlTarget, {
+          host: "github.com",
+          operation: "comment",
+        }),
+        Effect.flip,
+      );
+      expect(failure._tag).toBe("GitHubApiRequestError");
+      expect(requests).toHaveLength(3);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("asks again with the user's own credential when the app token gets NOT_FOUND", () => {
     const { layer, requests } = harness(
       (request) =>

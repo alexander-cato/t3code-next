@@ -98,6 +98,15 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
             },
             (headers, source) =>
               next({ ...request, headers: Headers.setAll(request.headers, headers) }).pipe(
+                Effect.retry({
+                  times: 1,
+                  while: (error) =>
+                    request.kind === "query" &&
+                    GraphQLClientError.isGraphQLClientError(error) &&
+                    error.reason._tag === "TransportError" &&
+                    error.reason.status === undefined &&
+                    GitHubRequestPolicy.isConnectTimeout(error.reason.cause),
+                }),
                 Effect.map((answer) => {
                   const status = answer.status;
                   const responseHeaders = answer.headers ?? Headers.empty;

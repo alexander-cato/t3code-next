@@ -18,7 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
 import { VcsProcessTimeoutError } from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse, HttpClientRequest } from "effect/http";
 import { GraphQLClient } from "effect/graphql";
 
 import * as GitHubRest from "./GitHubRest.ts";
@@ -42,7 +42,11 @@ const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
-function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Response) {
+function harness(
+  respond: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => Response | HttpClientError.HttpClientError,
+) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let tokens = ["first", "second"];
   let invalidations = 0;
@@ -73,7 +77,10 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     HttpClient.HttpClient,
     HttpClient.make((request) => {
       requests.push(request);
-      return Effect.succeed(HttpClientResponse.fromWeb(request, respond(request)));
+      const response = respond(request);
+      return HttpClientError.isHttpClientError(response)
+        ? Effect.fail(response)
+        : Effect.succeed(HttpClientResponse.fromWeb(request, response));
     }),
   );
   const layer = GitHubRest.layer.pipe(
@@ -114,6 +121,34 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.effect("retries one connection timeout for a read, but never for a write", () => {
+    let timedOut = false;
+    const { layer, requests } = harness((request) => {
+      if (request.method === "GET" && timedOut) return json({ login: "acme" });
+      timedOut = true;
+      const cause = Object.assign(new Error("Connect Timeout Error"), {
+        code: "UND_ERR_CONNECT_TIMEOUT",
+      });
+      return new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request, cause }),
+      });
+    });
+    return Effect.gen(function* () {
+      const api = yield* GitHubRest.GitHubRest;
+      yield* api.rest({ host: "github.com", operation: "viewer", path: "user" });
+      const failure = yield* Effect.flip(
+        api.rest({
+          host: "github.com",
+          operation: "comment",
+          path: "repos/acme/web/issues/7/comments",
+          method: "POST",
+        }),
+      );
+      expect(failure._tag).toBe("GitHubApiRequestError");
+      expect(requests.map((request) => request.method)).toEqual(["GET", "GET", "POST"]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.live("routes REST and GraphQL through gh's plain HTTP Unix socket", () =>
     Effect.gen(function* () {
       const directory = yield* Effect.acquireRelease(
