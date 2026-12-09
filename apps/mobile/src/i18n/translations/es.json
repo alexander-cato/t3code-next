@@ -14205,5 +14205,16 @@
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "ff8bd18cbf2f6d19": ["Pertenece a ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Pertenece a ", ["orchestrator"]],
+  "906ecafc1232517a": "Ocultar texto completo",
+  "a1643f381aed9651": "Mostrar texto completo",
+  "07b9e6ca8d785d94": "Operación",
+  "7b3d8a0f4282aa0f": "Comando",
+  "02639aaf61cf528c": "Archivo de destino",
+  "19b5de43dfdebc14": "Herramienta",
+  "b988238c186b2d71": "Directorio de trabajo",
+  "e861546c2df47d46": "Motivo",
+  "4c4641da89267638": "El comando no está disponible en esta solicitud.",
+  "fa68a93a0f8057bd": "El destino no está disponible en esta solicitud.",
+  "31966434d202cc84": "Texto completo"
 }

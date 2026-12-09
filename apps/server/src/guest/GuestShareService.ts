@@ -224,15 +224,19 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** A guest sees that a file changed, never the text of the change, whatever its status. */
-const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+/** Keep file contents and the operator's approval details out of guest projections. */
+const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  if (item.type === "approval_request" && item.approvalDetails !== undefined) {
+    const { approvalDetails: _details, ...shown } = item;
+    return shown;
+  }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
   return shown;
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
+const guestTurnItemRow = <Row extends { readonly item: OrchestrationV2TurnItem }>(
   row: Row,
-): Row => ({ ...row, item: withoutFileText(row.item) });
+): Row => ({ ...row, item: guestTurnItem(row.item) });
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -593,7 +597,7 @@ const make = Effect.gen(function* () {
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
           const shown =
             item.event.type === "turn-item.updated"
-              ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
+              ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
               : item;
           const updated = threadOf(item.event);
           const view = updated === null ? null : viewOf(updated);
@@ -616,8 +620,8 @@ const make = Effect.gen(function* () {
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        turnItems: snapshot.projection.turnItems.map(guestTurnItem),
+        visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestTurnItemRow),
       }),
     });
     const openingSnapshot = {
@@ -713,7 +717,7 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    return { item: projectTurnItemForDetail(withoutFileText(item)) };
+    return { item: projectTurnItemForDetail(guestTurnItem(item)) };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -728,7 +732,7 @@ const make = Effect.gen(function* () {
       share.id,
       page.items.map((row) => row.item),
     );
-    return { ...page, items: page.items.map(rowWithoutFileText) };
+    return { ...page, items: page.items.map(guestTurnItemRow) };
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (

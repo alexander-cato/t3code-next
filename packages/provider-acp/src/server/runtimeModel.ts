@@ -18,6 +18,7 @@ import {
 } from "./clientPolicy.ts";
 import type {
   OrchestrationV2ProviderThreadNativeMetadata,
+  ProviderApprovalDetails,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
 } from "@t3tools/contracts";
@@ -48,6 +49,7 @@ export interface AcpToolCallState {
   readonly command?: string;
   readonly detail?: string;
   readonly data: Record<string, unknown>;
+  readonly approvalLocations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation>;
   /**
    * Every path any notification of this call named, as sent, or unknown; absent when none did.
    * It only grows: `data.locations` is what the tool card shows and a later update replaces it.
@@ -604,6 +606,24 @@ function filePathFromToolValue(value: unknown): string | undefined {
   return value.trim().length > 0 ? value : undefined;
 }
 
+function toolCallDiffPaths(content: unknown): string[] {
+  const paths: string[] = [];
+  const addPath = (value: unknown) => {
+    const path = filePathFromToolValue(value);
+    if (path !== undefined) paths.push(path);
+  };
+  for (const entry of Array.isArray(content) ? content : []) {
+    if (!isRecord(entry) || entry.type !== "diff") continue;
+    addPath(entry.path);
+    for (const change of Array.isArray(entry.changes) ? entry.changes : []) {
+      if (!isRecord(change)) continue;
+      addPath(change.oldPath);
+      addPath(change.path);
+    }
+  }
+  return paths;
+}
+
 function locationsFromToolCallInput(input: {
   readonly locations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation> | null | undefined;
   readonly content?: ReadonlyArray<EffectAcpSchema.ToolCallContent> | null | undefined;
@@ -941,6 +961,7 @@ function makeToolCallState(
     ...(command ? { command } : {}),
     ...(presentation?.detail ? { detail: presentation.detail } : {}),
     data,
+    ...(input.locations === undefined ? {} : { approvalLocations: input.locations ?? [] }),
     ...changedPathsField(acpChangedPathsOfToolCall(input)),
   };
 }
@@ -983,6 +1004,7 @@ export function mergeToolCallState(
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
+  const approvalLocations = next.approvalLocations ?? previous?.approvalLocations;
   return {
     toolCallId: next.toolCallId,
     ...(kind ? { kind } : {}),
@@ -991,6 +1013,7 @@ export function mergeToolCallState(
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
     data,
+    ...(approvalLocations === undefined ? {} : { approvalLocations }),
     ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
 }
@@ -1107,11 +1130,47 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+const ACP_MCP_FALLBACK_MARKER = /(?:^|[\s"'=])acp-mcp-call(?=[\s"'])/gu;
 
-function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
-  if (value === undefined) return undefined;
+function readAcpMcpFallbackCall(command: string): { tool: string; args: string } | undefined {
+  if (!command.includes("acp-mcp-call")) return undefined;
+  const text = command.trimEnd();
+  const lastLineBreak = Math.max(
+    text.lastIndexOf("\n"),
+    text.lastIndexOf("\r"),
+    text.lastIndexOf("\u2028"),
+    text.lastIndexOf("\u2029"),
+  );
+  for (const marker of text.matchAll(ACP_MCP_FALLBACK_MARKER)) {
+    let toolStart = marker.index + marker[0].length;
+    while (/^[\s"']$/u.test(text.charAt(toolStart))) toolStart++;
+
+    let toolEnd = toolStart;
+    while (/^[A-Za-z0-9_.-]$/u.test(text.charAt(toolEnd))) toolEnd++;
+    if (toolEnd === toolStart || text.charAt(toolEnd).trim() !== "") continue;
+
+    let argsStart = toolEnd;
+    while (argsStart < text.length && text.charAt(argsStart).trim() === "") argsStart++;
+    // Arguments must fit on one line, after any whitespace separating them from the tool.
+    if (argsStart > lastLineBreak) {
+      return { tool: text.slice(toolStart, toolEnd), args: text.slice(argsStart) };
+    }
+  }
+  return undefined;
+}
+
+function readQualifiedMcpToolName(name: string): AcpMcpToolCallIdentity | undefined {
+  const prefixLength = "mcp__".length;
+  if (name.slice(0, prefixLength).toLowerCase() !== "mcp__" || /[\r\n\u2028\u2029]/u.test(name))
+    return undefined;
+  const separator = name.indexOf("__", prefixLength + 1);
+  if (separator === -1 || separator + 2 === name.length) return undefined;
+  return { server: name.slice(prefixLength, separator), tool: name.slice(separator + 2) };
+}
+
+function acpMcpFallbackInput(value: string): Record<string, unknown> | undefined {
   const trimmed = value.trim();
+  if (trimmed === "") return undefined;
   const candidates = [
     trimmed,
     ...(trimmed.startsWith("'") && trimmed.endsWith("'") ? [trimmed.slice(1, -1)] : []),
@@ -1285,18 +1344,16 @@ export function extractMcpToolCallIdentity(
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
-    const qualified = /^mcp__(.+?)__(.+)$/i.exec(trimmed);
+    const qualified = readQualifiedMcpToolName(trimmed);
     // Hermes renames client MCP servers to editor_<sanitized name>_<8 hex of a per-session hash>.
     if (
-      qualified?.[1] &&
-      qualified[2] &&
-      /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
-      T3_MCP_TOOL_NAMES.has(qualified[2])
+      qualified !== undefined &&
+      /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified.server) &&
+      T3_MCP_TOOL_NAMES.has(qualified.tool)
     ) {
-      return { server: "t3-code", tool: qualified[2] };
+      return { server: "t3-code", tool: qualified.tool };
     }
-    if (qualified?.[1] && qualified[2] && !/^t3[-_ ]?code$/i.test(qualified[1]))
-      return { server: qualified[1], tool: qualified[2] };
+    if (qualified !== undefined && !/^t3[-_ ]?code$/i.test(qualified.server)) return qualified;
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
     const qualifiedMatch = T3_MCP_TITLE_CALL.exec(name) ?? T3_MCP_TITLE_SUFFIX_CALL.exec(name);
     if (qualifiedMatch?.groups?.tool === T3_MCP_TOOL_CALL_PROXY) {
@@ -1315,11 +1372,11 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
-    if (match?.[1] !== undefined) {
-      const input = acpMcpFallbackInput(match[2]);
+    const call = readAcpMcpFallbackCall(command);
+    if (call !== undefined) {
+      const input = acpMcpFallbackInput(call.args);
       return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
+        { server: "t3-code", tool: call.tool, ...(input === undefined ? {} : { input }) },
         input,
       );
     }
@@ -1496,6 +1553,136 @@ export function parsePermissionRequest(
     kind,
     ...(detail ? { detail } : {}),
     ...(toolCall ? { toolCall } : {}),
+  };
+}
+
+function firstApprovalText(...values: ReadonlyArray<unknown>): string | undefined {
+  return values.find((value): value is string => typeof value === "string" && value.trim() !== "");
+}
+
+function approvalCommand(
+  input: Record<string, unknown> | undefined,
+  title: string | undefined,
+  kind: string | undefined,
+): string | undefined {
+  const command = firstApprovalText(input?.command);
+  if (command !== undefined) return command;
+  if (Array.isArray(input?.command)) {
+    return input.command.length > 0 && input.command.every((arg) => typeof arg === "string")
+      ? JSON.stringify(input.command)
+      : undefined;
+  }
+  const executable = firstApprovalText(input?.executable);
+  if (executable !== undefined && Array.isArray(input?.args)) {
+    return input.args.every((arg) => typeof arg === "string")
+      ? JSON.stringify([executable, ...input.args])
+      : undefined;
+  }
+  return extractToolCallCommand(input, title, kind, true);
+}
+
+function boundApprovalDetail(text: string, limit = 8_000): string {
+  if (text.length <= limit) return text;
+  const head = text.slice(0, limit - 1_000).replace(/[\uD800-\uDBFF]$/u, "");
+  const tail = text.slice(-1_000).replace(/^[\uDC00-\uDFFF]/u, "");
+  return `${head}\n\n[Approval detail truncated]\n\n${tail}`;
+}
+
+/** Read only proposed inputs from the request and its exact tool call, never tool output. */
+export function permissionApprovalDetails(
+  request: EffectAcpSchema.RequestPermissionRequest,
+  trackedTool: AcpToolCallState | undefined,
+): ProviderApprovalDetails | undefined {
+  const call = request.toolCall;
+  const subject = request.subject;
+  const commandSubject = subject?.type === "command" ? subject : undefined;
+  // The compat client may synthesize a tool ID for an ACP v2 request without a tool subject.
+  const tracked =
+    request.title === undefined || subject?.type === "tool_call" ? trackedTool : undefined;
+  const sentInput = call.rawInput;
+  const inputOmitted =
+    sentInput === undefined || (isRecord(sentInput) && Object.keys(sentInput).length === 0);
+  const rawInput =
+    commandSubject === undefined ? (inputOmitted ? tracked?.data.rawInput : sentInput) : undefined;
+  const input = isRecord(rawInput) ? rawInput : undefined;
+  const toolTitle = firstApprovalText(call.title === undefined ? tracked?.data.title : call.title);
+  const title = firstApprovalText(request.title, toolTitle);
+  const genericTitle = title?.trim().toLowerCase() === "ran command";
+  const kind = call.kind === undefined ? tracked?.kind : call.kind;
+  const command =
+    firstApprovalText(
+      commandSubject?.command,
+      input?.CommandLine,
+      input?.command_line,
+      input?.commandLine,
+    ) ??
+    (kind === "execute" || genericTitle || kind === undefined
+      ? approvalCommand(input, toolTitle, kind ?? undefined)
+      : undefined);
+  const cwd = firstApprovalText(
+    commandSubject?.cwd,
+    input?.Cwd,
+    input?.WorkingDirectory,
+    input?.working_dir,
+    input?.workingDir,
+    input?.cwd,
+  );
+  const paths = new Set<string>();
+  const addPath = (value: unknown) => {
+    const path = firstApprovalText(value);
+    if (path !== undefined) paths.add(path);
+  };
+  const locations = call.locations === undefined ? tracked?.approvalLocations : call.locations;
+  for (const entry of locations ?? []) addPath(entry.path);
+  const content = call.content === undefined ? tracked?.data.content : call.content;
+  toolCallDiffPaths(content).forEach(addPath);
+  for (const key of [
+    "path",
+    "filePath",
+    "file_path",
+    "absolute_path",
+    "AbsolutePath",
+    "TargetFile",
+  ]) {
+    addPath(input?.[key]);
+  }
+  const name = firstApprovalText(call.name === undefined ? tracked?.data.name : call.name);
+  const mcp =
+    name === undefined || name === "call_mcp_tool"
+      ? extractMcpToolCallIdentity({
+          toolCallId: call.toolCallId,
+          data: {
+            title,
+            rawInput,
+            meta: call._meta === undefined ? tracked?.data.meta : call._meta,
+          },
+        })
+      : undefined;
+  const tool = mcp
+    ? `${mcp.server} / ${mcp.tool}`
+    : genericTitle || kind === "execute" || command !== undefined
+      ? undefined
+      : name;
+  const reason = firstApprovalText(request.description);
+  if (
+    !genericTitle &&
+    command === undefined &&
+    cwd === undefined &&
+    paths.size === 0 &&
+    tool === undefined &&
+    reason === undefined
+  )
+    return undefined;
+  const operation = firstApprovalText(input?.toolSummary, genericTitle ? undefined : title);
+  return {
+    ...(operation === undefined || operation === command
+      ? {}
+      : { operation: boundApprovalDetail(operation) }),
+    ...(command === undefined ? {} : { command: boundApprovalDetail(command, 100_000) }),
+    ...(paths.size === 0 ? {} : { target: boundApprovalDetail([...paths].join("\n")) }),
+    ...(tool === undefined ? {} : { tool: boundApprovalDetail(tool) }),
+    ...(cwd === undefined ? {} : { cwd: boundApprovalDetail(cwd) }),
+    ...(reason === undefined ? {} : { reason: boundApprovalDetail(reason) }),
   };
 }
 

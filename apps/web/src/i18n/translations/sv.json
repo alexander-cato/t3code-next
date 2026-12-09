@@ -24046,5 +24046,13 @@
   "f7e5677382908df8": "Felsöker",
   "77b7aa6cc8323d47": "Problem",
   "f47cf498d7790c76": "Inga problem i den här filen",
-  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]],
+  "07b9e6ca8d785d94": "Åtgärd",
+  "02639aaf61cf528c": "Målfil",
+  "19b5de43dfdebc14": "Verktyg",
+  "b988238c186b2d71": "Arbetskatalog",
+  "e861546c2df47d46": "Orsak",
+  "4c4641da89267638": "Kommandot är inte tillgängligt i den här begäran.",
+  "fa68a93a0f8057bd": "Målet är inte tillgängligt i den här begäran.",
+  "c36ec93c4265afa5": "Hela texten"
 }

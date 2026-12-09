@@ -7,6 +7,7 @@ import type {
   OrchestrationV2UserInputQuestion,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
+  ProviderApprovalDetails,
   ProviderApprovalPushHooks,
   ProviderApprovalDecision,
   ProviderRequestKind,
@@ -57,6 +58,7 @@ export interface ThreadPendingApproval {
   readonly requestKind: ProviderRequestKind;
   readonly createdAt: string;
   readonly detail?: string;
+  readonly approvalDetails?: ProviderApprovalDetails;
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
   readonly appName?: string;
@@ -295,6 +297,50 @@ export interface ApprovalDetailRow {
   readonly code: string;
 }
 
+export function providerApprovalRows(
+  approval: ThreadPendingApproval,
+  resolve: M = mFallback,
+): { readonly rows: ReadonlyArray<ApprovalDetailRow>; readonly missing?: string } | undefined {
+  const detail = approval.approvalDetails;
+  if (!detail && approval.detail && approval.detail.trim().toLowerCase() !== "ran command") {
+    return undefined;
+  }
+  const rows: ApprovalDetailRow[] = [];
+  if (detail?.operation) rows.push({ label: resolve(msg("Operation")), code: detail.operation });
+  if (detail?.command) {
+    rows.push({
+      label: resolve(msg({ context: "noun, shell command awaiting approval" })`Command`),
+      code: detail.command,
+    });
+  }
+  if (detail?.target) rows.push({ label: resolve(msg("File target")), code: detail.target });
+  if (detail?.tool) rows.push({ label: resolve(msg("Tool")), code: detail.tool });
+  if (detail?.cwd) rows.push({ label: resolve(msg("Working directory")), code: detail.cwd });
+  if (detail?.reason) rows.push({ label: resolve(msg("Reason")), code: detail.reason });
+  if (!detail?.command && !detail?.target && !detail?.tool) {
+    return {
+      rows,
+      missing:
+        approval.requestKind === "command"
+          ? resolve(msg("Command unavailable in this request."))
+          : resolve(msg("Target unavailable in this request.")),
+    };
+  }
+  return { rows };
+}
+
+export function approvalDetailNeedsExpansion(value: string): boolean {
+  return value.length > 160 || value.includes("\n");
+}
+
+export function approvalDetailPreview(value: string): string {
+  const firstLine = value.slice(0, 100).split("\n", 1)[0] ?? "";
+  const preview = firstLine.replace(/[\uD800-\uDBFF]$/u, "");
+  return `${approvalTextParts(preview)
+    .parts.map((part) => part.text)
+    .join("")}…`;
+}
+
 /** What a push hooks approval names: the branch, then each hook the push would run. */
 export function pushHooksApprovalRows(
   pushHooks: ProviderApprovalPushHooks,
@@ -531,6 +577,9 @@ export function derivePendingThreadRequests(
       requestKind: request.kind,
       createdAt: DateTime.formatIso(request.createdAt),
       ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
+      ...(item?.type === "approval_request" && item.approvalDetails
+        ? { approvalDetails: item.approvalDetails }
+        : {}),
       ...(item?.type === "approval_request" && item.reason ? { reason: item.reason } : {}),
       ...(item?.type === "approval_request" && item.fullAccessOverride
         ? { fullAccessOverride: item.fullAccessOverride }

@@ -1,6 +1,7 @@
 import {
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  providerApprovalRows,
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -13,6 +14,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogRow } from "./WorkLog";
@@ -54,6 +56,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = approval;
+  const providerDetails = pushHooks ? undefined : providerApprovalRows(approval, m);
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
   return (
@@ -75,6 +78,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           <span className="block min-w-0 text-foreground select-text! wrap-anywhere">
             {m(PUSH_HOOKS_APPROVAL_QUESTION)}
           </span>
+        ) : providerDetails ? (
+          m(label)
         ) : (
           <ApprovalText
             text={approval.detail || m(presentation.label)}
@@ -85,6 +90,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
     >
       <div className="ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs">
         {pushHooks ? <PushHooksApprovalDetails pushHooks={pushHooks} /> : null}
+        {providerDetails ? <ProviderApprovalDetails {...providerDetails} /> : null}
         {approval.appName ? (
           <span className="text-muted-foreground wrap-anywhere">{approval.appName}</span>
         ) : null}

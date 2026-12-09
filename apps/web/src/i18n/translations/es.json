@@ -24203,5 +24203,13 @@
   "f7e5677382908df8": "Depurando",
   "77b7aa6cc8323d47": "Problemas",
   "f47cf498d7790c76": "No hay problemas en este archivo",
-  "ff8bd18cbf2f6d19": ["Pertenece a ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Pertenece a ", ["orchestrator"]],
+  "07b9e6ca8d785d94": "Operación",
+  "02639aaf61cf528c": "Archivo de destino",
+  "19b5de43dfdebc14": "Herramienta",
+  "b988238c186b2d71": "Directorio de trabajo",
+  "e861546c2df47d46": "Motivo",
+  "4c4641da89267638": "El comando no está disponible en esta solicitud.",
+  "fa68a93a0f8057bd": "El destino no está disponible en esta solicitud.",
+  "c36ec93c4265afa5": "Texto completo"
 }

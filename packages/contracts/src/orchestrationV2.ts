@@ -2105,6 +2105,16 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+export const ProviderApprovalDetails = Schema.Struct({
+  operation: Schema.optional(Schema.String),
+  command: Schema.optional(Schema.String),
+  target: Schema.optional(Schema.String),
+  tool: Schema.optional(Schema.String),
+  cwd: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+});
+export type ProviderApprovalDetails = typeof ProviderApprovalDetails.Type;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2216,6 +2226,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     requestId: RuntimeRequestId,
     requestKind: ProviderRequestKind,
     prompt: Schema.optional(Schema.String),
+    approvalDetails: Schema.optional(ProviderApprovalDetails),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
@@ -3306,6 +3317,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     requestId: RuntimeRequestId,
     requestKind: ProviderRequestKind,
     prompt: Schema.optional(Schema.String),
+    approvalDetails: Schema.optional(ProviderApprovalDetails),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
