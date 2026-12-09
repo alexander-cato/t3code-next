@@ -14248,5 +14248,6 @@
       }
     ]
   ],
-  "069c70601b56ee6a": "Abrir o painel do orquestrador"
+  "069c70601b56ee6a": "Abrir o painel do orquestrador",
+  "6dc9750828d5f55c": ["Orquestrador · ", ["phase"]]
 }

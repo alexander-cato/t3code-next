@@ -3,7 +3,10 @@ import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   orchestratorHubChatCount,
   orchestratorHubChats,
+  orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
+  orchestratorProjectActivityOverflowLabel,
+  orchestratorProjectActivityPreview,
   type EnvironmentOrchestrator,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -43,6 +46,7 @@ import { environmentShell } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useOpenThreadLink } from "../threads/useOpenThreadLink";
+import { OrchestratorActivity } from "./OrchestratorActivity";
 import {
   PROJECT_CHAT_STATE_COPY,
   PROJECT_CHAT_STATES,
@@ -114,12 +118,25 @@ export function OrchestratorPanel(props: {
     listed && shellStatus === "live"
       ? orchestratorProjectActivityLabel(chats.working, messages)
       : null;
+  const preview =
+    fits && activity !== null
+      ? orchestratorProjectActivityPreview(chats.working, threadId, 2)
+      : null;
+  const keyboardHidesActivity =
+    preview !== null &&
+    preview.entries.length > 0 &&
+    room - props.keyboardHeight < MIN_HEIGHT_FOR_BRIEF;
+  const showActivity = preview !== null && preview.entries.length > 0 && !keyboardHidesActivity;
   const openChats = PROJECT_CHAT_STATES.flatMap((state) => {
     const count = chats[state].length;
     if (count === 0) return [];
     const label =
       state === "working"
-        ? activity
+        ? showActivity
+          ? preview.host === undefined
+            ? null
+            : orchestratorProjectActivityHostLabel(preview.host, messages)
+          : activity
         : state === "idle"
           ? orchestratorHubChatCount(state, count, messages)
           : PROJECT_CHAT_STATE_COPY[state].count(count);
@@ -164,6 +181,14 @@ export function OrchestratorPanel(props: {
                 )}
               />
             ))}
+            {showActivity && preview.remaining > 0 ? (
+              <OpenSheetButton
+                thread={ref}
+                params={{ tab: "chats" }}
+                label={orchestratorProjectActivityOverflowLabel(preview.remaining, messages)}
+                className="text-foreground-muted"
+              />
+            ) : null}
             {PROJECT_CHAT_STATES.every((state) => chats[state].length === 0) ? (
               <View className="min-h-[44px] justify-center android:min-h-[48px]">
                 <Text className="text-xs text-foreground-muted">
@@ -204,6 +229,9 @@ export function OrchestratorPanel(props: {
             </Pressable>
           ) : null}
         </View>
+        {showActivity ? (
+          <OrchestratorActivity environmentId={environmentId} entries={preview.entries} />
+        ) : null}
       </View>
     </View>
   );
