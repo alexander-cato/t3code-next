@@ -21,6 +21,7 @@ import {
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
+  orchestratorProjectActivityLabel,
   orchestratorsFromThreads,
   projectStandingKey,
   projectStandings,
@@ -152,6 +153,12 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
   });
   const ci = chat("ci", { pullRequests: [{ ...pullRequest, watch }] });
   const review = chat("review", { pullRequests: [pullRequest] });
+  const running = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: ThreadId.make("working"),
+    latestRunId: RunId.make("working"),
+    status: "running",
+  });
   const host = chat("orchestrator:release", {
     hasPendingUserInput: true,
     pendingUserInputAt: at,
@@ -201,6 +208,31 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
     "Sign in to the release registry.",
   );
   expect(orchestratorChatStatusDetail(orchestratorChatStatus(approval))).toBe("Release deploy");
+
+  const label = (rows: ReadonlyArray<EnvironmentThreadShell>, parent = host) =>
+    orchestratorProjectActivityLabel(
+      orchestratorHubChats({ ...standing, chats: { ...standing.chats, idle: rows } }, parent, true)
+        .working,
+      mFallback,
+    );
+  expect(label([running, ci, review, approval])).toBe("1 chat working · CI · 2 checks pending");
+  expect(label([ci, review])).toBe("CI · 2 checks pending");
+  expect(label([review])).toBe("Awaiting review");
+  expect(label([{ ...running, blockedOnThreadWait: true }])).toBe("Waiting for an agent");
+  expect(label([], { ...chat("orchestrator:release"), remoteWorking: true })).toBe(
+    "Waiting for an agent",
+  );
+  expect(label([approval, { ...running, hasPendingUserInput: true }])).toBeNull();
+  expect(
+    label([
+      { ...ci, pullRequests: [{ ...pullRequest, watch: { ...watch, checksPending: false } }] },
+    ]),
+  ).toBe("Awaiting review");
+  expect(label([], { ...ci, id: host.id })).toBe("CI · 2 checks pending");
+  expect(label([], { ...ci, id: host.id, settledOverride: "settled" })).toBeNull();
+  expect(
+    label([], { ...ci, id: host.id, snoozedAt: at, snoozedUntil: "2099-01-01T00:00:00Z" }),
+  ).toBeNull();
 });
 
 it("previews the first question from the side chat that asked it", () => {
@@ -298,6 +330,7 @@ it("tracks the current user-only request past a coordinator question and a cache
 
 it("counts a project's own chats, and agents for the project whose orchestrator runs them", () => {
   const elsewhere = ProjectId.make("elsewhere");
+  const linkedEnvironment = EnvironmentId.make("linked");
   const thread = (id: string, over: Partial<EnvironmentThreadShell> = {}) =>
     ({
       id: ThreadId.make(id),
@@ -335,6 +368,7 @@ it("counts a project's own chats, and agents for the project whose orchestrator 
       thread("orchestrator:a"),
       thread("mine"),
       thread("agent", { projectId: elsewhere }),
+      thread("agent", { environmentId: linkedEnvironment, projectId: elsewhere }),
       thread("archived", { archivedAt: "2026-12-08T00:00:00.000Z" }),
       thread("settled", {
         settledOverride: "settled",
@@ -345,7 +379,10 @@ it("counts a project's own chats, and agents for the project whose orchestrator 
     ],
     ownerByThreadKey,
   );
-  expect([...standings.keys()]).toEqual([projectStandingKey({ environmentId, projectId })]);
+  expect([...standings.keys()]).toEqual([
+    projectStandingKey({ environmentId, projectId }),
+    projectStandingKey({ environmentId: linkedEnvironment, projectId: elsewhere }),
+  ]);
   const standing = standings.get(projectStandingKey({ environmentId, projectId }));
   expect(standing?.chats.idle.map(({ id }) => id)).toEqual(["mine", "agent"]);
   expect(standing?.chats["needs-you"]).toEqual([]);

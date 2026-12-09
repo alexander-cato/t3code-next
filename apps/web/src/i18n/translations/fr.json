@@ -24388,5 +24388,15 @@
   "da9c5812f6e05f0b": [["listed"], " sur ", ["total"]],
   "9490c04b2acceb8e": "Chargement des notes de version…",
   "77ca5ea58b63cccb": "Certaines notes de version de cette mise à jour sont indisponibles.",
-  "1e38c29b9949110c": "Notes de version"
+  "1e38c29b9949110c": "Notes de version",
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation en cours"],
+        "other": [["count"], " conversations en cours"]
+      }
+    ]
+  ]
 }

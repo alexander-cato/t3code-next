@@ -1,4 +1,9 @@
-import { type EnvironmentId, type OrchestratorList, WS_METHODS } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type OrchestratorList,
+  type ScopedThreadRef,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -10,7 +15,7 @@ import {
   EMPTY_ORCHESTRATOR_ARRANGEMENT,
   projectStandings,
 } from "../orchestratorPresentation.ts";
-import { threadKey } from "./entities.ts";
+import { parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
@@ -33,6 +38,16 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
   const live = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:orchestrators:list",
     tag: WS_METHODS.orchestratorsSubscribe,
+  });
+  const listedOrchestrator = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const result = get(live({ environmentId, input: {} }));
+      return (
+        AsyncResult.isSuccess(result) &&
+        result.value.orchestrators.some((orchestrator) => orchestrator.threadId === threadId)
+      );
+    });
   });
   const context = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestrators:context",
@@ -105,6 +120,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
 
   return {
     arrangementAtom,
+    isListedOrchestratorAtom: (ref: ScopedThreadRef) => listedOrchestrator(threadKey(ref)),
     projectStandingsAtom,
     /** The project's orchestrator chat. No agent runs until it gets a message. */
     open: createEnvironmentRpcCommand(runtime, {

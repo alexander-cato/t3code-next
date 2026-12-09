@@ -24113,5 +24113,15 @@
   "da9c5812f6e05f0b": [["listed"], " av ", ["total"]],
   "9490c04b2acceb8e": "Läser in versionsinformation…",
   "77ca5ea58b63cccb": "En del av versionsinformationen för den här uppdateringen är inte tillgänglig.",
-  "1e38c29b9949110c": "Versionsinformation"
+  "1e38c29b9949110c": "Versionsinformation",
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt arbetar"],
+        "other": [["count"], " chattar arbetar"]
+      }
+    ]
+  ]
 }

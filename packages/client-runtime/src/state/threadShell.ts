@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import type { EnvironmentShellStatus } from "./shell.ts";
 import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -367,6 +368,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly connectionPhaseAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+  readonly shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
@@ -433,7 +435,11 @@ export function createEnvironmentThreadShellAtoms(input: {
   const remoteWorkAtom = Atom.make((get) => {
     const next = new Set<string>();
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      if (get(input.connectionPhaseAtom(environmentId)) !== "connected") continue;
+      if (
+        get(input.connectionPhaseAtom(environmentId)) !== "connected" ||
+        get(input.shellStatusAtom(environmentId)) !== "live"
+      )
+        continue;
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
         if (

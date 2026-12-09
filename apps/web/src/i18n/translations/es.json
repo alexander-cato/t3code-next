@@ -24270,5 +24270,15 @@
   "da9c5812f6e05f0b": [["listed"], " de ", ["total"]],
   "9490c04b2acceb8e": "Cargando notas de la versión…",
   "77ca5ea58b63cccb": "Algunas notas de esta actualización no están disponibles.",
-  "1e38c29b9949110c": "Notas de la versión"
+  "1e38c29b9949110c": "Notas de la versión",
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat en marcha"],
+        "other": [["count"], " chats en marcha"]
+      }
+    ]
+  ]
 }

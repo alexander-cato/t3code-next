@@ -304,6 +304,7 @@ function modelReconciliationHarness(
   const shells = createEnvironmentThreadShellAtoms({
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
+    shellStatusAtom: () => Atom.map(shellStateAtom, ({ status }) => status),
     snapshotAtom: () => snapshotAtom,
     hiddenThreadTagsAtom: () => Atom.make(null),
     threadGroupsEnabledAtom: () => Atom.make(true),

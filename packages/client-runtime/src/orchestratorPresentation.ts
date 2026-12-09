@@ -168,7 +168,7 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   if (approval !== undefined) return { phase: "ci-approval", pr: approval } as const;
 
   const runtime = chat.runtime?.status ?? chat.latestRun?.status;
-  if (chat.remoteWorking) return { phase: "working" } as const;
+  if (chat.remoteWorking) return { phase: "agent-wait" } as const;
   if (runtime === "preparing" || runtime === "queued" || runtime === "starting") {
     return { phase: runtime } as const;
   }
@@ -245,6 +245,53 @@ export function orchestratorChatStatusLabel(status: OrchestratorChatStatus, m: M
 
 export function orchestratorHubChatCount(state: "working" | "idle", count: number, m: M) {
   return state === "working" ? m(msg`${{ count }} in progress`) : m(msg`${{ count }} open`);
+}
+
+export function orchestratorProjectActivityLabel(
+  working: ReadonlyArray<EnvironmentThreadShell>,
+  m: M,
+): string | null {
+  let count = 0;
+  let ci: Extract<OrchestratorChatStatus, { phase: "ci" }> | undefined;
+  let multipleCI = false;
+  let next: OrchestratorChatStatus | undefined;
+  for (const chat of working) {
+    const status = orchestratorChatStatus(chat);
+    switch (status.phase) {
+      case "working":
+        count++;
+        break;
+      case "ci":
+        multipleCI ||= ci !== undefined && ci.pr.url !== status.pr.url;
+        if (ci === undefined || status.pr.watch?.pendingCheckCount !== undefined) ci = status;
+        break;
+      case "preparing":
+      case "queued":
+      case "starting":
+      case "agent-wait":
+      case "ci-approval":
+      case "review":
+      case "merge-wait":
+      case "waiting":
+        if (next === undefined || next.phase === "waiting") next = status;
+        break;
+    }
+  }
+  const labels = [];
+  if (count > 0) {
+    labels.push(
+      m(
+        msg`${plural({ count }, { one: part`${{ count }} chat working`, other: part`${{ count }} chats working` })}`,
+      ),
+    );
+  }
+  if (ci !== undefined) {
+    labels.push(multipleCI ? m(STATUS_COPY.ci) : orchestratorChatStatusLabel(ci, m));
+  }
+  if (labels.length === 0 && next !== undefined) {
+    labels.push(orchestratorChatStatusLabel(next, m));
+  }
+  return labels.length > 0 ? labels.join(" · ") : null;
 }
 
 export function orchestratorChatStatusDetail(
@@ -376,11 +423,14 @@ export function orchestratorHubChats(
     failed: [],
     idle: [],
   };
-  if (
-    host !== null &&
-    orchestratorHubBucket(orchestratorChatStatus(host), canWriteSourceControl) === "needs-you"
-  ) {
-    chats["needs-you"].push(host);
+  if (host !== null) {
+    const status = orchestratorChatStatus(host);
+    const state = orchestratorHubBucket(status, canWriteSourceControl);
+    if (state === "needs-you") {
+      chats["needs-you"].push(host);
+    } else if (state === "working" && ("pr" in status || status.phase === "agent-wait")) {
+      chats.working.push(host);
+    }
   }
   if (standing) {
     for (const rows of Object.values(standing.chats)) {
