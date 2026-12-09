@@ -40,6 +40,18 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 - **Worktree location** (per machine): Set an absolute path (e.g. `D:\worktrees` or `~/worktrees`) to store new worktrees elsewhere. Existing worktrees stay where they are; cleanup covers both folders.
 - **Fast worktree checkout (macOS beta)**: Enable **Settings → Labs → Fast worktree checkout** (Git 2.42+) to clone new worktrees via APFS copy-on-write from a local cache. Falls back to normal checkout for cross-drive paths, sparse checkouts, or Git LFS/filter repos.
 
+### Bring local files into new worktrees
+
+Create a `.worktreeinclude` file at the root of the repository's main checkout. List the local files you want available in new worktrees using `.gitignore` syntax, with one pattern per line.
+
+```gitignore
+/.env
+/config/**/*.local.json
+!/config/private.local.json
+```
+
+T3 Code copies matching files from the main checkout before worktree setup scripts run. Git must ignore each file in both checkouts. T3 Code skips missing files, symbolic links, and paths that already exist in the new worktree. With multiple repositories, put a `.worktreeinclude` in each repository that needs one. If you use a custom worktree layout command, copy any local files as part of that command.
+
 ### Storage cleanup
 
 Enable automatic cleanup in **Settings → Worktrees → Cleanup** (off by default; runs on startup, on change, and hourly). Projects can set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.

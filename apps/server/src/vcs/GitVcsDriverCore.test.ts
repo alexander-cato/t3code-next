@@ -7521,6 +7521,85 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("copies only ignored files selected by the main checkout's .worktreeinclude", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* makeTmpDir();
+        const worktrees = yield* makeTmpDir("git-worktrees-");
+        const { initialBranch } = yield* initRepoWithCommit(repo);
+        yield* writeTextFile(repo, ".gitignore", "*.env\nREADME.md\n");
+        yield* git(repo, ["add", ".gitignore"]);
+        yield* git(repo, ["commit", "-m", "ignore local settings"]);
+        const linked = path.join(worktrees, "linked");
+        yield* git(repo, ["worktree", "add", "-b", "linked", linked, initialBranch]);
+        yield* writeTextFile(linked, ".gitignore", "*.env\n!only-source.env\nREADME.md\n");
+        yield* writeTextFile(linked, "tracked.env", "checked-in value\n");
+        yield* git(linked, ["add", "-f", ".gitignore", "tracked.env"]);
+        yield* git(linked, ["commit", "-m", "change destination ignore rules"]);
+        yield* writeTextFile(linked, ".env", "LINKED=1\n");
+
+        yield* writeTextFile(
+          repo,
+          ".worktreeinclude",
+          [
+            "# Local files needed at startup",
+            "/.env",
+            "/config/**/*.env",
+            "!/config/private.env",
+            "/only-source.env",
+            "/tracked.env",
+            "/README.md",
+            "/unignored.txt",
+            "/missing.env",
+            "/link.env",
+            "",
+          ].join("\n"),
+        );
+        yield* writeTextFile(repo, ".env", "MAIN=1\n");
+        yield* writeTextFile(repo, "config/nested/local settings.env", "NESTED=1\n");
+        yield* writeTextFile(repo, "config/private.env", "PRIVATE=1\n");
+        yield* writeTextFile(repo, "only-source.env", "SOURCE_ONLY=1\n");
+        yield* writeTextFile(repo, "tracked.env", "LOCAL=1\n");
+        yield* writeTextFile(repo, "README.md", "local edits\n");
+        yield* writeTextFile(repo, "unignored.txt", "untracked text\n");
+        yield* writeTextFile(repo, "unlisted.env", "UNLISTED=1\n");
+        if (symlinksSupported) {
+          yield* fs.symlink(path.join(repo, "unignored.txt"), path.join(repo, "link.env"));
+        }
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const created = yield* driver.createWorktree({
+          cwd: linked,
+          path: path.join(worktrees, "created"),
+          refName: "linked",
+          newRefName: "feature/includes",
+        });
+        const destination = created.worktree.path;
+        assert.equal(yield* fs.readFileString(path.join(destination, ".env")), "MAIN=1\n");
+        assert.equal(
+          yield* fs.readFileString(path.join(destination, "config/nested/local settings.env")),
+          "NESTED=1\n",
+        );
+        assert.equal(
+          yield* fs.readFileString(path.join(destination, "tracked.env")),
+          "checked-in value\n",
+        );
+        assert.equal(yield* fs.readFileString(path.join(destination, "README.md")), "# test\n");
+        for (const skipped of [
+          "config/private.env",
+          "only-source.env",
+          "unignored.txt",
+          "unlisted.env",
+          "missing.env",
+          "link.env",
+        ]) {
+          assert.isFalse(yield* fs.exists(path.join(destination, skipped)), skipped);
+        }
+        assert.equal(yield* git(destination, ["status", "--porcelain"]), "");
+      }),
+    );
+
     it.effect("checks out only the t3.json sparse patterns in a new worktree", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
