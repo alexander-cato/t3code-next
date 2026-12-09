@@ -11644,7 +11644,6 @@
   "4ea55a4b7c0c714f": "Chats",
   "849cb5f34ffccc35": "Listening",
   "b0b8205aa2592bd7": "Context",
-  "f21d2e7f898817fd": "Agent",
   "ef4e8ef2caca3c9d": "Remove from orchestrator",
   "3277d73c9d44dfe2": "Add to orchestrator",
   "65ff7a73d8dec280": "Show all chats",
@@ -13977,5 +13976,6 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "ff8bd18cbf2f6d19": ["Owned by ", ["orchestrator"]]
 }

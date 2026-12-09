@@ -8,6 +8,10 @@ import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { ContextMenuSource, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { ChevronDownIcon, NetworkIcon, PlusIcon } from "lucide-react";
+import {
+  OrchestratorOwnershipMark,
+  useOrchestratorOwnership,
+} from "../orchestrator/OrchestratorOwnershipMark";
 import { part, plural, useGT } from "gt-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -60,7 +64,7 @@ export function useSidebarOrchestrators(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly openThreadKey: string | null;
 }) {
-  const { orchestrators } = useOrchestratorArrangement();
+  const { orchestrators, ownedThreadTitleByKey } = useOrchestratorArrangement();
   const environmentIds = useOrchestratorEnvironmentIds();
   const standings = useProjectStandings();
   const threads = useQuietThreadShells();
@@ -119,6 +123,7 @@ export function useSidebarOrchestrators(input: {
     ...arranged,
     rowByKey,
     threadByKey,
+    ownedThreadTitleByKey,
     threadKeys: section.collapsed ? [] : sidebarOrchestratorThreadKeys(arranged.rows),
     collapsed: section.collapsed,
     toggleCollapsed: () => setSection((state) => ({ ...state, collapsed: !state.collapsed })),
@@ -420,6 +425,7 @@ function OrchestratorAgentRows({
 }) {
   const gt = useGT();
   const { agents, listedAgents, expanded, threadRef } = row;
+  const ownership = useOrchestratorOwnership(row.orchestrator?.title ?? null);
   return (
     <>
       {listedAgents.map((agent) => {
@@ -438,6 +444,9 @@ function OrchestratorAgentRows({
               onOpen={() => props.onNavigate(ref)}
               onContextMenu={(position, source) => props.onThreadContextMenu(ref, position, source)}
             >
+              {ownership !== null && props.section.ownedThreadTitleByKey.has(threadKey(ref)) ? (
+                <OrchestratorOwnershipMark ownership={ownership} />
+              ) : null}
               <span dir="auto" className="min-w-0 flex-1 truncate text-compact">
                 {thread?.title ?? agent.title}
               </span>

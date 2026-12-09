@@ -25,8 +25,10 @@ export interface EnvironmentOrchestrator extends Orchestrator {
 
 export interface OrchestratorArrangement {
   readonly orchestrators: ReadonlyArray<EnvironmentOrchestrator>;
-  /** By thread key: the orchestrator an agent works for. */
+  /** All membership, including user chats attached for supervision. */
   readonly ownerByThreadKey: ReadonlyMap<string, EnvironmentOrchestrator>;
+  /** The current orchestrator's title for chats launched as its agents. */
+  readonly ownedThreadTitleByKey: ReadonlyMap<string, string>;
   /** Thread keys of orchestrators and agents still in play, which the main thread list leaves out. */
   readonly nestedThreadKeys: ReadonlySet<string>;
 }
@@ -34,6 +36,7 @@ export interface OrchestratorArrangement {
 export const EMPTY_ORCHESTRATOR_ARRANGEMENT: OrchestratorArrangement = {
   orchestrators: [],
   ownerByThreadKey: new Map(),
+  ownedThreadTitleByKey: new Map(),
   nestedThreadKeys: new Set(),
 };
 
@@ -44,6 +47,7 @@ export function arrangeOrchestrators(
     list.orchestrators.map((orchestrator) => ({ ...orchestrator, environmentId })),
   );
   const ownerByThreadKey = new Map<string, EnvironmentOrchestrator>();
+  const ownedThreadTitleByKey = new Map<string, string>();
   const nestedThreadKeys = new Set<string>();
   for (const orchestrator of orchestrators) {
     const { environmentId } = orchestrator;
@@ -51,10 +55,11 @@ export function arrangeOrchestrators(
     for (const agent of orchestrator.agents) {
       const key = threadKey({ environmentId, threadId: agent.threadId });
       ownerByThreadKey.set(key, orchestrator);
+      if (agent.addedBy === "orchestrator") ownedThreadTitleByKey.set(key, orchestrator.title);
       if (!agent.settled) nestedThreadKeys.add(key);
     }
   }
-  return { orchestrators, ownerByThreadKey, nestedThreadKeys };
+  return { orchestrators, ownerByThreadKey, ownedThreadTitleByKey, nestedThreadKeys };
 }
 
 /**

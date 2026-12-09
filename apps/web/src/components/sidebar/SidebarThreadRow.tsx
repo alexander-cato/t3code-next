@@ -4,6 +4,10 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import {
+  OrchestratorOwnershipMark,
+  useThreadOwnership,
+} from "../orchestrator/OrchestratorOwnershipMark";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -840,6 +844,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const ownership = useThreadOwnership(props.preview ? null : threadRef);
+  const ownershipMark =
+    ownership === null ? null : (
+      <OrchestratorOwnershipMark ownership={ownership} announce={false} />
+    );
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1230,7 +1239,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : null;
 
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: ownership === null ? thread.title : `${thread.title}, ${ownership.label}`,
     statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
@@ -1664,6 +1673,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {ownershipMark}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -1886,6 +1896,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
+            {ownershipMark}
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine or model name truncates first.
@@ -2303,13 +2314,14 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const ownership = useThreadOwnership(threadRef);
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: ownership === null ? thread.title : `${thread.title}, ${ownership.label}`,
     statusLabel: null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
   });
-  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
     id: scopedThreadKey(threadRef),
@@ -2407,6 +2419,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             role="option"
             tabIndex={-1}
             aria-selected={props.isHighlighted}
+            data-highlighted={props.isHighlighted || undefined}
             aria-current={accessibility.current}
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
@@ -2454,6 +2467,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
+            {ownership === null ? null : (
+              <OrchestratorOwnershipMark ownership={ownership} announce={false} />
+            )}
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(

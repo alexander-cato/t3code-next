@@ -23099,7 +23099,6 @@
   ],
   "2f2ea701220e5166": ["Uppdaterad ", ["time"]],
   "b51f8e87e82a372b": ["Open pull request #", ["number"]],
-  "8ed77b44945416ea": "Agent",
   "c786f8740b135d45": ["Peek ", ["title"], " in right panel"],
   "aad5a5d9845ece1b": ["Settle ", ["title"]],
   "bc730a7814edc269": "Peek in right panel",
@@ -24045,5 +24044,6 @@
   "938f9378f49f86f8": "Felsök (F5)",
   "f7e5677382908df8": "Felsöker",
   "77b7aa6cc8323d47": "Problem",
-  "f47cf498d7790c76": "Inga problem i den här filen"
+  "f47cf498d7790c76": "Inga problem i den här filen",
+  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]]
 }

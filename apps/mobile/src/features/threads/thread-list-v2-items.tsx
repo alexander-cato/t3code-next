@@ -18,6 +18,11 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { threadNotesSupportedAtom } from "../../state/threadNotes";
+import { useOrchestratorOwnedThreadTitle } from "../../state/orchestrators";
+import {
+  OrchestratorOwnershipMark,
+  useOrchestratorOwnershipLabel,
+} from "../orchestrators/OrchestratorOwnership";
 import { useThreadExport } from "./useThreadExport";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -1180,6 +1185,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onStartMultiSelect,
     onToggleMultiSelect,
   } = props;
+  const owner = useOrchestratorOwnedThreadTitle(
+    props.preview ? null : scopeThreadRef(thread.environmentId, thread.id),
+  );
+  const ownershipLabel = useOrchestratorOwnershipLabel(owner);
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
@@ -1287,10 +1296,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
-  const threadAccessibilityLabel =
-    hostPressure === null
-      ? baseAccessibilityLabel
-      : `${baseAccessibilityLabel}, ${hostPressure.title}`;
+  const threadAccessibilityLabel = [baseAccessibilityLabel, ownershipLabel, hostPressure?.title]
+    .filter(Boolean)
+    .join(", ");
   // The group heading is drawn inside its first row, so that row announces it.
   const rowAccessibilityLabel = props.outline?.heading
     ? `${props.outline.heading}, ${threadAccessibilityLabel}`
@@ -1874,6 +1882,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
+    orchestratorOwned: ownershipLabel !== null,
     titleClassName: cn(
       "text-base",
       !recede && "font-t3-medium",
@@ -2226,6 +2235,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               />
             </View>
           ) : null}
+          {ownershipLabel === null ? null : <OrchestratorOwnershipMark />}
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
@@ -2417,6 +2427,7 @@ export function useThreadRowMetrics() {
 export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
+  readonly orchestratorOwned?: boolean;
   readonly titleClassName: string;
   readonly project:
     | (Pick<
@@ -2493,8 +2504,8 @@ export function threadRowItemNode(
 ): ReactNode {
   const { metrics, tone, project, pr, agents } = content;
   switch (token.id) {
-    case "title":
-      return (
+    case "title": {
+      const title = (
         <Text
           className={content.titleClassName}
           numberOfLines={token.form === "truncate" ? 1 : 2}
@@ -2503,6 +2514,15 @@ export function threadRowItemNode(
           {content.title}
         </Text>
       );
+      return content.orchestratorOwned ? (
+        <View className="min-w-0 flex-row items-start gap-1.5">
+          <OrchestratorOwnershipMark />
+          <View className="min-w-0 shrink">{title}</View>
+        </View>
+      ) : (
+        title
+      );
+    }
     case "projectIcon": {
       if (!project) return null;
       const favicon = (

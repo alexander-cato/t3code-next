@@ -4,6 +4,7 @@ import {
   type EnvironmentOrchestrator,
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -37,6 +38,7 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useProject, useProjects } from "../../state/entities";
 import {
   orchestratorEnvironment,
+  useOrchestratorArrangement,
   useCanSetOrchestratorAgent,
   useOrchestrator,
   useProjectStanding,
@@ -48,6 +50,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
+import { useOrchestratorOwnershipLabel } from "./OrchestratorOwnership";
 import {
   PROJECT_CHAT_STATE_COPY,
   PROJECT_CHAT_STATES,
@@ -137,6 +140,7 @@ function ActionRow(props: {
   readonly icon: AppSymbolName;
   readonly label: string;
   readonly description?: string;
+  readonly ownerTitle?: string | undefined;
   readonly onPress: (() => void) | undefined;
   readonly action: {
     readonly title: string;
@@ -146,16 +150,18 @@ function ActionRow(props: {
 }) {
   const gt = useGT();
   const { action } = props;
+  const ownershipLabel = useOrchestratorOwnershipLabel(props.ownerTitle ?? null);
+  const description = chatDescription(ownershipLabel, props.description);
   return (
     <View className="flex-row items-center bg-grouped-card">
       <View className="min-w-0 flex-1">
         <RowPressable
           accessibilityRole="button"
-          accessibilityLabel={[props.label, props.description].filter(Boolean).join(", ")}
+          accessibilityLabel={[props.label, description].filter(Boolean).join(", ")}
           disabled={props.onPress === undefined}
           onPress={props.onPress}
         >
-          <ListRowLayout icon={props.icon} label={props.label} description={props.description} />
+          <ListRowLayout icon={props.icon} label={props.label} description={description} />
         </RowPressable>
       </View>
       {action === null ? null : (
@@ -198,6 +204,7 @@ function Chats(props: {
   const projects = useProjects();
   const { environmentId, projectId } = props.orchestrator;
   const standing = useProjectStanding({ environmentId, projectId });
+  const { ownedThreadTitleByKey } = useOrchestratorArrangement();
   const canSet = useCanSetOrchestratorAgent(environmentId);
   const setAgent = useSetOrchestratorAgent();
   const agentIds = new Set(props.orchestrator.agents.map((agent) => agent.threadId));
@@ -228,8 +235,8 @@ function Chats(props: {
                 key={chat.id}
                 icon={PROJECT_CHAT_STATE_COPY[state].icon}
                 label={chat.title}
+                ownerTitle={ownedThreadTitleByKey.get(threadKey(ref))}
                 description={chatDescription(
-                  isAgent ? gt({ context: "a chat the orchestrator runs" })`Agent` : null,
                   chat.projectId === projectId
                     ? null
                     : projects.find(

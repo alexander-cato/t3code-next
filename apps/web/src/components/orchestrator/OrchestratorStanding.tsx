@@ -241,7 +241,7 @@ function ChatCount({
 }) {
   const messages = useMessages();
   const [open, setOpen] = useState(false);
-  const { ownerByThreadKey } = useOrchestratorArrangement();
+  const { ownedThreadTitleByKey } = useOrchestratorArrangement();
   const chats = standing.chats[state];
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -270,16 +270,14 @@ function ChatCount({
         </div>
         <ul className="-mx-1 max-h-72 space-y-0.5 overflow-y-auto">
           {chats.map((chat) => {
-            const isAgent =
-              ownerByThreadKey.get(threadKey(scopeThreadRef(threadRef.environmentId, chat.id)))
-                ?.threadId === threadRef.threadId;
+            const key = threadKey(scopeThreadRef(threadRef.environmentId, chat.id));
             return (
               <li key={chat.id}>
                 <OrchestratorChatPopoverRow
                   hostRef={threadRef}
                   chat={chat}
                   state={state}
-                  isAgent={isAgent}
+                  ownerTitle={ownedThreadTitleByKey.get(key) ?? null}
                   onOpen={() => setOpen(false)}
                 />
               </li>

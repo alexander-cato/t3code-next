@@ -11757,7 +11757,6 @@
   "4ea55a4b7c0c714f": "Chattar",
   "849cb5f34ffccc35": "Lyssnar",
   "b0b8205aa2592bd7": "Kontext",
-  "f21d2e7f898817fd": "Agent",
   "ef4e8ef2caca3c9d": "Ta bort från orkestreraren",
   "3277d73c9d44dfe2": "Lägg till i orkestreraren",
   "65ff7a73d8dec280": "Visa alla chattar",
@@ -14054,5 +14053,6 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]]
 }

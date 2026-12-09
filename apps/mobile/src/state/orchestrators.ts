@@ -39,6 +39,12 @@ export function useOrchestratorArrangement() {
   return useAtomValue(orchestratorEnvironment.arrangementAtom);
 }
 
+export function useOrchestratorOwnedThreadTitle(ref: ScopedThreadRef | null) {
+  return useAtomValue(orchestratorEnvironment.arrangementAtom, ({ ownedThreadTitleByKey }) =>
+    ref === null ? null : (ownedThreadTitleByKey.get(threadKey(ref)) ?? null),
+  );
+}
+
 /** An orchestrator by its own chat; null for any other chat. */
 export function useOrchestrator(ref: ScopedThreadRef) {
   return useAtomValue(

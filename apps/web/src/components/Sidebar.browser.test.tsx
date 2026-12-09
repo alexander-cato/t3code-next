@@ -1139,6 +1139,7 @@ describe("sidebar project orchestrator integration", () => {
     vi.mocked(useOrchestratorArrangement).mockReturnValue({
       orchestrators: [],
       ownerByThreadKey: new Map(),
+      ownedThreadTitleByKey: new Map(),
       nestedThreadKeys: new Set(),
     });
     {
@@ -1180,6 +1181,7 @@ describe("sidebar project orchestrator integration", () => {
         },
       ],
       ownerByThreadKey: new Map(),
+      ownedThreadTitleByKey: new Map(),
       nestedThreadKeys: new Set([`${alpha.environmentId}:${orchestratorThreadId}`]),
     });
     await using screen = await render(

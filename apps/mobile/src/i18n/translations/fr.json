@@ -11899,7 +11899,6 @@
   "4ea55a4b7c0c714f": "Discussions",
   "849cb5f34ffccc35": "À l’écoute",
   "b0b8205aa2592bd7": "Contexte",
-  "f21d2e7f898817fd": "Agent",
   "ef4e8ef2caca3c9d": "Retirer de l’orchestrateur",
   "3277d73c9d44dfe2": "Ajouter à l’orchestrateur",
   "65ff7a73d8dec280": "Afficher toutes les discussions",
@@ -14254,5 +14253,6 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "ff8bd18cbf2f6d19": ["Appartient à ", ["orchestrator"]]
 }
