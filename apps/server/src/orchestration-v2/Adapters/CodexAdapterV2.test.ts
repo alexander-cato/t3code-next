@@ -2018,6 +2018,125 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("deduplicates computer-use elicitations by native request, not tool call", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "computer-approval-thread";
+      const nativeTurnId = "computer-approval-turn";
+      const prompt = "Inspect the disposable demo window.";
+      const message = 'Allow Computer Use to use "Demo"?';
+      const read = {
+        id: 79,
+        method: "mcpServer/elicitation/request",
+        params: {
+          threadId: nativeThreadId,
+          turnId: nativeTurnId,
+          serverName: "cua_repl",
+          mode: "form",
+          message,
+          requestedSchema: { type: "object", properties: {} },
+          _meta: {
+            callId: "call_batch",
+            connector_id: "computer-use",
+            tool_name: "get_app_state",
+            tool_params: { app: "dev.t3.approval-demo" },
+            persist: ["session", "always"],
+          },
+        },
+      };
+      const click = {
+        ...read,
+        id: 81,
+        params: {
+          ...read.params,
+          _meta: { ...read.params._meta, tool_name: "click" },
+        },
+      };
+      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "computer-use-approvals",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt,
+              turnPolicy: {
+                approvalPolicy: "on-request",
+                sandboxPolicy: { type: "workspaceWrite" },
+              },
+            }),
+            { type: "emit_inbound", frame: read },
+            { type: "emit_inbound", frame: read },
+            { type: "expect_outbound", frame: { id: 79, result: { action: "decline" } } },
+            { type: "emit_inbound", frame: read },
+            { type: "emit_inbound", frame: click },
+            {
+              type: "expect_outbound",
+              frame: { id: 81, result: { action: "accept", content: {} } },
+            },
+            { type: "emit_inbound", frame: { ...read, id: 82 } },
+            { type: "expect_outbound", frame: { id: 82, result: { action: "cancel" } } },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pending, event.runtimeRequest)
+            : Effect.void,
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("computer-use-approval-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn({
+        ...turnInput,
+        runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode: "auto-accept-edits" },
+      });
+      const requestIds = new Set<OrchestrationV2RuntimeRequest["id"]>();
+      for (const decision of ["decline", "accept", "cancel"] as const) {
+        const request = yield* Queue.take(pending);
+        assert.isFalse(requestIds.has(request.id), "Each native request needs its own card");
+        requestIds.add(request.id);
+        yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
+      }
+      yield* harness.firstTerminal;
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+            ? [[event.turnItem.prompt, event.turnItem.reason]]
+            : [],
+        ),
+        [
+          [message, "get_app_state"],
+          [message, "click"],
+          [message, "get_app_state"],
+        ],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {
