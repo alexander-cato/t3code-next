@@ -789,6 +789,7 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly getThreadShell: (
     threadId: ThreadId,
+    options?: { readonly includeFailedDeliveryHolds: boolean },
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
   readonly hasProviderThread: (
     threadId: ThreadId,
@@ -10917,6 +10918,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
       activeRunIds: ReadonlyArray<string> = [],
+      options?: { readonly includeFailedDeliveryHolds: boolean },
     ) => sql<ShellPendingTurnItemRow>`
       SELECT i.thread_id, i.payload_json, p.provider_instance_id AS owning_provider_instance_id,
         0 AS owed_delivery
@@ -10946,6 +10948,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
         ON i.node_id = task.subagent_id AND i.thread_id = task.thread_id AND i.type = 'subagent'
       WHERE task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+        ${options?.includeFailedDeliveryHolds === true ? sql`` : sql`AND task.status <> 'failed'`}
         AND r.status <> 'rolled_back'
         AND task.completion_delivery_state IN ('claimed', 'pending')
         AND task.origin = 'app_owned'
@@ -11177,7 +11180,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
               yield* pendingBackgroundDataByThreadId({
                 providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
-                pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
+                // A failed task can still owe the parent a wake while its card shows the failure.
+                pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds, [], {
+                  includeFailedDeliveryHolds: true,
+                }),
               });
             return yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
@@ -12212,7 +12218,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       };
     }, Effect.mapError(shellSnapshotReadError));
 
-    const getThreadShell: ProjectionStoreV2Shape["getThreadShell"] = (threadId) =>
+    const getThreadShell: ProjectionStoreV2Shape["getThreadShell"] = (threadId, options) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -12263,6 +12269,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ? [row.active_run_id]
                     : [],
                 ),
+                options,
               ),
             ]);
             const { runsByThreadId, itemCountsByThreadId } = runMapsByThreadId({
