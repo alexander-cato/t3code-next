@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -148,9 +148,14 @@ export const make = Effect.gen(function* () {
       (headers) =>
         Effect.gen(function* () {
           const client = input.discardSuccessBody ? scopedClient : httpClient;
-          const response: HttpClientResponse.HttpClientResponse = yield* client
+          const response = yield* client
             .execute(input.request.pipe(HttpClientRequest.setHeaders(headers)))
             .pipe(
+              Effect.retry({
+                times: 1,
+                while: (error) =>
+                  input.request.method === "GET" && GitHubRequestPolicy.isConnectTimeout(error),
+              }),
               // Client spans expose SHAs and branches through url.full/url.query.
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
             );
