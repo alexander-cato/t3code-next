@@ -24267,5 +24267,8 @@
   "cafe9e02fde581a7": "Turno terminado",
   "ac5b7003b1638ef3": "Abrir agentes en el Hub",
   "3011037c5a0837df": "El chat sigue abierto al terminar un turno.",
-  "da9c5812f6e05f0b": [["listed"], " de ", ["total"]]
+  "da9c5812f6e05f0b": [["listed"], " de ", ["total"]],
+  "9490c04b2acceb8e": "Cargando notas de la versión…",
+  "77ca5ea58b63cccb": "Algunas notas de esta actualización no están disponibles.",
+  "1e38c29b9949110c": "Notas de la versión"
 }
