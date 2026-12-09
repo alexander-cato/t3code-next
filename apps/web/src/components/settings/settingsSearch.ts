@@ -1378,6 +1378,11 @@ const SETTINGS_SEARCH_ITEMS = [
     targetId: "browser-profiles",
   },
   {
+    id: "browser-history-import",
+    title: msg("Import browser history"),
+    to: "/settings/browser",
+  },
+  {
     id: "browser-default-viewport",
     title: msg("Default browser viewport"),
     to: "/settings/browser",

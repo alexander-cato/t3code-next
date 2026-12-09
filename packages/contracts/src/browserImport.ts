@@ -70,6 +70,21 @@ export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
   targetProfileId: BrowserProfileId,
 });
 
+export const DesktopPreviewReadBrowserHistoryInput = Schema.Struct({
+  sourceId: BrowserImportSourceId,
+  sourceProfileDirectory: TrimmedNonEmptyString,
+});
+export type DesktopPreviewReadBrowserHistoryInput =
+  typeof DesktopPreviewReadBrowserHistoryInput.Type;
+
+export const BROWSER_HISTORY_IMPORT_LIMIT = 50;
+export const ImportedBrowserHistoryEntry = Schema.Struct({
+  url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+  title: Schema.optional(Schema.String.check(Schema.isMaxLength(512))),
+  lastVisitedAt: Schema.Int,
+});
+export type ImportedBrowserHistoryEntry = typeof ImportedBrowserHistoryEntry.Type;
+
 export const BrowserImportResult = Schema.Struct({
   imported: Schema.Int,
   skipped: Schema.Int,

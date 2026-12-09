@@ -256,6 +256,47 @@ describe("BrowserImport.importCookies", () => {
   );
 });
 
+describe("BrowserImport.readHistory", () => {
+  it.effect("reads the chosen profile's committed history and strips sensitive URL parts", () =>
+    Effect.gen(function* () {
+      const { importer, root } = yield* withImporter();
+      const sourceProfileDirectory = "Default";
+      const filename = `${root}/${sourceProfileDirectory}/History`;
+      const input = { sourceId: "helium", sourceProfileDirectory } as const;
+      const browser = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+        (database) => Effect.sync(() => database.close()),
+      );
+      yield* Effect.sync(() => {
+        browser.exec(`
+          pragma journal_mode = wal;
+          pragma wal_autocheckpoint = 0;
+          create table urls (id integer primary key, url text, title text, last_visit_time integer, hidden integer);
+          insert into urls values
+            (1, 'https://example.test/path?code=old', 'Older title', 13244473600000000, 0),
+            (2, 'https://name:secret@example.test/path?code=private#private', 'Latest title', 13244473601000000, 0),
+            (3, 'https://hidden.test/', 'Hidden', 13244473602000000, 1),
+            (4, 'file:///private/document', 'Local file', 13244473603000000, 0);
+        `);
+      });
+      assert.deepStrictEqual(yield* importer.listHistorySources, [
+        { id: "helium", name: "Helium", profiles: [{ directory: "Default", name: "Default" }] },
+      ]);
+      assert.deepStrictEqual(yield* importer.readHistory(input), [
+        {
+          url: "https://example.test/path",
+          lastVisitedAt: 1_600_000_001_000,
+          title: "Latest title",
+        },
+      ]);
+      const invalid = yield* importer
+        .readHistory({ ...input, sourceProfileDirectory: "../Default" })
+        .pipe(Effect.flip);
+      assert.strictEqual(invalid._tag, "BrowserHistoryReadError");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("BrowserImport.checkBrowserImportPolicy", () => {
   it.effect("allows imports unless a readable policy turns them off, and fails closed", () =>
     Effect.gen(function* () {
