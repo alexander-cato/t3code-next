@@ -14216,5 +14216,40 @@
   "e861546c2df47d46": "Motivo",
   "4c4641da89267638": "El comando no está disponible en esta solicitud.",
   "fa68a93a0f8057bd": "El destino no está disponible en esta solicitud.",
-  "31966434d202cc84": "Texto completo"
+  "31966434d202cc84": "Texto completo",
+  "79ebf44dd5ccdc02": "Pendiente de tu acción",
+  "fdfb7966ab932a7c": "Se necesita tu respuesta",
+  "2d84f2abd5fe5225": "Plan listo",
+  "d7384fe73b0435f6": "Mensaje de invitado",
+  "ee540a7b06dc9a0b": "CI requiere aprobación",
+  "2511766c65226760": "Preparando",
+  "5fd3e9d8430ef53c": "En cola",
+  "93b12ed72067f593": "Esperando a un agente",
+  "72dba8a6224b38cf": "Ejecución fallida",
+  "323003401d5ef334": "Esperando a CI",
+  "16168a57b56cd61b": "Conflictos de fusión",
+  "d03f0261e0fef489": "Se requiere rebase",
+  "eb25e783391a191f": "CI falló",
+  "996080586fda2494": "Borrador de solicitud de cambios",
+  "5fd976cf4c845daa": "Pendiente de fusión",
+  "4882257026f24af1": "Turno completado",
+  "8e4718c779c60cce": "Resuelto",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comprobación pendiente"],
+        "other": [["count"], " comprobaciones pendientes"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " en curso"],
+  "14553b1ed5d29e15": [["count"], " abiertos"],
+  "72173b4778b87ebc": ["Orquestador · ", ["status"]],
+  "9f6c523d5c8281ea": "En curso",
+  "72267bb9f452bc76": "Otros chats abiertos",
+  "082dfd2ef4aa9a8d": "Ocultar agentes resueltos",
+  "02bfd098d35e5dee": ["Mostrar agentes resueltos (", ["count"], ")"]
 }

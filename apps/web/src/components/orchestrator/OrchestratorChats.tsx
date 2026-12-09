@@ -1,6 +1,13 @@
-import type { OrchestratorAgentState } from "@t3tools/client-runtime/orchestrator-presentation";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  orchestratorChatStatus,
+  orchestratorChatStatusDetail,
+  orchestratorChatStatusLabel,
+  type OrchestratorAgentState,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -10,6 +17,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { orchestratorRequestReasonAtom } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTime } from "../../timestampFormat";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -20,10 +28,8 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
 import {
-  CHAT_ATTENTION_LABELS,
   type ChatPullRequestPill,
   chatActivityTimestamp,
-  chatAttentionReason,
   chatPullRequestPill,
 } from "./orchestratorWorkspace.logic";
 
@@ -173,8 +179,8 @@ export function OrchestratorChatPopoverRow({
   const messages = useMessages();
   const router = useRouter();
   const trigger = useSideThreadTrigger();
-  const attention = state === "needs-you" ? chatAttentionReason(chat) : null;
-  const pr = chatPullRequestPill(chat);
+  const status = orchestratorChatStatus(chat);
+  const pr = chatPullRequestPill(chat, "pr" in status ? (status.pr ?? undefined) : undefined);
   const activityAt = chatActivityTimestamp(chat);
   const ownership = useOrchestratorOwnership(ownerTitle);
 
@@ -182,6 +188,7 @@ export function OrchestratorChatPopoverRow({
     onOpen?.();
     useRightPanelStore.getState().openThread(hostRef, chat.id);
   };
+  const ownChat = chat.id === hostRef.threadId;
 
   return (
     <div className="group/popover-row flex items-center gap-1 rounded-md pr-1 hover:bg-accent/50">
@@ -190,6 +197,10 @@ export function OrchestratorChatPopoverRow({
         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         {...trigger((intent) => {
           onOpen?.();
+          if (ownChat) {
+            useRightPanelStore.getState().close(hostRef);
+            return;
+          }
           if (intent === "alternate" || intent === "panel") {
             useRightPanelStore.getState().openThread(hostRef, chat.id);
             return;
@@ -210,40 +221,36 @@ export function OrchestratorChatPopoverRow({
             <RelativeTime at={activityAt} />
           </span>
         </span>
-        {attention !== null || pr !== null || chat.branch !== null ? (
-          <span className="flex flex-wrap items-center gap-1.5 pl-3.5 text-2xs text-muted-foreground">
-            {attention !== null ? (
-              <Badge size="sm" variant="warning">
-                {messages(CHAT_ATTENTION_LABELS[attention])}
-              </Badge>
-            ) : null}
-            {chat.branch !== null ? (
-              <span className="inline-flex max-w-28 items-center gap-0.5 truncate font-mono">
-                <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
-                <span className="truncate">{chat.branch}</span>
-              </span>
-            ) : null}
-            {pr !== null ? <span className="shrink-0 tabular-nums">#{pr.number}</span> : null}
-          </span>
-        ) : null}
+        <span className="flex flex-wrap items-center gap-1.5 pl-3.5 text-2xs text-muted-foreground">
+          <span>{orchestratorChatStatusLabel(status, messages)}</span>
+          {chat.branch !== null ? (
+            <span className="inline-flex max-w-28 items-center gap-0.5 truncate font-mono">
+              <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
+              <span className="truncate">{chat.branch}</span>
+            </span>
+          ) : null}
+          {pr !== null ? <span className="shrink-0 tabular-nums">#{pr.number}</span> : null}
+        </span>
       </button>
-      <SharedTooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
-            onClick={peek}
-          />
-        }
-        label={
-          <>
-            <T>Peek in right panel</T>
-          </>
-        }
-      >
-        <PanelRightOpenIcon aria-hidden />
-      </SharedTooltipTrigger>
+      {ownChat ? null : (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
+              onClick={peek}
+            />
+          }
+          label={
+            <>
+              <T>Peek in right panel</T>
+            </>
+          }
+        >
+          <PanelRightOpenIcon aria-hidden />
+        </SharedTooltipTrigger>
+      )}
     </div>
   );
 }
@@ -278,18 +285,13 @@ export function OrchestratorChatCard({
   const trigger = useSideThreadTrigger();
   const ownership = useOrchestratorOwnership(ownerTitle);
 
-  const attention = state === "needs-you" ? chatAttentionReason(chat) : null;
-  const pr = chatPullRequestPill(chat);
+  const status = orchestratorChatStatus(chat);
+  const pr = chatPullRequestPill(chat, "pr" in status ? (status.pr ?? undefined) : undefined);
   const activityAt = chatActivityTimestamp(chat);
+  const ownChat = chat.id === hostRef.threadId;
   const showSettle =
-    canSettle && onSettle !== undefined && (state === "idle" || state === "failed");
+    canSettle && onSettle !== undefined && state !== "needs-you" && !isThreadWorking(chat);
   const toggleAgentLabel = isAgent ? gt`Remove from orchestrator` : gt`Add to orchestrator`;
-  const hasMetadata =
-    attention !== null ||
-    state === "failed" ||
-    otherProjectTitle !== undefined ||
-    chat.branch !== null ||
-    pr !== null;
 
   return (
     <div
@@ -305,6 +307,10 @@ export function OrchestratorChatCard({
           type="button"
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           {...trigger((intent) => {
+            if (ownChat) {
+              useRightPanelStore.getState().close(hostRef);
+              return;
+            }
             if (intent === "alternate" || intent === "panel") {
               useRightPanelStore.getState().openThread(hostRef, chat.id);
               return;
@@ -327,23 +333,25 @@ export function OrchestratorChatCard({
             <RelativeTime at={activityAt} />
           </span>
           <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
-                  onClick={() => useRightPanelStore.getState().openThread(hostRef, chat.id)}
-                />
-              }
-              label={
-                <>
-                  <T>Peek beside</T>
-                </>
-              }
-            >
-              <PanelRightOpenIcon aria-hidden />
-            </SharedTooltipTrigger>
+            {ownChat ? null : (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
+                    onClick={() => useRightPanelStore.getState().openThread(hostRef, chat.id)}
+                  />
+                }
+                label={
+                  <>
+                    <T>Peek beside</T>
+                  </>
+                }
+              >
+                <PanelRightOpenIcon aria-hidden />
+              </SharedTooltipTrigger>
+            )}
             {showSettle ? (
               <SharedTooltipTrigger
                 render={
@@ -398,37 +406,48 @@ export function OrchestratorChatCard({
         ) : null}
       </div>
 
-      {hasMetadata ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-3.5">
-          {attention !== null ? (
-            <Badge size="sm" variant="warning">
-              {messages(CHAT_ATTENTION_LABELS[attention])}
-            </Badge>
-          ) : null}
-          {state === "failed" ? (
-            <Badge size="sm" variant="error">
-              {messages(CHAT_STATE_LABELS.failed)}
-            </Badge>
-          ) : null}
-          {otherProjectTitle !== undefined ? (
-            <Badge size="sm" variant="secondary">
-              <span className="max-w-28 truncate">{otherProjectTitle}</span>
-            </Badge>
-          ) : null}
-          {chat.branch !== null ? (
-            <SharedTooltipTrigger
-              render={
-                <span className="inline-flex max-w-52 items-center gap-1 rounded-sm border border-border/50 px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground" />
-              }
-              label={chat.branch}
-            >
-              <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-              <span className="truncate">{chat.branch}</span>
-            </SharedTooltipTrigger>
-          ) : null}
-          {pr !== null ? <ChatPullRequestChip hostRef={hostRef} pr={pr} /> : null}
-        </div>
-      ) : null}
+      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 ps-3.5">
+        <Badge
+          size="sm"
+          variant={state === "needs-you" ? "warning" : state === "failed" ? "error" : "secondary"}
+        >
+          {orchestratorChatStatusLabel(status, messages)}
+        </Badge>
+        {otherProjectTitle !== undefined ? (
+          <Badge size="sm" variant="secondary">
+            <span className="max-w-28 truncate">{otherProjectTitle}</span>
+          </Badge>
+        ) : null}
+        {chat.branch !== null ? (
+          <SharedTooltipTrigger
+            render={
+              <span className="inline-flex max-w-52 items-center gap-1 rounded-sm border border-border/50 px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground" />
+            }
+            label={chat.branch}
+          >
+            <GitBranchIcon aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">{chat.branch}</span>
+          </SharedTooltipTrigger>
+        ) : null}
+        {pr !== null ? <ChatPullRequestChip hostRef={hostRef} pr={pr} /> : null}
+      </div>
+      {status.phase === "approval" || status.phase === "question" ? (
+        <PendingChatReason chat={chat} />
+      ) : (
+        <ChatReason detail={orchestratorChatStatusDetail(status)} />
+      )}
     </div>
   );
+}
+
+function PendingChatReason({ chat }: { readonly chat: EnvironmentThreadShell }) {
+  return <ChatReason detail={useAtomValue(orchestratorRequestReasonAtom(chat))} />;
+}
+
+function ChatReason({ detail }: { readonly detail: string | undefined }) {
+  return detail ? (
+    <p dir="auto" className="mt-1 wrap-anywhere ps-3.5 text-muted-foreground text-xs">
+      {detail}
+    </p>
+  ) : null;
 }

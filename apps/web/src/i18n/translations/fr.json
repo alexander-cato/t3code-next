@@ -23481,10 +23481,6 @@
   "680337937372a7c5": "Click to return to orchestrator",
   "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orchestrateur",
-  "eef9435a897018e9": "Approbation",
-  "888e40973bca5a8e": "Question",
-  "30a2f239dccfc132": "Plan prêt",
-  "56e75a2fbb7b29d4": "Guest message",
   "4151749a9ae6d74e": "L’aperçu n’est disponible que dans l’app desktop CCode.",
   "dc1111d0b75e3bae": "Cet onglet est ouvert dans l’app desktop CCode.",
   "4cffe0f9a80897e1": [
@@ -24363,5 +24359,34 @@
   "e861546c2df47d46": "Motif",
   "4c4641da89267638": "La commande est indisponible dans cette demande.",
   "fa68a93a0f8057bd": "La cible est indisponible dans cette demande.",
-  "c36ec93c4265afa5": "Texte intégral"
+  "c36ec93c4265afa5": "Texte intégral",
+  "79ebf44dd5ccdc02": "En attente de votre intervention",
+  "d7384fe73b0435f6": "Message d’un invité",
+  "ee540a7b06dc9a0b": "Approbation CI requise",
+  "5fd3e9d8430ef53c": "En file d’attente",
+  "93b12ed72067f593": "En attente d’un agent",
+  "323003401d5ef334": "En attente de la CI",
+  "16168a57b56cd61b": "Conflits de fusion",
+  "d03f0261e0fef489": "Rebase requis",
+  "eb25e783391a191f": "Échec de la CI",
+  "996080586fda2494": "Demande de fusion en brouillon",
+  "5fd976cf4c845daa": "En attente de fusion",
+  "4882257026f24af1": "Tour terminé",
+  "8e4718c779c60cce": "Réglé",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " contrôle en attente"],
+        "other": [["count"], " contrôles en attente"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " en cours"],
+  "14553b1ed5d29e15": [["count"], " ouverts"],
+  "9f6c523d5c8281ea": "En cours",
+  "72267bb9f452bc76": "Autres chats ouverts",
+  "bcb216330e993827": "Agents clôturés"
 }

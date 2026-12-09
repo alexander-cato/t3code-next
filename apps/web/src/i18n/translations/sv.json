@@ -23221,10 +23221,6 @@
   "680337937372a7c5": "Click to return to orchestrator",
   "eab0ba25f3967025": "Open project orchestrator",
   "2e96a6b4384fb03d": "Orkestrerare",
-  "eef9435a897018e9": "Godkännande",
-  "888e40973bca5a8e": "Fråga",
-  "30a2f239dccfc132": "Plan klar",
-  "56e75a2fbb7b29d4": "Guest message",
   "4151749a9ae6d74e": "Förhandsvisning finns bara i skrivbordsappen CCode.",
   "dc1111d0b75e3bae": "Den här fliken är öppen i skrivbordsappen CCode.",
   "4cffe0f9a80897e1": [
@@ -24088,5 +24084,34 @@
   "e861546c2df47d46": "Orsak",
   "4c4641da89267638": "Kommandot är inte tillgängligt i den här begäran.",
   "fa68a93a0f8057bd": "Målet är inte tillgängligt i den här begäran.",
-  "c36ec93c4265afa5": "Hela texten"
+  "c36ec93c4265afa5": "Hela texten",
+  "79ebf44dd5ccdc02": "Väntar på din åtgärd",
+  "d7384fe73b0435f6": "Gästmeddelande",
+  "ee540a7b06dc9a0b": "CI behöver godkännas",
+  "5fd3e9d8430ef53c": "I kö",
+  "93b12ed72067f593": "Väntar på en agent",
+  "323003401d5ef334": "Väntar på CI",
+  "16168a57b56cd61b": "Sammanslagningskonflikter",
+  "d03f0261e0fef489": "Rebase krävs",
+  "eb25e783391a191f": "CI misslyckades",
+  "996080586fda2494": "Utkast till pull request",
+  "5fd976cf4c845daa": "Väntar på sammanslagning",
+  "4882257026f24af1": "Omgången är klar",
+  "8e4718c779c60cce": "Avklarad",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " väntande kontroll"],
+        "other": [["count"], " väntande kontroller"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " pågår"],
+  "14553b1ed5d29e15": [["count"], " öppna"],
+  "9f6c523d5c8281ea": "Pågår",
+  "72267bb9f452bc76": "Andra öppna chattar",
+  "bcb216330e993827": "Avklarade agenter"
 }

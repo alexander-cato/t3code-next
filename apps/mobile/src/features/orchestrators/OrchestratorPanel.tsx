@@ -1,8 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
-import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  orchestratorHubChatCount,
+  orchestratorHubChats,
+  type EnvironmentOrchestrator,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthSourceControlWriteScope,
   CLIENT_GUARDED_RPC_SCOPES,
   isOrchestratorThreadId,
   WS_METHODS,
@@ -27,6 +32,7 @@ import { enrichedThreadLinkCustomization } from "../../native/useEnrichedLinkVar
 import {
   orchestratorEnvironment,
   useOrchestrator,
+  useOrchestratorHubHost,
   useProjectStanding,
 } from "../../state/orchestrators";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -65,10 +71,13 @@ export function OrchestratorPanel(props: {
   readonly onHeightChange: (height: number) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, projectId, id: threadId } = props.thread;
   const ref = { environmentId, threadId };
   const orchestrator = useOrchestrator(ref);
   const standing = useProjectStanding({ environmentId, projectId });
+  const host = useOrchestratorHubHost(props.thread);
+  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const permitted = useEnvironmentScope(
     environmentId,
     CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.orchestratorsBrief],
@@ -96,7 +105,8 @@ export function OrchestratorPanel(props: {
   const [brief, setBrief] = useState(watched.data);
   if (watched.data !== null && watched.data !== brief) setBrief(watched.data);
 
-  const openChats = PROJECT_CHAT_STATES.filter((state) => (standing?.chats[state].length ?? 0) > 0);
+  const chats = orchestratorHubChats(standing, host, canWriteSourceControl);
+  const openChats = PROJECT_CHAT_STATES.filter((state) => chats[state].length > 0);
   return (
     <View
       className={cn(
@@ -135,7 +145,11 @@ export function OrchestratorPanel(props: {
                 key={state}
                 thread={ref}
                 params={{ tab: "chats", state }}
-                label={PROJECT_CHAT_STATE_COPY[state].count(standing?.chats[state].length ?? 0)}
+                label={
+                  state === "working" || state === "idle"
+                    ? orchestratorHubChatCount(state, chats[state].length, messages)
+                    : PROJECT_CHAT_STATE_COPY[state].count(chats[state].length)
+                }
                 className={cn(
                   state !== "idle" && "font-t3-bold",
                   PROJECT_CHAT_STATE_COPY[state].className,

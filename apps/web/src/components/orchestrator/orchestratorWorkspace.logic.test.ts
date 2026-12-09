@@ -1,4 +1,7 @@
-import type { ProjectStanding } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  orchestratorChatStatus,
+  type ProjectStanding,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,7 +9,6 @@ import { makeThreadFixture } from "../../test-fixtures";
 import {
   categorizeContextFiles,
   chatActivityTimestamp,
-  chatAttentionReason,
   chatPullRequestPill,
   isMarkdownContextPath,
   missingStandardContextFiles,
@@ -16,7 +18,7 @@ import {
 describe("orchestratorWorkspace.logic", () => {
   it("resolves chat attention reason in priority order", () => {
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           hasPendingApprovals: true,
           hasPendingUserInput: true,
@@ -24,63 +26,63 @@ describe("orchestratorWorkspace.logic", () => {
           interactionMode: "plan",
           pendingGuestMessageCount: 2,
         }),
-      ),
+      ).phase,
     ).toBe("approval");
 
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           pendingSubagentRequest: "approval",
           hasPendingUserInput: true,
         }),
-      ),
+      ).phase,
     ).toBe("approval");
 
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           hasPendingUserInput: true,
           hasActionableProposedPlan: true,
           interactionMode: "plan",
         }),
-      ),
+      ).phase,
     ).toBe("question");
 
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           pendingSubagentRequest: "user_input",
         }),
-      ),
+      ).phase,
     ).toBe("question");
 
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           interactionMode: "plan",
           hasActionableProposedPlan: true,
         }),
-      ),
+      ).phase,
     ).toBe("plan");
 
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           interactionMode: "default",
           hasActionableProposedPlan: true,
         }),
-      ),
-    ).toBeNull();
+      ).phase,
+    ).toBe("idle");
 
     expect(
-      chatAttentionReason(
+      orchestratorChatStatus(
         makeThreadFixture({
           pendingGuestMessageCount: 1,
         }),
-      ),
+      ).phase,
     ).toBe("guest");
 
-    expect(chatAttentionReason(makeThreadFixture())).toBeNull();
+    expect(orchestratorChatStatus(makeThreadFixture()).phase).toBe("idle");
   });
 
   it("extracts pull request pill from pullRequests snapshot or legacy links", () => {

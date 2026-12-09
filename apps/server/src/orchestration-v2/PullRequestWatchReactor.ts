@@ -231,6 +231,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
+    left.pendingCheckCount === right.pendingCheckCount &&
+    left.viewerCanApproveWorkflows === right.viewerCanApproveWorkflows &&
     left.until === right.until
   );
 }
