@@ -19,6 +19,7 @@ import {
   getArm64IntelBuildWarningDescription,
   getDesktopUpdateActionError,
   getDesktopUpdateButtonTooltip,
+  hasDesktopUpdateReleaseNotes,
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
@@ -60,7 +61,7 @@ function shouldUseSidebarUpdateReleaseNotesPopover(
   showUpdateDetails: boolean,
   state: DesktopUpdateState | null,
 ): boolean {
-  return showUpdateDetails && (state?.releaseNotes.length ?? 0) > 0;
+  return showUpdateDetails && state !== null && hasDesktopUpdateReleaseNotes(state);
 }
 
 function handleSidebarUpdateReleaseNotesPopoverOpenChange(

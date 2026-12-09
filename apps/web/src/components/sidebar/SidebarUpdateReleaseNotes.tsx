@@ -84,6 +84,15 @@ export function SidebarUpdateReleaseNotes({
         ) : null}
       </div>
       <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">
+        {state.releaseNotesStatus ? (
+          <p role="status" className="mb-2 text-xs leading-5 text-muted-foreground">
+            {state.releaseNotesStatus === "loading" ? (
+              <T>Loading release notes…</T>
+            ) : (
+              <T>Some release notes for this update are unavailable.</T>
+            )}
+          </p>
+        ) : null}
         {state.releaseNotes.map((releaseNote, index) => {
           const releaseUrl = getDesktopUpdateReleaseUrl(state, releaseNote.version);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);
@@ -112,7 +121,7 @@ export function SidebarUpdateReleaseNotes({
                 )
               ) : (
                 <h3 className="mb-2 text-foreground text-xs leading-4 font-semibold">
-                  {index === 0 ? (
+                  {releaseNote.version === version ? (
                     <T>What's changed</T>
                   ) : (
                     <T>
@@ -125,7 +134,8 @@ export function SidebarUpdateReleaseNotes({
                 <p className="break-words text-xs leading-5 text-popover-foreground">
                   {releaseNote.intro}
                 </p>
-              ) : releaseNote.items.length > 0 ? (
+              ) : null}
+              {releaseNote.items.length > 0 ? (
                 <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
                   {keyReleaseNoteItems(releaseNote.items).map(({ item, key }) => {
                     const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);

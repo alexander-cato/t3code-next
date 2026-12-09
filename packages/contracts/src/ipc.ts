@@ -296,6 +296,7 @@ export interface DesktopUpdateState {
   downloadedVersion: string | null;
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
   omittedReleaseCount: number;
+  releaseNotesStatus?: "loading" | "partial";
   downloadPercent: number | null;
   checkedAt: string | null;
   message: string | null;
@@ -344,6 +345,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   downloadedVersion: Schema.NullOr(Schema.String),
   releaseNotes: Schema.Array(DesktopUpdateReleaseNoteSchema),
   omittedReleaseCount: Schema.Number,
+  releaseNotesStatus: Schema.optionalKey(Schema.Literals(["loading", "partial"])),
   downloadPercent: Schema.NullOr(Schema.Number),
   checkedAt: Schema.NullOr(Schema.String),
   message: Schema.NullOr(Schema.String),
