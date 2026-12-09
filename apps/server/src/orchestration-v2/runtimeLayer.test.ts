@@ -2856,14 +2856,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         ["provider-turn.start"],
       );
 
-      const duplicate = yield* orchestrator
-        .dispatch({
-          ...command,
-          commandId: CommandId.make("runtime-async-question-duplicate"),
-        })
-        .pipe(Effect.result);
-      assert.equal(duplicate._tag, "Failure");
-      assert.equal((yield* orchestrator.getThreadProjection(threadId)).messages.length, 1);
+      const duplicateId = CommandId.make("runtime-async-question-duplicate");
+      const duplicate = yield* orchestrator.dispatch({
+        ...command,
+        commandId: duplicateId,
+        answers: { ...command.answers, color: "Red" },
+      });
+      assert.deepEqual(duplicate.storedEvents, []);
+      assert.deepEqual(yield* orchestrator.getThreadProjection(threadId), answered);
+      assert.deepEqual(yield* outbox.listByCommandId(duplicateId), []);
     }),
   );
 
