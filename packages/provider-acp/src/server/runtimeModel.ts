@@ -1130,11 +1130,41 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+const ACP_MCP_FALLBACK_MARKER = /(?:^|[\s"'=])acp-mcp-call(?=[\s"'])/gu;
 
-function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
-  if (value === undefined) return undefined;
+function readAcpMcpFallbackCall(command: string): { tool: string; args: string } | undefined {
+  if (!command.includes("acp-mcp-call")) return undefined;
+  const text = command.trimEnd();
+  const lastLineBreak = Math.max(
+    text.lastIndexOf("\n"),
+    text.lastIndexOf("\r"),
+    text.lastIndexOf("\u2028"),
+    text.lastIndexOf("\u2029"),
+  );
+  const toolToken = /[\s"']+([A-Za-z0-9_.-]+)(?=\s|$)\s*/uy;
+  for (const marker of text.matchAll(ACP_MCP_FALLBACK_MARKER)) {
+    toolToken.lastIndex = marker.index + marker[0].length;
+    const tool = toolToken.exec(text)?.[1];
+    // Arguments must fit on one line, after any whitespace separating them from the tool.
+    if (tool !== undefined && toolToken.lastIndex > lastLineBreak) {
+      return { tool, args: text.slice(toolToken.lastIndex) };
+    }
+  }
+  return undefined;
+}
+
+function readQualifiedMcpToolName(name: string): AcpMcpToolCallIdentity | undefined {
+  const prefixLength = "mcp__".length;
+  if (name.slice(0, prefixLength).toLowerCase() !== "mcp__" || /[\r\n\u2028\u2029]/u.test(name))
+    return undefined;
+  const separator = name.indexOf("__", prefixLength + 1);
+  if (separator === -1 || separator + 2 === name.length) return undefined;
+  return { server: name.slice(prefixLength, separator), tool: name.slice(separator + 2) };
+}
+
+function acpMcpFallbackInput(value: string): Record<string, unknown> | undefined {
   const trimmed = value.trim();
+  if (trimmed === "") return undefined;
   const candidates = [
     trimmed,
     ...(trimmed.startsWith("'") && trimmed.endsWith("'") ? [trimmed.slice(1, -1)] : []),
@@ -1308,18 +1338,16 @@ export function extractMcpToolCallIdentity(
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
-    const qualified = /^mcp__(.+?)__(.+)$/i.exec(trimmed);
+    const qualified = readQualifiedMcpToolName(trimmed);
     // Hermes renames client MCP servers to editor_<sanitized name>_<8 hex of a per-session hash>.
     if (
-      qualified?.[1] &&
-      qualified[2] &&
-      /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
-      T3_MCP_TOOL_NAMES.has(qualified[2])
+      qualified !== undefined &&
+      /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified.server) &&
+      T3_MCP_TOOL_NAMES.has(qualified.tool)
     ) {
-      return { server: "t3-code", tool: qualified[2] };
+      return { server: "t3-code", tool: qualified.tool };
     }
-    if (qualified?.[1] && qualified[2] && !/^t3[-_ ]?code$/i.test(qualified[1]))
-      return { server: qualified[1], tool: qualified[2] };
+    if (qualified !== undefined && !/^t3[-_ ]?code$/i.test(qualified.server)) return qualified;
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
     const qualifiedMatch = T3_MCP_TITLE_CALL.exec(name) ?? T3_MCP_TITLE_SUFFIX_CALL.exec(name);
     if (qualifiedMatch?.groups?.tool === T3_MCP_TOOL_CALL_PROXY) {
@@ -1338,11 +1366,11 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const match = ACP_MCP_FALLBACK_CALL.exec(command);
-    if (match?.[1] !== undefined) {
-      const input = acpMcpFallbackInput(match[2]);
+    const call = readAcpMcpFallbackCall(command);
+    if (call !== undefined) {
+      const input = acpMcpFallbackInput(call.args);
       return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
+        { server: "t3-code", tool: call.tool, ...(input === undefined ? {} : { input }) },
         input,
       );
     }

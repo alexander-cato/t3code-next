@@ -1061,6 +1061,14 @@ describe("extractMcpToolCallIdentity", () => {
         ],
       }),
     ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
+
+    expect(
+      extractMcpToolCallIdentity(toolCall, {
+        embeddedTerminalCommands: [
+          'acp-mcp-call discarded_tool {"task":"y"}\nnode entry.ts acp-mcp-call delegate_task\n  \'{"task":"x"}\'  ',
+        ],
+      }),
+    ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
@@ -1205,6 +1213,20 @@ describe("extractMcpToolCallIdentity", () => {
       server: "weather",
       tool: "get_weather",
     });
+  });
+
+  it.each([
+    ["MCP__weather__hourly__forecast", { server: "weather", tool: "hourly__forecast" }],
+    ["mcp__weather__", undefined],
+    ["mcp__weather__hourly\nforecast", undefined],
+  ])("reads qualified provider tool name %j", (toolName, expected) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "weather-call",
+      title: "Checking the forecast",
+      _meta: { claudeCode: { toolName } },
+    });
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual(expected);
   });
 
   it("leaves ordinary execute calls unidentified", () => {
