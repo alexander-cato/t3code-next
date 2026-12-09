@@ -148,7 +148,7 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    "Questions in `threadId` (defaults here). list: pending ids. read: `requestId` and chat link. Use the original prompt for new decisions. respond: `answers` from existing instructions. Approvals are excluded.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "read", "respond"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -158,7 +158,12 @@ const PendingRequestTool = Tool.make("t3_pending_request", {
   }),
   success: Schema.Union([
     Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
-    Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      questions: Schema.Array(question),
+      link: Schema.String,
+    }),
+    Schema.Struct({ alreadyAnswered: Schema.Literal(true) }),
     OrchestrationV2DispatchCommandResult,
   ]),
 })

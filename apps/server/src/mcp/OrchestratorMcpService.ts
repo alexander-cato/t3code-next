@@ -118,6 +118,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+import { questionHandoffInstructions } from "../orchestration-v2/questionHandoff.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -2186,6 +2187,14 @@ const make = Effect.gen(function* () {
             .getThreadShell(task.childThreadId)
             .pipe(Effect.mapError(threadManagementFailure)))?.delegatedWorkerAttention
         : undefined;
+    const pendingQuestion = isTerminalTaskStatus(status)
+      ? undefined
+      : childControls.runtimeRequests.find(
+          (request) =>
+            request.kind === "user_input" &&
+            request.status === "pending" &&
+            request.responseCapability.type === "live",
+        );
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2212,14 +2221,15 @@ const make = Effect.gen(function* () {
         latestTerminalResultContextTransferId === resultContextTransferId
           ? null
           : latestTerminalResultContextTransferId,
-      hasPendingQuestion:
-        !isTerminalTaskStatus(status) &&
-        childControls.runtimeRequests.some(
-          (request) =>
-            request.kind === "user_input" &&
-            request.status === "pending" &&
-            request.responseCapability.type === "live",
-        ),
+      hasPendingQuestion: pendingQuestion !== undefined,
+      ...(pendingQuestion === undefined
+        ? {}
+        : {
+            next: questionHandoffInstructions({
+              threadId: task.childThreadId,
+              requestId: pendingQuestion.id,
+            }),
+          }),
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
           ? null
