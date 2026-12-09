@@ -61,6 +61,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -216,11 +217,11 @@ function TimelineListFooter({
   }, [onGrow]);
   return (
     <div>
-      <div ref={contentRef}>{children}</div>
-      <div className="relative min-h-4 overflow-clip">
-        {status === null ? null : (
-          <div className="pointer-events-none absolute inset-x-0 top-0">{status}</div>
-        )}
+      <div ref={contentRef}>
+        {children}
+        {status === null ? null : <div className="pointer-events-none">{status}</div>}
+      </div>
+      <div className="min-h-4">
         <div aria-hidden style={{ height: composerInset }} />
         <div aria-hidden className="h-3 sm:h-4" />
       </div>
@@ -1787,6 +1788,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // Keyboard scrolling only moves the focused element; F6 and clicks land here.
               tabIndex={-1}
               data-workspace-focus-default
+              {...(composerInsetEnd > 0
+                ? {
+                    "data-composer-inset": true,
+                    style: { "--timeline-bottom-clear": `${composerInsetEnd}px` } as CSSProperties,
+                  }
+                : {})}
               // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
               showsHorizontalScrollIndicator={false}
               className={cn(
