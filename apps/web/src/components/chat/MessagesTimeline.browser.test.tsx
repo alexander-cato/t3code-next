@@ -37,6 +37,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { ThreadSyncStatus } from "./ThreadNow";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -820,6 +821,46 @@ describe("MessagesTimeline messages", () => {
 
     expect(shortfalls.length).toBeGreaterThan(0);
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
+  });
+
+  it("keeps the sync warning above the translucent composer at the end", async () => {
+    setup();
+    const root = document.documentElement;
+    const previous = root.dataset.windowTranslucency;
+    root.dataset.windowTranslucency = "true";
+    const props = baseProps();
+    const composerHeight = 160;
+    const entries = Array.from({ length: 12 }, (_, index) =>
+      message(
+        `Reply ${index}\n\n${"Transcript text. ".repeat(60)}`,
+        { role: "assistant" },
+        `r-${index}`,
+      ),
+    );
+    try {
+      await using screen = await renderTimeline(entries, {
+        ...props,
+        topFadeEnabled: true,
+        contentInsetEndAdjustment: composerHeight,
+        footerStatus: <ThreadSyncStatus phase="failed" />,
+      });
+      const warning = screen.getByRole("alert");
+      await expect.element(warning).toHaveTextContent("Could not sync messages");
+      await vi.waitFor(() => {
+        const viewport = props.listRef.current!.getScrollableNode()!;
+        expect(
+          viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        ).toBeLessThanOrEqual(1);
+        expect(getComputedStyle(viewport).maskImage).toContain(`100% - ${composerHeight}px`);
+        const fadeHeight = 0.75 * Number.parseFloat(getComputedStyle(root).fontSize);
+        expect(warning.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+          viewport.getBoundingClientRect().bottom - composerHeight - fadeHeight + 1,
+        );
+      });
+    } finally {
+      if (previous === undefined) delete root.dataset.windowTranslucency;
+      else root.dataset.windowTranslucency = previous;
+    }
   });
 
   it("renders unsafe user HTML as inert source text", async () => {
