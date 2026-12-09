@@ -254,7 +254,8 @@ function Chats(props: {
       {props.state === null &&
       host?.latestRun &&
       hostStatus !== null &&
-      !chatsByState["needs-you"].includes(host) ? (
+      !chatsByState["needs-you"].includes(host) &&
+      !chatsByState.working.includes(host) ? (
         <Note>{gt`Orchestrator · ${{ status: orchestratorChatStatusLabel(hostStatus, m) }}`}</Note>
       ) : null}
       {sections.map(({ state, chats }) => (
@@ -306,7 +307,11 @@ function Chats(props: {
                 )}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  if (state === "needs-you" && status.phase === "ci-approval") {
+                  if (
+                    "pr" in status &&
+                    status.pr &&
+                    (ownChat || (state === "needs-you" && status.phase === "ci-approval"))
+                  ) {
                     void openPullRequest(status.pr.url, {
                       environmentId,
                       projectId: chat.projectId,
