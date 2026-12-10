@@ -1637,6 +1637,9 @@ export type OrchestrationV2NotificationSource = typeof OrchestrationV2Notificati
 export const OrchestrationV2Notification = Schema.Struct({
   source: OrchestrationV2NotificationSource,
   sourceRunId: Schema.optional(RunId),
+  sourceQuestion: Schema.optional(
+    Schema.Struct({ threadId: ThreadId, requestId: RuntimeRequestId }),
+  ),
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),
@@ -2102,6 +2105,16 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+export const ProviderApprovalDetails = Schema.Struct({
+  operation: Schema.optional(Schema.String),
+  command: Schema.optional(Schema.String),
+  target: Schema.optional(Schema.String),
+  tool: Schema.optional(Schema.String),
+  cwd: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+});
+export type ProviderApprovalDetails = typeof ProviderApprovalDetails.Type;
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2213,6 +2226,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     requestId: RuntimeRequestId,
     requestKind: ProviderRequestKind,
     prompt: Schema.optional(Schema.String),
+    approvalDetails: Schema.optional(ProviderApprovalDetails),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
@@ -2670,6 +2684,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
+  /** The latest run completed on behalf of an orchestrator, and stays quiet. */
+  quietCompletion: Schema.optional(Schema.Literal(true)),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
@@ -2768,6 +2784,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunCompletedAt: OrchestrationV2ThreadShell.fields.latestRunCompletedAt,
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
+  quietCompletion: OrchestrationV2ThreadShell.fields.quietCompletion,
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
   activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,
@@ -3300,6 +3317,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     requestId: RuntimeRequestId,
     requestKind: ProviderRequestKind,
     prompt: Schema.optional(Schema.String),
+    approvalDetails: Schema.optional(ProviderApprovalDetails),
     reason: Schema.optional(Schema.String),
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),

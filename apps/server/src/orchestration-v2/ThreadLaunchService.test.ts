@@ -233,6 +233,7 @@ function makeHarness(options: HarnessOptions = {}) {
       getShell: () => Effect.die("unused"),
       listShells: () => Effect.die("unused"),
       topologyRevision: Effect.succeed(0),
+      withProjectLock: (_projectId, effect) => effect,
     }),
     Layer.mock(GitWorkflow.GitWorkflowService)({
       repositoryRoot: () => Effect.succeed(project.workspaceRoot),

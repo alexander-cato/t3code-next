@@ -14254,5 +14254,63 @@
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "ff8bd18cbf2f6d19": ["Appartient à ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Appartient à ", ["orchestrator"]],
+  "906ecafc1232517a": "Masquer le texte intégral",
+  "a1643f381aed9651": "Afficher le texte intégral",
+  "07b9e6ca8d785d94": "Opération",
+  "7b3d8a0f4282aa0f": "Commande",
+  "02639aaf61cf528c": "Fichier cible",
+  "19b5de43dfdebc14": "Outil",
+  "b988238c186b2d71": "Répertoire de travail",
+  "e861546c2df47d46": "Motif",
+  "4c4641da89267638": "La commande est indisponible dans cette demande.",
+  "fa68a93a0f8057bd": "La cible est indisponible dans cette demande.",
+  "31966434d202cc84": "Texte intégral",
+  "79ebf44dd5ccdc02": "En attente de votre intervention",
+  "fdfb7966ab932a7c": "Réponse requise",
+  "2d84f2abd5fe5225": "Plan prêt",
+  "d7384fe73b0435f6": "Message d’un invité",
+  "ee540a7b06dc9a0b": "Approbation CI requise",
+  "2511766c65226760": "Préparation",
+  "5fd3e9d8430ef53c": "En file d’attente",
+  "93b12ed72067f593": "En attente d’un agent",
+  "72dba8a6224b38cf": "Échec de l’exécution",
+  "323003401d5ef334": "En attente de la CI",
+  "16168a57b56cd61b": "Conflits de fusion",
+  "d03f0261e0fef489": "Rebase requis",
+  "eb25e783391a191f": "Échec de la CI",
+  "996080586fda2494": "Demande de fusion en brouillon",
+  "5fd976cf4c845daa": "En attente de fusion",
+  "4882257026f24af1": "Tour terminé",
+  "8e4718c779c60cce": "Réglé",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " contrôle en attente"],
+        "other": [["count"], " contrôles en attente"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " en cours"],
+  "14553b1ed5d29e15": [["count"], " ouverts"],
+  "72173b4778b87ebc": ["Orchestrateur · ", ["status"]],
+  "9f6c523d5c8281ea": "En cours",
+  "72267bb9f452bc76": "Autres chats ouverts",
+  "082dfd2ef4aa9a8d": "Masquer les agents clôturés",
+  "02bfd098d35e5dee": ["Afficher les agents clôturés (", ["count"], ")"],
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation en cours"],
+        "other": [["count"], " conversations en cours"]
+      }
+    ]
+  ],
+  "069c70601b56ee6a": "Ouvrir le panneau de l’orchestrateur",
+  "6dc9750828d5f55c": ["Orchestrateur · ", ["phase"]]
 }

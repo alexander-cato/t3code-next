@@ -70,6 +70,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Use T3 Code as your default browser](./default-browser.md) — Opening links and HTML files in T3 Code on macOS.
 - [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
+- [Designs](./designs.md) — A per-project design canvas you and your agents edit together, with PNG export.
 - [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
 - [Computer use on your Mac](./computer-use.md) — Letting an agent click, type and use menus in one approved Mac window, with a live view, activity log and emergency stop.
 - [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.
@@ -100,7 +101,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
-- [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
+- [ACP providers](./providers-acp.md) — ACP Registry agents (including Factory Droid), Oh My Pi, and local ACP commands.
 
 ### Remote, mobile & integrations
 

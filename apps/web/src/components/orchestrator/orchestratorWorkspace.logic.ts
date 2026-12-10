@@ -1,46 +1,14 @@
 import type { ProjectStanding } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-import type { OrchestratorContextFile, PullRequestState } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import type {
+  OrchestratorContextFile,
+  PullRequestState,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 
 import { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
-
-export type ChatAttentionReason = "approval" | "question" | "plan" | "guest";
-
-export const CHAT_ATTENTION_LABELS = {
-  approval: msg({ context: "badge: agent is waiting for user approval" })`Approval`,
-  question: msg({ context: "badge: agent asked the user a question" })`Question`,
-  plan: msg({ context: "badge: agent proposed a plan awaiting review" })`Plan ready`,
-  guest: msg({ context: "badge: guest message waiting for owner review" })`Guest message`,
-} as const satisfies Record<ChatAttentionReason, unknown>;
-
-export function chatAttentionReason(
-  chat: Pick<
-    EnvironmentThreadShell,
-    | "hasPendingApprovals"
-    | "hasPendingUserInput"
-    | "pendingSubagentRequest"
-    | "pendingGuestMessageCount"
-    | "interactionMode"
-    | "hasActionableProposedPlan"
-  >,
-): ChatAttentionReason | null {
-  if (chat.hasPendingApprovals || chat.pendingSubagentRequest === "approval") {
-    return "approval";
-  }
-  if (chat.hasPendingUserInput || chat.pendingSubagentRequest === "user_input") {
-    return "question";
-  }
-  if (chat.interactionMode === "plan" && chat.hasActionableProposedPlan) {
-    return "plan";
-  }
-  if ((chat.pendingGuestMessageCount ?? 0) > 0) {
-    return "guest";
-  }
-  return null;
-}
 
 export interface ChatPullRequestPill {
   readonly number: number;
@@ -55,10 +23,14 @@ export function chatPullRequestPill(
     EnvironmentThreadShell,
     "projectId" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
   >,
+  selected?: ThreadPullRequestLink,
 ): ChatPullRequestPill | null {
-  const target = threadPullRequestPanelTarget(chat);
+  const target = threadPullRequestPanelTarget(
+    selected === undefined ? chat : { projectId: chat.projectId, pullRequests: [selected] },
+  );
   if (target === null) return null;
-  const snapshot = resolveThreadCurrentPullRequestLink(chat.pullRequests ?? [])?.snapshot;
+  const snapshot = (selected ?? resolveThreadCurrentPullRequestLink(chat.pullRequests ?? []))
+    ?.snapshot;
   return {
     number: target.number,
     state: snapshot?.state ?? null,

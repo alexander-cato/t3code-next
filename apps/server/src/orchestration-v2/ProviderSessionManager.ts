@@ -692,6 +692,15 @@ export const layerWithOptions = (
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
+      // One-shot delegated children archive after delivery, so they do not need the longer
+      // prompt-cache keepalive that interactive threads use.
+      const threadIdleTimeoutFor = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadId: ThreadId,
+      ) =>
+        options.idleTimeoutMs === undefined && IdAllocator.isDelegatedTaskThread(threadId)
+          ? Math.min(idleTimeoutFor(runtime), DEFAULT_IDLE_TIMEOUT_MS)
+          : idleTimeoutFor(runtime);
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -2394,7 +2403,9 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const fiber = yield* Effect.sleep(
+            Duration.millis(threadIdleTimeoutFor(entry.runtime, pending.threadId)),
+          ).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
@@ -2558,12 +2569,12 @@ export const layerWithOptions = (
                 (input.archiveOnly !== true &&
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return { retryAfterMs: threadIdleTimeoutFor(entry.runtime, input.threadId) };
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return { retryAfterMs: threadIdleTimeoutFor(entry.runtime, input.threadId) };
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;

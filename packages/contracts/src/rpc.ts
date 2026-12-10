@@ -545,6 +545,17 @@ import {
   ThreadNotesSubscribeInput,
   ThreadNotesUnpinInput,
 } from "./threadNotes.ts";
+import {
+  Design,
+  DesignCreateInput,
+  DesignDeleteInput,
+  DesignDeleteResult,
+  DesignError,
+  DesignLibrary,
+  DesignLibrarySubscribeInput,
+  DesignSubscribeInput,
+  DesignUpdateInput,
+} from "./design.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -797,6 +808,11 @@ export const WS_METHODS = {
   dailyRecapsSubscribe: "dailyRecaps.subscribe",
   dailyRecapsSave: "dailyRecaps.save",
   dailyRecapsDelete: "dailyRecaps.delete",
+  designsSubscribeLibrary: "designs.subscribeLibrary",
+  designsSubscribe: "designs.subscribe",
+  designsCreate: "designs.create",
+  designsUpdate: "designs.update",
+  designsDelete: "designs.delete",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2915,6 +2931,36 @@ const WsDailyRecapsDeleteRpc = Rpc.make(WS_METHODS.dailyRecapsDelete, {
   error: ThreadNotesRpcError,
 });
 
+const DesignRpcError = Schema.Union([DesignError, EnvironmentAuthorizationError]);
+
+const WsDesignsSubscribeLibraryRpc = Rpc.make(WS_METHODS.designsSubscribeLibrary, {
+  payload: DesignLibrarySubscribeInput,
+  success: DesignLibrary,
+  error: DesignRpcError,
+  stream: true,
+});
+const WsDesignsSubscribeRpc = Rpc.make(WS_METHODS.designsSubscribe, {
+  payload: DesignSubscribeInput,
+  success: Design,
+  error: DesignRpcError,
+  stream: true,
+});
+const WsDesignsCreateRpc = Rpc.make(WS_METHODS.designsCreate, {
+  payload: DesignCreateInput,
+  success: Design,
+  error: DesignRpcError,
+});
+const WsDesignsUpdateRpc = Rpc.make(WS_METHODS.designsUpdate, {
+  payload: DesignUpdateInput,
+  success: Design,
+  error: DesignRpcError,
+});
+const WsDesignsDeleteRpc = Rpc.make(WS_METHODS.designsDelete, {
+  payload: DesignDeleteInput,
+  success: DesignDeleteResult,
+  error: DesignRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3121,6 +3167,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsDailyRecapsSubscribeRpc,
   WsDailyRecapsSaveRpc,
   WsDailyRecapsDeleteRpc,
+  WsDesignsSubscribeLibraryRpc,
+  WsDesignsSubscribeRpc,
+  WsDesignsCreateRpc,
+  WsDesignsUpdateRpc,
+  WsDesignsDeleteRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

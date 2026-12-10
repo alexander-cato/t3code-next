@@ -3,6 +3,8 @@ import type {
   BrowserImportResult,
   BrowserImportSource,
   BrowserImportUnavailableReason,
+  DesktopPreviewReadBrowserHistoryInput,
+  ImportedBrowserHistoryEntry,
 } from "@t3tools/contracts";
 import {
   BrowserImportFailureReason,
@@ -27,10 +29,13 @@ import * as BrowserSession from "../BrowserSession.ts";
 import { ChromiumCookieReadError, readChromiumCookies } from "./ChromiumCookies.ts";
 import type { CookieReadResult } from "./CookieDatabase.ts";
 import { FirefoxCookieReadError, readFirefoxCookies } from "./FirefoxCookies.ts";
+import { readHistoryDatabase } from "./HistoryDatabase.ts";
 import { readSafariCookies, safariAccessDenied, SafariCookieReadError } from "./SafariCookies.ts";
 import {
   BROWSER_IMPORT_SOURCES,
+  historySourceDefinition,
   resolveCookieDatabase,
+  resolveHistoryDatabase,
   isSourceInstalled,
   isSourceRunning,
   listSourceProfiles,
@@ -67,6 +72,15 @@ export class BrowserImportPolicyError extends Schema.TaggedError<BrowserImportPo
     return this.organization === undefined
       ? `The managed policy at ${this.policyPath} could not be read, so importing browser cookies is not allowed.`
       : managedPolicyDeniedMessage(this.organization, "importing browser cookies");
+  }
+}
+
+class BrowserHistoryReadError extends Schema.TaggedError<BrowserHistoryReadError>()(
+  "BrowserHistoryReadError",
+  {},
+) {
+  override get message(): string {
+    return "The selected browser history could not be read.";
   }
 }
 
@@ -118,6 +132,10 @@ export class BrowserImport extends Context.Service<
   BrowserImport,
   {
     readonly listSources: Effect.Effect<ReadonlyArray<BrowserImportSource>>;
+    readonly listHistorySources: Effect.Effect<ReadonlyArray<BrowserImportSource>>;
+    readonly readHistory: (
+      input: DesktopPreviewReadBrowserHistoryInput,
+    ) => Effect.Effect<ReadonlyArray<ImportedBrowserHistoryEntry>, BrowserHistoryReadError>;
     readonly importCookies: (input: {
       readonly input: BrowserImportInput;
       readonly scope: string;
@@ -215,6 +233,34 @@ export const make = Effect.gen(function* BrowserImportMake() {
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
   const pathContext = yield* sourcePathContext;
+  const historyDefinitions = BROWSER_IMPORT_SOURCES.map((definition) =>
+    historySourceDefinition(definition, pathContext),
+  );
+  const listHistorySources = Effect.forEach(
+    historyDefinitions,
+    Effect.fnUntraced(function* (definition) {
+      const profiles = yield* listSourceProfiles(definition, pathContext, "history");
+      return { id: definition.id, name: definition.name, profiles } satisfies BrowserImportSource;
+    }),
+  ).pipe(
+    Effect.map((sources) => sources.filter(({ profiles }) => profiles.length > 0)),
+    Effect.provide(platformServices),
+  );
+
+  const readHistory = Effect.fn("BrowserImport.readHistory")(function* (
+    input: DesktopPreviewReadBrowserHistoryInput,
+  ) {
+    const definition = historyDefinitions.find(({ id }) => id === input.sourceId);
+    if (definition === undefined) return yield* new BrowserHistoryReadError();
+    const profiles = yield* listSourceProfiles(definition, pathContext, "history");
+    const profile = profiles.find(({ directory }) => directory === input.sourceProfileDirectory);
+    if (profile === undefined) return yield* new BrowserHistoryReadError();
+    const database = yield* resolveHistoryDatabase(definition, pathContext, profile.directory);
+    if (database === undefined) return yield* new BrowserHistoryReadError();
+    return yield* readHistoryDatabase(definition.engine, database).pipe(
+      Effect.mapError(() => new BrowserHistoryReadError()),
+    );
+  }, Effect.provide(platformServices));
 
   const listSources: Effect.Effect<ReadonlyArray<BrowserImportSource>> = Effect.forEach(
     BROWSER_IMPORT_SOURCES,
@@ -349,7 +395,7 @@ export const make = Effect.gen(function* BrowserImportMake() {
     return yield* writeCookies(session, result);
   });
 
-  return BrowserImport.of({ listSources, importCookies });
+  return BrowserImport.of({ listSources, importCookies, listHistorySources, readHistory });
 });
 
 export const layer = Layer.effect(BrowserImport, make);

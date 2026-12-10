@@ -276,6 +276,24 @@ describe("Android delivery routing", () => {
     },
   );
 
+  it.effect("repaints a managed agent's result and sends its next approval once", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process(h.job);
+      h.current.state = { ...state, phase: "completed", suppressAlert: true };
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent.at(-1)?.alert).toBe(false);
+      expect(h.marked.at(-1)?.aggregate?.activities).toMatchObject([{ phase: "completed" }]);
+      h.current.state = { ...state, phase: "waiting_for_approval" };
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(
+        h.sent.filter((message) => message.alert).map((message) => message.data.alert_path),
+      ).toEqual([state.deepLink]);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("registration replay establishes a baseline without alerting", () => {
     const h = harness();
     h.current.state = { ...state, phase: "waiting_for_approval" };

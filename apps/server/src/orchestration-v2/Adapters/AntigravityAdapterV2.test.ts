@@ -2319,6 +2319,96 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {
+  it.effect("projects the proposed command from the exact Antigravity permission call", () =>
+    Effect.gen(function* () {
+      const command = "  printf '%s\\n' 'Approval fixture'\n  pwd";
+      const { startTurn, until, requestPermission } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          runtimeMode: "approval-required",
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "other-call",
+              kind: "execute",
+              title: "Running python3",
+              status: "in_progress",
+              rawInput: { CommandLine: "python3 other.py" },
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "proposed-call",
+              kind: "execute",
+              title: "Run command",
+              status: "pending",
+              rawInput: {
+                CommandLine: command,
+                Cwd: "/approval-fixture",
+                toolSummary: "Print a fixture message",
+                Env: { TOKEN: "fixture-secret" },
+              },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "proposed-call",
+      );
+      const options = [
+        { optionId: "provider-allow", name: "Allow", kind: "allow_once" },
+        { optionId: "provider-deny", name: "Deny", kind: "reject_once" },
+      ] as const;
+      for (const [toolCallId, approvalDetails] of [
+        [
+          "proposed-call",
+          { command, cwd: "/approval-fixture", operation: "Print a fixture message" },
+        ],
+        ["unknown-call", {}],
+      ] as const) {
+        yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId,
+              kind: "execute",
+              title: "Ran command",
+              status: "pending",
+              rawInput: {},
+            },
+            options,
+          },
+          { requestId: `permission-${toolCallId}`, method: "session/request_permission" },
+        ).pipe(Effect.forkScoped);
+        const events = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        );
+        const item = events.at(-1);
+        assert.isTrue(
+          item?.type === "turn_item.updated" && item.turnItem.type === "approval_request",
+        );
+        if (item?.type !== "turn_item.updated" || item.turnItem.type !== "approval_request") {
+          return yield* Effect.die("expected an approval item");
+        }
+        const request = events.find((event) => event.type === "runtime_request.updated");
+        assert.equal(request?.runtimeRequest.id, item.turnItem.requestId);
+        assert.equal(request?.runtimeRequest.nativeRequestRef?.nativeId, toolCallId);
+        assert.equal(item.turnItem.nativeItemRef?.nativeId, toolCallId);
+        assert.deepEqual(item.turnItem.approvalDetails, approvalDetails);
+        assert.deepEqual(item.turnItem.options, [
+          { decision: "accept", label: "Allow once" },
+          { decision: "decline", label: "Deny" },
+          { decision: "cancel", label: "Cancel" },
+        ]);
+      }
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // agy sets `IsDaemon` on a command it does not wait for. When it exits, the agent replies
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>

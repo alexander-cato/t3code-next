@@ -8,12 +8,14 @@ import {
   type ProjectStanding,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
   type OrchestratorBrief,
   type OrchestratorContextFile,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
@@ -87,6 +89,7 @@ vi.mock("../../state/orchestrators", () => {
   const permissionFalse = Atom.make(false);
   return {
     orchestratorEnvironment: {
+      isListedOrchestratorAtom: () => permissionTrue,
       brief: (args: unknown) => ({ kind: "brief", args }),
       context: (args: unknown) => ({ kind: "context", args }),
       readFile: (args: unknown) => ({ kind: "readFile", args }),
@@ -100,12 +103,18 @@ vi.mock("../../state/orchestrators", () => {
       },
     },
     useProjectStandings: () => mockState.standings,
+    useOrchestrator: () => mockState.arrangement.orchestrators[0] ?? null,
     useOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorShells: () => mockState.shells,
     useOrchestratorEnvironmentIds: () => [environmentId],
     useThreadOrchestrator: () => mockState.owner,
   };
 });
+
+vi.mock("../../state/shell", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/shell")>()),
+  useEnvironmentShellStatus: () => "live",
+}));
 
 vi.mock("../../state/entities", () => ({
   useProjects: () => [],
@@ -302,6 +311,75 @@ function seedProjectChats() {
 }
 
 describe("OrchestratorWorkspace", () => {
+  it("links to active chats beside requests and opens overflow without replacing the Hub toggle", async () => {
+    setup();
+    const { idleAgent } = seedProjectChats();
+    const current = mockState.standings.get(projectStandingKey(projectRef))!;
+    const active = {
+      ...idleAgent,
+      latestRun: {
+        runId: RunId.make("active"),
+        status: "running",
+        requestedAt: null,
+        startedAt: null,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    } as const;
+    function setWorking(working: EnvironmentThreadShell[]) {
+      mockState.standings.set(projectStandingKey(projectRef), {
+        ...current,
+        chats: {
+          ...current.chats,
+          idle: current.chats.idle.filter(({ id }) => id !== idleAgent.id),
+          working,
+        },
+      });
+    }
+    setWorking([active]);
+    useOrchestratorPanelStore.getState().setView(orchestratorRef, "context");
+    useOrchestratorPanelStore.getState().setFilter(orchestratorRef, "needs-you");
+    await using screen = await render(
+      <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
+    );
+
+    await expect.element(screen.getByRole("status")).toHaveTextContent("1 chat working");
+    await expect.element(screen.getByRole("button", { name: /1 needs you/i })).toBeVisible();
+    const worker = screen.getByRole("button", { name: `${idleAgent.title} Working` });
+    await expect.element(worker).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /show \d+ more/i }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
+    expect(useOrchestratorPanelStore.getState().viewByThreadKey[threadKey(orchestratorRef)]).toBe(
+      "context",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
+    worker.element().focus();
+    await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
+    ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
+    setWorking([
+      active,
+      ...[2, 3, 4].map((n) => ({
+        ...active,
+        id: ThreadId.make(`worker-${n}`),
+        title: `Worker ${n}`,
+      })),
+    ]);
+    await screen.rerender(
+      <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Worker 4 Working" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+    const { viewByThreadKey, filterByThreadKey } = useOrchestratorPanelStore.getState();
+    expect(viewByThreadKey[threadKey(orchestratorRef)]).toBe("chats");
+    expect(filterByThreadKey[threadKey(orchestratorRef)]).toBe("all");
+  });
+
   it("toggles the hub panel from OrchestratorStanding and peeks an agent from the status popover", async () => {
     setup();
     const { waitingAgent } = seedProjectChats();
@@ -321,7 +399,7 @@ describe("OrchestratorWorkspace", () => {
     ).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: /1 needs you/i }));
-    await expect.element(screen.getByText("Question")).toBeVisible();
+    await expect.element(screen.getByText("Input needed")).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: `Peek ${waitingAgent.title} in right panel` }),
     );
@@ -341,7 +419,7 @@ describe("OrchestratorWorkspace", () => {
 
     await expect.element(screen.getByText("Orchestrator agents")).toBeVisible();
     await expect.element(screen.getByText("Other project chats")).toBeVisible();
-    await expect.element(screen.getByText("Question")).toBeVisible();
+    await expect.element(screen.getByText("Input needed")).toBeVisible();
     await expect.element(screen.getByText("#108")).toBeVisible();
     await expect
       .element(

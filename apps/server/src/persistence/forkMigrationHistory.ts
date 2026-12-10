@@ -5,6 +5,8 @@ import ThreadNotes from "./ForkMigrations/124_ThreadNotes.ts";
 import NativeSubagentMessages from "./ForkMigrations/125_NativeSubagentMessages.ts";
 import HubTaskPages from "./ForkMigrations/126_HubTaskPages.ts";
 import OrchestratorAgents from "./ForkMigrations/127_OrchestratorAgents.ts";
+import Designs from "./ForkMigrations/128_Designs.ts";
+import ProjectOrchestratorProvisioning from "./ForkMigrations/129_ProjectOrchestratorProvisioning.ts";
 
 export const forkLedger = "t3_fork_migrations";
 export const forkEntries = [
@@ -13,6 +15,8 @@ export const forkEntries = [
   [125, "NativeSubagentMessages", NativeSubagentMessages],
   [126, "HubTaskPages", HubTaskPages],
   [127, "OrchestratorAgents", OrchestratorAgents],
+  [128, "Designs", Designs],
+  [129, "ProjectOrchestratorProvisioning", ProjectOrchestratorProvisioning],
 ] as const;
 
 export const forkManifest = forkEntries.map(([id, name]) => [id, name] as const);

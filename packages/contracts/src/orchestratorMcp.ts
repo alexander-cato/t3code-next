@@ -247,7 +247,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   resultContextTransferId: Schema.NullOr(ContextTransferId),
   hasPendingQuestion: Schema.Boolean.annotate({
     description:
-      "A question blocks the child and ends a wait. Answer via `t3_pending_request` on `childThreadId`, or the user does.",
+      "A question blocks the child and ends a wait. Read it via `t3_pending_request` on `childThreadId`. Answer when the user's instructions already cover it. Otherwise direct the user to the original prompt in the child's chat without opening a second prompt.",
   }),
   pendingApproval: Schema.NullOr(
     Schema.Struct({ requestId: RuntimeRequestId, kind: ProviderRequestKind, runId: RunId }),
@@ -596,7 +596,7 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   threadId: ThreadId,
   runId: Schema.optional(RunId),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
-    description: "Default 30000, max 45000.",
+    description: "Ms cap; omit for longest.",
   }),
   untilDelegatedWorkSettled: Schema.optional(
     Schema.Boolean.annotate({

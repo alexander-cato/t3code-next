@@ -58,6 +58,13 @@ const detail = (overrides: Partial<Detail> = {}): Detail => ({
   headSha: "aaaaaaaaaa",
   checks: [check("lint", "success"), check("test", "pending")],
   mergeability: "mergeable",
+  viewerPermissions: {
+    actions: [],
+    comment: false,
+    resolve: false,
+    verdicts: [],
+    requestReviewers: false,
+  },
   viewer: "agent-user",
   author: { login: "agent-user", name: null, avatarUrl: null },
   ...overrides,
@@ -79,6 +86,39 @@ const remark = (
 });
 
 const noRemarks: ReadonlyArray<PullRequestComment> = [];
+
+it("publishes the count of pending checks only from a complete read of the watched head", () => {
+  const counted = evaluatePullRequestWatch(watch(), detail(), noRemarks).next;
+  assert.equal(counted.pendingCheckCount, 1);
+  const incomplete = detail({
+    checks: [...detail().checks, { ...check("unknown", "pending"), placeholder: true }],
+  });
+  assert.isUndefined(
+    evaluatePullRequestWatch(counted, incomplete, noRemarks).next.pendingCheckCount,
+  );
+  assert.isUndefined(
+    evaluatePullRequestWatch(counted, detail({ headSha: "bbbbbbbbbb", checks: [] }), noRemarks).next
+      .pendingCheckCount,
+  );
+});
+
+it("only marks a held workflow actionable for a forge viewer who can approve it", () => {
+  const pending = detail({
+    checks: [check("release", "action-required")],
+    capabilities: { ...capabilities(true), actions: ["approve-workflows"] },
+    workflowApprovalsRequired: 1,
+  });
+  assert.isUndefined(
+    evaluatePullRequestWatch(watch(), pending, noRemarks).next.viewerCanApproveWorkflows,
+  );
+  const allowed = {
+    ...pending,
+    viewerPermissions: { ...pending.viewerPermissions, actions: ["approve-workflows" as const] },
+  };
+  assert.isTrue(
+    evaluatePullRequestWatch(watch(), allowed, noRemarks).next.viewerCanApproveWorkflows,
+  );
+});
 
 const codeRabbitReply = (status: string, action = "Action performed") =>
   `<!-- coderabbit-ai-generated:v1 -->

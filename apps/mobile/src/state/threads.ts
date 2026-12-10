@@ -1,3 +1,4 @@
+import { createOrchestratorRequestReasonAtom } from "@t3tools/client-runtime/orchestrator-presentation";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -48,6 +49,7 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  shellStatusAtom: environmentShell.statusAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
@@ -121,6 +123,7 @@ export function useLiveThreadRows() {
 const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  shellStatusAtom: environmentShell.statusAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
@@ -131,6 +134,12 @@ export const searchThreadShellsAtom = environmentThreadShells.liveNavigationThre
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+});
+export const orchestratorRequestReasonAtom = createOrchestratorRequestReasonAtom({
+  childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+  quietVisibleTurnItemsAtom: environmentThreadDetails.quietVisibleTurnItemsAtom,
 });
 
 // Long enough for the opened screen to subscribe; its subscription keeps the thread after this.

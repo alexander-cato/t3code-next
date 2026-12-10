@@ -14,6 +14,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -382,6 +383,10 @@ const writeItem = (
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+        "type" | "status" | "requestId" | "requestKind" | "approvalDetails"
       >,
 ) =>
   Effect.gen(function* () {
@@ -472,7 +477,7 @@ it.effect("gives the guest a command's detail and output, but no file diffs", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("gives the guest a failed edit without the text it tried to write", () =>
+it.effect("keeps file text and approval details out of guest history and live events", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;
     const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
@@ -484,10 +489,21 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
         diffStr: "-const token = 1;\n+const token = 2;\n",
       });
     const before = yield* failedEdit("item:failed-before");
+    const approval = (id: string) =>
+      writeItem(id, {
+        type: "approval_request",
+        status: "waiting",
+        requestId: RuntimeRequestId.make(id),
+        requestKind: "command",
+        approvalDetails: { command: "printf 'private approval fixture'", cwd: "/workspace" },
+      });
+    const approvalBefore = yield* approval("item:approval-before");
 
     const events = yield* guestShares.stream(session);
     const during = yield* failedEdit("item:failed-during");
+    const approvalDuring = yield* approval("item:approval-during");
     const detail = (yield* guestShares.item(session, before)).item;
+    const approvalDetail = (yield* guestShares.item(session, approvalBefore)).item;
     yield* orchestrator.dispatch({
       type: "thread.guest-share.close",
       commandId: CommandId.make("close-after-failed-edit"),
@@ -514,6 +530,14 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
     for (const change of [...failed, detail]) {
       assert.deepInclude(change, { status: "failed", fileName: "src/auth.ts" });
       assert.doesNotHaveAnyKeys(change, ["diffStr", "oldStr", "newStr"]);
+    }
+    const approvals = changes.filter((item) => item.type === "approval_request");
+    assert.includeMembers(
+      approvals.map((item) => item.id),
+      [approvalBefore, approvalDuring],
+    );
+    for (const item of [...approvals, approvalDetail]) {
+      assert.notProperty(item, "approvalDetails");
     }
   }).pipe(Effect.provide(layerTest)),
 );

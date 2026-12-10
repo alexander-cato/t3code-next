@@ -1,8 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
-import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  orchestratorHubChatCount,
+  orchestratorHubChats,
+  orchestratorProjectActivityHostLabel,
+  orchestratorProjectActivityLabel,
+  orchestratorProjectActivityOverflowLabel,
+  orchestratorProjectActivityPreview,
+  type EnvironmentOrchestrator,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthSourceControlWriteScope,
   CLIENT_GUARDED_RPC_SCOPES,
   isOrchestratorThreadId,
   WS_METHODS,
@@ -27,14 +36,17 @@ import { enrichedThreadLinkCustomization } from "../../native/useEnrichedLinkVar
 import {
   orchestratorEnvironment,
   useOrchestrator,
+  useOrchestratorHubHost,
   useProjectStanding,
 } from "../../state/orchestrators";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentShell } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { useOpenThreadLink } from "../threads/useOpenThreadLink";
+import { OrchestratorActivity } from "./OrchestratorActivity";
 import {
   PROJECT_CHAT_STATE_COPY,
   PROJECT_CHAT_STATES,
@@ -65,10 +77,15 @@ export function OrchestratorPanel(props: {
   readonly onHeightChange: (height: number) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { environmentId, projectId, id: threadId } = props.thread;
   const ref = { environmentId, threadId };
   const orchestrator = useOrchestrator(ref);
+  const listed = useAtomValue(orchestratorEnvironment.isListedOrchestratorAtom(ref));
+  const shellStatus = useAtomValue(environmentShell.statusAtom(environmentId));
   const standing = useProjectStanding({ environmentId, projectId });
+  const host = useOrchestratorHubHost(props.thread);
+  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const permitted = useEnvironmentScope(
     environmentId,
     CLIENT_GUARDED_RPC_SCOPES[WS_METHODS.orchestratorsBrief],
@@ -96,7 +113,35 @@ export function OrchestratorPanel(props: {
   const [brief, setBrief] = useState(watched.data);
   if (watched.data !== null && watched.data !== brief) setBrief(watched.data);
 
-  const openChats = PROJECT_CHAT_STATES.filter((state) => (standing?.chats[state].length ?? 0) > 0);
+  const chats = orchestratorHubChats(standing, host, canWriteSourceControl);
+  const activity =
+    listed && shellStatus === "live"
+      ? orchestratorProjectActivityLabel(chats.working, messages)
+      : null;
+  const preview =
+    fits && activity !== null
+      ? orchestratorProjectActivityPreview(chats.working, threadId, 2)
+      : null;
+  const keyboardHidesActivity =
+    preview !== null &&
+    preview.entries.length > 0 &&
+    room - props.keyboardHeight < MIN_HEIGHT_FOR_BRIEF;
+  const showActivity = preview !== null && preview.entries.length > 0 && !keyboardHidesActivity;
+  const openChats = PROJECT_CHAT_STATES.flatMap((state) => {
+    const count = chats[state].length;
+    if (count === 0) return [];
+    const label =
+      state === "working"
+        ? showActivity
+          ? preview.host === undefined
+            ? null
+            : orchestratorProjectActivityHostLabel(preview.host, messages)
+          : activity
+        : state === "idle"
+          ? orchestratorHubChatCount(state, count, messages)
+          : PROJECT_CHAT_STATE_COPY[state].count(count);
+    return label === null ? [] : [{ state, label }];
+  });
   return (
     <View
       className={cn(
@@ -123,41 +168,43 @@ export function OrchestratorPanel(props: {
           />
         ) : null}
         <View className="flex-row items-center gap-2">
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="always"
-            className="min-w-0 flex-1"
-            contentContainerClassName="gap-3"
-          >
-            {openChats.map((state) => (
+          <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-3">
+            {openChats.map(({ state, label }) => (
               <OpenSheetButton
                 key={state}
                 thread={ref}
                 params={{ tab: "chats", state }}
-                label={PROJECT_CHAT_STATE_COPY[state].count(standing?.chats[state].length ?? 0)}
+                label={label}
                 className={cn(
                   state !== "idle" && "font-t3-bold",
                   PROJECT_CHAT_STATE_COPY[state].className,
                 )}
               />
             ))}
-            {openChats.length === 0 ? (
-              <View className="min-h-11 justify-center">
+            {showActivity && preview.remaining > 0 ? (
+              <OpenSheetButton
+                thread={ref}
+                params={{ tab: "chats" }}
+                label={orchestratorProjectActivityOverflowLabel(preview.remaining, messages)}
+                className="text-foreground-muted"
+              />
+            ) : null}
+            {PROJECT_CHAT_STATES.every((state) => chats[state].length === 0) ? (
+              <View className="min-h-[44px] justify-center android:min-h-[48px]">
                 <Text className="text-xs text-foreground-muted">
                   <T>No open chats</T>
                 </Text>
               </View>
             ) : null}
             {orchestrator === null ? null : <ListeningButton orchestrator={orchestrator} />}
-          </ScrollView>
+          </View>
           {briefOpen ? <BriefAge brief={brief} /> : null}
           {permitted && fits ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={briefOpen ? gt`Hide project summary` : gt`Show project summary`}
               accessibilityState={{ expanded: briefOpen }}
-              className="-mr-4 min-h-11 justify-center px-4 active:opacity-60"
+              className="-mr-4 min-h-[44px] min-w-[44px] items-center justify-center px-4 active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
               onPress={() => {
                 if (keyboardHidesBrief) {
                   Keyboard.dismiss();
@@ -182,6 +229,9 @@ export function OrchestratorPanel(props: {
             </Pressable>
           ) : null}
         </View>
+        {showActivity ? (
+          <OrchestratorActivity environmentId={environmentId} entries={preview.entries} />
+        ) : null}
       </View>
     </View>
   );
@@ -281,11 +331,13 @@ function OpenSheetButton(props: {
   readonly className: string;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const navigation = useNavigation();
   return (
     <Pressable
       accessibilityRole="button"
-      className="min-h-11 justify-center active:opacity-60"
+      accessibilityHint={props.params.state === "working" ? gt`Open orchestrator hub` : undefined}
+      className="max-w-full min-h-[44px] min-w-[44px] justify-center active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
       onPress={() => {
         Keyboard.dismiss();
         navigation.navigate("ThreadOrchestrator", {
@@ -295,7 +347,12 @@ function OpenSheetButton(props: {
         });
       }}
     >
-      <Text className={cn("text-xs tabular-nums", props.className)}>{m(props.label)}</Text>
+      <Text
+        accessibilityLiveRegion={props.params.state === "working" ? "polite" : undefined}
+        className={cn("text-xs tabular-nums", props.className)}
+      >
+        {m(props.label)}
+      </Text>
     </Pressable>
   );
 }

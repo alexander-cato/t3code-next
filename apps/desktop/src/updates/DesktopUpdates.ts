@@ -17,6 +17,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -42,6 +43,12 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopEarlyBuilds from "./DesktopEarlyBuilds.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import { isDesktopForkBuild } from "../forkIdentity.ts";
+import {
+  decodeInstalledSource,
+  publicNotesRepository,
+  readReleaseNoteHistory,
+} from "./releaseNoteHistory.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -391,6 +398,7 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const scope = yield* Scope.Scope;
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
@@ -449,12 +457,11 @@ export const make = Effect.gen(function* () {
     Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
   );
 
+  const publishState = (state: DesktopUpdateState) =>
+    Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state)));
+
   const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
-    stateMutex
-      .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
-      )
-      .pipe(Effect.andThen(emitState));
+    stateMutex.withPermits(1)(publishState(state)).pipe(Effect.andThen(emitState));
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -1244,6 +1251,13 @@ export const make = Effect.gen(function* () {
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
+  const installedSource = fileSystem
+    .readFileString(environment.path.join(environment.appRoot, "package.json"))
+    .pipe(
+      Effect.map((raw) => Option.getOrUndefined(decodeInstalledSource(raw))?.t3codeCommitHash),
+      Effect.orElseSucceed(() => undefined),
+    );
+
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
@@ -1261,32 +1275,116 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
           }
-          if (isOffered(state) && state.availableVersion === info.version) return;
+          const early = yield* Ref.get(usingEarlyFeedRef);
+          const earlyBuildVersion = early ? info.version : undefined;
+          if (
+            isOffered(state) &&
+            state.availableVersion === info.version &&
+            state.earlyBuildVersion === earlyBuildVersion &&
+            state.releaseNotesStatus !== "partial"
+          )
+            return;
 
           const checkedAt = yield* currentIsoTimestamp;
-          const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
-            // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
-            policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
+          const feed = yield* Ref.get(appUpdateYmlConfigRef);
+          const manifestNotes =
+            early ||
+            mockUpdates ||
+            policy.feedUrl !== undefined ||
+            Option.exists(feed, (entry) => entry["provider"] === "generic");
+          const rawNotes = manifestNotes ? info.releaseNotes : releaseNotesOfOfferedVersion(info);
+          const repository =
+            mockUpdates || policy.feedUrl !== undefined
+              ? undefined
+              : Option.flatMap(feed, (entry) =>
+                  Option.fromUndefinedOr(publicNotesRepository(entry)),
+                ).pipe(Option.getOrUndefined);
+          const switchingTracks = desktopUpdateChannelOf(environment.appVersion) !== state.channel;
+          const collectHistory =
+            switchingTracks || compareSemverVersions(info.version, environment.appVersion) > 0;
+          const compareSources =
+            early ||
+            switchingTracks ||
+            (collectHistory && repository !== undefined && isDesktopForkBuild);
+          const normalize = (notes: unknown) =>
+            normalizeDesktopUpdateReleaseNotes(
+              notes,
+              environment.appVersion,
+              info.version,
+              state.channel,
+              info.releaseDate,
+              repository,
+            );
+          const releaseNotes = compareSources ? [] : normalize(rawNotes);
+          const taggedNotes =
+            typeof rawNotes === "string"
+              ? [{ version: info.version, note: rawNotes }]
+              : Array.isArray(rawNotes)
+                ? rawNotes
+                : [];
+          const lookupHistory = collectHistory && repository !== undefined;
+          const {
+            earlyBuildVersion: _early,
+            releaseNotesStatus: _notesStatus,
+            ...offer
+          } = reduceDesktopUpdateStateOnUpdateAvailable(
+            state,
             info.version,
-            state.channel,
-            info.releaseDate,
+            checkedAt,
+            releaseNotes,
           );
           yield* setState({
-            ...reduceDesktopUpdateStateOnUpdateAvailable(
-              state,
-              info.version,
-              checkedAt,
-              releaseNotes,
-              omittedReleaseCount,
-            ),
-            ...((yield* Ref.get(usingEarlyFeedRef)) ? { earlyBuildVersion: info.version } : {}),
+            ...offer,
+            ...(earlyBuildVersion ? { earlyBuildVersion } : {}),
+            ...(lookupHistory
+              ? { releaseNotesStatus: "loading" }
+              : collectHistory && !mockUpdates
+                ? { releaseNotesStatus: "partial" }
+                : {}),
           });
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
-          yield* logUpdaterInfo("update available", {
-            version: info.version,
-            releaseNoteGroups: releaseNotes.length,
-            omittedReleaseCount,
-          });
+          yield* logUpdaterInfo("update available", { version: info.version });
+
+          if (lookupHistory) {
+            yield* readReleaseNoteHistory({
+              repository,
+              channel: state.channel,
+              currentVersion: environment.appVersion,
+              offeredVersion: info.version,
+              early,
+              compareSources,
+              offeredNote: typeof rawNotes === "string" ? rawNotes : undefined,
+              installedSource,
+            }).pipe(
+              Effect.provide(FetchHttpClient.layer),
+              Effect.flatMap((history) => {
+                const notes = normalize([...history.notes, ...(compareSources ? [] : taggedNotes)]);
+                return stateMutex
+                  .withPermits(1)(
+                    Effect.gen(function* () {
+                      const current = yield* Ref.get(updateStateRef);
+                      if (
+                        current.availableVersion !== info.version ||
+                        current.channel !== state.channel ||
+                        current.earlyBuildVersion !== earlyBuildVersion ||
+                        current.releaseNotesStatus !== "loading"
+                      )
+                        return false;
+
+                      const { releaseNotesStatus: _status, ...next } = current;
+                      yield* publishState({
+                        ...next,
+                        releaseNotes: notes,
+                        ...(!history.complete ? { releaseNotesStatus: "partial" } : {}),
+                      });
+                      return true;
+                    }),
+                  )
+                  .pipe(Effect.flatMap((changed) => (changed ? emitState : Effect.void)));
+              }),
+              Effect.forkIn(scope),
+            );
+          }
         }),
       ),
       Effect.catchCause((cause) => {

@@ -181,6 +181,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     const requestHandlers = yield* FiberMap.make<string | number>().pipe(
       Scope.provide(requestHandlerScope),
     );
+    const handledElicitationIds = new Set<string | number>();
 
     const logProtocol = (event: CodexAppServerProtocolLogEvent) => {
       if (event.direction === "incoming" && !options.logIncoming) {
@@ -328,68 +329,67 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
       );
     };
 
-    const handleRequest = (request: CodexAppServerIncomingRequest) =>
-      Queue.offer(incomingRequests, request).pipe(
-        Effect.flatMap(() => {
-          const handler = options.onRequest;
-          if (!handler) return Effect.void;
+    const handleRequest = Effect.fn("CodexAppServerProtocol.handleRequest")(function* (
+      request: CodexAppServerIncomingRequest,
+    ) {
+      // A native ID is scoped to this app-server connection. A replay on the
+      // ordered stdio stream needs neither a second handler nor a second reply.
+      if (options.onRequest && request.method === "mcpServer/elicitation/request") {
+        if (handledElicitationIds.has(request.id)) return;
+        handledElicitationIds.add(request.id);
+      }
+      yield* Queue.offer(incomingRequests, request);
+      yield* Effect.suspend(() => {
+        const handler = options.onRequest;
+        if (!handler) return Effect.void;
 
-          return Ref.modify(activeRequestHandlers, (count) =>
-            count >= MAX_BUFFERED_RAW_MESSAGES ? [false, count] : [true, count + 1],
-          ).pipe(
-            Effect.flatMap((accepted) => {
-              if (!accepted) {
-                return respondError(
-                  request.id,
-                  CodexError.CodexAppServerRequestError.overloaded(
-                    "Too many Codex requests are already active.",
-                  ),
-                );
-              }
-
-              return Effect.suspend(() => handler(request)).pipe(
-                // Adapter handlers end in Effect.orDie; Codex waits for an answer regardless.
-                Effect.catchDefect(() =>
-                  Effect.logError("Codex request handler failed").pipe(
-                    Effect.annotateLogs({
-                      method:
-                        request.method in CodexRpc.SERVER_REQUEST_PARAMS
-                          ? request.method
-                          : "unknown",
-                    }),
-                    Effect.andThen(
-                      Effect.fail(CodexError.CodexAppServerRequestError.internalError()),
-                    ),
-                  ),
+        return Ref.modify(activeRequestHandlers, (count) =>
+          count >= MAX_BUFFERED_RAW_MESSAGES ? [false, count] : [true, count + 1],
+        ).pipe(
+          Effect.flatMap((accepted) => {
+            if (!accepted) {
+              return respondError(
+                request.id,
+                CodexError.CodexAppServerRequestError.overloaded(
+                  "Too many Codex requests are already active.",
                 ),
-                Effect.matchEffect({
-                  onFailure: (error) =>
-                    respondError(
-                      request.id,
-                      CodexError.CodexAppServerRequestError.fromAppServerError(
-                        error,
-                        request.method,
-                      ),
-                    ),
-                  onSuccess: (result) => respond(request.id, result),
-                }),
-                Effect.ensuring(
-                  Ref.update(activeRequestHandlers, (count) => Math.max(0, count - 1)),
-                ),
-                Effect.catch((error) =>
-                  handleTermination(() => Effect.succeed(error)).pipe(
-                    Effect.forkIn(protocolScope),
-                    Effect.asVoid,
-                  ),
-                ),
-                FiberMap.run(requestHandlers, request.id),
-                Effect.asVoid,
               );
-            }),
-          );
-        }),
-        Effect.asVoid,
-      );
+            }
+            return Effect.suspend(() => handler(request)).pipe(
+              // Adapter handlers end in Effect.orDie; Codex waits for an answer regardless.
+              Effect.catchDefect(() =>
+                Effect.logError("Codex request handler failed").pipe(
+                  Effect.annotateLogs({
+                    method:
+                      request.method in CodexRpc.SERVER_REQUEST_PARAMS ? request.method : "unknown",
+                  }),
+                  Effect.andThen(
+                    Effect.fail(CodexError.CodexAppServerRequestError.internalError()),
+                  ),
+                ),
+              ),
+              Effect.matchEffect({
+                onFailure: (error) =>
+                  respondError(
+                    request.id,
+                    CodexError.CodexAppServerRequestError.fromAppServerError(error, request.method),
+                  ),
+                onSuccess: (result) => respond(request.id, result),
+              }),
+              Effect.ensuring(Ref.update(activeRequestHandlers, (count) => Math.max(0, count - 1))),
+              Effect.catch((error) =>
+                handleTermination(() => Effect.succeed(error)).pipe(
+                  Effect.forkIn(protocolScope),
+                  Effect.asVoid,
+                ),
+              ),
+              FiberMap.run(requestHandlers, request.id),
+              Effect.asVoid,
+            );
+          }),
+        );
+      });
+    });
 
     // Codex settles requests itself when their turn ends; a handler still waiting would hold its slot.
     const releaseResolvedRequest = (notification: CodexAppServerIncomingNotification) =>

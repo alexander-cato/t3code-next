@@ -1,19 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  approvalDetailNeedsExpansion,
+  approvalDetailPreview,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  providerApprovalRows,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
   type ThreadPendingApproval,
+  type ApprovalDetailRow,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { useState } from "react";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import {
@@ -158,6 +162,7 @@ export function PendingApprovalCard(props: {
   const { approval } = props;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [expandedDetail, setExpandedDetail] = useState<string | null>(null);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },
     { decision: "acceptForSession", label: m(msg("Allow session")) },
@@ -169,9 +174,9 @@ export function PendingApprovalCard(props: {
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = approval.responseCapability === "live";
   const { pushHooks } = approval;
-  const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
-  const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
-    parts.map((part) => part.text).join("");
+  const providerDetails = pushHooks ? undefined : providerApprovalRows(approval, m);
+  const detail =
+    !pushHooks && !providerDetails && approval.detail ? approvalTextParts(approval.detail) : null;
   return (
     <Card>
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
@@ -190,6 +195,24 @@ export function PendingApprovalCard(props: {
               </Text>
             </View>
           ))}
+        </View>
+      ) : providerDetails ? (
+        <View layout={{ gap: 8 }}>
+          {providerDetails.rows.map((row) => (
+            <ProviderApprovalDetail
+              key={row.label}
+              row={row}
+              expanded={expandedDetail === row.label}
+              onToggle={() =>
+                setExpandedDetail((label) => (label === row.label ? null : row.label))
+              }
+            />
+          ))}
+          {providerDetails.missing ? (
+            <Text fontSize={14} color={theme.muted}>
+              {providerDetails.missing}
+            </Text>
+          ) : null}
         </View>
       ) : detail ? (
         <>
@@ -263,6 +286,62 @@ export function PendingApprovalCard(props: {
         </Text>
       )}
     </Card>
+  );
+}
+
+const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
+  parts.map((part) => part.text).join("");
+
+function ProviderApprovalDetail({
+  row,
+  expanded,
+  onToggle,
+}: {
+  readonly row: ApprovalDetailRow;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const expandable = approvalDetailNeedsExpansion(row.code);
+  const toggle = expanded ? m(msg("Hide full text")) : m(msg("Show full text"));
+  const detail = !expandable || expanded ? approvalTextParts(row.code) : null;
+  const content = (
+    <>
+      <Text fontSize={14} lineHeight={20} color={theme.secondary}>
+        {detail ? detailText(detail.parts) : approvalDetailPreview(row.code)}
+      </Text>
+      {detail && detail.hiddenLength > 0 ? (
+        <>
+          <Text fontSize={12} color={theme.warningForeground}>
+            {m(
+              msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.` })} The text ends with:`,
+            )}
+          </Text>
+          <Text fontSize={14} lineHeight={20} color={theme.secondary}>
+            {detailText(detail.tail)}
+          </Text>
+        </>
+      ) : null}
+    </>
+  );
+  return (
+    <View layout={{ gap: 2 }}>
+      {expandable ? (
+        <Button label={`${row.label} · ${toggle}`} tone="text" onPress={onToggle} />
+      ) : (
+        <Text fontSize={12} color={theme.muted}>
+          {row.label}
+        </Text>
+      )}
+      {expanded ? (
+        <ScrollView layout={{ flex: undefined, maxHeight: 160 }}>
+          <ScrollViewContent layout={{ gap: 4 }}>{content}</ScrollViewContent>
+        </ScrollView>
+      ) : (
+        content
+      )}
+    </View>
   );
 }
 

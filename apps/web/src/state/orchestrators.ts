@@ -71,6 +71,10 @@ const orchestratorAtomFamily = Atom.family((key: string) =>
   ).pipe(Atom.withLabel(`web-orchestrator:${key}`)),
 );
 
+export function useOrchestrator(ref: ScopedThreadRef) {
+  return useAtomValue(orchestratorAtomFamily(threadKey(ref)));
+}
+
 /** The orchestrator's shell and then its agents', held while nothing about them changes. */
 const orchestratorShellsAtomFamily = Atom.family((key: string) => {
   const { environmentId, threadId } = parseThreadKey(key);

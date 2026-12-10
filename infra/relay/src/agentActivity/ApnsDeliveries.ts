@@ -540,6 +540,7 @@ const make = Effect.gen(function* () {
     readonly threadId: string;
     readonly phase: RelayAgentActivityAggregateState["activities"][number]["phase"];
     readonly updatedAt: string;
+    readonly needsAlert?: boolean;
   }) {
     return yield* activityRows
       .getForUserThread({
@@ -552,7 +553,8 @@ const make = Effect.gen(function* () {
           (current) =>
             current !== null &&
             current.phase === input.phase &&
-            current.updatedAt === input.updatedAt,
+            current.updatedAt === input.updatedAt &&
+            (!input.needsAlert || !current.suppressAlert),
         ),
         // Fail closed: this recheck is what stops a transferred environment's
         // content from reaching the previous owner's devices.
@@ -583,7 +585,8 @@ const make = Effect.gen(function* () {
           return (
             current !== undefined &&
             current.phase === row.phase &&
-            current.updatedAt === row.updatedAt
+            current.updatedAt === row.updatedAt &&
+            current.suppressAlert === row.suppressAlert
           );
         });
       }),
@@ -609,6 +612,7 @@ const make = Effect.gen(function* () {
       threadId: input.notification.threadId,
       phase: input.notification.phase,
       updatedAt: input.notification.updatedAt,
+      needsAlert: true,
     });
   });
 

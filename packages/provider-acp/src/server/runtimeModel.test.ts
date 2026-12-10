@@ -9,6 +9,7 @@ import {
   extractMcpToolCallIdentity,
   mergeToolCallState,
   parsePermissionRequest,
+  permissionApprovalDetails,
   parseSessionModeState,
   parseSessionUpdateEvent,
   sessionUpdateCountsAsLoadReplayActivity,
@@ -352,6 +353,30 @@ describe("AcpRuntimeModel", () => {
     expect(parsePermissionRequest(request)).toMatchObject({ kind: "read", detail: "git status" });
   });
 
+  it("uses an ACP command subject and description without joining its synthetic tool ID", () => {
+    expect(
+      permissionApprovalDetails(
+        {
+          sessionId: "session-1",
+          title: "Run fixture check",
+          description: "The provider requires confirmation for this command.",
+          subject: { type: "command", command: "  pwd\n", cwd: "/workspace" },
+          toolCall: { toolCallId: "rpc-1", kind: "execute", title: "Run fixture check" },
+          options: [],
+        },
+        {
+          toolCallId: "rpc-1",
+          data: { rawInput: { command: "different command", path: "different file" } },
+        },
+      ),
+    ).toEqual({
+      operation: "Run fixture check",
+      command: "  pwd\n",
+      cwd: "/workspace",
+      reason: "The provider requires confirmation for this command.",
+    });
+  });
+
   const trackedToolCall = (
     ...updates: ReadonlyArray<Record<string, unknown>>
   ): AcpToolCallState | undefined => {
@@ -384,6 +409,42 @@ describe("AcpRuntimeModel", () => {
     tracked: AcpToolCallState | undefined,
     request: EffectAcpSchema.RequestPermissionRequest = idOnlyRequest,
   ) => acpChangedPathsOfToolCall(withTrackedChangedPaths(request, tracked).toolCall);
+
+  it("keeps ACP command arguments and the tool's programmatic name in approval details", () => {
+    const detailsFrom = (toolCall: EffectAcpSchema.RequestPermissionRequest["toolCall"]) =>
+      permissionApprovalDetails({ ...idOnlyRequest, toolCall }, undefined);
+    for (const [rawInput, command] of [
+      [{ executable: "printf", args: ["a b", ""], cwd: "/work" }, '["printf","a b",""]'],
+      [{ command: ["printf", "a", "b"], cwd: "/work" }, '["printf","a","b"]'],
+    ] as const) {
+      expect(detailsFrom({ toolCallId: "tool-1", kind: "execute", rawInput })).toEqual({
+        command,
+        cwd: "/work",
+      });
+    }
+    expect(
+      detailsFrom({
+        toolCallId: "tool-1",
+        name: "inspect_configuration",
+        rawInput: { tool: "formatter" },
+      }),
+    ).toEqual({ tool: "inspect_configuration" });
+    const tracked = trackedToolCall({
+      kind: "execute",
+      rawInput: { CommandLine: "pwd", Cwd: "/old" },
+    });
+    for (const rawInput of [null, ["printf", "new"]]) {
+      expect(
+        permissionApprovalDetails(
+          {
+            ...idOnlyRequest,
+            toolCall: { toolCallId: "tool-1", title: "Ran command", rawInput },
+          },
+          tracked,
+        ),
+      ).toEqual({});
+    }
+  });
 
   it("gives an id-only permission request every path its tool call's notifications named", () => {
     const tracked = trackedToolCall({
@@ -423,6 +484,7 @@ describe("AcpRuntimeModel", () => {
     );
     expect(replaced?.data.locations).toEqual([{ path: "/work/a.ts" }]);
     expect(changedPathsWith(replaced)).toEqual(["/elsewhere/a.ts", "/work/a.ts"]);
+    expect(permissionApprovalDetails(idOnlyRequest, replaced)?.target).toBe("/work/a.ts");
 
     const cleared = trackedToolCall(
       { locations: [{ path: "/elsewhere/a.ts" }], rawInput: { path: "/elsewhere/b.ts" } },
@@ -431,6 +493,13 @@ describe("AcpRuntimeModel", () => {
     );
     expect(cleared?.data.locations).toEqual([]);
     expect(changedPathsWith(cleared)).toEqual(["/elsewhere/a.ts", "/elsewhere/b.ts"]);
+    expect(permissionApprovalDetails(idOnlyRequest, cleared)?.target).toBeUndefined();
+    expect(
+      permissionApprovalDetails(
+        idOnlyRequest,
+        trackedToolCall({ rawOutput: { path: "/private/output.ts" } }),
+      )?.target,
+    ).toBeUndefined();
 
     const added = trackedToolCall(
       { locations: [{ path: "/work/a.ts" }] },
@@ -992,6 +1061,14 @@ describe("extractMcpToolCallIdentity", () => {
         ],
       }),
     ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
+
+    expect(
+      extractMcpToolCallIdentity(toolCall, {
+        embeddedTerminalCommands: [
+          'acp-mcp-call discarded_tool {"task":"y"}\nnode entry.ts acp-mcp-call\tdelegate_task\n  \'{"task":"x"}\'  ',
+        ],
+      }),
+    ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
@@ -1136,6 +1213,20 @@ describe("extractMcpToolCallIdentity", () => {
       server: "weather",
       tool: "get_weather",
     });
+  });
+
+  it.each([
+    ["MCP__weather__hourly__forecast", { server: "weather", tool: "hourly__forecast" }],
+    ["mcp__weather__", undefined],
+    ["mcp__weather__hourly\nforecast", undefined],
+  ])("reads qualified provider tool name %j", (toolName, expected) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "weather-call",
+      title: "Checking the forecast",
+      _meta: { claudeCode: { toolName } },
+    });
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual(expected);
   });
 
   it("leaves ordinary execute calls unidentified", () => {

@@ -8845,6 +8845,115 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const copyWorktreeIncludes = Effect.fn("GitVcsDriver.copyWorktreeIncludes")(function* (
+    worktreePath: string,
+  ) {
+    const operation = "GitVcsDriver.copyWorktreeIncludes";
+    const { stdout } = yield* executeWorktreeList(operation, worktreePath, []);
+    const [header, ...fields] = stdout.split("\0\0", 1)[0]!.split("\0");
+    if (!header?.startsWith("worktree ") || fields.includes("bare")) return;
+    const source = header.slice("worktree ".length);
+    if (!path.isAbsolute(source)) return;
+    const includeFile = ".worktreeinclude";
+    const manifest = yield* fileSystem.lstat(path.join(source, includeFile)).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+    if (manifest?.type !== "File") return;
+
+    // Git applies the include patterns and the repository's real ignore rules independently.
+    const included = yield* executeGit(operation, source, [
+      "ls-files",
+      "--others",
+      "--ignored",
+      `--exclude-from=${includeFile}`,
+      "-z",
+    ]);
+    const candidates = yield* Effect.filter(
+      splitNullSeparatedGitStdoutPaths(included).filter((file) => !file.endsWith("/")),
+      Effect.fnUntraced(function* (file) {
+        for (const parent of [...gitPathParents(file)].reverse()) {
+          const info = yield* fileSystem.lstat(path.join(worktreePath, parent)).pipe(
+            Effect.catchIf(
+              (error) => error.reason._tag === "NotFound",
+              () => Effect.succeed(null),
+            ),
+          );
+          if (info === null) break;
+          if (info.type !== "Directory") return false;
+        }
+        return true;
+      }),
+      { concurrency: 16 },
+    );
+    if (candidates.length === 0) return;
+
+    const stdin = candidates.map((file) => `./${file}\0`).join("");
+    const checkIgnore = (cwd: string) =>
+      executeGit(operation, cwd, ["check-ignore", "-z", "--stdin"], {
+        stdin,
+        allowNonZeroExit: true,
+      }).pipe(
+        Effect.flatMap((result) =>
+          result.exitCode === 0 || result.exitCode === 1
+            ? Effect.succeed(splitNullSeparatedGitStdoutPaths(result))
+            : Effect.fail(
+                new GitCommandError({
+                  operation,
+                  command: "git check-ignore",
+                  cwd,
+                  detail: "Could not check Git ignore rules for .worktreeinclude.",
+                  exitCode: result.exitCode,
+                }),
+              ),
+        ),
+      );
+    const [sourceMatches, destinationPaths] = yield* Effect.all(
+      [checkIgnore(source), checkIgnore(worktreePath)],
+      { concurrency: 2 },
+    );
+    const destinationMatches = new Set(destinationPaths);
+    for (const match of sourceMatches) {
+      if (!destinationMatches.has(match)) continue;
+      const from = path.join(source, match);
+      const to = path.join(worktreePath, match);
+      const info = yield* fileSystem.lstat(from).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeed(null),
+        ),
+      );
+      if (info?.type !== "File") continue;
+      yield* fileSystem.makeDirectory(path.dirname(to), { recursive: true });
+      yield* Effect.tryPromise({
+        try: () => NodeFS.promises.copyFile(from, to, NodeFS.constants.COPYFILE_EXCL),
+        catch: (cause) =>
+          new GitCommandError({
+            operation,
+            command: "copy file",
+            cwd: worktreePath,
+            detail: "Could not copy a .worktreeinclude file.",
+            cause,
+          }),
+      }).pipe(
+        Effect.catchTags({
+          GitCommandError: ({ cause, detail }) => {
+            if (
+              typeof cause === "object" &&
+              cause !== null &&
+              "code" in cause &&
+              (cause.code === "ENOENT" || cause.code === "EEXIST")
+            )
+              return Effect.void;
+            return Effect.logWarning(detail);
+          },
+        }),
+      );
+    }
+  });
+
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
@@ -9102,6 +9211,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
     yield* updateWorktreeSubmodules(worktreePath, options);
+
+    yield* copyWorktreeIncludes(worktreePath).pipe(
+      Effect.catch(() => Effect.logWarning("Could not process .worktreeinclude")),
+    );
 
     // Before the worktree is returned: a refresh holds index.lock, so running it in the
     // background would race the setup script's and the agent's own git commands.

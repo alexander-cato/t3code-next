@@ -15,6 +15,7 @@ describe("Codex MCP elicitation approvals", () => {
     _meta: {
       app_name: "Safari",
       persist: ["session", "always"],
+      connector_id: 42,
     },
     requestedSchema: {
       type: "object",

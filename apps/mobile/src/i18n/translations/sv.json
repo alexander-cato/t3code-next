@@ -14054,5 +14054,63 @@
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Ägs av ", ["orchestrator"]],
+  "906ecafc1232517a": "Dölj hela texten",
+  "a1643f381aed9651": "Visa hela texten",
+  "07b9e6ca8d785d94": "Åtgärd",
+  "7b3d8a0f4282aa0f": "Kommando",
+  "02639aaf61cf528c": "Målfil",
+  "19b5de43dfdebc14": "Verktyg",
+  "b988238c186b2d71": "Arbetskatalog",
+  "e861546c2df47d46": "Orsak",
+  "4c4641da89267638": "Kommandot är inte tillgängligt i den här begäran.",
+  "fa68a93a0f8057bd": "Målet är inte tillgängligt i den här begäran.",
+  "31966434d202cc84": "Hela texten",
+  "79ebf44dd5ccdc02": "Väntar på din åtgärd",
+  "fdfb7966ab932a7c": "Svar behövs",
+  "2d84f2abd5fe5225": "Planen är klar",
+  "d7384fe73b0435f6": "Gästmeddelande",
+  "ee540a7b06dc9a0b": "CI behöver godkännas",
+  "2511766c65226760": "Förbereder",
+  "5fd3e9d8430ef53c": "I kö",
+  "93b12ed72067f593": "Väntar på en agent",
+  "72dba8a6224b38cf": "Körningen misslyckades",
+  "323003401d5ef334": "Väntar på CI",
+  "16168a57b56cd61b": "Sammanslagningskonflikter",
+  "d03f0261e0fef489": "Rebase krävs",
+  "eb25e783391a191f": "CI misslyckades",
+  "996080586fda2494": "Utkast till pull request",
+  "5fd976cf4c845daa": "Väntar på sammanslagning",
+  "4882257026f24af1": "Omgången är klar",
+  "8e4718c779c60cce": "Avklarad",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " väntande kontroll"],
+        "other": [["count"], " väntande kontroller"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " pågår"],
+  "14553b1ed5d29e15": [["count"], " öppna"],
+  "72173b4778b87ebc": ["Orkestrerare · ", ["status"]],
+  "9f6c523d5c8281ea": "Pågår",
+  "72267bb9f452bc76": "Andra öppna chattar",
+  "082dfd2ef4aa9a8d": "Dölj avklarade agenter",
+  "02bfd098d35e5dee": ["Visa avklarade agenter (", ["count"], ")"],
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt arbetar"],
+        "other": [["count"], " chattar arbetar"]
+      }
+    ]
+  ],
+  "069c70601b56ee6a": "Öppna orkestratorns hubb",
+  "6dc9750828d5f55c": ["Orkestrerare · ", ["phase"]]
 }

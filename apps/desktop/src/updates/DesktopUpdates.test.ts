@@ -12,6 +12,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -756,6 +757,11 @@ describe("DesktopUpdates under a managed policy", () => {
         assert.deepEqual(harness.feedUrls(), [
           { provider: "generic", url: "https://updates.example.com/t3code" },
         ]);
+        const offered = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4", releaseNotes: [] }),
+        );
+        assert.equal(offered.status, "available");
+        assert.equal(offered.releaseNotesStatus, "partial");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -805,6 +811,80 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect.each([
+    {
+      appVersion: "1.2.3-nightly.20261208.100",
+      offeredVersion: "1.2.3",
+      from: "nightly",
+      to: "latest",
+    },
+    {
+      appVersion: "1.2.3",
+      offeredVersion: "1.2.3-nightly.20261209.101",
+      from: "latest",
+      to: "nightly",
+    },
+  ] as const)(
+    "compares sources when switching from $from to $to",
+    ({ appVersion, offeredVersion, from, to }) => {
+      const installedSource = "a".repeat(12);
+      const harness = makeHarness({
+        appVersion,
+        savedChannel: from,
+        appUpdateYml: "provider: github\nowner: pingdotgg\nrepo: t3code\n",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        installedSource,
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", {
+            version: offeredVersion,
+            releaseNotes: "- Already installed\n- New stable fix",
+          }),
+        ),
+      });
+      const fetch: typeof globalThis.fetch = async (request) => {
+        const { pathname } = new URL(String(request));
+        if (pathname.endsWith("/releases")) {
+          return Response.json([
+            {
+              tag_name: `v${offeredVersion}`,
+              draft: false,
+              body: "- Already installed\n- New stable fix",
+              published_at: "2026-12-09T12:00:00.000Z",
+            },
+          ]);
+        }
+        if (pathname.endsWith(`${installedSource}...v${offeredVersion}`)) {
+          return Response.json({
+            status: "ahead",
+            total_commits: 1,
+            commits: [
+              { sha: "b".repeat(40), parents: [{}], commit: { message: "New stable fix" } },
+            ],
+          });
+        }
+        return new Response(null, { status: 404 });
+      };
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+          const { changes } = yield* updates.subscribe;
+          yield* updates.setChannel(to, { minimumVersion: offeredVersion });
+          const finished = yield* changes.pipe(
+            Stream.filter(
+              (state) =>
+                state.availableVersion === offeredVersion && state.releaseNotesStatus !== "loading",
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          assert.equal(finished.releaseNotesStatus, undefined);
+          assert.deepEqual(finished.releaseNotes[0]?.items, ["New stable fix"]);
+        }),
+      ).pipe(Effect.provide(harness.layer));
+    },
+  );
+
   describe("early builds", () => {
     const nightly = (build: number) => `0.1.14-nightly.20261208.${build}`;
     const earlyFeed = { provider: "generic", url: "http://127.0.0.1:5151" } as const;
@@ -830,6 +910,122 @@ describe("DesktopUpdates under a managed policy", () => {
         ),
         ...options,
       });
+
+    it.effect.each(["public", "early", "legacy early", "partial comparison"] as const)(
+      "keeps the offer usable while resolving %s release history",
+      (feed) => {
+        const early = feed !== "public";
+        const offeredVersion = nightly(103);
+        const installedSource = "a".repeat(12);
+        const stagedSource = "d".repeat(40);
+        const release = (build: number, note: string) => ({
+          tag_name: `v${nightly(build)}`,
+          draft: false,
+          body: note,
+          published_at: "2026-12-08T12:00:00.000Z",
+        });
+        const harness = earlyHarness(
+          { version: early ? offeredVersion : undefined },
+          {
+            installedSource,
+            checkForUpdates: Effect.sync(() =>
+              harness.emit("update-available", {
+                version: offeredVersion,
+                releaseNotes: early
+                  ? [
+                      "- Already in the installed early build",
+                      "- Published fix",
+                      "- Staged fix",
+                      ...(feed !== "legacy early"
+                        ? [
+                            `[Source](https://github.com/alexander-cato/t3code-next/tree/${stagedSource})`,
+                          ]
+                        : []),
+                    ].join("\n")
+                  : "- Offered fix",
+              }),
+            ),
+          },
+        );
+
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const allowHistory = Promise.withResolvers<void>();
+            const fetch: typeof globalThis.fetch = async (request) => {
+              await allowHistory.promise;
+              const url = new URL(String(request));
+              if (url.pathname.endsWith("/releases")) {
+                return Response.json([
+                  release(104, "- Too new"),
+                  ...(early ? [] : [release(103, "- Offered fix")]),
+                  release(102, "- Published fix"),
+                  ...(early ? [] : [release(101, "- Skipped fix"), release(100, "- Installed")]),
+                  release(99, "- Too old"),
+                ]);
+              }
+              const change = url.pathname.endsWith(`${installedSource}...v${nightly(102)}`)
+                ? "Published fix"
+                : url.pathname.endsWith(`v${nightly(102)}...${stagedSource}`)
+                  ? "Staged fix"
+                  : undefined;
+              if (change === undefined || url.searchParams.get("page") !== "1") {
+                return new Response(null, { status: 404 });
+              }
+              return Response.json({
+                status: "ahead",
+                total_commits:
+                  feed === "partial comparison" && change === "Published fix" ? 101 : 1,
+                commits: [
+                  {
+                    sha: change === "Published fix" ? "b".repeat(40) : "c".repeat(40),
+                    parents: [{}],
+                    commit: { message: change },
+                  },
+                ],
+              });
+            };
+
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+            const { changes } = yield* updates.subscribe;
+
+            const { state } = yield* updates.check("menu");
+            assert.equal(state.status, "available");
+            assert.equal(state.availableVersion, offeredVersion);
+            assert.equal(state.releaseNotesStatus, "loading");
+            assert.deepEqual(harness.feedUrls(), early ? [earlyFeed] : []);
+
+            allowHistory.resolve();
+            const finished = yield* changes.pipe(
+              Stream.filter(
+                (event) => event.status === "available" && event.releaseNotesStatus !== "loading",
+              ),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+            );
+            assert.deepEqual(
+              finished.releaseNotes.map(({ version, items }) => [version, items]),
+              feed === "legacy early"
+                ? [[nightly(102), ["Published fix"]]]
+                : early
+                  ? [
+                      [offeredVersion, ["Staged fix"]],
+                      [nightly(102), ["Published fix"]],
+                    ]
+                  : [
+                      [offeredVersion, ["Offered fix"]],
+                      [nightly(102), ["Published fix"]],
+                      [nightly(101), ["Skipped fix"]],
+                    ],
+            );
+            assert.equal(
+              finished.releaseNotesStatus,
+              feed === "legacy early" || feed === "partial comparison" ? "partial" : undefined,
+            );
+          }),
+        ).pipe(Effect.provide(harness.layer));
+      },
+    );
 
     it.effect("offers a delivered build within a minute, then returns to the public feed", () => {
       const earlyBuild: { version: string | undefined } = { version: undefined };

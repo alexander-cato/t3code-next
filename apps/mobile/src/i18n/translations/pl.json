@@ -15308,5 +15308,67 @@
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "ff8bd18cbf2f6d19": ["Należy do: ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Należy do: ", ["orchestrator"]],
+  "906ecafc1232517a": "Ukryj pełny tekst",
+  "a1643f381aed9651": "Pokaż pełny tekst",
+  "07b9e6ca8d785d94": "Operacja",
+  "7b3d8a0f4282aa0f": "Polecenie",
+  "02639aaf61cf528c": "Plik docelowy",
+  "19b5de43dfdebc14": "Narzędzie",
+  "b988238c186b2d71": "Katalog roboczy",
+  "e861546c2df47d46": "Powód",
+  "4c4641da89267638": "Polecenie jest niedostępne w tym żądaniu.",
+  "fa68a93a0f8057bd": "Cel jest niedostępny w tym żądaniu.",
+  "31966434d202cc84": "Pełny tekst",
+  "79ebf44dd5ccdc02": "Wymaga Twojego działania",
+  "fdfb7966ab932a7c": "Wymagana odpowiedź",
+  "2d84f2abd5fe5225": "Plan gotowy",
+  "d7384fe73b0435f6": "Wiadomość od gościa",
+  "ee540a7b06dc9a0b": "Wymagana akceptacja CI",
+  "2511766c65226760": "Przygotowywanie",
+  "5fd3e9d8430ef53c": "W kolejce",
+  "93b12ed72067f593": "Oczekiwanie na agenta",
+  "72dba8a6224b38cf": "Uruchomienie nie powiodło się",
+  "323003401d5ef334": "Oczekiwanie na CI",
+  "16168a57b56cd61b": "Konflikty scalania",
+  "d03f0261e0fef489": "Wymagany rebase",
+  "eb25e783391a191f": "CI nie powiodło się",
+  "996080586fda2494": "Szkic pull requesta",
+  "5fd976cf4c845daa": "Oczekiwanie na scalenie",
+  "4882257026f24af1": "Tura zakończona",
+  "8e4718c779c60cce": "Rozliczone",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " oczekująca kontrola"],
+        "other": [["count"], " oczekujących kontroli"],
+        "few": [["count"], " oczekujące kontrole"],
+        "many": [["count"], " oczekujących kontroli"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " w toku"],
+  "14553b1ed5d29e15": [["count"], " otwartych"],
+  "72173b4778b87ebc": ["Orkiestrator · ", ["status"]],
+  "9f6c523d5c8281ea": "W toku",
+  "72267bb9f452bc76": "Pozostałe otwarte czaty",
+  "082dfd2ef4aa9a8d": "Ukryj rozliczonych agentów",
+  "02bfd098d35e5dee": ["Pokaż rozliczonych agentów (", ["count"], ")"],
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat w trakcie pracy"],
+        "other": [["count"], " czatu w trakcie pracy"],
+        "few": [["count"], " czaty w trakcie pracy"],
+        "many": [["count"], " czatów w trakcie pracy"]
+      }
+    ]
+  ],
+  "069c70601b56ee6a": "Otwórz centrum koordynatora",
+  "6dc9750828d5f55c": ["Orkiestrator · ", ["phase"]]
 }

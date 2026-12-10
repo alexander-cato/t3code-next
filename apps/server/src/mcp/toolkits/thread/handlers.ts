@@ -74,6 +74,7 @@ const topOfPinnedRunKey = Effect.fn("mcp.topOfPinnedRunKey")(function* (
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
   requestId: RuntimeRequestId;
+  responding?: boolean;
 }) {
   const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"]);
   const request = context.projection.runtimeRequests.find(
@@ -87,13 +88,13 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
       code: "invalid_request",
       message: "The pending user-input request was not found.",
     });
-  if (request.status !== "pending")
+  const answered = request.status === "resolved" && request.answers !== undefined;
+  if (request.status !== "pending" && !(input.responding && answered))
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message:
-        request.status === "resolved"
-          ? "The user-input request was already answered."
-          : `The user-input request is no longer pending (${request.status}).`,
+      message: answered
+        ? "The user-input request was already answered."
+        : "The user-input request is no longer pending.",
     });
   return { ...context, request, item };
 });
@@ -290,18 +291,31 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           };
         }
         const requestId = yield* required(input.requestId, "requestId");
-        const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
-        return { requestId, questions: item.questions };
+        const { item, scope, projection } = yield* readQuestion({
+          threadId: input.threadId,
+          requestId,
+        });
+        return {
+          requestId,
+          questions: item.questions,
+          link: McpInvocationContext.threadLinkFor(
+            scope,
+            projection.thread.id,
+            projection.thread.title,
+          ),
+        };
       }),
     ),
     writesThread((input) =>
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const { threads, projection, request } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
+          responding: true,
         });
+        if (request.status === "resolved") return { alreadyAnswered: true as const };
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",

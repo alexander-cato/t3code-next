@@ -129,6 +129,7 @@ import { OrchestratorService } from "../src/orchestrators/OrchestratorService.ts
 import * as JsDebugger from "../src/jsDebugger/JsDebugger.ts";
 import * as SkillLibrary from "../src/provider/SkillLibrary.ts";
 import * as ThreadNotes from "../src/threadNotes/ThreadNotes.ts";
+import * as Designs from "../src/design/Designs.ts";
 import * as VirtualMachineService from "../src/vm/VirtualMachineService.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
@@ -1349,6 +1350,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(JsDebugger.JsDebugger)({}),
         Layer.mock(SkillLibrary.SkillLibrary)({}),
         Layer.mock(ThreadNotes.ThreadNotes)({}),
+        Layer.mock(Designs.Designs)({}),
         Layer.mock(VirtualMachineService.VirtualMachineService)({}),
         Layer.mock(ModelManifest.ModelManifest)({}),
         Layer.mock(OtlpEndpointCheck.OtlpEndpointCheck)({}),

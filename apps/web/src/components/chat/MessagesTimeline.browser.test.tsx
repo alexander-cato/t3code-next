@@ -1999,6 +1999,77 @@ it("shows an approval's characters that a screen would not draw, and the beginni
   expect(cut!.textContent).not.toContain("Scroll to read");
 });
 
+it("reveals proposed approval details before responding and keeps provider targets inert", async () => {
+  setup();
+  const fixture = makeStreamingTimelineFixture();
+  const requestId = RuntimeRequestId.make("proposed-command");
+  const command = "  printf 'first'\n  printf 'last'\r";
+  const approvals: PendingApproval[] = [
+    {
+      requestId,
+      requestKind: "command",
+      createdAt: fixture.time(6),
+      detail: "Ran command",
+      approvalDetails: {
+        command,
+        cwd: "/workspace/fixture",
+        reason: "This command needs confirmation.",
+      },
+      options: [
+        { decision: "accept", label: "Allow once" },
+        { decision: "decline", label: "Deny" },
+      ],
+      responseCapability: "live",
+    },
+    {
+      requestId: RuntimeRequestId.make("missing-command"),
+      requestKind: "command",
+      createdAt: fixture.time(6),
+      detail: "Ran command",
+      responseCapability: "live",
+    },
+    {
+      requestId: RuntimeRequestId.make("file"),
+      requestKind: "file-change",
+      createdAt: fixture.time(6),
+      approvalDetails: { target: "[fixture](https://example.test/)" },
+      responseCapability: "live",
+    },
+  ];
+  const respond = vi.fn(async () => {});
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...baseProps()}
+      timelineEntries={[]}
+      pendingApprovals={approvals}
+      canOperateThread
+      onRespondToApproval={respond}
+    />,
+  );
+  const cards = screen.container.querySelectorAll<HTMLElement>(
+    '[data-v2-item-type="approval_request"]',
+  );
+  const commandCard = page.elementLocator(cards[0]!);
+  const fullText = cards[0]!.querySelector("summary")!;
+  await expect.element(fullText).toBeVisible();
+  await expect.element(commandCard.getByText("/workspace/fixture", { exact: true })).toBeVisible();
+  await expect.element(commandCard.getByText("This command needs confirmation.")).toBeVisible();
+  expect(cards[0]!.querySelector("details")?.open).toBe(false);
+  fullText.focus();
+  await userEvent.keyboard("{Enter}");
+  const expanded = commandCard.getByLabelText("Command", { exact: true });
+  await expect.element(expanded).toBeVisible();
+  expect(expanded.element().textContent).toBe(command.replace("\r", "\\r"));
+  await expect.element(screen.getByText("Command unavailable in this request.")).toBeVisible();
+  await expect
+    .element(screen.getByText("[fixture](https://example.test/)", { exact: true }))
+    .toBeVisible();
+  expect(cards[2]!.querySelector("a")).toBeNull();
+  expect(respond).not.toHaveBeenCalled();
+  await commandCard.getByRole("button", { name: "Deny" }).click();
+  expect(respond).toHaveBeenCalledWith(requestId, "decline");
+});
+
 it("shows T3 Code's push hooks approval as its own question and another server's as before", async () => {
   setup();
   const fixture = makeStreamingTimelineFixture();
@@ -2215,9 +2286,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       pendingApprovals: [{ ...approvals[0]!, detail: "" }],
     }),
   );
-  await expect
-    .element(screen.getByLabelText("Command", { exact: true }))
-    .toHaveTextContent("Command approval");
+  await expect.element(screen.getByText("Command unavailable in this request.")).toBeVisible();
   await screen.rerender(ui({ canOperateThread: false }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await vi.waitFor(() =>

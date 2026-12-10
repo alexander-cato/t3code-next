@@ -9,6 +9,8 @@ import type {
   BrowserImportResult,
   BrowserImportSource,
   BrowserImportSourceId,
+  DesktopPreviewReadBrowserHistoryInput,
+  ImportedBrowserHistoryEntry,
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
@@ -296,6 +298,7 @@ export interface DesktopUpdateState {
   downloadedVersion: string | null;
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
   omittedReleaseCount: number;
+  releaseNotesStatus?: "loading" | "partial";
   downloadPercent: number | null;
   checkedAt: string | null;
   message: string | null;
@@ -344,6 +347,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   downloadedVersion: Schema.NullOr(Schema.String),
   releaseNotes: Schema.Array(DesktopUpdateReleaseNoteSchema),
   omittedReleaseCount: Schema.Number,
+  releaseNotesStatus: Schema.optionalKey(Schema.Literals(["loading", "partial"])),
   downloadPercent: Schema.NullOr(Schema.Number),
   checkedAt: Schema.NullOr(Schema.String),
   message: Schema.NullOr(Schema.String),
@@ -1450,6 +1454,10 @@ export interface DesktopPreviewBridge {
   sharesLoopback: (environmentId: EnvironmentId) => Promise<boolean>;
   onPortForwards: (listener: (forwards: ReadonlyArray<DesktopPortForward>) => void) => () => void;
   listBrowserImportSources: () => Promise<ReadonlyArray<BrowserImportSource>>;
+  listBrowserHistoryImportSources: () => Promise<ReadonlyArray<BrowserImportSource>>;
+  readBrowserHistory: (
+    input: DesktopPreviewReadBrowserHistoryInput,
+  ) => Promise<ReadonlyArray<ImportedBrowserHistoryEntry>>;
   importBrowserCookies: (input: {
     readonly environmentId: EnvironmentId;
     readonly sourceId: BrowserImportSourceId;

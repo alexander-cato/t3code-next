@@ -44,6 +44,9 @@ const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
 const DiffPanel = lazy(() => import("../DiffPanel"));
+const DesignPanel = lazy(() =>
+  import("../design/DesignPanel").then((module) => ({ default: module.DesignPanel })),
+);
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
@@ -290,6 +293,12 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
       return <OrchestratorPanel threadRef={threadRef} />;
     case "notes":
       return <ThreadNotesPanel threadRef={threadRef} />;
+    case "design":
+      return (
+        <Suspense fallback={null}>
+          <DesignPanel threadRef={threadRef} />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

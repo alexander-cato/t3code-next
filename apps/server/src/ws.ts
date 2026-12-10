@@ -169,6 +169,7 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as Designs from "./design/Designs.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
   applyShellStreamWireOptions,
@@ -2082,6 +2083,7 @@ export const layerWsRpc = (
       const secretRequests = yield* SecretRequests.SecretRequests;
       const feedbackStore = yield* FeedbackStore.FeedbackStore;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
+      const designs = yield* Designs.Designs;
       const guestShares = yield* GuestShareService.GuestShareService;
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
@@ -3230,6 +3232,12 @@ export const layerWsRpc = (
         [WS_METHODS.dailyRecapsSubscribe]: (_input) => threadNotes.subscribeRecaps(),
         [WS_METHODS.dailyRecapsSave]: (input) => threadNotes.saveRecap(input),
         [WS_METHODS.dailyRecapsDelete]: (input) => threadNotes.deleteRecap(input),
+        [WS_METHODS.designsSubscribeLibrary]: ({ projectId }) =>
+          designs.subscribeLibrary(projectId),
+        [WS_METHODS.designsSubscribe]: ({ designId }) => designs.subscribe(designId),
+        [WS_METHODS.designsCreate]: (input) => designs.create(input),
+        [WS_METHODS.designsUpdate]: (input) => designs.update(input),
+        [WS_METHODS.designsDelete]: (input) => designs.delete(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
@@ -3936,6 +3944,7 @@ export const layerWsRpc = (
                   title: project.title,
                   workspaceRoot: project.workspaceRoot,
                   createWorkspaceRootIfMissing: true,
+                  orchestratorProvisioning: "after-clone",
                 })
                 .pipe(
                   Effect.asVoid,
@@ -3954,6 +3963,7 @@ export const layerWsRpc = (
                   projectService.update({
                     commandId: CommandId.make(`project-clone-done:${project.projectId}`),
                     projectId: project.projectId,
+                    completedClone: true,
                   }),
                 ),
                 Effect.andThen(refreshGitStatus(project.workspaceRoot)),

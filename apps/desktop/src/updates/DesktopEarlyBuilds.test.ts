@@ -97,8 +97,12 @@ describe("DesktopEarlyBuilds", () => {
         const info = yield* Effect.promise(() => provider.getLatestVersion());
         assert.equal(info.version, VERSION);
         assert.deepEqual(
-          normalizeDesktopUpdateReleaseNotes(info.releaseNotes, info.version, "nightly")
-            .releaseNotes[0]?.items,
+          normalizeDesktopUpdateReleaseNotes(
+            info.releaseNotes,
+            "0.1.14-nightly.20261208.100093",
+            info.version,
+            "nightly",
+          )[0]?.items,
           ["**CCode:** The update button offers early builds"],
         );
         const [archive] = provider.resolveFiles(info);

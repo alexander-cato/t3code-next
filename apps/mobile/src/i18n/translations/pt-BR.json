@@ -14191,5 +14191,63 @@
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "ff8bd18cbf2f6d19": ["Pertence a ", ["orchestrator"]]
+  "ff8bd18cbf2f6d19": ["Pertence a ", ["orchestrator"]],
+  "906ecafc1232517a": "Ocultar texto completo",
+  "a1643f381aed9651": "Mostrar texto completo",
+  "07b9e6ca8d785d94": "Operação",
+  "7b3d8a0f4282aa0f": "Comando",
+  "02639aaf61cf528c": "Arquivo de destino",
+  "19b5de43dfdebc14": "Ferramenta",
+  "b988238c186b2d71": "Diretório de trabalho",
+  "e861546c2df47d46": "Motivo",
+  "4c4641da89267638": "O comando não está disponível nesta solicitação.",
+  "fa68a93a0f8057bd": "O destino não está disponível nesta solicitação.",
+  "31966434d202cc84": "Texto completo",
+  "79ebf44dd5ccdc02": "Aguardando sua ação",
+  "fdfb7966ab932a7c": "Sua resposta é necessária",
+  "2d84f2abd5fe5225": "Plano pronto",
+  "d7384fe73b0435f6": "Mensagem de convidado",
+  "ee540a7b06dc9a0b": "CI requer aprovação",
+  "2511766c65226760": "Preparando",
+  "5fd3e9d8430ef53c": "Na fila",
+  "93b12ed72067f593": "Aguardando um agente",
+  "72dba8a6224b38cf": "Falha na execução",
+  "323003401d5ef334": "Aguardando CI",
+  "16168a57b56cd61b": "Conflitos de mesclagem",
+  "d03f0261e0fef489": "Rebase necessário",
+  "eb25e783391a191f": "Falha na CI",
+  "996080586fda2494": "Rascunho de pull request",
+  "5fd976cf4c845daa": "Aguardando mesclagem",
+  "4882257026f24af1": "Turno concluído",
+  "8e4718c779c60cce": "Resolvido",
+  "8c035e0b7ffabb6e": [
+    "CI · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verificação pendente"],
+        "other": [["count"], " verificações pendentes"]
+      }
+    ]
+  ],
+  "756f51dcfcc78d48": [["count"], " em andamento"],
+  "14553b1ed5d29e15": [["count"], " abertos"],
+  "72173b4778b87ebc": ["Orquestrador · ", ["status"]],
+  "9f6c523d5c8281ea": "Em andamento",
+  "72267bb9f452bc76": "Outros chats abertos",
+  "082dfd2ef4aa9a8d": "Ocultar agentes resolvidos",
+  "02bfd098d35e5dee": ["Mostrar agentes resolvidos (", ["count"], ")"],
+  "461787bc47f18b3d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat em andamento"],
+        "other": [["count"], " chats em andamento"]
+      }
+    ]
+  ],
+  "069c70601b56ee6a": "Abrir o painel do orquestrador",
+  "6dc9750828d5f55c": ["Orquestrador · ", ["phase"]]
 }

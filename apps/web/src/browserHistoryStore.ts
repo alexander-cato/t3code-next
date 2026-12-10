@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
+  type ImportedBrowserHistoryEntry,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
   type ScopedProjectRef,
@@ -201,6 +202,10 @@ interface BrowserHistoryStoreState {
     options?: { environmentHostname?: string | null; onlyIfUntitled?: boolean },
   ) => void;
   removeUrl: (projectKey: string, url: string) => void;
+  importVisits: (
+    projectKey: string,
+    entries: ReadonlyArray<ImportedBrowserHistoryEntry>,
+  ) => Promise<void>;
   registerThreadProject: (ref: ScopedThreadRef, projectKey: string) => void;
 }
 
@@ -378,12 +383,12 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
   const publish = ({ byProjectKey }: PersistedBrowserHistory) => {
     if (byProjectKey !== get().byProjectKey) set({ byProjectKey });
   };
-  const updateHistory = (update: UpdateHistory) => {
+  const updateHistory = async (update: UpdateHistory) => {
     if (typeof window === "undefined") {
       publish(update(get()));
       return;
     }
-    void transactIndexedHistory(update).then(
+    await transactIndexedHistory(update).then(
       ({ history, changed }) => {
         publish(history);
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
@@ -403,7 +408,7 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
     recordVisit: (projectKey, url, at, options) => {
       const normalized = normalizeHistoryUrl(url);
       if (!normalized) return;
-      updateHistory((state) => {
+      void updateHistory((state) => {
         const entries = state.byProjectKey[projectKey] ?? [];
         return {
           ...state,
@@ -422,7 +427,7 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
       const trimmed = title.trim().slice(0, BROWSER_HISTORY_MAX_TITLE_LENGTH);
       if (!normalized || trimmed.length === 0) return;
       const key = titleLookupKey(normalized, options?.environmentHostname);
-      updateHistory((state) => {
+      void updateHistory((state) => {
         const entries = state.byProjectKey[projectKey];
         const index =
           entries?.findIndex(
@@ -448,7 +453,7 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
     removeUrl: (projectKey, url) => {
       const normalized = normalizeHistoryUrl(url);
       if (!normalized) return;
-      updateHistory((state) => {
+      void updateHistory((state) => {
         const entries = state.byProjectKey[projectKey];
         if (!entries) return state;
         const next = entries.filter((candidate) => candidate.url !== normalized);
@@ -459,6 +464,19 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
         return { ...state, byProjectKey };
       });
     },
+    importVisits: (projectKey, entries) =>
+      updateHistory((state) => {
+        const current = state.byProjectKey[projectKey] ?? [];
+        const { byProjectKey } = migratePersistedBrowserHistoryState({
+          byProjectKey: { [projectKey]: [...current, ...entries] },
+        });
+        const merged = byProjectKey[projectKey];
+        if (!merged) return state;
+        return {
+          ...state,
+          byProjectKey: evictExcessProjects({ ...state.byProjectKey, [projectKey]: merged }),
+        };
+      }),
     registerThreadProject: (ref, projectKey) => {
       const threadKey = scopedThreadKey(ref);
       const state = get();
@@ -470,7 +488,7 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
         projectKeyByThreadKey: { ...state.projectKeyByThreadKey, [threadKey]: projectKey },
         pendingVisitsByThreadKey: nextPendingVisits,
       });
-      updateHistory((shared) =>
+      void updateHistory((shared) =>
         shared.projectKeyByThreadKey[threadKey] === projectKey
           ? shared
           : {
@@ -570,6 +588,23 @@ function deriveHistoryProjectKey(
       derivePhysicalProjectKey(project),
     ) ?? deriveLogicalProjectKeyFromSettings(project, settings)
   );
+}
+
+export async function importBrowserHistoryForProject(
+  ref: ScopedProjectRef,
+  entries: ReadonlyArray<ImportedBrowserHistoryEntry>,
+): Promise<boolean> {
+  await ensureClientSettingsHydrated();
+  const project = readProject(ref);
+  if (!project || project.archivedAt) return false;
+  const key = deriveHistoryProjectKey(
+    project,
+    readProjects(),
+    selectProjectGroupingSettings(getClientSettings()),
+    readPrimaryEnvironmentId(),
+  );
+  await useBrowserHistoryStore.getState().importVisits(key, entries);
+  return true;
 }
 
 /** Server threads name their project in the shell; drafts in the composer draft store. */

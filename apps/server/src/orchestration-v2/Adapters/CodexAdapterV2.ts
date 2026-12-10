@@ -1742,6 +1742,9 @@ export const CODEX_THREAD_CONFIG = {
 
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
+// Unloading a Codex thread after 2 min forces thread/resume + world_state host_skills
+// re-injection while OpenAI's prompt cache is still warm, causing cache misses on follow-ups.
+const CODEX_IDLE_PROMPT_CACHE_MS = 15 * 60 * 1_000;
 const CODEX_T3_MCP_SERVER = "t3-code";
 // Holds T3 tools Codex must call directly, never from Code Mode. Calls arrive as
 // `t3-code-direct.<tool>`; t3McpToolPresentation.ts must keep resolving that form.
@@ -1775,9 +1778,11 @@ function codexThreadRuntimeParams(input: {
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
+  readonly serviceTier?: string | undefined;
 }): {
   readonly cwd?: string;
   readonly model?: string;
+  readonly serviceTier?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
@@ -1793,6 +1798,7 @@ function codexThreadRuntimeParams(input: {
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+    ...(input.serviceTier === undefined ? {} : { serviceTier: input.serviceTier }),
     config: {
       ...CODEX_THREAD_CONFIG,
       ...(input.reasoningEffort === undefined
@@ -6882,7 +6888,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie),
         );
 
-        yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
+        yield* client.handleServerRequest("mcpServer/elicitation/request", (payload, requestId) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
             if (acceptance.action !== "accept") {
@@ -6925,7 +6931,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const nativeRequestId =
               payload.mode === "url"
                 ? payload.elicitationId
-                : `mcp-elicitation:${payload.serverName}`;
+                : `mcp-elicitation:${typeof requestId}:${requestId}`;
             const described = describeMcpElicitation(payload);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -6933,6 +6939,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId,
               requestKind: "mcp-elicitation",
               prompt: payload.message,
+              reason: described.toolName,
               // T3 Code asking is the app itself, so there is no other app to name.
               ...(ownRequest === undefined
                 ? { appName: described.appName }
@@ -8493,6 +8500,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   mcpSession,
                   stdioMcpServers,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
+                  serviceTier:
+                    adapterOptions.resolveRuntime === undefined
+                      ? getCodexServiceTierOptionValue(turnInput.modelSelection)
+                      : undefined,
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
@@ -8876,6 +8887,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return withStartupPhase(session);
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
+          idleTimeoutMs: CODEX_IDLE_PROMPT_CACHE_MS,
           canReuseContextUsage: canReuseCodexContextUsage,
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
@@ -8946,6 +8958,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       modelSelection: threadInput.modelSelection,
                       runtimePolicy: threadInput.runtimePolicy,
                       reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                      serviceTier:
+                        adapterOptions.resolveRuntime === undefined
+                          ? getCodexServiceTierOptionValue(threadInput.modelSelection)
+                          : undefined,
                     }),
                     threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                       ? "subagent"
@@ -9003,6 +9019,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                           adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
                           threadInput.modelSelection,
                         ),
+                        serviceTier:
+                          adapterOptions.resolveRuntime === undefined
+                            ? getCodexServiceTierOptionValue(threadInput.modelSelection)
+                            : undefined,
                       }),
                   ...(threadInput.runtimePolicy === undefined
                     ? {}

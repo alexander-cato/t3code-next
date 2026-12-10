@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  orchestratorHubHost,
+  projectStandingKey,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
 import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -32,6 +36,12 @@ export function useProjectStanding(ref: ScopedProjectRef) {
   return useAtomValue(
     orchestratorEnvironment.projectStandingsAtom,
     (standings) => standings.get(projectStandingKey(ref)) ?? null,
+  );
+}
+
+export function useOrchestratorHubHost(shell: EnvironmentThreadShell | null) {
+  return useAtomValue(orchestratorEnvironment.projectStandingsAtom, () =>
+    orchestratorHubHost(shell),
   );
 }
 

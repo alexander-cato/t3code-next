@@ -47,6 +47,7 @@ export interface SidebarOrchestratorRow extends OrchestratorProject {
   /** True when the orchestrator or an unsettled agent has an unseen completion. */
   readonly hasUnread: boolean;
   readonly expanded: boolean;
+  readonly hasSettledAgents: boolean;
   /** Every agent still in play. */
   readonly agents: ReadonlyArray<OrchestratorAgent>;
   readonly listedAgents: ReadonlyArray<OrchestratorAgent>;
@@ -156,7 +157,8 @@ export function arrangeSidebarOrchestrators(input: {
   const allRows = input.projects.map((project): SidebarOrchestratorRow => {
     const { environmentId } = project.ref;
     const agentRef = (agent: OrchestratorAgent) => scopeThreadRef(environmentId, agent.threadId);
-    const agents = (project.orchestrator?.agents ?? []).filter(
+    const snapshot = project.orchestrator?.agents ?? [];
+    const agents = snapshot.filter(
       (agent) => !agent.settled && !input.hiddenThreadKeys.has(threadKey(agentRef(agent))),
     );
     const expanded = input.expandedKeys.includes(project.key);
@@ -171,6 +173,8 @@ export function arrangeSidebarOrchestrators(input: {
       status: input.statusOf(project),
       hasUnread,
       expanded,
+      hasSettledAgents:
+        (project.orchestrator?.olderAgentCount ?? 0) > 0 || snapshot.some((agent) => agent.settled),
       agents,
       // The open agent stays listed, however far down or folded away it is.
       listedAgents: agents.filter(

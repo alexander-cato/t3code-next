@@ -1,21 +1,35 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  orchestratorChatStatus,
+  orchestratorChatStatusLabel,
+  orchestratorHubChats,
+  orchestratorHubHost,
+  projectStandingKey,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  type OrchestratorAgent,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
+import { useLayoutEffect, useRef } from "react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { setOrchestratorAgents } from "../../orchestratorActions";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import {
   orchestratorEnvironment,
+  useOrchestrator,
   useOrchestratorArrangement,
-  useOrchestratorShells,
   useProjectStandings,
 } from "../../state/orchestrators";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { OPEN_CHAT_STATES } from "../sidebar/SidebarOrchestrators.logic";
 import { canBeOrchestratorAgent } from "../threadOrchestratorMenu.logic";
@@ -25,14 +39,17 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { CHAT_STATE_LABELS, ChatStateDot, OrchestratorChatCard } from "./OrchestratorChats";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
-import { partitionOrchestratorChats } from "./orchestratorWorkspace.logic";
+import {
+  partitionOrchestratorChats,
+  type OrchestratorChatEntry,
+} from "./orchestratorWorkspace.logic";
 
 /** The right panel of an orchestrator's chat: its project's chats and the files agents share. */
 export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const key = threadKey(threadRef);
   const view = useOrchestratorPanelStore((state) => state.viewByThreadKey[key] ?? "chats");
-  const listed = useOrchestratorShells(threadRef) !== null;
+  const orchestrator = useOrchestrator(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const archived = shell?.archivedAt != null;
   const standings = useProjectStandings();
@@ -41,12 +58,15 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
         projectStandingKey({ environmentId: threadRef.environmentId, projectId: shell.projectId }),
       )
     : undefined;
-  const totalOpenCount = standing
-    ? OPEN_CHAT_STATES.reduce((sum, state) => sum + standing.chats[state].length, 0)
-    : 0;
-  const needsYouCount = standing?.chats["needs-you"].length ?? 0;
+  const canWriteSourceControl = useEnvironmentScope(
+    threadRef.environmentId,
+    AuthSourceControlWriteScope,
+  );
+  const chats = orchestratorHubChats(standing, shell, canWriteSourceControl);
+  const totalOpenCount = OPEN_CHAT_STATES.reduce((sum, state) => sum + chats[state].length, 0);
+  const needsYouCount = chats["needs-you"].length;
 
-  if (!listed) {
+  if (orchestrator === null) {
     return (
       <p className="p-6 text-center text-muted-foreground text-sm">
         {archived
@@ -88,7 +108,7 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === "chats" ? (
-          <ProjectChats threadRef={threadRef} />
+          <ProjectChats threadRef={threadRef} chats={chats} />
         ) : (
           <OrchestratorContext key={key} threadRef={threadRef} />
         )}
@@ -97,12 +117,23 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
   );
 }
 
-function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function ProjectChats({
+  threadRef,
+  chats,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly chats: ReturnType<typeof orchestratorHubChats>;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const { environmentId } = threadRef;
-  const projectId = useQuietThreadShell(threadRef)?.projectId;
-  const standings = useProjectStandings();
+  const shell = useQuietThreadShell(threadRef);
+  const host = orchestratorHubHost(shell);
+  const projectId = shell?.projectId;
+  const orchestrator = useOrchestrator(threadRef);
+  const settled = orchestrator?.agents.filter((agent) => agent.settled) ?? [];
+  const olderAgentCount = orchestrator?.olderAgentCount ?? 0;
+  const hasAgents = (orchestrator?.agents.length ?? 0) > 0 || olderAgentCount > 0;
   const { ownerByThreadKey, ownedThreadTitleByKey } = useOrchestratorArrangement();
   const projects = useProjects();
   const { settleThread } = useThreadActions();
@@ -124,8 +155,11 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
     }
   };
 
-  const chats = projectId && standings.get(projectStandingKey({ environmentId, projectId }))?.chats;
-  if (!chats || OPEN_CHAT_STATES.every((state) => chats[state].length === 0)) {
+  if (
+    !hasAgents &&
+    OPEN_CHAT_STATES.every((state) => chats[state].length === 0) &&
+    !host?.latestRun
+  ) {
     return (
       <div className="grid gap-1 px-4 py-8 text-center text-sm">
         <p className="font-medium">
@@ -145,6 +179,17 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { agentGroups, otherChats, counts } = partitionOrchestratorChats(chats, isAgent, filter);
   const showFilterBar = counts.agents > 0 || counts.needsYou > 0;
   const showNeedsYouFilter = counts.needsYou > 0 || filter === "needs-you";
+  const attention = [
+    ...otherChats.filter(
+      ({ chat, state }) => state === "needs-you" && chat.id === threadRef.threadId,
+    ),
+    ...(agentGroups.find(({ state }) => state === "needs-you")?.entries ?? []),
+    ...otherChats.filter(
+      ({ chat, state }) => state === "needs-you" && chat.id !== threadRef.threadId,
+    ),
+  ];
+  const agentWork = agentGroups.filter(({ state }) => state !== "needs-you");
+  const otherWork = otherChats.filter(({ state }) => state !== "needs-you");
 
   const projectTitleFor = (chatProjectId: typeof projectId) =>
     chatProjectId === projectId
@@ -153,8 +198,41 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
           (project) => project.environmentId === environmentId && project.id === chatProjectId,
         )?.title;
 
+  const renderChat = ({ chat, state, isAgent }: OrchestratorChatEntry) => {
+    const ref = scopeThreadRef(environmentId, chat.id);
+    const ownChat = chat.id === threadRef.threadId;
+    const eligible = !ownChat && canSetAgent && (isAgent || canBeOrchestratorAgent(chat));
+    return (
+      <li key={chat.id} className="min-w-0">
+        <OrchestratorChatCard
+          hostRef={threadRef}
+          chat={chat}
+          state={state}
+          isAgent={isAgent}
+          ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
+          otherProjectTitle={isAgent ? projectTitleFor(chat.projectId) : undefined}
+          canSettle={canSettle && !ownChat}
+          canToggleAgent={eligible}
+          onSettle={() => void handleSettle(ref)}
+          onToggleAgent={() =>
+            void setOrchestratorAgents([
+              { ref, orchestratorThreadId: isAgent ? null : threadRef.threadId },
+            ])
+          }
+        />
+      </li>
+    );
+  };
+
+  const hostStatus = host === null ? null : orchestratorChatStatus(host);
+  const showHostStatus =
+    hostStatus !== null &&
+    filter === "all" &&
+    host?.latestRun != null &&
+    !chats["needs-you"].includes(host) &&
+    !chats.working.includes(host);
   return (
-    <div className="grid grid-cols-1 gap-3 p-2.5">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-2.5">
       {showFilterBar ? (
         <ToggleGroup
           aria-label={gt`Filter chats`}
@@ -187,7 +265,31 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
         </ToggleGroup>
       ) : null}
 
-      {agentGroups.length === 0 && otherChats.length === 0 ? (
+      {attention.length > 0 ? (
+        <section className="grid gap-1" aria-label={messages(CHAT_STATE_LABELS["needs-you"])}>
+          <h3 className="flex h-6 items-center gap-1.5 px-1 font-medium text-warning-foreground text-xs">
+            <ChatStateDot state="needs-you" />
+            <span>{messages(CHAT_STATE_LABELS["needs-you"])}</span>
+            <span className="font-normal tabular-nums">{attention.length}</span>
+          </h3>
+          <ul className="grid gap-1">{attention.map(renderChat)}</ul>
+        </section>
+      ) : null}
+      {showHostStatus ? (
+        <p className="flex flex-wrap items-baseline justify-between gap-x-2 px-1 text-xs">
+          <span className="font-medium">
+            <T>Orchestrator</T>
+          </span>
+          <span className="text-muted-foreground">
+            {orchestratorChatStatusLabel(hostStatus, messages)}
+          </span>
+        </p>
+      ) : null}
+
+      {agentGroups.length === 0 &&
+      otherChats.length === 0 &&
+      ((settled.length === 0 && olderAgentCount === 0) || filter === "needs-you") &&
+      !showHostStatus ? (
         <div className="grid justify-items-center gap-2 px-4 py-8 text-center text-sm">
           <p className="text-muted-foreground">
             {filter === "needs-you"
@@ -204,95 +306,129 @@ function ProjectChats({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
         </div>
       ) : null}
 
-      {agentGroups.length > 0 ? (
+      {agentWork.length > 0 ? (
         <div className="grid gap-3">
-          {otherChats.length > 0 ? (
+          {otherWork.length > 0 ? (
             <div className="flex items-center justify-between px-1">
               <span className="font-medium text-2xs uppercase tracking-wider text-muted-foreground">
                 <T>Orchestrator agents</T>
               </span>
               <span className="text-muted-foreground text-xs tabular-nums">
-                {agentGroups.reduce((sum, group) => sum + group.entries.length, 0)}
+                {agentWork.reduce((sum, group) => sum + group.entries.length, 0)}
               </span>
             </div>
           ) : null}
-          {agentGroups.map(({ state, entries }) => (
+          {agentWork.map(({ state, entries }) => (
             <section key={state} className="grid gap-1">
               <h3 className="flex h-6 items-center gap-1.5 px-1 font-medium text-muted-foreground text-xs">
                 <ChatStateDot state={state} />
-                <span>{messages(CHAT_STATE_LABELS[state])}</span>
+                <span>
+                  {state === "working"
+                    ? gt`In progress`
+                    : state === "idle"
+                      ? gt`Other open chats`
+                      : messages(CHAT_STATE_LABELS[state])}
+                </span>
                 <span className="font-normal tabular-nums">{entries.length}</span>
               </h3>
-              <ul className="grid gap-1">
-                {entries.map(({ chat }) => {
-                  const ref = scopeThreadRef(environmentId, chat.id);
-                  return (
-                    <li key={chat.id}>
-                      <OrchestratorChatCard
-                        hostRef={threadRef}
-                        chat={chat}
-                        state={state}
-                        isAgent
-                        ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
-                        otherProjectTitle={projectTitleFor(chat.projectId)}
-                        canSettle={canSettle}
-                        canToggleAgent={canSetAgent}
-                        onSettle={() => void handleSettle(ref)}
-                        onToggleAgent={() =>
-                          void setOrchestratorAgents([{ ref, orchestratorThreadId: null }])
-                        }
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
+              <ul className="grid gap-1">{entries.map(renderChat)}</ul>
             </section>
           ))}
         </div>
       ) : null}
 
-      {otherChats.length > 0 ? (
+      {otherWork.length > 0 ? (
         <section
           className={
-            agentGroups.length > 0 ? "grid gap-1.5 border-border/50 border-t pt-3" : "grid gap-1.5"
+            agentWork.length > 0 ? "grid gap-1.5 border-border/50 border-t pt-3" : "grid gap-1.5"
           }
         >
           <div className="flex items-center justify-between px-1">
             <h3 className="font-medium text-2xs uppercase tracking-wider text-muted-foreground">
               <T>Other project chats</T>
             </h3>
-            <span className="text-muted-foreground text-xs tabular-nums">{otherChats.length}</span>
+            <span className="text-muted-foreground text-xs tabular-nums">{otherWork.length}</span>
           </div>
-          <ul className="grid gap-1">
-            {otherChats.map(({ chat, state }) => {
-              const ref = scopeThreadRef(environmentId, chat.id);
-              const eligible = canSetAgent && canBeOrchestratorAgent(chat);
-              return (
-                <li key={chat.id}>
-                  <OrchestratorChatCard
-                    hostRef={threadRef}
-                    chat={chat}
-                    state={state}
-                    isAgent={false}
-                    ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
-                    canSettle={canSettle}
-                    canToggleAgent={eligible}
-                    onSettle={() => void handleSettle(ref)}
-                    onToggleAgent={
-                      eligible
-                        ? () =>
-                            void setOrchestratorAgents([
-                              { ref, orchestratorThreadId: threadRef.threadId },
-                            ])
-                        : undefined
-                    }
-                  />
-                </li>
-              );
-            })}
-          </ul>
+          <ul className="grid gap-1">{otherWork.map(renderChat)}</ul>
         </section>
       ) : null}
+      {filter !== "needs-you" && hasAgents ? (
+        <SettledAgents threadRef={threadRef} agents={settled} olderAgentCount={olderAgentCount} />
+      ) : null}
     </div>
+  );
+}
+
+function SettledAgents({
+  threadRef,
+  agents,
+  olderAgentCount,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly agents: readonly OrchestratorAgent[];
+  readonly olderAgentCount: number;
+}) {
+  const gt = useGT();
+  const key = threadKey(threadRef);
+  const reveal = useOrchestratorPanelStore((state) => state.revealSettledByThreadKey[key]);
+  const details = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens and focuses the native disclosure after sidebar navigation
+  useLayoutEffect(() => {
+    if (!reveal || !details.current) return;
+    details.current.open = true;
+    summary.current?.focus();
+    useOrchestratorPanelStore.getState().clearSettledReveal(threadRef);
+  }, [reveal, threadRef]);
+
+  return (
+    <details ref={details} className="border-border/50 border-t px-1 pt-2 text-xs">
+      <summary
+        ref={summary}
+        data-thread-entry-focus={scopedThreadKey(threadRef)}
+        className="cursor-pointer text-muted-foreground"
+      >
+        <T>Settled agents</T>{" "}
+        <span className="tabular-nums">
+          {olderAgentCount > 0
+            ? gt`${{ listed: agents.length }} of ${{ total: agents.length + olderAgentCount }}`
+            : agents.length}
+        </span>
+      </summary>
+      {agents.length > 0 ? (
+        <ul className="mt-1 grid gap-0.5">
+          {agents.map((agent) => (
+            <li key={agent.threadId}>
+              <Link
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(
+                  scopeThreadRef(threadRef.environmentId, agent.threadId),
+                )}
+                className="block truncate rounded-sm px-1 py-1.5 text-sm hover:bg-accent/50"
+                dir="auto"
+              >
+                {agent.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-muted-foreground">
+          <T>No settled agents yet.</T>
+        </p>
+      )}
+      <p className="mt-2 text-muted-foreground">
+        <T>
+          Chats can settle automatically after inactivity or when a pull request closes or merges.
+          Use Un-settle in a chat to put it back in the open list.
+        </T>
+      </p>
+      {olderAgentCount > 0 ? (
+        <p className="mt-2 text-muted-foreground">
+          <T>Look in the sidebar's Settled shelf for older chats. Sidebar filters apply there.</T>
+        </p>
+      ) : null}
+    </details>
   );
 }

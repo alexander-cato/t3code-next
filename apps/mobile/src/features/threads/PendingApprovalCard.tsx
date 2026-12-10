@@ -5,10 +5,14 @@ import type {
   RuntimeRequestId,
 } from "@t3tools/contracts";
 import {
+  approvalDetailNeedsExpansion,
+  approvalDetailPreview,
+  type ApprovalDetailRow,
   type ApprovalTextPart,
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  providerApprovalRows,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -46,8 +50,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
-  const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+  const providerDetails = pushHooks ? undefined : providerApprovalRows(props.approval, m);
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
       <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
@@ -71,26 +74,17 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             </View>
           ))}
         </View>
-      ) : detail ? (
-        <>
-          {detail.hiddenLength > 0 ? (
-            <>
-              <ApprovalTextScroll parts={detail.parts} />
-              <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                {gt`${plural(
-                  { count: detail.hiddenLength },
-                  {
-                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
-                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
-                  },
-                )} The text ends with:`}
-              </Text>
-              <ApprovalTextScroll parts={detail.tail} fromEnd />
-            </>
-          ) : (
-            <ApprovalTextParts parts={detail.parts} />
-          )}
-        </>
+      ) : providerDetails ? (
+        <View className="gap-2">
+          {providerDetails.rows.map((row) => (
+            <ProviderApprovalDetail key={row.label} row={row} />
+          ))}
+          {providerDetails.missing ? (
+            <Text className="text-sm text-foreground-muted">{providerDetails.missing}</Text>
+          ) : null}
+        </View>
+      ) : props.approval.detail ? (
+        <ApprovalValue value={props.approval.detail} />
       ) : null}
       {props.approval.reason ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">
@@ -151,6 +145,65 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   );
 }
 
+function ProviderApprovalDetail({ row }: { readonly row: ApprovalDetailRow }) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const expandable = approvalDetailNeedsExpansion(row.code);
+  const toggle = gt`Full text`;
+  return (
+    <View className="gap-0.5">
+      {expandable ? (
+        <Pressable
+          accessibilityLabel={`${row.label}, ${toggle}`}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          className="min-h-11 justify-center"
+          onPress={() => setExpanded((open) => !open)}
+        >
+          <Text className="text-xs text-foreground-muted">
+            {row.label} <Text className="underline">{toggle}</Text>
+          </Text>
+          {expanded ? null : (
+            <Text className="font-mono text-sm text-foreground-secondary">
+              {approvalDetailPreview(row.code)}
+            </Text>
+          )}
+        </Pressable>
+      ) : (
+        <Text className="text-xs text-foreground-muted">{row.label}</Text>
+      )}
+      {!expandable || expanded ? <ApprovalValue value={row.code} scroll={expandable} /> : null}
+    </View>
+  );
+}
+
+function ApprovalValue({ value, scroll }: { readonly value: string; readonly scroll?: boolean }) {
+  const gt = useGT();
+  const detail = approvalTextParts(value);
+  if (detail.hiddenLength === 0) {
+    return scroll ? (
+      <ApprovalTextScroll parts={detail.parts} />
+    ) : (
+      <ApprovalTextParts parts={detail.parts} />
+    );
+  }
+  return (
+    <>
+      <ApprovalTextScroll parts={detail.parts} />
+      <Text className="font-sans text-xs leading-normal text-warning-foreground">
+        {gt`${plural(
+          { count: detail.hiddenLength },
+          {
+            one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
+            other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+          },
+        )} The text ends with:`}
+      </Text>
+      <ApprovalTextScroll parts={detail.tail} fromEnd />
+    </>
+  );
+}
+
 /**
  * One end of text too long to show in full, in a box that scrolls on its own, so the note, the
  * other end and the buttons stay within reach. The end opens on its last line.
@@ -176,7 +229,7 @@ function ApprovalTextScroll(props: {
 
 function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPart> }) {
   return (
-    <Text className="font-sans text-sm leading-normal text-foreground-secondary">
+    <Text selectable className="font-sans text-sm leading-normal text-foreground-secondary">
       {props.parts.map((part, index) =>
         part.named ? (
           // Tinted only: a second font inside wrapped lines makes Android lay the text out shorter

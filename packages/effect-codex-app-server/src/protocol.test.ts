@@ -393,13 +393,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect("releases a waiting request handler when Codex resolves its request", () =>
+  it.effect("frees resolved handler slots without reopening a rejected elicitation", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
         stdio,
         onRequest: (request) =>
-          request.id === 33 ? Effect.succeed({ decision: "accept" }) : Effect.never,
+          Number(request.id) >= 33 ? Effect.succeed({ decision: "accept" }) : Effect.never,
       });
 
       const messages = Array.from({ length: 32 }, (_, index) =>
@@ -409,6 +409,12 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
           params: {},
         }),
       );
+      const elicitation = encodeUnknownJsonString({
+        id: 33,
+        method: "mcpServer/elicitation/request",
+        params: {},
+      });
+      messages.push(elicitation);
       for (let requestId = 1; requestId <= 32; requestId++) {
         messages.push(
           encodeUnknownJsonString({
@@ -418,8 +424,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         );
       }
       messages.push(
+        elicitation,
         encodeUnknownJsonString({
-          id: 33,
+          id: 34,
           method: "item/commandExecution/requestApproval",
           params: {},
         }),
@@ -428,6 +435,24 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
 
       assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
         id: 33,
+        error: { code: -32001, message: "Too many Codex requests are already active." },
+      });
+      assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
+        id: 34,
+        result: { decision: "accept" },
+      });
+
+      for (let id = 35; id < 165; id++) {
+        yield* Queue.offer(input, encodeJsonl({ id, method: "mcpServer/elicitation/request" }));
+        assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
+          id,
+          result: { decision: "accept" },
+        });
+      }
+      yield* Queue.offer(input, encoder.encode(`${elicitation}\n`));
+      yield* Queue.offer(input, encodeJsonl({ id: 165, method: "mcpServer/elicitation/request" }));
+      assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), {
+        id: 165,
         result: { decision: "accept" },
       });
     }),

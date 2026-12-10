@@ -19,6 +19,8 @@ import {
   DesktopPreviewSetZoomFactorInputSchema,
   BrowserImportResult,
   BrowserImportSource,
+  DesktopPreviewReadBrowserHistoryInput,
+  ImportedBrowserHistoryEntry,
   DesktopPreviewClearDataInputSchema,
   DesktopPreviewImportCookiesInputSchema,
   DesktopPreviewCreateTabInputSchema,
@@ -458,6 +460,26 @@ export const importBrowserCookies = DesktopIpc.makeIpcMethod({
       persistent,
       ...(namespace === undefined ? {} : { namespace }),
     });
+  }),
+});
+
+export const listBrowserHistoryImportSources = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_IMPORT_HISTORY_SOURCES_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Array(BrowserImportSource),
+  handler: Effect.fn("desktop.ipc.preview.listBrowserHistoryImportSources")(function* () {
+    const browserImport = yield* BrowserImport.BrowserImport;
+    return yield* browserImport.listHistorySources;
+  }),
+});
+
+export const readBrowserHistory = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_READ_BROWSER_HISTORY_CHANNEL,
+  payload: DesktopPreviewReadBrowserHistoryInput,
+  result: Schema.Array(ImportedBrowserHistoryEntry),
+  handler: Effect.fn("desktop.ipc.preview.readBrowserHistory")(function* (input) {
+    const browserImport = yield* BrowserImport.BrowserImport;
+    return yield* browserImport.readHistory(input);
   }),
 });
 

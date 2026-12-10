@@ -32,6 +32,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "hub",
   "notes",
+  "design",
   "issue",
   "thread",
   "linked-thread",
@@ -106,6 +107,8 @@ export type RightPanelSurface =
   | { id: "hub"; kind: "hub" }
   /** The thread's notes, pinned messages and backlinks. */
   | { id: "notes"; kind: "notes" }
+  /** The thread's project's designs. */
+  | { id: "design"; kind: "design" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -372,6 +375,8 @@ const singletonSurface = (
       return { id: "hub", kind };
     case "notes":
       return { id: "notes", kind };
+    case "design":
+      return { id: "design", kind };
     case "device":
       return { id: "device", kind };
   }

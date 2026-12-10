@@ -125,6 +125,10 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * watch keep its thread waiting; absent on watches not read since it existed.
    */
   checksPending: Schema.optional(Schema.Boolean),
+  /** Pending checks counted on the watched head, when the host returned a complete read. */
+  pendingCheckCount: Schema.optional(PositiveInt),
+  /** The forge viewer on the last watch read can approve a workflow currently on hold. */
+  viewerCanApproveWorkflows: Schema.optional(Schema.Literal(true)),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
 });

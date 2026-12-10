@@ -43,6 +43,7 @@ export interface UpdatesHarnessOptions {
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
   readonly appUpdateYml?: string;
+  readonly installedSource?: string;
   readonly earlyBuild?: Effect.Effect<Option.Option<DesktopEarlyBuilds.EarlyBuild>>;
   /** Starts from in-memory settings with this track saved, as after a restart. */
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
@@ -271,6 +272,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       if (installRecord !== undefined) return Effect.succeed(installRecord);
       if (path === "/missing/resources/app-update.yml" && options.appUpdateYml !== undefined) {
         return Effect.succeed(options.appUpdateYml);
+      }
+      if (path === "/repo/package.json" && options.installedSource !== undefined) {
+        return Effect.succeed(JSON.stringify({ t3codeCommitHash: options.installedSource }));
       }
       return path === "/missing/resources/package-type" && options.packageType !== undefined
         ? Effect.succeed(options.packageType)

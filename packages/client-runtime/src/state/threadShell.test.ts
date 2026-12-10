@@ -16,6 +16,7 @@ import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
+import type { EnvironmentShellStatus } from "./shell.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -30,6 +31,9 @@ const otherProjectId = ProjectId.make("other-project");
 function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
   const connectionPhaseAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentConnectionPhase>("connected"),
+  );
+  const shellStatusAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<EnvironmentShellStatus>("live"),
   );
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
@@ -58,11 +62,13 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     snapshotAtom,
     catalogValueAtom,
     connectionPhaseAtom,
+    shellStatusAtom,
     threadGroupsEnabledAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
       connectionPhaseAtom,
+      shellStatusAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
       threadGroupsEnabledAtom,
     }),
@@ -540,7 +546,7 @@ describe("v2 thread shell lists", () => {
   });
 
   it("lists a task a linked environment runs for a listed thread under that thread", () => {
-    const { registry, threads, snapshotAtom, catalogValueAtom } = makeHarness([
+    const { registry, threads, snapshotAtom, catalogValueAtom, shellStatusAtom } = makeHarness([
       environmentId,
       remoteEnvironmentId,
     ]);
@@ -549,6 +555,7 @@ describe("v2 thread shell lists", () => {
       ...v2ThreadShell,
       id: ThreadId.make("remote-task"),
       creationSource: "mcp" as const,
+      latestRunId: RunId.make("linked-task-run"),
       status: "running" as const,
       activityRunStatus: "running" as const,
       delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
@@ -583,6 +590,11 @@ describe("v2 thread shell lists", () => {
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(true);
+    registry.set(shellStatusAtom(remoteEnvironmentId), "synchronizing");
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(false);
+    registry.set(shellStatusAtom(remoteEnvironmentId), "live");
+    expect(registry.get(threads.threadShellAtom(parentRef))?.remoteWorking).toBe(true);
 
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {

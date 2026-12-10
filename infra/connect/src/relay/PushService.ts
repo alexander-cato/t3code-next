@@ -247,7 +247,7 @@ function shouldAlertState(
   preferences: RelayAgentAwarenessPreferences | null,
   nowMs: number,
 ): boolean {
-  if (!alertAllowedForPhase(preferences, state.phase)) return false;
+  if (state.suppressAlert || !alertAllowedForPhase(preferences, state.phase)) return false;
   if (!isTerminalPhase(state.phase)) return true;
   const updatedMs = Date.parse(state.updatedAt);
   return Number.isFinite(updatedMs) && nowMs - updatedMs <= TERMINAL_NOTIFICATION_FRESHNESS_MS;
