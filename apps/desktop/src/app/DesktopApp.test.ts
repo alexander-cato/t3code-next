@@ -372,14 +372,14 @@ it.effect.each([false, true])(
       if (serviceOwnsHome) {
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const release = vi
-              .spyOn(DesktopHomeOwner, "awaitHomeOwnershipRelease")
+            const available = vi
+              .spyOn(DesktopHomeOwner, "awaitHomeAvailable")
               .mockReturnValue(Effect.succeed(false));
             const owner = vi
               .spyOn(DesktopHomeOwner, "readLiveHomeOwner")
               .mockReturnValue(Effect.succeedSome({ pid: 1, port: 3773, serviceManaged: true }));
             return () => {
-              release.mockRestore();
+              available.mockRestore();
               owner.mockRestore();
             };
           }),
