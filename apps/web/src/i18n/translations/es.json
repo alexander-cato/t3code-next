@@ -24404,6 +24404,46 @@
   "4c4641da89267638": "El comando no está disponible en esta solicitud.",
   "fa68a93a0f8057bd": "El destino no está disponible en esta solicitud.",
   "c36ec93c4265afa5": "Texto completo",
+  "6a731b79ee6ea71e": "Informar de una ejecución programada",
+  "c03957f6fdc2c568": "Actualizar la memoria de una tarea programada",
+  "370bc10ace66d9c5": "Según la programación",
+  "d9269353a0a9437c": "Ejecutar ahora",
+  "bcb20c6328e0c894": "Webhook",
+  "2505138925cf7f7a": "No se pudo borrar la memoria",
+  "88d41ff87197b99d": "Reglas de parada no válidas",
+  "0cf09cd3c3561082": "Detener cuando",
+  "fd57ce952a2aa416": "opcional",
+  "ebefd39fe053ee5c": "El despliegue ha terminado",
+  "ccc8bcafa5a08c36": "Detener después de",
+  "3c17a1d8e5df49a6": "ejecuciones, opcional",
+  "cc84de5aae856d4e": "Sin límite",
+  "52aa52a7c13bef59": "Desactivar después de",
+  "f2e7a4f3bdfa7fb6": "ejecuciones fallidas seguidas, opcional",
+  "4fbd3406ce57b057": "Historial de ejecuciones",
+  "03365fe380dea4f3": [
+    "Historial de ejecuciones · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "15bd1df35dbfa3e5": "Las últimas ejecuciones de esta tarea y lo que informó su agente.",
+  "42efc9e2e6d00413": "Borrar memoria",
+  "be34fd580b388bc6": "Cargando ejecuciones…",
+  "914dadf434f6db5a": "Aún no hay ejecuciones.",
+  "13eabdcaa80c5bc8": "Notificado",
+  "9fc9deac7a8b3cd0": "Silencioso",
+  "388fe758a85bcd98": "El agente de cada ejecución lo comprueba y desactiva la tarea en cuanto se cumple. Los agentes también pueden dejar notas para la siguiente ejecución; consúltalas en el historial de ejecuciones.",
+  "72aa1214bb4ee4bf": [
+    "El límite de ejecuciones debe ser un número entero de 1 a ",
+    ["max"],
+    ", o quedar en blanco."
+  ],
+  "cf110ea7145c9d88": [
+    "El límite de fallos debe ser un número entero de 1 a ",
+    ["max"],
+    ", o quedar en blanco."
+  ],
   "79ebf44dd5ccdc02": "Pendiente de tu acción",
   "d7384fe73b0435f6": "Mensaje de invitado",
   "ee540a7b06dc9a0b": "CI requiere aprobación",
