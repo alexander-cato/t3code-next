@@ -118,6 +118,25 @@ export async function setOrchestratorAgents(
   }
 }
 
+/** How many of the orchestrator's agents may work at once. */
+export async function setOrchestratorAgentLimit(
+  ref: ScopedThreadRef,
+  agentLimit: number,
+): Promise<void> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    orchestratorEnvironment.setAgentLimit,
+    { environmentId: ref.environmentId, input: { orchestratorThreadId: ref.threadId, agentLimit } },
+    { label: "set orchestrator agent limit", reportFailure: false },
+  );
+  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    failureToast(
+      m(msg("Could not change how many agents work at once")),
+      squashAtomCommandFailure(result),
+    );
+  }
+}
+
 async function addToProjectOrchestrators(refs: ReadonlyArray<ScopedThreadRef>): Promise<void> {
   const { ownerByThreadKey } = readOrchestratorArrangement();
   const agents = await Promise.all(

@@ -18,6 +18,8 @@ Tell the orchestrator what you want done, or ask it a question such as "what sho
 
 Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It then checks the work and tells you the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 
+Six of its agents work at once by default. Work it starts beyond that waits in a queue at the top of its panel and starts by itself when a working agent finishes. Launches using automatic thread grouping start immediately. Change the number with **Agents at once** in the panel, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
+
 To have it follow a chat you started, choose **Add to orchestrator** in that chat's menu. **Remove from orchestrator** undoes it.
 
 ## Task stages
@@ -37,6 +39,7 @@ The orchestrator and its agents share a folder of notes, kept on the project's e
 - `preferences.md`: how you want work done. Correct the orchestrator once and it adds the rule here.
 - `notes.md`: the plan and what is queued, in progress and done.
 - `workflows/`: steps agents can reuse, such as how to run or test the app.
+- `library/`: what agents deliver besides code, such as reports, specs and research.
 
 Open **Context** in the orchestrator's panel to read the files. You can edit them on web and desktop.
 

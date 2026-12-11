@@ -13,6 +13,7 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ServerCommand,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -68,6 +69,7 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly groupedLaunches?: OrchestrationV2ServerCommand[];
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -132,8 +134,14 @@ const clientLaunchHarness = (input: {
           : undefined,
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
+      ...(input.groupedLaunches === undefined ? {} : { threadGroups: true }),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
+      dispatch: (command) =>
+        Effect.sync(() => {
+          input.groupedLaunches?.push(command);
+          return { sequence: 1, storedEvents: [] };
+        }),
       // A thread exists once a launch started it.
       getThreadShell: (threadId) => {
         if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -202,10 +210,12 @@ const clientLaunchHarness = (input: {
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
     Layer.mock(OrchestratorService)({
-      launchAgent: (agent, launch) =>
+      launchAgent: (agent, launch, queued, bypassLimit) =>
         Effect.suspend(() => {
           input.joined?.push(agent);
-          return launch;
+          return input.groupedLaunches !== undefined && queued !== undefined && !bypassLimit
+            ? Effect.succeed(null)
+            : launch;
         }),
     }),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -746,6 +756,52 @@ it.effect("an orchestrator's agent joins it, in a worktree from the remote's def
     ]);
     expect(joined).toEqual(launched.map(({ threadId }) => ({ threadId, orchestratorThreadId })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("an automatically grouped orchestrator launch starts without queueing", () =>
+  Effect.gen(function* () {
+    const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+    const groupedLaunches: OrchestrationV2ServerCommand[] = [];
+    const group = { id: "existing-group", name: "Release" };
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "auto",
+      launched,
+      groupedLaunches,
+      callerThread: {
+        id: ThreadId.make("orchestrator:launching"),
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:orchestrator",
+        archivedAt: null,
+        deletedAt: null,
+        group,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Fix login",
+        modelSelection,
+        message: "Check the login flow.",
+        workspaceStrategy: { type: "root" },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(launched).toHaveLength(1);
+    expect(groupedLaunches).toMatchObject([
+      { type: "thread.group.set", threadId: launched[0]?.threadId, group },
+    ]);
+  }),
 );
 
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>

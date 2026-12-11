@@ -3222,6 +3222,7 @@ export const layerWsRpc = (
           orchestrators.open(projectId).pipe(Effect.map((threadId) => ({ threadId }))),
         [WS_METHODS.orchestratorsBrief]: ({ projectId }) => orchestratorBriefs.watch(projectId),
         [WS_METHODS.orchestratorsSetAgent]: (input) => orchestrators.setAgent(input),
+        [WS_METHODS.orchestratorsSetAgentLimit]: (input) => orchestrators.setAgentLimit(input),
         [WS_METHODS.orchestratorsContext]: ({ orchestratorThreadId }) =>
           orchestrators.context(orchestratorThreadId),
         [WS_METHODS.orchestratorsReadFile]: ({ orchestratorThreadId, path }) =>

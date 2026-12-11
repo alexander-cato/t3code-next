@@ -1,11 +1,22 @@
 import {
+  CommandId,
   isOrchestratorThreadId,
   linkOriginIsFenced,
+  MessageId,
+  ModelSelection,
+  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2ThreadShell,
   type Orchestrator,
   type OrchestratorAgent,
-  type ProjectId,
-  type ThreadId,
+  type OrchestratorQueuedAgent,
+  ProjectId,
+  ProviderInteractionMode,
+  RuntimeMode,
+  ThreadId,
+  ThreadToolOverrides,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -17,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
@@ -25,6 +37,7 @@ import {
   exceededDispatchModeLimit,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
 import { importHubs } from "./hubImport.ts";
 import { agentNote, orchestratorNote } from "./orchestratorPrompt.ts";
 
@@ -41,6 +54,103 @@ export interface AgentRow {
 
 export interface ListedAgent extends OrchestratorAgent {
   readonly orchestratorThreadId: ThreadId;
+}
+
+/** The launch a queued agent starts with: one with nothing that must happen at call time. */
+const QueuedLaunch = Schema.Struct({
+  commandId: CommandId,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  title: Schema.String,
+  generateTitle: Schema.optionalKey(Schema.Boolean),
+  titleRenamed: Schema.optionalKey(Schema.Boolean),
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  toolOverrides: Schema.optionalKey(ThreadToolOverrides),
+  workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  initialMessage: Schema.Struct({
+    messageId: Schema.optionalKey(MessageId),
+    senderThreadId: Schema.optionalKey(ThreadId),
+    text: Schema.String,
+    attachments: Schema.Tuple([]),
+    outputSchema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+  }),
+  createdBy: OrchestrationV2Actor,
+  creationSource: OrchestrationV2CreationSource,
+});
+export type QueuedLaunch = typeof QueuedLaunch.Type;
+const QueuedLaunchJson = Schema.fromJsonString(QueuedLaunch);
+const decodeQueuedLaunch = Schema.decodeUnknownOption(QueuedLaunch);
+const readQueuedLaunch = Schema.decodeEffect(QueuedLaunchJson);
+const writeQueuedLaunch = Schema.encodeEffect(QueuedLaunchJson);
+
+/**
+ * The launch as it can wait in a queue, or undefined when it holds something only valid now, such
+ * as uploaded attachments or a linked environment's word.
+ */
+const definedOnly = (value: object) =>
+  Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
+
+export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefined => {
+  const {
+    commandId,
+    threadId,
+    projectId,
+    title,
+    generateTitle,
+    titleRenamed,
+    modelSelection,
+    runtimeMode,
+    interactionMode,
+    toolOverrides,
+    workspaceStrategy,
+    initialMessage,
+    createdBy,
+    creationSource,
+    ...rest
+  } = input;
+  if (
+    threadId === undefined ||
+    initialMessage === undefined ||
+    initialMessage.attachments.length > 0 ||
+    initialMessage.context !== undefined ||
+    initialMessage.scheduledTaskId !== undefined ||
+    Object.values(rest).some((value) => value !== undefined)
+  ) {
+    return undefined;
+  }
+  const decoded = decodeQueuedLaunch(
+    definedOnly({
+      commandId,
+      threadId,
+      projectId,
+      title,
+      generateTitle,
+      titleRenamed,
+      modelSelection,
+      runtimeMode,
+      interactionMode,
+      toolOverrides,
+      workspaceStrategy,
+      initialMessage: definedOnly({
+        messageId: initialMessage.messageId,
+        senderThreadId: initialMessage.senderThreadId,
+        text: initialMessage.text,
+        attachments: [],
+        outputSchema: initialMessage.outputSchema,
+      }),
+      createdBy,
+      creationSource,
+    }),
+  );
+  return decoded._tag === "Some" ? decoded.value : undefined;
+};
+
+export interface QueueRow extends OrchestratorQueuedAgent {
+  readonly id: number;
+  readonly orchestratorThreadId: ThreadId;
+  readonly launch: QueuedLaunch;
 }
 
 /** Working, queued, or waiting on its own subagents. A pull request watch holds nothing. */
@@ -100,6 +210,19 @@ export class OrchestratorStore extends Context.Service<
     readonly add: (row: AgentRow) => Effect.Effect<void>;
     readonly remove: (threadId: ThreadId) => Effect.Effect<void>;
     readonly setReported: (row: AgentRow, reported: string | null) => Effect.Effect<void>;
+    /** Every orchestrator's queued launches, oldest first. */
+    readonly queue: Effect.Effect<ReadonlyArray<QueueRow>>;
+    readonly queuedThreadIds: (
+      orchestratorThreadId: ThreadId,
+    ) => Effect.Effect<readonly ThreadId[]>;
+    readonly isQueued: (id: number) => Effect.Effect<boolean>;
+    /** Keeps the first launch queued under its thread id, so a retried launch queues once. */
+    readonly enqueue: (orchestratorThreadId: ThreadId, launch: QueuedLaunch) => Effect.Effect<void>;
+    readonly dequeue: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** How many of the project's orchestrator agents may work at once. */
+    readonly agentLimit: (projectId: ProjectId) => Effect.Effect<number>;
+    readonly agentLimits: Effect.Effect<ReadonlyMap<ProjectId, number>>;
+    readonly setAgentLimit: (projectId: ProjectId, limit: number) => Effect.Effect<void>;
     /** Kept per project, so it outlives the chat. */
     readonly directory: (projectId: ProjectId) => string;
     /**
@@ -173,6 +296,51 @@ const make = Effect.gen(function* () {
     return isLive(shell) ? shell : null;
   });
 
+  const queue = sql<{
+    readonly id: number;
+    readonly threadId: ThreadId;
+    readonly orchestratorThreadId: ThreadId;
+    readonly title: string;
+    readonly launch: string;
+    readonly queuedAt: string;
+  }>`
+    SELECT id, thread_id AS threadId, orchestrator_thread_id AS orchestratorThreadId, title, launch,
+           queued_at AS queuedAt
+    FROM orchestrator_queue
+    ORDER BY id
+  `.pipe(
+    Effect.orDie,
+    Effect.flatMap((rows) =>
+      Effect.forEach(rows, (row) =>
+        readQueuedLaunch(row.launch).pipe(
+          Effect.map((launch): QueueRow[] => [{ ...row, launch }]),
+          // Written by this code, so only a later schema could fail to read it; leave it alone.
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read a queued agent", {
+              threadId: row.threadId,
+              cause,
+            }).pipe(Effect.as([])),
+          ),
+        ),
+      ),
+    ),
+    Effect.map((rows) => rows.flat()),
+  );
+
+  const agentLimits = sql<{ readonly projectId: ProjectId; readonly agentLimit: number }>`
+    SELECT project_id AS projectId, agent_limit AS agentLimit FROM orchestrator_agent_limits
+  `.pipe(
+    Effect.orDie,
+    Effect.map((rows) => new Map(rows.map((row) => [row.projectId, row.agentLimit]))),
+  );
+  const agentLimit = (projectId: ProjectId) =>
+    agentLimits.pipe(
+      Effect.map((limits) => limits.get(projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT),
+    );
+
+  const describeQueued = (row: QueueRow) =>
+    `- ${JSON.stringify(row.title)} ${row.threadId}: queued, no chat until an agent finishes`;
+
   const describeChat = (shell: OrchestrationV2ThreadShell) =>
     `- ${JSON.stringify(shell.title)} ${shell.id}: ${chatState(shell)}`;
 
@@ -190,6 +358,8 @@ const make = Effect.gen(function* () {
       lines.push(`${describeChat(shell)}${row.addedBy === "user" ? ", added by the user" : ""}`);
     }
     if (more > 0) lines.push(`- and ${more} more: t3_orchestrator action list`);
+    for (const row of yield* queue)
+      if (row.orchestratorThreadId === id) lines.push(describeQueued(row));
     return lines;
   });
 
@@ -245,8 +415,16 @@ const make = Effect.gen(function* () {
           WHERE project_id = ${projectId} AND thread_id LIKE 'orchestrator:%'
             AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)
         )
-      `.pipe(Effect.orDie);
-    }),
+      `;
+      yield* sql`
+        UPDATE orchestrator_queue SET orchestrator_thread_id = ${id}
+        WHERE orchestrator_thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          WHERE project_id = ${projectId} AND thread_id LIKE 'orchestrator:%'
+            AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)
+        )
+      `;
+    }, Effect.orDie),
     projectChats,
     add: Effect.fnUntraced(function* (row) {
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -263,6 +441,41 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE orchestrator_agents SET reported = ${reported}
         WHERE thread_id = ${row.threadId} AND orchestrator_thread_id = ${row.orchestratorThreadId}
+      `.pipe(Effect.orDie);
+    }),
+    queue,
+    queuedThreadIds: Effect.fnUntraced(function* (orchestratorThreadId) {
+      const rows = yield* sql<{ readonly threadId: ThreadId }>`
+        SELECT thread_id AS threadId FROM orchestrator_queue
+        WHERE orchestrator_thread_id = ${orchestratorThreadId}
+      `.pipe(Effect.orDie);
+      return rows.map((row) => row.threadId);
+    }),
+    isQueued: Effect.fnUntraced(function* (id) {
+      const rows = yield* sql`SELECT 1 FROM orchestrator_queue WHERE id = ${id}`.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    enqueue: Effect.fnUntraced(function* (orchestratorThreadId, launch) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const encoded = yield* writeQueuedLaunch(launch);
+      yield* sql`
+        INSERT OR IGNORE INTO orchestrator_queue
+          (thread_id, orchestrator_thread_id, title, launch, queued_at)
+        VALUES (${launch.threadId}, ${orchestratorThreadId}, ${launch.title}, ${encoded}, ${now})
+      `;
+    }, Effect.orDie),
+    dequeue: Effect.fnUntraced(function* (threadId) {
+      const removed = yield* sql<{ readonly threadId: ThreadId }>`
+        DELETE FROM orchestrator_queue WHERE thread_id = ${threadId} RETURNING thread_id AS threadId
+      `.pipe(Effect.orDie);
+      return removed.length > 0;
+    }),
+    agentLimit,
+    agentLimits,
+    setAgentLimit: Effect.fnUntraced(function* (projectId, limit) {
+      yield* sql`
+        INSERT OR REPLACE INTO orchestrator_agent_limits (project_id, agent_limit)
+        VALUES (${projectId}, ${limit})
       `.pipe(Effect.orDie);
     }),
     directory,
@@ -293,6 +506,7 @@ const make = Effect.gen(function* () {
         if (orchestrator.id === threadId) {
           return orchestratorNote(
             context,
+            yield* agentLimit(orchestrator.projectId),
             yield* roster(threadId),
             yield* otherChats(orchestrator.projectId),
           );

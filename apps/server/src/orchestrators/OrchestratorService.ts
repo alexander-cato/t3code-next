@@ -13,7 +13,9 @@ import {
   OrchestratorError,
   type OrchestratorFileContent,
   type OrchestratorList,
+  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
   type OrchestratorSetAgentInput,
+  type OrchestratorSetAgentLimitInput,
   type OrchestratorWriteFileInput,
   type ProjectId,
   resolveProjectProviderInstanceEnabled,
@@ -26,6 +28,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -60,6 +63,8 @@ import {
   isAgentBusy,
   isFenced,
   OrchestratorStore,
+  type QueuedLaunch,
+  type QueueRow,
 } from "./OrchestratorStore.ts";
 
 /** A turn the user started may be a conversation, and a cut-off one may resume by itself. */
@@ -134,15 +139,25 @@ export class OrchestratorService extends Context.Service<
     readonly open: (projectId: ProjectId) => Effect.Effect<ThreadId, OrchestratorError>;
     /** True once the request is satisfied. A project awaiting a provider may try again. */
     readonly provision: (projectId: ProjectId) => Effect.Effect<boolean, OrchestratorError>;
+    /** With `caller`, an agent's request: it may drop only the launches its own chat queued. */
     readonly setAgent: (
       input: OrchestratorSetAgentInput,
       addedBy?: AgentRow["addedBy"],
+      caller?: ThreadId,
     ) => Effect.Effect<void, OrchestratorError>;
-    /** Runs a launch whose thread joins `orchestratorThreadId` before its first turn. */
+    /**
+     * Runs a launch whose thread joins `orchestratorThreadId` before its first turn. With `queued`,
+     * a launch past the orchestrator's agent limit waits in its queue instead, and gives null.
+     */
     readonly launchAgent: <A, E, R>(
       agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
       launch: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E, R>;
+      queued?: QueuedLaunch,
+      bypassLimit?: boolean,
+    ) => Effect.Effect<A | null, E, R>;
+    readonly setAgentLimit: (
+      input: OrchestratorSetAgentLimitInput,
+    ) => Effect.Effect<void, OrchestratorError>;
     readonly context: (
       orchestratorThreadId: ThreadId,
     ) => Effect.Effect<OrchestratorContextResult, OrchestratorError>;
@@ -199,6 +214,8 @@ const make = Effect.gen(function* () {
 
   const readList = Effect.gen(function* () {
     const agents = yield* store.listedAgents;
+    const queue = yield* store.queue;
+    const limits = yield* store.agentLimits;
     const orchestrators = yield* Effect.forEach(
       yield* store.orchestrators,
       Effect.fnUntraced(function* (orchestrator) {
@@ -211,6 +228,10 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.provide(files));
         return {
           ...orchestrator,
+          agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+          queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt }) =>
+            orchestratorThreadId === orchestrator.threadId ? [{ threadId, title, queuedAt }] : [],
+          ),
           agents: [
             ...own.filter((agent) => !agent.settled),
             ...settled.slice(0, LISTED_SETTLED_AGENTS),
@@ -559,6 +580,7 @@ const make = Effect.gen(function* () {
       for (const row of yield* store.agents) watched.add(row.threadId);
       for (const { threadId } of yield* store.orchestrators) yield* keepUnsettled(threadId);
       return yield* sweep.pipe(
+        Effect.andThen(drain),
         Effect.andThen(publish),
         Effect.catchCause((cause) => Effect.logWarning("Could not check orchestrators", { cause })),
         Effect.andThen(
@@ -654,8 +676,26 @@ const make = Effect.gen(function* () {
   });
 
   const setAgent = Effect.fn("OrchestratorService.setAgent")(
-    function* (input: OrchestratorSetAgentInput, addedBy: AgentRow["addedBy"] = "user") {
+    function* (
+      input: OrchestratorSetAgentInput,
+      addedBy: AgentRow["addedBy"] = "user",
+      caller?: ThreadId,
+    ) {
       const { threadId, orchestratorThreadId } = input;
+      const queued =
+        orchestratorThreadId === null
+          ? (yield* store.queue).find((row) => row.threadId === threadId)
+          : undefined;
+      if (queued !== undefined) {
+        if (caller !== undefined && caller !== queued.orchestratorThreadId) {
+          return yield* new OrchestratorError({
+            message: "Only the orchestrator that queued a launch can drop it.",
+          });
+        }
+        yield* store.dequeue(threadId);
+        yield* publish;
+        return;
+      }
       const owner = yield* store.ownerOf(threadId);
       if (owner === orchestratorThreadId) return;
       if (orchestratorThreadId === null) {
@@ -684,25 +724,186 @@ const make = Effect.gen(function* () {
     publicError("Could not change this chat's orchestrator."),
   );
 
-  const launchAgent = Effect.fn("OrchestratorService.launchAgent")(function* <A, E, R>(
+  const startAgent = Effect.fn("OrchestratorService.startAgent")(function* <A, E, R>(
     agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
     launch: Effect.Effect<A, E, R>,
+    cleanupOnFailure = true,
   ) {
     // A retried launch keeps its row, and what was already reported.
     const joined = (yield* store.ownerOf(agent.threadId)) !== null;
     if (!joined) yield* store.add({ ...agent, addedBy: "orchestrator", reported: null });
     const result = yield* launch.pipe(
       Effect.tapError(() =>
-        threads.getThreadShell(agent.threadId).pipe(
-          Effect.flatMap((shell) =>
-            shell === null && !joined ? store.remove(agent.threadId) : Effect.void,
-          ),
-          Effect.ignore,
-        ),
+        cleanupOnFailure && !joined
+          ? threads.getThreadShell(agent.threadId).pipe(
+              Effect.flatMap((shell) =>
+                shell === null ? store.remove(agent.threadId) : Effect.void,
+              ),
+              Effect.ignore,
+            )
+          : Effect.void,
       ),
     );
     yield* notice(agent.threadId);
     return result;
+  });
+
+  /** Accepted launches, keyed by their thread so retries share the reservation. */
+  const starting = new Map<
+    ThreadId,
+    { readonly owner: ThreadId; readonly newMembership: boolean; attempts: number }
+  >();
+
+  /** The agents it launched that are working now. Chats the user added don't count. */
+  const workingAgents = Effect.fnUntraced(function* (orchestratorThreadId: ThreadId) {
+    const active = new Set<ThreadId>();
+    for (const [threadId, reservation] of starting) {
+      if (reservation.owner === orchestratorThreadId) active.add(threadId);
+    }
+    for (const agent of yield* store.listedAgents) {
+      if (
+        agent.orchestratorThreadId !== orchestratorThreadId ||
+        agent.addedBy !== "orchestrator" ||
+        agent.settled
+      ) {
+        continue;
+      }
+      const shell = yield* liveShell(agent.threadId);
+      if (shell !== null && isAgentBusy(shell)) active.add(agent.threadId);
+    }
+    return active.size;
+  });
+
+  const launchAgent = Effect.fn("OrchestratorService.launchAgent")(function* <A, E, R>(
+    agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
+    launch: Effect.Effect<A, E, R>,
+    queued?: QueuedLaunch,
+    bypassLimit = false,
+  ) {
+    return yield* Effect.acquireUseRelease(
+      Effect.gen(function* () {
+        const reservation = starting.get(agent.threadId);
+        if (reservation !== undefined) {
+          reservation.attempts++;
+          return "reserved" as const;
+        }
+        // The drain may have started this thread since the caller checked for a retry.
+        const existing = yield* threads.getThreadShell(agent.threadId);
+        if (existing !== null && existing.deletedAt === null) return "direct" as const;
+        const queue = yield* store.queuedThreadIds(agent.orchestratorThreadId);
+        // A retry of a queued launch stays queued once.
+        if (queue.includes(agent.threadId)) return "queued" as const;
+        if (queued === undefined) return "direct" as const;
+        const orchestrator = yield* liveShell(agent.orchestratorThreadId);
+        if (orchestrator === null) return "direct" as const;
+        // Behind what already waits, so the queue keeps its order.
+        if (
+          !bypassLimit &&
+          (queue.length > 0 ||
+            (yield* workingAgents(agent.orchestratorThreadId)) >=
+              (yield* store.agentLimit(orchestrator.projectId)))
+        ) {
+          yield* store.enqueue(agent.orchestratorThreadId, queued);
+          yield* Queue.offer(wake, undefined);
+          return "queued" as const;
+        }
+        starting.set(agent.threadId, {
+          owner: agent.orchestratorThreadId,
+          newMembership: (yield* store.ownerOf(agent.threadId)) === null,
+          attempts: 1,
+        });
+        return "reserved" as const;
+      }).pipe(Effect.orDie, lock.withPermits(1)),
+      (admission) =>
+        admission === "queued"
+          ? publish.pipe(Effect.ignore, Effect.as(null))
+          : startAgent(agent, launch, admission !== "reserved"),
+      (admission) =>
+        Effect.gen(function* () {
+          if (admission !== "reserved") return;
+          const reservation = starting.get(agent.threadId);
+          if (reservation === undefined) return;
+          reservation.attempts--;
+          if (reservation.attempts > 0) return;
+          starting.delete(agent.threadId);
+          if (reservation.newMembership) {
+            const shell = yield* threads.getThreadShell(agent.threadId).pipe(Effect.option);
+            if (
+              Option.isSome(shell) &&
+              shell.value === null &&
+              (yield* store.ownerOf(agent.threadId)) === reservation.owner
+            ) {
+              yield* store.remove(agent.threadId);
+            }
+          }
+          yield* Queue.offer(wake, undefined);
+        }).pipe(lock.withPermits(1)),
+    );
+  });
+
+  const reportUnstarted = Effect.fn("OrchestratorService.reportUnstarted")(function* (
+    row: QueueRow,
+    reason: string,
+  ) {
+    const id = `orchestrator-unstarted:${row.threadId}`;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(id),
+      threadId: row.orchestratorThreadId,
+      messageId: MessageId.make(`message:${id}`),
+      text: `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`,
+      notification: {
+        source: { kind: "subagent" },
+        outcome: "failed",
+        summary: `${row.title.trim() || "Agent"} could not start`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
+  const drainRow = Effect.fnUntraced(function* (row: QueueRow) {
+    const id = row.orchestratorThreadId;
+    // Canceling and requeueing keeps the thread ID but replaces the queue entry.
+    if (!(yield* store.isQueued(row.id))) return true;
+    const orchestrator = yield* liveShell(id);
+    if (
+      orchestrator === null ||
+      (yield* workingAgents(id)) >= (yield* store.agentLimit(orchestrator.projectId))
+    ) {
+      return false;
+    }
+    // The launch replays its command id, so one repeated after a crash starts nothing twice.
+    yield* startAgent(
+      { threadId: row.threadId, orchestratorThreadId: id },
+      launches.launch(row.launch),
+    ).pipe(
+      Effect.catchCause((cause) => {
+        const error = Cause.squash(cause);
+        return Effect.logWarning("Could not start a queued agent", {
+          threadId: row.threadId,
+          cause,
+        }).pipe(
+          Effect.andThen(
+            reportUnstarted(row, error instanceof Error ? error.message : "The launch failed."),
+          ),
+          Effect.ignore,
+        );
+      }),
+    );
+    yield* store.dequeue(row.threadId);
+    return true;
+  }, lock.withPermits(1));
+
+  const drain = Effect.gen(function* () {
+    const blocked = new Set<ThreadId>();
+    for (const row of yield* store.queue) {
+      if (!blocked.has(row.orchestratorThreadId) && !(yield* drainRow(row))) {
+        blocked.add(row.orchestratorThreadId);
+      }
+    }
   });
 
   return OrchestratorService.of({
@@ -716,6 +917,15 @@ const make = Effect.gen(function* () {
     }),
     setAgent,
     launchAgent,
+    setAgentLimit: Effect.fn("OrchestratorService.setAgentLimit")(
+      function* ({ orchestratorThreadId, agentLimit }) {
+        const { projectId } = yield* requireOrchestrator(orchestratorThreadId);
+        yield* store.setAgentLimit(projectId, agentLimit);
+        yield* Queue.offer(wake, undefined);
+      },
+      lock.withPermits(1),
+      publicError("Could not change how many agents work at once."),
+    ),
     context: Effect.fn("OrchestratorService.context")(function* (id) {
       const directory = store.directory((yield* requireOrchestrator(id)).projectId);
       const listed = yield* OrchestratorContext.listFiles(directory).pipe(Effect.provide(files));

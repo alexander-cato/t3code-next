@@ -22,6 +22,20 @@ export const OrchestratorAgent = Schema.Struct({
 });
 export type OrchestratorAgent = typeof OrchestratorAgent.Type;
 
+export const ORCHESTRATOR_DEFAULT_AGENT_LIMIT = 6;
+export const ORCHESTRATOR_MAX_AGENT_LIMIT = 20;
+export const OrchestratorAgentLimit = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: ORCHESTRATOR_MAX_AGENT_LIMIT }),
+);
+
+/** An agent the orchestrator launched while its limit was reached. It has no chat until it starts. */
+export const OrchestratorQueuedAgent = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  queuedAt: IsoDateTime,
+});
+export type OrchestratorQueuedAgent = typeof OrchestratorQueuedAgent.Type;
+
 /** A project's coordinator chat. Deleting or archiving it lets the next open start a fresh one. */
 export const Orchestrator = Schema.Struct({
   threadId: ThreadId,
@@ -34,6 +48,10 @@ export const Orchestrator = Schema.Struct({
   olderAgentCount: NonNegativeInt,
   /** The newest change in the shared context folder, or null while it is empty. */
   contextUpdatedAt: Schema.NullOr(IsoDateTime),
+  /** How many of its agents may work at once. Absent from servers without a queue. */
+  agentLimit: Schema.optional(OrchestratorAgentLimit),
+  /** Launches waiting for one of those agents to finish, oldest first. */
+  queue: Schema.optional(Schema.Array(OrchestratorQueuedAgent)),
 });
 export type Orchestrator = typeof Orchestrator.Type;
 
@@ -56,12 +74,22 @@ export const OrchestratorBrief = Schema.Struct({
 });
 export type OrchestratorBrief = typeof OrchestratorBrief.Type;
 
-/** Adds a chat to an orchestrator, moving it from another one if needed. Null removes it. */
+/**
+ * Adds a chat to an orchestrator, moving it from another one if needed. Null removes it, or drops a
+ * queued launch that has not started.
+ */
 export const OrchestratorSetAgentInput = Schema.Struct({
   threadId: ThreadId,
   orchestratorThreadId: Schema.NullOr(ThreadId),
 });
 export type OrchestratorSetAgentInput = typeof OrchestratorSetAgentInput.Type;
+
+/** Kept per project, so it outlives the orchestrator chat. */
+export const OrchestratorSetAgentLimitInput = Schema.Struct({
+  orchestratorThreadId: ThreadId,
+  agentLimit: OrchestratorAgentLimit,
+});
+export type OrchestratorSetAgentLimitInput = typeof OrchestratorSetAgentLimitInput.Type;
 
 /** Relative to the context folder, with forward slashes. */
 const ContextPath = TrimmedNonEmptyString.check(Schema.isMaxLength(512));

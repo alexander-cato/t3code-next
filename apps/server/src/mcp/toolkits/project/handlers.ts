@@ -28,6 +28,7 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
+import { queueableLaunch } from "../../../orchestrators/OrchestratorStore.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -561,7 +562,7 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      const launch = ThreadMessageIntake.launchThread({
+      const launchInput: ThreadLaunch.ThreadLaunchInput = {
         commandId,
         threadId,
         projectId,
@@ -595,7 +596,8 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
           : { workflowRun: input.workflowRun }),
-      }).pipe(
+      };
+      const launch = ThreadMessageIntake.launchThread(launchInput).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
             return new OrchestratorMcpFailure({
@@ -623,9 +625,23 @@ const launchesThread = McpToolAccess.startsThreads(
         ? launch
         : OrchestratorService.pipe(
             Effect.flatMap((orchestrators) =>
-              orchestrators.launchAgent({ threadId, orchestratorThreadId }, launch),
+              orchestrators.launchAgent(
+                { threadId, orchestratorThreadId },
+                launch,
+                replaying ? undefined : queueableLaunch(launchInput),
+                scope.threadGroups === true,
+              ),
             ),
           );
+      if (result === null)
+        return {
+          threadId,
+          projectId,
+          modelSelection,
+          runId: null,
+          status: null,
+          queued: true,
+        };
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only

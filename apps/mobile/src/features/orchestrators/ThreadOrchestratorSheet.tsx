@@ -23,6 +23,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  ORCHESTRATOR_MAX_AGENT_LIMIT,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { TaskStagePosition } from "@t3tools/shared/taskStages";
@@ -268,6 +269,7 @@ function Chats(props: {
   const hostStatus = host === null ? null : orchestratorChatStatus(host);
   return (
     <>
+      {props.state === null ? <Queue orchestrator={props.orchestrator} /> : null}
       {sections.length > 0 || (props.state === null && settled.length > 0) ? null : props.state ===
         null ? (
         <Note>
@@ -507,6 +509,88 @@ function ChatReason({ detail }: { readonly detail: string | undefined }) {
       {detail}
     </Text>
   ) : null;
+}
+
+/** How many agents work at once, and the launches waiting for one of them to finish. */
+function Queue({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrator }) {
+  const gt = useGT();
+  const m = useMessages();
+  const { environmentId, agentLimit, queue = [] } = orchestrator;
+  const canSet = useCanSetOrchestratorAgent(environmentId);
+  const setAgent = useSetOrchestratorAgent();
+  const setLimit = useAtomCommand(orchestratorEnvironment.setAgentLimit, { reportFailure: false });
+  // Older servers have no queue.
+  if (agentLimit === undefined) return null;
+  const change = async (next: number) => {
+    void Haptics.selectionAsync();
+    const result = await setLimit({
+      environmentId,
+      input: { orchestratorThreadId: orchestrator.threadId, agentLimit: next },
+    });
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`Could not change how many agents work at once`,
+      errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+    );
+  };
+  return (
+    <ListSection
+      title={gt({ context: "launches waiting for a free agent" })`Queue`}
+      footer={queue.length > 0 ? gt`Each starts when a working agent finishes.` : undefined}
+    >
+      <View className="min-h-14 flex-row items-center gap-3 px-4">
+        <Text className="min-w-0 flex-1 text-base text-foreground">
+          <T>Agents at once</T>
+        </Text>
+        {canSet ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Fewer agents at once`}
+            disabled={agentLimit <= 1}
+            className="size-11 items-center justify-center active:opacity-60 disabled:opacity-40"
+            onPress={() => void change(agentLimit - 1)}
+          >
+            <SymbolView name="minus" size={16} tintColorClassName="accent-icon" />
+          </Pressable>
+        ) : null}
+        <Text className="min-w-6 text-center text-base tabular-nums text-foreground">
+          {agentLimit}
+        </Text>
+        {canSet ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`More agents at once`}
+            disabled={agentLimit >= ORCHESTRATOR_MAX_AGENT_LIMIT}
+            className="size-11 items-center justify-center active:opacity-60 disabled:opacity-40"
+            onPress={() => void change(agentLimit + 1)}
+          >
+            <SymbolView name="plus" size={16} tintColorClassName="accent-icon" />
+          </Pressable>
+        ) : null}
+      </View>
+      {queue.map((entry) => (
+        <ActionRow
+          key={entry.threadId}
+          icon="clock"
+          label={entry.title}
+          description={chatDescription(
+            gt({ context: "a launch waiting for a free agent" })`Queued`,
+            relativeTime(entry.queuedAt, undefined, m),
+          )}
+          onPress={undefined}
+          action={
+            canSet
+              ? {
+                  title: gt`Remove from queue`,
+                  destructive: true,
+                  run: () => void setAgent.remove({ environmentId, threadId: entry.threadId }),
+                }
+              : null
+          }
+        />
+      ))}
+    </ListSection>
+  );
 }
 
 function Listening({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrator }) {

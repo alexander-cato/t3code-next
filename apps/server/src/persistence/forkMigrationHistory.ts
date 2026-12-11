@@ -7,6 +7,7 @@ import HubTaskPages from "./ForkMigrations/126_HubTaskPages.ts";
 import OrchestratorAgents from "./ForkMigrations/127_OrchestratorAgents.ts";
 import Designs from "./ForkMigrations/128_Designs.ts";
 import ProjectOrchestratorProvisioning from "./ForkMigrations/129_ProjectOrchestratorProvisioning.ts";
+import OrchestratorQueue from "./ForkMigrations/130_OrchestratorQueue.ts";
 
 export const forkLedger = "t3_fork_migrations";
 export const forkEntries = [
@@ -17,6 +18,7 @@ export const forkEntries = [
   [127, "OrchestratorAgents", OrchestratorAgents],
   [128, "Designs", Designs],
   [129, "ProjectOrchestratorProvisioning", ProjectOrchestratorProvisioning],
+  [130, "OrchestratorQueue", OrchestratorQueue],
 ] as const;
 
 export const forkManifest = forkEntries.map(([id, name]) => [id, name] as const);

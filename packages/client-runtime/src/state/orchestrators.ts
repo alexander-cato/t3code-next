@@ -137,6 +137,10 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
       label: "environment-data:orchestrators:set-agent",
       tag: WS_METHODS.orchestratorsSetAgent,
     }),
+    setAgentLimit: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestrators:set-agent-limit",
+      tag: WS_METHODS.orchestratorsSetAgentLimit,
+    }),
     context,
     readFile,
     writeFile: createEnvironmentRpcCommand(runtime, {

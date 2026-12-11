@@ -116,6 +116,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Watching a brief has a model write it.
   [WS_METHODS.orchestratorsBrief]: AuthOrchestrationOperateScope,
   [WS_METHODS.orchestratorsSetAgent]: AuthOrchestrationOperateScope,
+  [WS_METHODS.orchestratorsSetAgentLimit]: AuthOrchestrationOperateScope,
   [WS_METHODS.orchestratorsWriteFile]: AuthFilesystemWriteScope,
   [WS_METHODS.threadNotesSetBody]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadNotesPin]: AuthOrchestrationOperateScope,

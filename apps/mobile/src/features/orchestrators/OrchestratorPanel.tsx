@@ -199,6 +199,14 @@ export function OrchestratorPanel(props: {
                 </Text>
               </View>
             ) : null}
+            {(orchestrator?.queue?.length ?? 0) > 0 ? (
+              <OpenSheetButton
+                thread={ref}
+                params={{ tab: "chats" }}
+                label={gt`${{ count: orchestrator?.queue?.length ?? 0 }} queued`}
+                className="text-foreground-muted"
+              />
+            ) : null}
             {orchestrator === null ? null : <ListeningButton orchestrator={orchestrator} />}
           </View>
           {briefOpen ? <BriefAge brief={brief} /> : null}

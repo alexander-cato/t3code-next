@@ -143,6 +143,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.orchestratorsOpen]: "orchestrators",
   [WS_METHODS.orchestratorsBrief]: "orchestrators",
   [WS_METHODS.orchestratorsSetAgent]: "orchestrators",
+  [WS_METHODS.orchestratorsSetAgentLimit]: "orchestrators",
   [WS_METHODS.orchestratorsContext]: "orchestrators",
   [WS_METHODS.orchestratorsReadFile]: "orchestrators",
   [WS_METHODS.orchestratorsWriteFile]: "orchestrators",

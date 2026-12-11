@@ -24,18 +24,33 @@ export const layer = McpToolAccess.toLayer(OrchestratorAgentsToolkit, {
     McpToolAccess.writesThreads(
       (input: Input) => [input.threadId, input.orchestratorThreadId],
       Effect.fnUntraced(function* (input: Input) {
-        if (input.threadId === undefined)
-          return yield* invalid(`${input.action} needs a threadId.`);
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_orchestrator");
+        if (input.action === "limit") {
+          if (input.agentLimit === undefined) return yield* invalid("limit needs an agentLimit.");
+          yield* (yield* OrchestratorService)
+            .setAgentLimit({
+              orchestratorThreadId: input.orchestratorThreadId ?? caller.thread.threadId,
+              agentLimit: input.agentLimit,
+            })
+            .pipe(Effect.mapError(refused));
+          return { agentLimit: input.agentLimit };
+        }
+        if (input.threadId === undefined)
+          return yield* invalid(`${input.action} needs a threadId.`);
+        // A queued launch has no chat yet for the access check above to see, so its owner decides.
         yield* (yield* OrchestratorService)
-          .setAgent({
-            threadId: input.threadId,
-            orchestratorThreadId:
-              input.action === "remove"
-                ? null
-                : (input.orchestratorThreadId ?? caller.thread.threadId),
-          })
+          .setAgent(
+            {
+              threadId: input.threadId,
+              orchestratorThreadId:
+                input.action === "remove"
+                  ? null
+                  : (input.orchestratorThreadId ?? caller.thread.threadId),
+            },
+            undefined,
+            caller.thread.threadId,
+          )
           .pipe(Effect.mapError(refused));
         return { threadId: input.threadId };
       }),

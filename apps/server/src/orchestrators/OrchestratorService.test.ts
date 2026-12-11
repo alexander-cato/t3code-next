@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   isOrchestratorThreadId,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -17,7 +18,10 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -101,6 +105,10 @@ const setup = Effect.gen(function* () {
   const reports = yield* Queue.unbounded<Report>();
   /** The engine answers a refused command id the same way ever after. */
   const refuse = { next: false, ids: new Set<string>(), seen: yield* Queue.unbounded<string>() };
+  const started = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
+  const queuedLaunch = {
+    before: (_: ThreadLaunch.ThreadLaunchInput): Effect.Effect<void> => Effect.void,
+  };
 
   const put = (id: ThreadId, shell: Shell) => {
     shells.set(id, { ...liveThreadShell(id), latestRunId: null, ...idle, ...shell });
@@ -239,10 +247,15 @@ const setup = Effect.gen(function* () {
             ).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
-          launch: ({ threadId, projectId, title }) =>
-            insertThread(threadId!, { projectId, title }).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-              Effect.orDie,
+          launch: (input) =>
+            queuedLaunch.before(input).pipe(
+              Effect.andThen(
+                insertThread(input.threadId!, {
+                  projectId: input.projectId,
+                  title: input.title,
+                }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
+              ),
+              Effect.andThen(Queue.offer(started, input)),
               Effect.as({} as ThreadLaunch.ThreadLaunchResult),
             ),
         }),
@@ -284,7 +297,20 @@ const setup = Effect.gen(function* () {
       ),
     ),
   );
-  return { layer, put, change, replies, activatedAt, preparedAt, runs, reports, refuse, stateDir };
+  return {
+    layer,
+    put,
+    change,
+    replies,
+    activatedAt,
+    preparedAt,
+    runs,
+    reports,
+    refuse,
+    started,
+    queuedLaunch,
+    stateDir,
+  };
 });
 
 const launched = (threadId: ThreadId) =>
@@ -734,5 +760,265 @@ it.effect("workers from the old task queue stay with their orchestrator, without
         reported: OrchestratorStore.BASELINE,
       },
     ]);
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "a launch past the agent limit waits in the queue and starts when an agent finishes",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, change, started } = yield* setup;
+      yield* Effect.gen(function* () {
+        const orchestrators = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const { projectId } = liveThreadShell(lead);
+        yield* insertThread(lead, { projectId });
+        yield* insertThread(ann, { projectId });
+        yield* orchestrators.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 1 });
+        const launchOf = (threadId: ThreadId) =>
+          OrchestratorStore.queueableLaunch({
+            commandId: CommandId.make(`launch:${threadId}`),
+            threadId,
+            projectId,
+            title: `Fix ${threadId}`,
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { text: "Fix it.", attachments: [] },
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+        const launch = (threadId: ThreadId, bypassLimit = false) =>
+          orchestrators.launchAgent(
+            { threadId, orchestratorThreadId: lead },
+            Effect.succeed("started"),
+            launchOf(threadId),
+            bypassLimit,
+          );
+
+        put(ann, working("run:1"));
+        expect(yield* launch(ann)).toBe("started");
+        expect(yield* launch(bob)).toBeNull();
+        // A retried launch keeps its one place in line.
+        expect(yield* launch(bob)).toBeNull();
+        expect(yield* launch(bob, true)).toBeNull();
+        expect(
+          yield* orchestrators.launchAgent(
+            { threadId: bob, orchestratorThreadId: lead },
+            Effect.succeed("started"),
+            undefined,
+            true,
+          ),
+        ).toBeNull();
+        const [listed] = (yield* orchestrators.list).orchestrators;
+        expect(listed).toMatchObject({
+          agentLimit: 1,
+          queue: [{ threadId: bob, title: "Fix thread:bob" }],
+        });
+        expect(yield* store.ownerOf(bob)).toBeNull();
+        const note = yield* store.turnNote(lead);
+        expect(note).toContain("at most 1 of your agents");
+        expect(note).toContain(`"Fix thread:bob" ${bob}: queued`);
+        // Only the orchestrator that queued it may drop it.
+        const dropped = yield* Effect.exit(
+          orchestrators.setAgent({ threadId: bob, orchestratorThreadId: null }, undefined, ann),
+        );
+        expect(Exit.isFailure(dropped)).toBe(true);
+        expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob]);
+
+        yield* change(ann, finished("run:1"));
+        expect(yield* Queue.take(started)).toMatchObject({
+          threadId: bob,
+          initialMessage: { text: "Fix it.", attachments: [] },
+        });
+        expect(yield* store.ownerOf(bob)).toBe(lead);
+        // The drain dequeues after the launch returns, then publishes.
+        yield* orchestrators.subscribe.pipe(
+          Stream.filter(
+            (list) =>
+              list.orchestrators[0]?.queue?.length === 0 &&
+              list.orchestrators[0].agents.some((agent) => agent.threadId === bob),
+          ),
+          Stream.runHead,
+        );
+        expect(yield* store.queue).toEqual([]);
+        put(bob, working("run:bob"));
+        // The caller can reach queue admission after the drain has already started this thread.
+        expect(yield* launch(bob)).toBe("started");
+        expect(yield* store.queue).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["lower the limit", "archive the orchestrator"] as const)(
+  "queued launches recheck admission when we %s during a drain",
+  (update) =>
+    Effect.gen(function* () {
+      const { layer, put, change, queuedLaunch } = yield* setup;
+      yield* Effect.gen(function* () {
+        const orchestrators = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const { projectId } = liveThreadShell(lead);
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const otherWorker = ThreadId.make("thread:other-worker");
+        yield* insertThread(lead, { projectId });
+        yield* insertThread(ann, { projectId });
+        yield* insertThread(otherWorker, { projectId });
+        yield* orchestrators.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 2 });
+        put(ann, working("run:ann"));
+        put(otherWorker, working("run:other"));
+        yield* launched(ann);
+        yield* launched(otherWorker);
+
+        const first = ThreadId.make("thread:first-in-queue");
+        const enqueue = (threadId: ThreadId) =>
+          orchestrators.launchAgent(
+            { threadId, orchestratorThreadId: lead },
+            Effect.void,
+            OrchestratorStore.queueableLaunch({
+              commandId: CommandId.make(`launch:${threadId}`),
+              threadId,
+              projectId,
+              title: String(threadId),
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              workspaceStrategy: { type: "root" },
+              initialMessage: { text: "Fix it.", attachments: [] },
+              createdBy: "agent",
+              creationSource: "mcp",
+            }),
+          );
+        expect(yield* enqueue(first)).toBeNull();
+        expect(yield* enqueue(bob)).toBeNull();
+        queuedLaunch.before = ({ threadId }) =>
+          threadId === first
+            ? Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(Effect.sync(() => put(first, working("run:first")))),
+              )
+            : Effect.void;
+        put(otherWorker, finished("run:other"));
+        yield* change(ann, finished("run:ann"));
+        yield* Deferred.await(entered);
+
+        const changeAdmission =
+          update === "lower the limit"
+            ? orchestrators.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 1 })
+            : change(lead, { archivedAt: at(1) });
+        const admission = yield* changeAdmission.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(admission);
+        yield* orchestrators.subscribe.pipe(
+          Stream.filter(
+            (list) => list.orchestrators[0]?.queue?.every((row) => row.threadId !== first) === true,
+          ),
+          Stream.runHead,
+        );
+        expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob]);
+        expect(yield* store.ownerOf(bob)).toBeNull();
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("canceling and requeuing a launch invalidates its old place in line", () =>
+  Effect.gen(function* () {
+    const { layer } = yield* setup;
+    yield* Effect.gen(function* () {
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const { projectId } = liveThreadShell(lead);
+      const pending = (threadId: ThreadId) =>
+        OrchestratorStore.queueableLaunch({
+          commandId: CommandId.make(`launch:${threadId}`),
+          threadId,
+          projectId,
+          title: String(threadId),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: { text: "Fix it.", attachments: [] },
+          createdBy: "agent",
+          creationSource: "mcp",
+        })!;
+      yield* store.enqueue(lead, pending(ann));
+      yield* store.enqueue(lead, pending(bob));
+      const [original] = yield* store.queue;
+      expect(yield* store.dequeue(ann)).toBe(true);
+      yield* store.enqueue(lead, pending(ann));
+      expect(yield* store.isQueued(original!.id)).toBe(false);
+      expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob, ann]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a failing launch releases capacity only after its in-flight retry exits", () =>
+  Effect.gen(function* () {
+    const { layer, started } = yield* setup;
+    yield* Effect.gen(function* () {
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const { projectId } = liveThreadShell(lead);
+      yield* insertThread(lead, { projectId });
+      // Set without waking the sweep, which then parks after its first publish.
+      yield* store.setAgentLimit(projectId, 1);
+      yield* orchestrators.subscribe.pipe(Stream.runHead);
+      const launchOf = (threadId: ThreadId) =>
+        OrchestratorStore.queueableLaunch({
+          commandId: CommandId.make(`launch:${threadId}`),
+          threadId,
+          projectId,
+          title: `Fix ${threadId}`,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: { text: "Fix it.", attachments: [] },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      const reserved = yield* Deferred.make<void>();
+      const fail = yield* Deferred.make<void>();
+      const retried = yield* Deferred.make<void>();
+      const retryRelease = yield* Deferred.make<void>();
+      const first = yield* orchestrators
+        .launchAgent(
+          { threadId: ann, orchestratorThreadId: lead },
+          Deferred.succeed(reserved, undefined).pipe(
+            Effect.andThen(Deferred.await(fail)),
+            Effect.andThen(Effect.fail("provider unavailable")),
+          ),
+          launchOf(ann),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(reserved);
+      const retry = yield* orchestrators
+        .launchAgent(
+          { threadId: ann, orchestratorThreadId: lead },
+          Deferred.succeed(retried, undefined).pipe(
+            Effect.andThen(Deferred.await(retryRelease)),
+            Effect.andThen(Effect.fail("retry unavailable")),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(retried);
+      yield* Deferred.succeed(fail, undefined);
+      expect(Exit.isFailure(yield* Fiber.await(first))).toBe(true);
+      expect(yield* store.ownerOf(ann)).toBe(lead);
+      expect(yield* store.queue).toEqual([]);
+      expect(
+        yield* orchestrators.launchAgent(
+          { threadId: bob, orchestratorThreadId: lead },
+          Effect.succeed("started"),
+          launchOf(bob),
+        ),
+      ).toBeNull();
+      yield* Deferred.succeed(retryRelease, undefined);
+      expect(Exit.isFailure(yield* Fiber.await(retry))).toBe(true);
+      expect(yield* store.ownerOf(ann)).toBeNull();
+      expect(yield* Queue.take(started)).toMatchObject({ threadId: bob });
+    }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );
