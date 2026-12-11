@@ -80,6 +80,7 @@ import {
   settleCustomModelSave,
 } from "./customModelSaves.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
+import { ProviderReleaseNotesDialog, ProviderReleaseNotesTrigger } from "../ProviderReleaseNotes";
 import {
   getProviderReinstallCommand,
   canInstallMissingProvider,
@@ -938,10 +939,41 @@ export function ProviderInstanceCard({
     : versionAdvisory?.targetVersion
       ? onInstallRecommended
       : onRunUpdate;
+  // Keyed to the offered version so the dialog can't reopen by itself for a later update.
+  const [releaseNotesOpenFor, setReleaseNotesOpenFor] = useState<string | null>(null);
   const urlAuthAction = liveProvider?.auth.action;
   const displayName =
     instance.displayName?.trim() || driverOption?.label || String(instance.driver);
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
+  const latestVersionStatus = liveProvider?.compatibilityAdvisory?.latestVersionStatus;
+  const releaseNotesTarget =
+    environmentId &&
+    liveProvider?.versionAdvisory?.status === "behind_latest" &&
+    liveProvider.versionAdvisory.latestVersion !== null &&
+    latestVersionStatus !== "broken" &&
+    latestVersionStatus !== "unsupported" &&
+    !isReinstall
+      ? {
+          environmentId,
+          instanceId: liveProvider.instanceId,
+          providerName: displayName,
+          offeredVersion: liveProvider.versionAdvisory.latestVersion,
+        }
+      : null;
+  const releaseNotesDialog = releaseNotesTarget ? (
+    <ProviderReleaseNotesDialog
+      open={releaseNotesOpenFor === releaseNotesTarget.offeredVersion}
+      onOpenChange={(open) =>
+        setReleaseNotesOpenFor(open ? releaseNotesTarget.offeredVersion : null)
+      }
+      target={releaseNotesTarget}
+    />
+  ) : null;
+  const releaseNotesTrigger = releaseNotesTarget ? (
+    <ProviderReleaseNotesTrigger
+      onClick={() => setReleaseNotesOpenFor(releaseNotesTarget.offeredVersion)}
+    />
+  ) : null;
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = isManagedDriverAllowed(managedPolicy, instance.driver)
@@ -1185,6 +1217,7 @@ export function ProviderInstanceCard({
             >
               {versionAdvisory.detail}
             </p>
+            {releaseNotesTrigger ? <div className="pt-1.5">{releaseNotesTrigger}</div> : null}
           </div>
           {onRunVersionAction ? (
             <ProviderVersionUpdateAction
@@ -1320,6 +1353,7 @@ export function ProviderInstanceCard({
             />
           </ManagedControl>
         </span>
+        {releaseNotesDialog}
       </div>
     );
   }
@@ -1404,6 +1438,7 @@ export function ProviderInstanceCard({
             stretch={false}
             onRun={onRunVersionAction}
           />
+          {releaseNotesTrigger}
         </div>
       ) : null}
       {urlAuthAction && onAcceptUrlAuth ? (
@@ -1631,6 +1666,7 @@ export function ProviderInstanceCard({
           </div>
         </SettingsSection>
       ) : null}
+      {releaseNotesDialog}
     </>
   );
 }

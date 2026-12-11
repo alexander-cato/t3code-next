@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, ScrollTextIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
-import { Fragment, type RefObject, useRef } from "react";
+import { Fragment, type RefObject, useRef, useState } from "react";
 
 import { environmentThreadShells } from "~/state/threads";
 import {
@@ -19,7 +19,12 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
-import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
+import { ProviderReleaseNotesDialog } from "../ProviderReleaseNotes";
+import type {
+  RestartingMachine,
+  UpdateEverythingProvider,
+  UpdateEverythingRow,
+} from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";
@@ -237,8 +242,15 @@ function UpdateEverythingDialogContent({
                     </span>
                     <span role="cell">
                       {row.providers.map((provider, index) => (
-                        <Fragment key={provider}>
-                          <span className="whitespace-nowrap">{provider}</span>
+                        <Fragment key={provider.instanceId}>
+                          {row.environmentId === null ? (
+                            <span className="whitespace-nowrap">{provider.name}</span>
+                          ) : (
+                            <ProviderReleaseNotesLink
+                              environmentId={row.environmentId}
+                              provider={provider}
+                            />
+                          )}
                           {index < row.providers.length - 1 ? ", " : null}
                         </Fragment>
                       ))}
@@ -329,6 +341,35 @@ function UpdateEverythingDialogContent({
           {confirmLabel ?? gt({ context: "verb, confirms the update" })`Update`}
         </Button>
       </AlertDialogFooter>
+    </>
+  );
+}
+
+function ProviderReleaseNotesLink({
+  environmentId,
+  provider,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly provider: UpdateEverythingProvider;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={gt`What's new in ${{ provider: provider.name }}`}
+        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm underline decoration-dotted underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={() => setOpen(true)}
+      >
+        {provider.name}
+        <ScrollTextIcon aria-hidden className="size-3 text-muted-foreground" />
+      </button>
+      <ProviderReleaseNotesDialog
+        open={open}
+        onOpenChange={setOpen}
+        target={{ environmentId, instanceId: provider.instanceId, providerName: provider.name }}
+      />
     </>
   );
 }

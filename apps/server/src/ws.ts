@@ -240,6 +240,7 @@ import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
+import * as ProviderReleaseNotes from "./provider/ProviderReleaseNotes.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as TelemetryConsent from "./telemetry/TelemetryConsent.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -2159,6 +2160,7 @@ export const layerWsRpc = (
       const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const npmRelease = yield* NpmRelease.NpmRelease;
+      const providerReleaseNotes = yield* ProviderReleaseNotes.ProviderReleaseNotes;
       const config = yield* ServerConfig.ServerConfig;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
@@ -3594,6 +3596,18 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverUpdateProvider]: (input) =>
           providerMaintenanceRunner.updateProvider(input),
+        [WS_METHODS.serverGetProviderReleaseNotes]: Effect.fnUntraced(function* (input) {
+          const provider = (yield* providerRegistry.getProviders).find(
+            (candidate) => candidate.instanceId === input.instanceId,
+          );
+          const advisory = provider?.versionAdvisory;
+          return yield* providerReleaseNotes.get({
+            driver: provider?.driver ?? null,
+            installedVersion:
+              advisory?.currentVersion ?? provider?.installedVersion ?? provider?.version ?? null,
+            offeredVersion: advisory?.latestVersion ?? null,
+          });
+        }),
         [WS_METHODS.providerConsumeResetCredit]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -4819,6 +4833,7 @@ export const layer = Layer.unwrap(
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
+    const providerReleaseNotes = yield* ProviderReleaseNotes.ProviderReleaseNotes;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -4933,6 +4948,9 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
+              Layer.provide(
+                Layer.succeed(ProviderReleaseNotes.ProviderReleaseNotes, providerReleaseNotes),
+              ),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
@@ -5007,4 +5025,4 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide(NpmRelease.layer));
+).pipe(Layer.provide([NpmRelease.layer, ProviderReleaseNotes.layer]));

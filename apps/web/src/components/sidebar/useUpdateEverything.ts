@@ -121,9 +121,10 @@ export function useUpdateEverything(
       providerMachines: providers.machines.map((machine) => ({
         environmentId: machine.environmentId,
         label: machine.label,
-        providers: machine.candidates.map(
-          (candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
-        ),
+        providers: machine.candidates.map((candidate) => ({
+          name: PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
+          instanceId: candidate.instanceId,
+        })),
       })),
     },
     resolve,
