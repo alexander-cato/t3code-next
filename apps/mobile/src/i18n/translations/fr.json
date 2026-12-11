@@ -14075,7 +14075,14 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Votre session sur ",
@@ -14540,5 +14547,27 @@
   "80c5289f372ab3bd": ["Toutes les versions après ", ["installed"], " jusqu’à ", ["offered"], "."],
   "5a315a28d1c6ea9b": ["Modifications dans ", ["offered"], "."],
   "aed47c56586f2114": "Aucune note n’a été publiée pour cette version.",
-  "b3aa98796f9ba1e5": "Impossible de charger les notes de version depuis cette machine."
+  "b3aa98796f9ba1e5": "Impossible de charger les notes de version depuis cette machine.",
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion requiert votre attention"],
+        "other": [["count"], " discussions requièrent votre attention"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Ouvrir la demande d’approbation",
+  "ffcfc3d5389fdadb": "Ouvrir la discussion",
+  "820ab9da43259b4a": "Ouvrir la question",
+  "c14b607e164a5c24": "Ouvrir le plan",
+  "babcd4b974e6ebd8": "Ouvrir la pull request",
+  "6c1841338ef69e66": "Action requise",
+  "cd510d9826cff631": "Question",
+  "915c5e24e0739df5": [["count"], " demandes en attente"],
+  "97bd1866883d1e65": "Ouvrir les demandes",
+  "468b5a742d557f4e": "Ouvrir la demande",
+  "9141fbfe76a071ce": "Demande indisponible",
+  "ad5d0ff0c5b4309a": "Rien ne demande votre attention pour le moment."
 }
