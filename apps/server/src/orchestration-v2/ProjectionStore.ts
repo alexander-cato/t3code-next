@@ -717,6 +717,18 @@ export interface ProjectionStoreV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  readonly getMessageReadAnchor: (
+    threadId: ThreadId,
+    itemId: TurnItemId,
+  ) => Effect.Effect<
+    {
+      readonly itemId: TurnItemId;
+      readonly ordinal: number;
+      readonly at: DateTime.Utc;
+      readonly runCompletedAt: DateTime.Utc | null;
+    } | null,
+    ProjectionStoreV2Error
+  >;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -2308,6 +2320,8 @@ export function threadShellFromProjection(
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
     lastVisitedAt: projection.thread.lastVisitedAt,
+    ...(projection.thread.readPosition ? { readPosition: projection.thread.readPosition } : {}),
+    ...(projection.thread.readResetId ? { readResetId: projection.thread.readResetId } : {}),
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
     lastTitleRegeneration: projection.thread.lastTitleRegeneration ?? null,
@@ -2647,6 +2661,8 @@ function shellFromState(input: {
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
     lastVisitedAt: input.state.thread.lastVisitedAt,
+    ...(input.state.thread.readPosition ? { readPosition: input.state.thread.readPosition } : {}),
+    ...(input.state.thread.readResetId ? { readResetId: input.state.thread.readResetId } : {}),
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
@@ -8291,6 +8307,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }),
         Effect.mapError(controlReadError(threadId)),
       );
+    const getMessageReadAnchor: ProjectionStoreV2Shape["getMessageReadAnchor"] = (
+      threadId,
+      itemId,
+    ) =>
+      sql<{ ordinal: number; at: string; run_completed_at: string | null }>`
+        SELECT item.ordinal, COALESCE(json_extract(item.payload_json, '$.startedAt'), item.updated_at) AS at,
+          CASE WHEN run.completed_at IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS later
+            WHERE later.thread_id = item.thread_id AND later.ordinal > item.ordinal
+              AND later.type IN ('user_message', 'assistant_message')
+          ) THEN run.completed_at END AS run_completed_at
+        FROM orchestration_v2_projection_turn_items AS item
+        LEFT JOIN orchestration_v2_projection_runs AS run
+          ON run.run_id = item.run_id AND run.thread_id = item.thread_id AND run.status <> 'rolled_back'
+        WHERE item.thread_id = ${threadId} AND item.turn_item_id = ${itemId}
+          AND item.type IN ('user_message', 'assistant_message') AND json_valid(item.payload_json)
+      `.pipe(
+        Effect.map(([row]) =>
+          row === undefined
+            ? null
+            : {
+                itemId,
+                ordinal: row.ordinal,
+                at: DateTime.makeUnsafe(row.at),
+                runCompletedAt:
+                  row.run_completed_at === null ? null : DateTime.makeUnsafe(row.run_completed_at),
+              },
+        ),
+        Effect.mapError(controlReadError(threadId)),
+      );
 
     // A run fork shows its source's history through the fork run without copying it, and every
     // run fork below it shows that history too. Returns the last source run live forks show, with
@@ -12452,6 +12498,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
+      getMessageReadAnchor: readOnReader(getMessageReadAnchor),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>

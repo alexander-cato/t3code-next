@@ -61,6 +61,7 @@ function threadVisitTrackerFor(view: Window) {
     markLocalVisit: (ref, visitedAt) =>
       useUiStateStore.getState().markThreadVisited(scopedThreadKey(ref), visitedAt),
     viewingAtom,
+    openOnly: true,
   });
   const state = { tracker, viewingAtom };
   threadVisitTrackers.set(view, state);

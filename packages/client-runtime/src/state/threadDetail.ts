@@ -154,6 +154,8 @@ function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
   const {
     updatedAt: _updatedAt,
     lastVisitedAt: _lastVisitedAt,
+    readPosition: _readPosition,
+    readResetId: _readResetId,
     opens: _opens,
     ...structure
   } = thread;
@@ -576,6 +578,16 @@ export function createEnvironmentThreadDetailAtoms<E>(
         Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.lastVisitedAt ?? null,
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-last-visited:${key}`)),
   );
+  const readPositionAtomFamily = Atom.family((key: string) =>
+    Atom.make(
+      (get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.readPosition,
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-read-position:${key}`)),
+  );
+  const readResetIdAtomFamily = Atom.family((key: string) =>
+    Atom.make(
+      (get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.readResetId,
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-read-reset:${key}`)),
+  );
   const updatedAtAtomFamily = Atom.family((key: string) =>
     Atom.make(
       (get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.updatedAt ?? null,
@@ -662,6 +674,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
       workspaceMutationIdAtomFamily(threadKey(ref)),
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
+    readPositionAtom: (ref: ScopedThreadRef) => readPositionAtomFamily(threadKey(ref)),
+    readResetIdAtom: (ref: ScopedThreadRef) => readResetIdAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),

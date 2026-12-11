@@ -63,6 +63,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ThreadReadPosition,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -4564,6 +4565,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const getReadPositionItem = Effect.fn("orchestrationV2.getReadPositionItem")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "thread.visit" | "thread.mark-unread" }
+    >,
+    itemId: TurnItemId,
+  ) {
+    return yield* projectionStore
+      .getMessageReadAnchor(command.threadId, itemId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+  });
+
   const dispatchThreadVisit = Effect.fn("orchestrationV2.dispatch.threadVisit")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.visit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4590,9 +4607,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} visit time ${command.visitedAt} is not a valid timestamp.`,
       });
     }
+    const item =
+      !command.openOnly && command.read?.resetId === thread.readResetId && command.read
+        ? yield* getReadPositionItem(command, command.read.itemId)
+        : null;
+    const prior = thread.readPosition;
+    const advancesPosition =
+      item !== null &&
+      (prior === undefined ||
+        item.ordinal > prior.ordinal ||
+        (item.ordinal === prior.ordinal && prior.before === true));
+    const observesCompletion =
+      item?.runCompletedAt != null && item.itemId === prior?.itemId && prior.before !== true;
+    const acknowledgesWake = [thread.snoozedUntil, thread.lastSnoozeWakeAt].some(
+      (at) => at != null && DateTime.toEpochMillis(at) === DateTime.toEpochMillis(visitedAt.value),
+    );
+    const proposedVisitedAt =
+      command.read === undefined
+        ? (thread.readResetId === undefined && prior === undefined) || acknowledgesWake
+          ? visitedAt.value
+          : null
+        : (item?.runCompletedAt ?? item?.at ?? null);
     const movesForward =
-      thread.lastVisitedAt === null ||
-      DateTime.toEpochMillis(visitedAt.value) > DateTime.toEpochMillis(thread.lastVisitedAt);
+      !command.openOnly &&
+      proposedVisitedAt !== null &&
+      (command.read === undefined || advancesPosition || observesCompletion) &&
+      (thread.lastVisitedAt === null ||
+        DateTime.toEpochMillis(proposedVisitedAt) > DateTime.toEpochMillis(thread.lastVisitedAt));
     const occurredAt = yield* DateTime.now;
     // Opens are timed by the server clock so devices with skewed clocks agree.
     const opens = command.opened
@@ -4602,7 +4643,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.searchQuery,
         )
       : null;
-    if (!movesForward && opens === null) return;
+    if (!movesForward && !advancesPosition && opens === null) return;
     // Viewing a thread changes read state only. Loading its transcript, bumping
     // updatedAt, or copying the thread into the event makes a read receipt scale with it.
     yield* emit(
@@ -4614,7 +4655,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: thread.providerInstanceId,
       occurredAt,
       payload: {
-        lastVisitedAt: movesForward ? visitedAt.value : thread.lastVisitedAt,
+        lastVisitedAt: movesForward ? proposedVisitedAt : thread.lastVisitedAt,
+        ...(advancesPosition && item !== null
+          ? {
+              readPosition: {
+                itemId: item.itemId,
+                ordinal: item.ordinal,
+                at: DateTime.formatIso(item.at),
+              },
+            }
+          : {}),
         ...(opens ? { opens } : {}),
       },
     });
@@ -5513,23 +5563,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       snoozedUntil = parsedSnoozedUntil.value;
     }
     let markUnreadVisitedAt: DateTime.Utc | null = null;
+    let markUnreadPosition: OrchestrationV2ThreadReadPosition | undefined;
     if (command.type === "thread.mark-unread") {
-      const shell = yield* projectionStore
-        .getThreadShell(command.threadId)
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-          ),
-        );
-      const latestRunCompletedAt = shell?.latestRunCompletedAt ?? null;
-      if (latestRunCompletedAt === null) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} has no completed run to mark unread.`,
-        });
+      if (command.fromItemId !== undefined) {
+        const item = yield* getReadPositionItem(command, command.fromItemId);
+        if (item === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This message is no longer in the thread.",
+          });
+        }
+        const at = item.at;
+        markUnreadVisitedAt = DateTime.subtract(at, { milliseconds: 1 });
+        markUnreadPosition = {
+          itemId: item.itemId,
+          ordinal: item.ordinal,
+          at: DateTime.formatIso(at),
+          before: true,
+        };
+      } else {
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        const latestRunCompletedAt = shell?.latestRunCompletedAt ?? null;
+        if (latestRunCompletedAt === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} has no completed run to mark unread.`,
+          });
+        }
+        markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
       }
-      markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
@@ -5678,9 +5748,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const snoozeExpired =
             thread.snoozedUntil != null &&
             DateTime.toEpochMillis(thread.snoozedUntil) <= DateTime.toEpochMillis(now);
+          const { readPosition: _priorPosition, ...previousThread } = thread;
           return {
-            ...thread,
+            ...previousThread,
             lastVisitedAt: markUnreadVisitedAt,
+            readResetId: command.commandId,
+            ...(markUnreadPosition === undefined ? {} : { readPosition: markUnreadPosition }),
             ...(snoozeExpired
               ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
               : {}),

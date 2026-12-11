@@ -349,6 +349,7 @@ import {
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
+  useThreadReadPosition,
   useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadStatus,
@@ -472,6 +473,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark, useThreadDocumentViewed } from "./chat/ThreadVisitWatermark";
+import { readPositionSince } from "@t3tools/client-runtime/state/thread-visits";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
@@ -692,6 +694,7 @@ export default function ChatView(props: ChatViewProps) {
   const fallbackDetailRef = serverThreadShell === null ? routeThreadDetailRef : null;
   const fallbackUpdatedAt = useThreadUpdatedAt(fallbackDetailRef);
   const fallbackLastVisitedAt = useThreadLastVisitedAt(fallbackDetailRef);
+  const fallbackRead = useThreadReadPosition(fallbackDetailRef);
   const serverThread =
     serverThreadShell !== null || serverProjection === null || fallbackUpdatedAt === null
       ? serverThreadShell
@@ -1294,23 +1297,28 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
+  const readPosition =
+    fallbackDetailRef === null ? activeThreadShell?.source.readPosition : fallbackRead.position;
+  const readResetId =
+    fallbackDetailRef === null ? activeThreadShell?.source.readResetId : fallbackRead.resetId;
   const threadViewed = useThreadDocumentViewed();
   const [readWindow, setReadWindow] = useState(() => ({
     threadKey: activeThreadKey,
     viewed: threadViewed,
-    since: activeThreadShell?.lastVisitedAt,
-    openedAt: Date.parse(activeThreadShell?.updatedAt ?? ""),
+    since: readPositionSince(readPosition, activeThreadShell?.lastVisitedAt),
+    resetId: readResetId,
   }));
   if (
     readWindow.threadKey !== activeThreadKey ||
+    readWindow.resetId !== readResetId ||
     (threadViewed && !readWindow.viewed) ||
     (readWindow.since === undefined && activeThreadShell?.lastVisitedAt !== undefined)
   ) {
     setReadWindow(() => ({
       threadKey: activeThreadKey,
       viewed: threadViewed,
-      since: activeThreadShell?.lastVisitedAt,
-      openedAt: Date.parse(activeThreadShell?.updatedAt ?? ""),
+      since: readPositionSince(readPosition, activeThreadShell?.lastVisitedAt),
+      resetId: readResetId,
     }));
   } else if (readWindow.viewed !== threadViewed) {
     setReadWindow({ ...readWindow, viewed: threadViewed });
@@ -4342,7 +4350,12 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  readWindow={readWindow}
+                  readWindow={{
+                    since: activeThreadShell?.lastVisitedAt,
+                    position: readPosition,
+                    resetId: readResetId,
+                    enabled: threadViewed && !backgroundThread && isServerThread,
+                  }}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

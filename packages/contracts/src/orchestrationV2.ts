@@ -585,6 +585,14 @@ export const ThreadGroup = Schema.Struct({
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
+export const OrchestrationV2ThreadReadPosition = Schema.Struct({
+  itemId: TurnItemId,
+  ordinal: NonNegativeInt,
+  at: IsoDateTime,
+  before: Schema.optional(Schema.Literal(true)),
+});
+export type OrchestrationV2ThreadReadPosition = typeof OrchestrationV2ThreadReadPosition.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -652,6 +660,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  readPosition: Schema.optional(OrchestrationV2ThreadReadPosition),
+  readResetId: Schema.optional(CommandId),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
     Schema.NullOr(
@@ -689,6 +699,7 @@ export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
 /** A visit changes read state only, so its event leaves the rest of the thread out. */
 export const OrchestrationV2ThreadVisit = Schema.Struct({
   lastVisitedAt: OrchestrationV2AppThread.fields.lastVisitedAt,
+  readPosition: OrchestrationV2AppThread.fields.readPosition,
   opens: OrchestrationV2AppThread.fields.opens,
 });
 export type OrchestrationV2ThreadVisit = typeof OrchestrationV2ThreadVisit.Type;
@@ -700,6 +711,7 @@ export function applyOrchestrationV2ThreadVisit<Thread extends OrchestrationV2Ap
   return {
     ...thread,
     lastVisitedAt: visit.lastVisitedAt,
+    ...(visit.readPosition === undefined ? {} : { readPosition: visit.readPosition }),
     ...(visit.opens === undefined ? {} : { opens: visit.opens }),
   };
 }
@@ -2825,6 +2837,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  readPosition: OrchestrationV2AppThread.fields.readPosition,
+  readResetId: OrchestrationV2AppThread.fields.readResetId,
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
     Schema.NullOr(
@@ -2918,6 +2932,8 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   stage: OrchestrationV2ThreadShell.fields.stage,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
+  readPosition: OrchestrationV2ThreadShell.fields.readPosition,
+  readResetId: OrchestrationV2ThreadShell.fields.readResetId,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
@@ -3165,6 +3181,7 @@ export type OrchestrationV2AppThreadJson = typeof OrchestrationV2AppThreadJson.T
 
 export const OrchestrationV2ThreadVisitJson = Schema.Struct({
   lastVisitedAt: OrchestrationV2AppThreadJson.fields.lastVisitedAt,
+  readPosition: OrchestrationV2ThreadVisit.fields.readPosition,
   opens: OrchestrationV2AppThreadJson.fields.opens,
 });
 
@@ -3621,6 +3638,8 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  readPosition: OrchestrationV2ThreadShell.fields.readPosition,
+  readResetId: OrchestrationV2ThreadShell.fields.readResetId,
   titleRegeneration: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -4016,6 +4035,14 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     visitedAt: IsoDateTime,
+    // Navigation can still count toward search when none of the transcript has been viewed.
+    openOnly: Schema.optional(Schema.Literal(true)),
+    read: Schema.optional(
+      Schema.Struct({
+        itemId: TurnItemId,
+        resetId: Schema.optional(CommandId),
+      }),
+    ),
     // The user opened the thread, as opposed to new activity on an open one.
     // Older servers ignore both fields and only move the read watermark.
     opened: Schema.optional(Schema.Boolean),
@@ -4025,6 +4052,7 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.mark-unread"),
     commandId: CommandId,
     threadId: ThreadId,
+    fromItemId: Schema.optional(TurnItemId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.metadata.update"),

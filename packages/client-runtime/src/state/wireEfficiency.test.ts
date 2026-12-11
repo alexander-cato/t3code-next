@@ -74,7 +74,11 @@ import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
-import { createThreadVisitTracker } from "./threadVisits.ts";
+import {
+  createMessageReadReporter,
+  createThreadVisitTracker,
+  MESSAGE_READ_DWELL_MS,
+} from "./threadVisits.ts";
 
 interface ClientWireEfficiencyMetric {
   readonly id: string;
@@ -96,6 +100,7 @@ const CLIENT_WIRE_CEILINGS = {
   "ws-client-acks-per-50-chunks": 50,
   "ws-client-ack-payload-bytes-per-50-chunks": 1_550,
   "thread-visit-dispatches-per-60s-stream": 7,
+  "message-read-dispatches-per-100-scroll-samples": 1,
   "pr-unrelated-refresh-refetches": 0,
 } as const;
 
@@ -903,6 +908,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   const tracker = createThreadVisitTracker({
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
+    openOnly: true,
     visit: {
       label: "wire-efficiency-visit",
       run: (_registry, value) =>
@@ -917,7 +923,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
     // Wait for the initial open-visit milestone and drain runAtomCommand's .then(accept) settlement.
     const initialVisit = yield* Queue.take(visitQueue);
     expect(initialVisit.opened).toBe(true);
-    expect(initialVisit.visitedAt).toBe(atSeconds(0));
+    expect(initialVisit.openOnly).toBe(true);
     yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
 
     for (let seconds = 5; seconds <= 60; seconds += 5) {
@@ -934,8 +940,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
     }
 
-    const remainingVisits = yield* Queue.takeAll(visitQueue);
-    expect(dispatches.length).toBe(1 + remainingVisits.length);
+    expect(dispatches.length).toBe(1);
     return dispatches.length;
   }).pipe(
     Effect.ensuring(
@@ -947,6 +952,32 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
     ),
   );
 });
+
+async function measureRapidScrollReceipts() {
+  vi.useFakeTimers();
+  let sent = 0;
+  const reader = createMessageReadReporter(async () => {
+    sent += 1;
+    return true;
+  });
+  try {
+    for (let ordinal = 0; ordinal < 100; ordinal++) {
+      reader.observe({
+        itemId: TurnItemId.make(`scroll-message-${ordinal}`),
+        ordinal,
+        at: "2026-06-20T00:00:00.000Z",
+      });
+      await vi.advanceTimersByTimeAsync(16);
+    }
+    expect(sent).toBe(0);
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_DWELL_MS + 1);
+    expect(sent).toBe(1);
+    return sent;
+  } finally {
+    reader.reset();
+    vi.useRealTimers();
+  }
+}
 
 // 7. Unrelated linked PR summaries refetched when a single PR refreshes.
 const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
@@ -1043,6 +1074,7 @@ describe("client wire efficiency benchmark", () => {
       const unboundedPrefetches = yield* measureCommandProjectionPrefetches().pipe(Effect.scoped);
       const { ackFrames, ackPayloadBytes } = yield* measureClientStreamAcks().pipe(Effect.scoped);
       const visitDispatches = yield* measureThreadVisitDispatchesPer60sStream();
+      const rapidScrollReceipts = yield* Effect.promise(measureRapidScrollReceipts);
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches().pipe(
         Effect.scoped,
       );
@@ -1089,6 +1121,13 @@ describe("client wire efficiency benchmark", () => {
           unit: "count",
           observed: visitDispatches,
           ceiling: CLIENT_WIRE_CEILINGS["thread-visit-dispatches-per-60s-stream"],
+        },
+        {
+          id: "message-read-dispatches-per-100-scroll-samples",
+          label: "Message read receipts for 100 scroll samples and one stop",
+          unit: "count",
+          observed: rapidScrollReceipts,
+          ceiling: CLIENT_WIRE_CEILINGS["message-read-dispatches-per-100-scroll-samples"],
         },
         {
           id: "pr-unrelated-refresh-refetches",

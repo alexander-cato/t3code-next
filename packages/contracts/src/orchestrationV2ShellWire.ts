@@ -125,6 +125,8 @@ export const THREAD_SHELL_WIRE_POLICY = {
   stage: "keep",
   toolOverrides: "keep",
   lastVisitedAt: "null",
+  readPosition: "keep",
+  readResetId: "keep",
   opens: "null",
   titleRegeneration: "null",
   lastTitleRegeneration: "null",

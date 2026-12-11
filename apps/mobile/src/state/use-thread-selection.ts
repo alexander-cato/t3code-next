@@ -109,6 +109,9 @@ function threadDetailToShell(
     pinOrderKey: thread.pinOrderKey,
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
+    lastVisitedAt: thread.lastVisitedAt,
+    ...(thread.readPosition === undefined ? {} : { readPosition: thread.readPosition }),
+    ...(thread.readResetId === undefined ? {} : { readResetId: thread.readResetId }),
     deletedAt: thread.deletedAt,
   });
 }
