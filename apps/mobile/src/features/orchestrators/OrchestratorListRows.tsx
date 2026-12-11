@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { projectWaitingLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -200,8 +201,12 @@ function OrchestratorRow(
   const mutedClassName = selected
     ? selectedThreadRowColors.mutedForegroundClassName
     : appearance.tertiaryForegroundClassName;
-  const copy = item.state === null ? null : PROJECT_CHAT_STATE_COPY[item.state];
-  const status = copy && m(copy.count(item.count));
+  const copy =
+    item.state === null || item.state === "waiting" ? null : PROJECT_CHAT_STATE_COPY[item.state];
+  const status =
+    item.state === "waiting" && item.wait !== null
+      ? projectWaitingLabel({ kind: "waiting", count: item.count, wait: item.wait }, m)
+      : copy && m(copy.count(item.count));
   const statusClassName =
     copy === null
       ? mutedClassName

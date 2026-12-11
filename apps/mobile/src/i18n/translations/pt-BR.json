@@ -14517,5 +14517,8 @@
   "7cd6f886b6e8a9d1": "Mais agentes ao mesmo tempo",
   "e6c3901a982077ca": "Na fila",
   "c868b348e6b2f4b0": "Remover da fila",
-  "20fa4654ec3986da": "Agentes ao mesmo tempo"
+  "20fa4654ec3986da": "Agentes ao mesmo tempo",
+  "63353298239c0714": [["count"], " aguardando"],
+  "80931f81f8cb97f5": ["Aguardando #", ["number"]],
+  "3f9f972921a304c0": "Aguardando CI"
 }

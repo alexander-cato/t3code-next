@@ -14380,5 +14380,8 @@
   "7cd6f886b6e8a9d1": "Fler agenter samtidigt",
   "e6c3901a982077ca": "I kö",
   "c868b348e6b2f4b0": "Ta bort från kön",
-  "20fa4654ec3986da": "Agenter samtidigt"
+  "20fa4654ec3986da": "Agenter samtidigt",
+  "63353298239c0714": [["count"], " väntar"],
+  "80931f81f8cb97f5": ["Väntar på #", ["number"]],
+  "3f9f972921a304c0": "Väntar på CI"
 }

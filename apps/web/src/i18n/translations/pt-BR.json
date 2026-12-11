@@ -24744,5 +24744,9 @@
   "32026a9c9c11ae97": ["Remover ", ["title"], " da fila"],
   "c868b348e6b2f4b0": "Remover da fila",
   "20fa4654ec3986da": "Agentes ao mesmo tempo",
-  "0581f1c4e1a28ff5": "Cada um começa quando um agente em execução termina."
+  "0581f1c4e1a28ff5": "Cada um começa quando um agente em execução termina.",
+  "63353298239c0714": [["count"], " aguardando"],
+  "80931f81f8cb97f5": ["Aguardando #", ["number"]],
+  "3f9f972921a304c0": "Aguardando CI",
+  "c937504c427832eb": "Aguardando"
 }

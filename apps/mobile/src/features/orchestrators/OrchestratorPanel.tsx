@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
+  isChatRunning,
   orchestratorHubChatCount,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
@@ -178,10 +179,14 @@ export function OrchestratorPanel(props: {
                 thread={ref}
                 params={{ tab: "chats", state }}
                 label={label}
-                className={cn(
-                  state !== "idle" && "font-t3-bold",
-                  PROJECT_CHAT_STATE_COPY[state].className,
-                )}
+                className={
+                  state === "working" && !chats.working.some(isChatRunning)
+                    ? "text-foreground-muted"
+                    : cn(
+                        state !== "idle" && "font-t3-bold",
+                        PROJECT_CHAT_STATE_COPY[state].className,
+                      )
+                }
               />
             ))}
             {showActivity && preview.remaining > 0 ? (

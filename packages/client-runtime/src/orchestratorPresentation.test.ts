@@ -16,6 +16,7 @@ import { expect, it } from "vite-plus/test";
 import {
   arrangeOrchestrators,
   createOrchestratorRequestRowsAtom,
+  isChatRunning,
   nestedThreadKeysIn,
   orchestratorAgentState,
   orchestratorChatStatus,
@@ -26,6 +27,10 @@ import {
   orchestratorProjectActivityPreview,
   orchestratorsFromThreads,
   ownThreadPullRequests,
+  type ProjectStanding,
+  type ProjectWait,
+  projectRowStatus,
+  projectWaitingLabel,
   taskChipStage,
   taskChipStageColor,
   taskChipStageLabel,
@@ -501,4 +506,82 @@ it("presents a task chip with its project’s stage name and omits a repeated st
   expect(taskChipStageLabel(stage, "Working", mFallback)).toBe("Quality check");
   expect(taskChipStageLabel(stage, "Quality check", mFallback)).toBeNull();
   expect(stage && taskChipStageColor(stage)).toBe("testing");
+});
+
+it("tells running work from waits and the user's turn on a project row", () => {
+  const shell = (name: string, patch: Partial<typeof v2ThreadShell> = {}) =>
+    presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id: ThreadId.make(name),
+      latestRunId: RunId.make(name),
+      status: "completed",
+      ...patch,
+    });
+  const running = shell("running", { status: "running" });
+  const prWatch = {
+    kind: "monitor",
+    taskId: "pull-request-watch:github.com/acme/app#3",
+    awaited: true,
+    pullRequest: { number: 3, url: "https://github.com/acme/app/pull/3" },
+  } as const;
+  // htools: the agent's turn ended and it watches its pull request until it merges.
+  const awaitingMerge = shell("awaiting-merge", { pendingBackgroundTasks: [prWatch] });
+  const nativeSubagent = shell("native-subagent", {
+    pendingBackgroundTasks: [{ kind: "subagent", taskId: "explore" }],
+  });
+  const delegated = shell("delegated", {
+    pendingBackgroundTasks: [
+      { kind: "subagent", taskId: "fix", childThreadId: ThreadId.make("child") },
+    ],
+  });
+  const asked = shell("asked", {
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("question"),
+      kind: "user_input",
+      createdAt: v2Now,
+    },
+  } as Partial<typeof v2ThreadShell>);
+  const done = shell("done");
+  const standing = (chats: Partial<ProjectStanding["chats"]>): ProjectStanding => ({
+    chats: { "needs-you": [], working: [], failed: [], idle: [], ...chats },
+    lastActiveAt: "2026-12-01T00:00:00.000Z",
+  });
+
+  expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");
+  expect(isChatRunning(awaitingMerge)).toBe(false);
+  expect(isChatRunning(delegated)).toBe(false);
+  expect(isChatRunning(nativeSubagent)).toBe(true);
+  expect(isChatRunning(running)).toBe(true);
+
+  expect(projectRowStatus(standing({ working: [awaitingMerge] }), null)).toEqual({
+    kind: "waiting",
+    count: 1,
+    wait: 3,
+  });
+  expect(
+    projectRowStatus(standing({ working: [awaitingMerge, running] }), {
+      shell: delegated,
+      unread: false,
+    }),
+  ).toEqual({ kind: "working", count: 1 });
+  // An orchestrator that ended its turn with a question in prose has nothing structured to show.
+  expect(
+    projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done, unread: true }),
+  ).toEqual({ kind: "idle", count: 1 });
+  expect(
+    projectRowStatus(standing({ working: [running], idle: [done] }), {
+      shell: asked,
+      unread: false,
+    }),
+  ).toEqual({ kind: "needs-you", count: 1 });
+  expect(projectRowStatus(standing({}), { shell: done, unread: false })).toEqual({
+    kind: "quiet",
+    activeAt: "2026-12-01T00:00:00.000Z",
+  });
+
+  const label = (wait: ProjectWait, count = 1) =>
+    projectWaitingLabel({ kind: "waiting", count, wait }, mFallback);
+  expect(label(3)).toBe("Waiting on #3");
+  expect(label("ci")).toBe("Waiting on CI");
+  expect(label("other", 2)).toBe("2 waiting");
 });
