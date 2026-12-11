@@ -24504,5 +24504,52 @@
   "21c096e50efc3fe4": "Este proyecto no tiene un repositorio configurado para solicitudes de incorporación.",
   "181a346ebbedf4a6": "No se pudo avanzar en la lista. Inténtalo de nuevo.",
   "605daa590068c38d": ["Añadir ", ["pullRequest"], " al chat"],
-  "955a3b682fa6a334": "Volver a las solicitudes de incorporación"
+  "955a3b682fa6a334": "Volver a las solicitudes de incorporación",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " versión anterior en el sitio del proveedor"],
+        "other": [["count"], " versiones anteriores en el sitio del proveedor"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Todas las versiones en el sitio del proveedor",
+  "aed47c56586f2114": "No se publicaron notas para esta versión.",
+  "49fc9f6e5c45abea": "Este proveedor no publica notas de la versión que T3 Code pueda mostrar aquí.",
+  "5709a84aed704f96": "GitHub está limitando las solicitudes de este equipo. Vuelve a intentarlo en unos minutos.",
+  "33f241b3d3e49767": "No se pudo acceder a las notas de la versión. Comprueba la conexión y vuelve a intentarlo.",
+  "f5633064cdca15d0": [
+    "Novedades de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Todas las versiones posteriores a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hasta ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Cambios en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Cambios en la actualización disponible.",
+  "b3aa98796f9ba1e5": "No se pudieron cargar las notas de la versión desde este equipo.",
+  "00f100cab165a2df": "Novedades",
+  "484fd94731ac5c9f": ["Novedades de ", ["provider"]]
 }

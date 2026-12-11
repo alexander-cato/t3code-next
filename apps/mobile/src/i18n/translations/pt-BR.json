@@ -14437,5 +14437,41 @@
   "565c8d59be70e5db": ["Adicionado ao chat: ", ["pullRequest"]],
   "605daa590068c38d": ["Adicionar ", ["pullRequest"], " ao chat"],
   "21c096e50efc3fe4": "Este projeto não tem um repositório configurado para pull requests.",
-  "9c5012ffad51f359": "Nenhum pull request"
+  "9c5012ffad51f359": "Nenhum pull request",
+  "87e30ca7d2a94a55": "Algumas notas desta atualização não estão disponíveis.",
+  "6fc8b1494c16a222": "Este provedor não publica notas da versão que o T3 Code possa mostrar aqui.",
+  "3f9c77434e27e2d7": "O GitHub está limitando as solicitações desta máquina. Tente novamente em alguns minutos.",
+  "3a9a3a1b6f8fdf3b": "Não foi possível acessar as notas da versão. Verifique a conexão e tente novamente.",
+  "2832cbd39a70de75": "Não foi possível carregar as notas da versão desta máquina.",
+  "c415d95c5d207906": "Carregando notas da versão…",
+  "521e789a11556105": "Nenhuma nota foi publicada para esta versão.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mais ", ["count"], " alteração no GitHub"],
+        "other": ["Mais ", ["count"], " alterações no GitHub"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "Ver versão no GitHub",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " versão anterior no site do fornecedor"],
+        "other": [["count"], " versões anteriores no site do fornecedor"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Todas as versões no site do fornecedor",
+  "6cd200004bc49d1f": "Ocultar notas da versão",
+  "484fd94731ac5c9f": ["Novidades do ", ["provider"]],
+  "3921cceee05d5540": "Novidades",
+  "80c5289f372ab3bd": ["Todas as versões depois da ", ["installed"], " até a ", ["offered"], "."],
+  "5a315a28d1c6ea9b": ["Mudanças na ", ["offered"], "."],
+  "aed47c56586f2114": "Nenhuma nota foi publicada para esta versão.",
+  "b3aa98796f9ba1e5": "Não foi possível carregar as notas da versão desta máquina."
 }

@@ -24169,5 +24169,53 @@
   "21c096e50efc3fe4": "This project has no repository configured for pull requests.",
   "181a346ebbedf4a6": "Couldn't advance the list. Try again.",
   "605daa590068c38d": ["Add ", ["pullRequest"], " to chat"],
-  "955a3b682fa6a334": "Back to pull requests"
+  "955a3b682fa6a334": "Back to pull requests",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " older release on the vendor's site"],
+        "other": [["count"], " older releases on the vendor's site"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "All releases on the vendor's site",
+  "aed47c56586f2114": "No notes were published for this release.",
+  "49fc9f6e5c45abea": "This provider does not publish release notes T3 Code can show here.",
+  "5709a84aed704f96": "GitHub is limiting requests from this machine. Try again in a few minutes.",
+  "33f241b3d3e49767": "Release notes could not be reached. Check the connection and try again.",
+  "f5633064cdca15d0": [
+    "What's new in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Every release after ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " through",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Changes in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Changes in the offered update.",
+  "b3aa98796f9ba1e5": "Release notes could not be loaded from this machine.",
+  "00f100cab165a2df": "What's new",
+  "484fd94731ac5c9f": ["What's new in ", ["provider"]]
 }

@@ -14463,5 +14463,47 @@
   "565c8d59be70e5db": ["Añadida al chat: ", ["pullRequest"]],
   "605daa590068c38d": ["Añadir ", ["pullRequest"], " al chat"],
   "21c096e50efc3fe4": "Este proyecto no tiene un repositorio configurado para solicitudes de incorporación.",
-  "9c5012ffad51f359": "No hay solicitudes de incorporación"
+  "9c5012ffad51f359": "No hay solicitudes de incorporación",
+  "87e30ca7d2a94a55": "Algunas notas de esta actualización no están disponibles.",
+  "6fc8b1494c16a222": "Este proveedor no publica notas de la versión que T3 Code pueda mostrar aquí.",
+  "3f9c77434e27e2d7": "GitHub está limitando las solicitudes de este equipo. Vuelve a intentarlo en unos minutos.",
+  "3a9a3a1b6f8fdf3b": "No se pudo acceder a las notas de la versión. Comprueba la conexión y vuelve a intentarlo.",
+  "2832cbd39a70de75": "No se pudieron cargar las notas de la versión desde este equipo.",
+  "c415d95c5d207906": "Cargando notas de la versión…",
+  "521e789a11556105": "No se publicaron notas para esta versión.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cambio más en GitHub"],
+        "other": [["count"], " cambios más en GitHub"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "Ver la versión en GitHub",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " versión anterior en el sitio del proveedor"],
+        "other": [["count"], " versiones anteriores en el sitio del proveedor"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Todas las versiones en el sitio del proveedor",
+  "6cd200004bc49d1f": "Ocultar notas de la versión",
+  "484fd94731ac5c9f": ["Novedades de ", ["provider"]],
+  "3921cceee05d5540": "Novedades",
+  "80c5289f372ab3bd": [
+    "Todas las versiones posteriores a ",
+    ["installed"],
+    " hasta ",
+    ["offered"],
+    "."
+  ],
+  "5a315a28d1c6ea9b": ["Cambios en ", ["offered"], "."],
+  "aed47c56586f2114": "No se publicaron notas para esta versión.",
+  "b3aa98796f9ba1e5": "No se pudieron cargar las notas de la versión desde este equipo."
 }

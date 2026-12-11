@@ -116,6 +116,7 @@ import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsD
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
+import { SettingsProviderReleaseNotesRouteScreen } from "./features/settings/SettingsProviderReleaseNotesRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
@@ -187,6 +188,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
     context: "settings page of one source control provider",
   })`Provider`,
   SettingsIssueTracker: msg("Issue tracker"),
+  SettingsProviderReleaseNotes: msg("What's new"),
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
@@ -281,6 +283,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsIssueTracker: createNativeStackScreen({
     screen: SettingsIssueTrackerRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProviderReleaseNotes: createNativeStackScreen({
+    screen: SettingsProviderReleaseNotesRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentAgentBehavior: createNativeStackScreen({

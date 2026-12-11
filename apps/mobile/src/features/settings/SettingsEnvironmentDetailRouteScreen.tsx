@@ -451,6 +451,22 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </>
                           ) : null}
                         </View>
+                        {provider.versionAdvisory?.status === "behind_latest" &&
+                        provider.versionAdvisory.latestVersion !== null &&
+                        provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
+                        provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" ? (
+                          <SettingsActionRow
+                            icon="doc.text"
+                            label={gt`What's new in ${{ provider: provider.displayName ?? provider.driver }}`}
+                            onPress={() =>
+                              navigation.navigate("SettingsProviderReleaseNotes", {
+                                environmentId,
+                                instanceId: provider.instanceId,
+                                providerName: provider.displayName ?? provider.driver,
+                              })
+                            }
+                          />
+                        ) : null}
                         {canUpdateEnvironmentProvider(provider) ? (
                           <SettingsActionRow
                             icon="arrow.up.circle"

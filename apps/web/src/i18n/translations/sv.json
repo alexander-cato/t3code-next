@@ -24339,5 +24339,52 @@
   "21c096e50efc3fe4": "Projektet saknar ett konfigurerat repo för pull requests.",
   "181a346ebbedf4a6": "Kunde inte läsa vidare i listan. Försök igen.",
   "605daa590068c38d": ["Lägg till ", ["pullRequest"], " i chatten"],
-  "955a3b682fa6a334": "Tillbaka till pull requests"
+  "955a3b682fa6a334": "Tillbaka till pull requests",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " äldre version på leverantörens webbplats"],
+        "other": [["count"], " äldre versioner på leverantörens webbplats"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Alla versioner på leverantörens webbplats",
+  "aed47c56586f2114": "Ingen versionsinformation publicerades för den här versionen.",
+  "49fc9f6e5c45abea": "Den här leverantören publicerar ingen versionsinformation som T3 Code kan visa här.",
+  "5709a84aed704f96": "GitHub begränsar förfrågningar från den här datorn. Försök igen om några minuter.",
+  "33f241b3d3e49767": "Det gick inte att nå versionsinformationen. Kontrollera anslutningen och försök igen.",
+  "f5633064cdca15d0": [
+    "Nyheter i ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Alla versioner efter ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " till och med ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Ändringar i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Ändringar i den erbjudna uppdateringen.",
+  "b3aa98796f9ba1e5": "Det gick inte att läsa in versionsinformationen från den här datorn.",
+  "00f100cab165a2df": "Nyheter",
+  "484fd94731ac5c9f": ["Nyheter i ", ["provider"]]
 }

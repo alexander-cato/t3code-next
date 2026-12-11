@@ -14,7 +14,7 @@ import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
 
-function keyReleaseNoteItems(items: ReadonlyArray<string>) {
+export function keyReleaseNoteItems(items: ReadonlyArray<string>) {
   const occurrences = new Map<string, number>();
   return items.map((item) => {
     const occurrence = occurrences.get(item) ?? 0;
@@ -24,7 +24,7 @@ function keyReleaseNoteItems(items: ReadonlyArray<string>) {
 }
 
 /** Feed times read "3h ago"; build days from a prerelease version read "today" or "2d ago". */
-function formatReleaseAge(releasedAt: string, resolve: MessageResolver): string {
+export function formatReleaseAge(releasedAt: string, resolve: MessageResolver): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releasedAt);
   if (!day) return formatRelativeTimeLabel(releasedAt, undefined, resolve);
   const now = new Date();

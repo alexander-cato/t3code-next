@@ -2154,6 +2154,12 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetProviderRuntimeModeLimits,
       staleTimeMs: 5_000,
     }),
+    // Fetched only while release notes are open; the server caches the vendor's answer.
+    providerReleaseNotes: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:provider-release-notes",
+      tag: WS_METHODS.serverGetProviderReleaseNotes,
+      staleTimeMs: 10 * 60_000,
+    }),
     traceDiagnostics: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:trace-diagnostics",
       tag: WS_METHODS.serverGetTraceDiagnostics,

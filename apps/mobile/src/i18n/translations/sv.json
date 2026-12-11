@@ -14296,5 +14296,41 @@
   "565c8d59be70e5db": ["Tillagd i chatten: ", ["pullRequest"]],
   "605daa590068c38d": ["Lägg till ", ["pullRequest"], " i chatten"],
   "21c096e50efc3fe4": "Projektet saknar ett konfigurerat repo för pull requests.",
-  "9c5012ffad51f359": "Inga pull requests"
+  "9c5012ffad51f359": "Inga pull requests",
+  "87e30ca7d2a94a55": "En del av versionsinformationen för den här uppdateringen är inte tillgänglig.",
+  "6fc8b1494c16a222": "Den här leverantören publicerar ingen versionsinformation som T3 Code kan visa här.",
+  "3f9c77434e27e2d7": "GitHub begränsar förfrågningar från den här datorn. Försök igen om några minuter.",
+  "3a9a3a1b6f8fdf3b": "Det gick inte att nå versionsinformationen. Kontrollera anslutningen och försök igen.",
+  "2832cbd39a70de75": "Det gick inte att läsa in versionsinformationen från den här datorn.",
+  "c415d95c5d207906": "Läser in versionsinformation…",
+  "521e789a11556105": "Ingen versionsinformation publicerades för den här versionen.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ändring till på GitHub"],
+        "other": [["count"], " ändringar till på GitHub"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "Visa versionen på GitHub",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " äldre version på leverantörens webbplats"],
+        "other": [["count"], " äldre versioner på leverantörens webbplats"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Alla versioner på leverantörens webbplats",
+  "6cd200004bc49d1f": "Dölj versionsinformation",
+  "484fd94731ac5c9f": ["Nyheter i ", ["provider"]],
+  "3921cceee05d5540": "Nyheter",
+  "80c5289f372ab3bd": ["Alla versioner efter ", ["installed"], " till och med ", ["offered"], "."],
+  "5a315a28d1c6ea9b": ["Ändringar i ", ["offered"], "."],
+  "aed47c56586f2114": "Ingen versionsinformation publicerades för den här versionen.",
+  "b3aa98796f9ba1e5": "Det gick inte att läsa in versionsinformationen från den här datorn."
 }

@@ -6,6 +6,7 @@ import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
@@ -779,9 +780,14 @@ export interface UpdateEverythingPlan {
   readonly providerMachines: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
-    readonly providers: ReadonlyArray<string>;
+    readonly providers: ReadonlyArray<UpdateEverythingProvider>;
   }>;
   readonly skipped: ReadonlyArray<SkippedMachine>;
+}
+
+export interface UpdateEverythingProvider {
+  readonly name: string;
+  readonly instanceId: ProviderInstanceId;
 }
 
 export interface UpdateEverythingRow {
@@ -789,7 +795,7 @@ export interface UpdateEverythingRow {
   readonly label: string;
   readonly app: "this-app" | "server" | "desktop-app" | null;
   readonly skipped: string | null;
-  readonly providers: ReadonlyArray<string>;
+  readonly providers: ReadonlyArray<UpdateEverythingProvider>;
 }
 
 /** "Update this app, 2 servers, and 3 providers" as one sentence per combination; null when nothing. */
