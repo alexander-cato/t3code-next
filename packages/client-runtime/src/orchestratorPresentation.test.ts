@@ -9,6 +9,7 @@ import {
   TurnItemId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { DateTime } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { mFallback } from "gt-i18n";
 import { expect, it, vi } from "vite-plus/test";
@@ -772,34 +773,51 @@ it("tells running work from waits and the user's turn on a project row", () => {
   ]);
   // A scheduled wake alone makes the project wait; a chat's own wait says more.
   const wakeAt = "2026-12-01T12:00:00.000Z";
-  expect(
-    projectRowStatus(
-      standing({}),
-      { shell: done, unread: false },
-      { ...viewer, nextWakeAt: wakeAt },
-    ),
-  ).toEqual({ kind: "waiting", count: 1, wait: { wakeAt } });
-  expect(
-    projectRowStatus(standing({ working: [awaitingMerge] }), null, {
-      ...viewer,
-      nextWakeAt: wakeAt,
-    }),
-  ).toEqual({ kind: "waiting", count: 1, wait: 3 });
-  expect(
-    projectRowStatus(
-      standing({}),
-      { shell: done, unread: true },
-      { ...viewer, nextWakeAt: wakeAt },
-    ),
-  ).toEqual({ kind: "idle", count: 1 });
-
   const label = (wait: ProjectWait, count = 1) =>
     projectWaitingLabel({ kind: "waiting", count, wait }, mFallback);
   expect(label(3)).toBe("Waiting on #3");
   expect(label("ci")).toBe("Waiting on CI");
   expect(label("other", 2)).toBe("2 waiting");
-  vi.setSystemTime(wakeAt);
-  expect(label({ wakeAt })).toMatch(/^Wakes \d/);
-  expect(label({ wakeAt: "2026-12-04T12:00:00.000Z" })).toMatch(/^Wakes [^:]+$/);
-  vi.useRealTimers();
+  vi.setSystemTime("2026-12-01T09:00:00.000Z");
+  try {
+    expect(
+      projectRowStatus(
+        standing({}),
+        { shell: done, unread: false },
+        { ...viewer, nextWakeAt: wakeAt },
+      ),
+    ).toEqual({ kind: "waiting", count: 1, wait: { wakeAt } });
+    expect(
+      projectRowStatus(standing({ working: [awaitingMerge] }), null, {
+        ...viewer,
+        nextWakeAt: wakeAt,
+      }),
+    ).toEqual({ kind: "waiting", count: 1, wait: 3 });
+    expect(
+      projectRowStatus(
+        standing({}),
+        { shell: done, unread: true },
+        { ...viewer, nextWakeAt: wakeAt },
+      ),
+    ).toEqual({ kind: "idle", count: 1 });
+    expect(
+      projectRowStatus(
+        standing({}),
+        { shell: done, unread: false },
+        { ...viewer, nextWakeAt: "2026-12-01T08:00:00.000Z" },
+      ),
+    ).toEqual({ kind: "quiet", activeAt: "2026-12-01T00:00:00.000Z" });
+
+    const today = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const laterDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+    const nextWeek = "2026-12-04T12:00:00.000Z";
+    expect(label({ wakeAt })).toBe(
+      `Wakes ${today.format(DateTime.toDate(DateTime.makeUnsafe(wakeAt)))}`,
+    );
+    expect(label({ wakeAt: nextWeek })).toBe(
+      `Wakes ${laterDay.format(DateTime.toDate(DateTime.makeUnsafe(nextWeek)))}`,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });

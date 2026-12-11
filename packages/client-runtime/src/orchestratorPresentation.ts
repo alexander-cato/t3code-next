@@ -1080,7 +1080,11 @@ export function projectRowStatus(
   if (waiting[0] !== undefined) {
     return { kind: "waiting", count: waiting.length, wait: projectWait(waiting[0]) };
   }
-  if (viewer.nextWakeAt !== undefined) {
+  // A wake that already passed is a run in flight or a stale list, not something to wait for.
+  if (
+    viewer.nextWakeAt !== undefined &&
+    !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))
+  ) {
     return { kind: "waiting", count: 1, wait: { wakeAt: viewer.nextWakeAt } };
   }
   const activeAt = [standing?.lastActiveAt, own?.shell.latestRun?.completedAt]

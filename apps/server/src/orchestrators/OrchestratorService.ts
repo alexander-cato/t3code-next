@@ -173,6 +173,9 @@ export class OrchestratorService extends Context.Service<
   }
 >()("t3/orchestrators/OrchestratorService") {}
 
+const sameWakes = (a: ReadonlyMap<ThreadId, string>, b: ReadonlyMap<ThreadId, string>) =>
+  a.size === b.size && [...a].every(([threadId, at]) => b.get(threadId) === at);
+
 const make = Effect.gen(function* () {
   const store = yield* OrchestratorStore;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -582,7 +585,10 @@ const make = Effect.gen(function* () {
             soonest.set(task.threadId, task.nextRunAt);
           }
         }
-        return Ref.set(nextWakeAt, soonest).pipe(Effect.andThen(Queue.offer(wake, undefined)));
+        // Task runs and webhook deliveries change the list far more often than any wake moves.
+        return Ref.modify(nextWakeAt, (previous) => [!sameWakes(previous, soonest), soonest]).pipe(
+          Effect.flatMap((changed) => (changed ? Queue.offer(wake, undefined) : Effect.void)),
+        );
       }),
       Effect.tapError((cause) =>
         Effect.logWarning("Orchestrators stopped following scheduled tasks", { cause }),
