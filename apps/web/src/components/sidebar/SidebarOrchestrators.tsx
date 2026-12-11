@@ -10,13 +10,9 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { ContextMenuSource, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon, ChevronRightIcon, NetworkIcon, PlusIcon } from "lucide-react";
-import {
-  OrchestratorOwnershipMark,
-  useOrchestratorOwnership,
-} from "../orchestrator/OrchestratorOwnershipMark";
+import { ChevronDownIcon, NetworkIcon, PlusIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { type MouseEvent, type ReactNode, useId, useState } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -66,9 +62,10 @@ const MORE_ROW_CLASS_NAME =
 export function useSidebarOrchestrators(input: {
   readonly projectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly pinnedThreadKeys: ReadonlySet<string>;
   readonly openThreadKey: string | null;
 }) {
-  const { orchestrators, ownedThreadTitleByKey } = useOrchestratorArrangement();
+  const { orchestrators } = useOrchestratorArrangement();
   const environmentIds = useOrchestratorEnvironmentIds();
   const standings = useProjectStandings();
   const threads = useQuietThreadShells();
@@ -117,6 +114,7 @@ export function useSidebarOrchestrators(input: {
       return shell !== undefined && hasUnread(key, shell);
     },
     scopedProjectKeys: input.scopedProjectKeys,
+    pinnedThreadKeys: input.pinnedThreadKeys,
     hiddenThreadKeys,
     expandedKeys: section.expandedKeys,
     showAll,
@@ -127,7 +125,6 @@ export function useSidebarOrchestrators(input: {
     ...arranged,
     rowByKey,
     threadByKey,
-    ownedThreadTitleByKey,
     threadKeys: section.collapsed ? [] : sidebarOrchestratorThreadKeys(arranged.rows),
     collapsed: section.collapsed,
     toggleCollapsed: () => setSection((state) => ({ ...state, collapsed: !state.collapsed })),
@@ -237,7 +234,7 @@ export function SidebarFolderOrchestratorRows({
   const { title } = row.project;
   const hiddenCount = agents.length - listedAgents.length;
   const rowId = `folder-orchestrator:${row.key}`;
-  const canToggleAgents = !folderCollapsed && (agents.length > 0 || row.hasSettledAgents);
+  const canToggleAgents = !folderCollapsed && agents.length > 0;
   return (
     <>
       <li className="relative list-none" data-testid="sidebar-folder-orchestrator">
@@ -312,7 +309,7 @@ function ActiveProjectRow({
   const { agents, listedAgents, expanded, status, threadRef } = row;
   const { title } = row.project;
   const hiddenCount = agents.length - listedAgents.length;
-  const canToggleAgents = agents.length > 0 || row.hasSettledAgents;
+  const canToggleAgents = agents.length > 0;
   const rowId = `orchestrator:${row.key}`;
   const open = async () => {
     if (threadRef) {
@@ -430,9 +427,7 @@ function OrchestratorAgentRows({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const settledHintId = useId();
-  const { agents, listedAgents, expanded, threadRef } = row;
-  const ownership = useOrchestratorOwnership(row.orchestrator?.title ?? null);
+  const { listedAgents, expanded, threadRef } = row;
   return (
     <>
       {listedAgents.map((agent) => {
@@ -464,9 +459,6 @@ function OrchestratorAgentRows({
               onOpen={() => props.onNavigate(ref)}
               onContextMenu={(position, source) => props.onThreadContextMenu(ref, position, source)}
             >
-              {ownership !== null && props.section.ownedThreadTitleByKey.has(threadKey(ref)) ? (
-                <OrchestratorOwnershipMark ownership={ownership} />
-              ) : null}
               <span dir="auto" className="min-w-0 flex-1 truncate text-compact">
                 {thread?.title ?? agent.title}
               </span>
@@ -490,28 +482,6 @@ function OrchestratorAgentRows({
           >
             <T>Open agents in Hub</T>
           </button>
-        </li>
-      ) : null}
-      {expanded && threadRef && (agents.length > 0 || row.hasSettledAgents) ? (
-        <li className={cn("list-none pe-2.5 pb-1.5", indentClassName)}>
-          <button
-            type="button"
-            data-sidebar-row={`${parentRowId}:settled`}
-            data-sidebar-parent={parentRowId}
-            aria-describedby={settledHintId}
-            onClick={() => {
-              useOrchestratorPanelStore.getState().revealSettled(threadRef);
-              useRightPanelStore.getState().open(threadRef, "hub");
-              props.onNavigate(threadRef);
-            }}
-            className={cn(MORE_ROW_CLASS_NAME, "gap-1 font-medium text-xs")}
-          >
-            <T>Settled agents</T>
-            <ChevronRightIcon aria-hidden className="size-3 shrink-0 rtl:rotate-180" />
-          </button>
-          <p id={settledHintId} className="text-sidebar-muted-foreground text-xs">
-            <T>Finishing a turn leaves the chat open.</T>
-          </p>
         </li>
       ) : null}
     </>

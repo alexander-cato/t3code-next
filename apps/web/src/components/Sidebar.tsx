@@ -463,6 +463,7 @@ interface SidebarThreadPartitionInput {
   readonly delegatedUnderParent: ReadonlySet<string>;
   /** By `threadKey`: listed in the Orchestrators section instead, unless pinned or snoozed. */
   readonly nestedThreadKeys: ReadonlySet<string>;
+  readonly ownedThreadTitleByKey: ReadonlyMap<string, string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -516,6 +517,7 @@ function useSidebarThreads(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly nestedThreadKeys: ReadonlySet<string>;
+  readonly ownedThreadTitleByKey: ReadonlyMap<string, string>;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
@@ -532,6 +534,7 @@ function useSidebarThreads(input: {
     threads,
     delegatedUnderParent,
     nestedThreadKeys,
+    ownedThreadTitleByKey,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
@@ -584,6 +587,7 @@ function useSidebarThreads(input: {
     scopedProjectKeys,
     delegatedUnderParent,
     nestedThreadKeys,
+    ownedThreadTitleByKey,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -673,14 +677,6 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     threads,
-    searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
-      ...partition.nestedThreads,
-    ],
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -740,6 +736,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
+    ownedThreadTitleByKey,
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
@@ -794,30 +791,35 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
-  // Orchestrators and their agents are listed in their own section, unless pinned or just dropped.
-  const nestedThreads: EnvironmentThreadShell[] = [];
+  const withoutOwned = (section: readonly EnvironmentThreadShell[]) =>
+    ownedThreadTitleByKey.size === 0
+      ? section
+      : section.filter(
+          (thread) =>
+            !ownedThreadTitleByKey.has(
+              orchestratorThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            ),
+        );
   const withoutNested = (section: readonly EnvironmentThreadShell[], onlyOrchestrators = false) =>
-    section.filter((thread) => {
-      const ref = scopeThreadRef(thread.environmentId, thread.id);
-      if (
-        scopedThreadKey(ref) === optimisticDrop?.key ||
+    section.filter(
+      (thread) =>
+        threadShellKey(thread) === optimisticDrop?.key ||
         (onlyOrchestrators && !isOrchestratorThreadId(thread.id)) ||
-        !input.nestedThreadKeys.has(orchestratorThreadKey(ref))
-      )
-        return true;
-      nestedThreads.push(thread);
-      return false;
-    });
-  const activeThreads = withoutNested(partition.activeThreads);
-  const workingThreads = withoutNested(partition.workingThreads);
-  const snoozedThreads = withoutNested(partition.snoozedThreads, true);
+        !input.nestedThreadKeys.has(
+          orchestratorThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+    );
+  const pinnedThreads = withoutOwned(partition.pinnedThreads);
+  const activeThreads = withoutNested(withoutOwned(partition.activeThreads));
+  const workingThreads = withoutNested(withoutOwned(partition.workingThreads));
+  const snoozedThreads = withoutNested(withoutOwned(partition.snoozedThreads), true);
   const settledThreads = withoutNested(partition.settledThreads);
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
-        ? partition.pinnedThreads
+        ? pinnedThreads
         : orderItemsByPreferredIds({
-            items: partition.pinnedThreads,
+            items: pinnedThreads,
             preferredIds: optimisticDrop.order,
             getId: threadShellKey,
           }),
@@ -833,7 +835,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     workingThreads,
     snoozedThreads,
     settledThreads,
-    nestedThreads,
+    searchableThreads: partition.searchableThreads,
     visibleThreads: partition.visibleThreads,
     snoozeNow: preciseNow,
     inboxReturnAt: inboxObservation.returnedAt,
@@ -1462,11 +1464,6 @@ export default function Sidebar({
       if (created) void navigateToThread(created);
     });
   });
-  const orchestratorSection = useSidebarOrchestrators({
-    projectGroups,
-    scopedProjectKeys,
-    openThreadKey: routeRowThreadKey,
-  });
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     const [entry] = buildSidebarProjectPickerEntries({
@@ -1479,6 +1476,74 @@ export default function Sidebar({
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
+  const orchestratorProjectKeys = new Set(
+    orchestratorArrangement.orchestrators.map(projectStandingKey),
+  );
+  const {
+    pinnedThreads,
+    draggableThreadKeys,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+    snoozeNow,
+    searchableThreads,
+    settledVisibleCount,
+    settledCount,
+    olderSettledShelf,
+    hiddenSettledCount,
+    showMoreSettled,
+    settledShelfExpanded,
+    toggleSettledShelf,
+    snoozedShelfExpanded,
+    toggleSnoozedShelf,
+    workingShelfExpanded,
+    toggleWorkingShelf,
+    projectFolders,
+    toggleProjectFolder,
+    toggleProjectFolderShowAll,
+    renderedSettledThreads,
+    visibleSnoozedThreads,
+    visibleWorkingThreads,
+    orderedThreadKeys: allOrderedThreadKeys,
+    threadByKey,
+    settledThreadKeys,
+    snoozedThreadKeys,
+    sectionByThreadKey,
+    pinnedKeys,
+    activeKeys,
+    pinnedKeysById,
+    activeKeysById,
+  } = useSidebarThreads({
+    projectScopeKey,
+    scopedProjectKeys,
+    serverConfigs,
+    connectedEnvironmentIds,
+    optimisticDrop,
+    threads: listedThreads,
+    delegatedUnderParent,
+    nestedThreadKeys: nestedThreadKeysIn(orchestratorArrangement, scopedProjectKeys),
+    ownedThreadTitleByKey: orchestratorArrangement.ownedThreadTitleByKey,
+    routeRowThreadKey,
+    departingThreadKey,
+    folderGroups: boringSidebarEnabled
+      ? scopedProjectGroups.length === 0
+        ? // An archived project keeps a folder for its active threads, below the rest.
+          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+        : scopedProjectGroups
+      : null,
+    keepEmptyFolders: (group) =>
+      scopedProjectGroups.length > 0 ||
+      (group.pinned && !group.archived) ||
+      group.memberProjectRefs.some((ref) => orchestratorProjectKeys.has(projectStandingKey(ref))),
+  });
+  const orchestratorSection = useSidebarOrchestrators({
+    projectGroups,
+    scopedProjectKeys,
+    pinnedThreadKeys: new Set(pinnedKeys),
+    openThreadKey: routeRowThreadKey,
+  });
+
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1548,66 +1613,6 @@ export default function Sidebar({
       })();
     },
   );
-
-  const {
-    pinnedThreads,
-    draggableThreadKeys,
-    activeThreads,
-    workingThreads,
-    snoozedThreads,
-    settledThreads,
-    snoozeNow,
-    searchableThreads,
-    settledVisibleCount,
-    settledCount,
-    olderSettledShelf,
-    hiddenSettledCount,
-    showMoreSettled,
-    settledShelfExpanded,
-    toggleSettledShelf,
-    snoozedShelfExpanded,
-    toggleSnoozedShelf,
-    workingShelfExpanded,
-    toggleWorkingShelf,
-    projectFolders,
-    toggleProjectFolder,
-    toggleProjectFolderShowAll,
-    renderedSettledThreads,
-    visibleSnoozedThreads,
-    visibleWorkingThreads,
-    orderedThreadKeys: allOrderedThreadKeys,
-    threadByKey,
-    settledThreadKeys,
-    snoozedThreadKeys,
-    sectionByThreadKey,
-    pinnedKeys,
-    activeKeys,
-    pinnedKeysById,
-    activeKeysById,
-  } = useSidebarThreads({
-    projectScopeKey,
-    scopedProjectKeys,
-    serverConfigs,
-    connectedEnvironmentIds,
-    optimisticDrop,
-    threads: listedThreads,
-    delegatedUnderParent,
-    nestedThreadKeys: nestedThreadKeysIn(orchestratorArrangement, scopedProjectKeys),
-    routeRowThreadKey,
-    departingThreadKey,
-    folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
-      : null,
-    keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 ||
-      (group.pinned && !group.archived) ||
-      resolveGroupOrchestrators(group, orchestratorSection.rowByKey).some(
-        (row) => row.orchestrator !== null || isOrchestratorRowOpen(row, routeRowThreadKey),
-      ),
-  });
 
   const setThreadGroups = useSetThreadGroups();
   const logicalProjectKeys = new Map(
@@ -1792,6 +1797,23 @@ export default function Sidebar({
         ];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
+  const currentThreadKey = routeThreadRef && orchestratorThreadKey(routeThreadRef);
+  const traversalOwner =
+    currentThreadKey !== null &&
+    orchestratorArrangement.ownedThreadTitleByKey.has(currentThreadKey) &&
+    routeRowKey !== null &&
+    !traversalRowKeys.includes(routeRowKey)
+      ? orchestratorArrangement.ownerByThreadKey.get(currentThreadKey)
+      : undefined;
+  const traversalOwnerKey = traversalOwner
+    ? scopedThreadKey(scopeThreadRef(traversalOwner.environmentId, traversalOwner.threadId))
+    : null;
+  const traversalAnchorKey =
+    traversalOwnerKey === null
+      ? routeRowKey
+      : traversalRowKeys.includes(traversalOwnerKey)
+        ? traversalOwnerKey
+        : null;
 
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
@@ -3259,7 +3281,7 @@ export default function Sidebar({
       threadRef: ScopedThreadRef,
       position: { x: number; y: number },
       source: ContextMenuSource,
-      fromSearch = false,
+      fromSearch: boolean = false,
     ) => {
       void (async () => {
         const api = readLocalApi();
@@ -3292,15 +3314,17 @@ export default function Sidebar({
             .threadAutoSettleOptOut === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const listedAsSnoozed = snoozedThreadKeysRef.current.has(threadKey);
+        const membershipKey = orchestratorThreadKey(threadRef);
         const isNested =
-          !listedAsSnoozed &&
-          orchestratorArrangement.nestedThreadKeys.has(orchestratorThreadKey(threadRef));
+          !listedAsSnoozed && orchestratorArrangement.nestedThreadKeys.has(membershipKey);
         const isSettled = isNested
           ? thread.settledOverride === "settled"
           : settledThreadKeysRef.current.has(threadKey);
         const isSnoozed =
           listedAsSnoozed ||
-          (isNested && effectiveSnoozed(thread, { now: new Date().toISOString() }));
+          ((isNested ||
+            (fromSearch && orchestratorArrangement.ownedThreadTitleByKey.has(membershipKey))) &&
+            effectiveSnoozed(thread, { now: new Date().toISOString() }));
         const isPinned = thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
@@ -3658,7 +3682,7 @@ export default function Sidebar({
         navigateToRowKey(
           resolveAdjacentThreadId({
             threadIds: traversalRowKeys,
-            currentThreadId: routeRowKey,
+            currentThreadId: traversalAnchorKey,
             direction: traversalDirection,
           }),
         );
@@ -3681,8 +3705,8 @@ export default function Sidebar({
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
-    routeRowKey,
     routeThreadRef,
+    traversalAnchorKey,
     traversalRowKeys,
   ]);
 
@@ -3991,7 +4015,7 @@ export default function Sidebar({
                                         routeRowThreadKey,
                                       ) ||
                                         isOrchestratorRowPressing(projectOrchestrator) ||
-                                        projectOrchestrator.agents.length > 0);
+                                        projectOrchestrator.hasOpenAgents);
                                     return (
                                       <ProjectRowActions
                                         orchestratorPersistent={orchestratorPersistent}

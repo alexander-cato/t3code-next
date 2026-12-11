@@ -101,7 +101,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const hasCount = collapsed && hiddenThreads.length > 0;
   const hasOrchestratorAction = orchestratorRow !== null && props.onOpenOrchestrator !== undefined;
   const orchestratorPressing = orchestratorRows.some(
-    (row) => row.threadRef !== null && (isOrchestratorRowPressing(row) || row.agents.length > 0),
+    (row) => row.threadRef !== null && (isOrchestratorRowPressing(row) || row.hasOpenAgents),
   );
   const orchestratorPersistent =
     hasOrchestratorAction && (isOrchestratorOpen || orchestratorPressing);
