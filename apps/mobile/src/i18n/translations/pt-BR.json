@@ -14508,5 +14508,14 @@
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
   "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
   "c6bef9b8089a7e6a": "Trocar de conta ao atingir um limite de uso",
-  "c882f6a0d0c2f951": "Continue com outra conta conectada que tenha cota disponível para o mesmo provedor e modelo."
+  "c882f6a0d0c2f951": "Continue com outra conta conectada que tenha cota disponível para o mesmo provedor e modelo.",
+  "da9f94b14e21abcb": [["count"], " na fila"],
+  "ee88edfdacd4d685": "Não foi possível alterar quantos agentes trabalham ao mesmo tempo",
+  "af0b3cf1f81334a3": "Fila",
+  "1ffb5125e45db351": "Cada um começa quando um agente em execução termina.",
+  "24dde0cb92577358": "Menos agentes ao mesmo tempo",
+  "7cd6f886b6e8a9d1": "Mais agentes ao mesmo tempo",
+  "e6c3901a982077ca": "Na fila",
+  "c868b348e6b2f4b0": "Remover da fila",
+  "20fa4654ec3986da": "Agentes ao mesmo tempo"
 }
