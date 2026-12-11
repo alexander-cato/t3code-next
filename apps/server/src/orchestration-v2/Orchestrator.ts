@@ -34,7 +34,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
-  type NodeId,
+  NodeId,
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
@@ -768,6 +768,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.model-selection.set":
     case "provider-session.detach":
     case "delegated-worker.attention":
+    case "decision.ask":
+    case "decision.withdraw":
     case "thread.native-subagent-message.send":
     case "message.dispatch":
     case "notification.delivery.accept":
@@ -12987,11 +12989,115 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchDecisionAsk = Effect.fn("Orchestrator.dispatchDecisionAsk")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "decision.ask" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { threadId, runId, requestId, input } = command;
+    if (
+      yield* projectionStore.getRuntimeRequest(threadId, requestId).pipe(mapDispatchError(command))
+    ) {
+      return;
+    }
+    const { thread, runs } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+      .pipe(mapDispatchError(command));
+    const run = runs.find((candidate) => candidate.id === runId);
+    if (
+      run?.rootNodeId == null ||
+      !isActiveRun(run) ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      (yield* stopReachedRun(command, threadId, runId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This decision requires an active run.",
+      });
+    }
+    yield* refuseMovedThread(command, thread.handoff);
+    const now = yield* DateTime.now;
+    const nodeId = NodeId.make(`node:${requestId}`);
+    const context = { threadId, runId, nodeId, occurredAt: now };
+    const origin = {
+      threadId,
+      runId,
+      providerThreadId: run.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      startedAt: now,
+      completedAt: null,
+      status: "waiting",
+    } as const;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      ...context,
+      type: "node.updated",
+      payload: {
+        ...origin,
+        id: nodeId,
+        parentNodeId: run.rootNodeId,
+        rootNodeId: run.rootNodeId,
+        kind: "user_input_request",
+        countsForRun: false,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+      },
+    });
+    yield* emitEvent({
+      ...context,
+      type: "turn-item.updated",
+      payload: {
+        ...origin,
+        id: TurnItemId.make(`turn-item:${requestId}`),
+        nodeId,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal({ thread }),
+        updatedAt: now,
+        title: null,
+        type: "user_input_request",
+        requestId,
+        responseMode: "message",
+        questions: [
+          {
+            id: "decision",
+            header: "Decision",
+            question: input.question,
+            options: input.options.map((label) => ({ label, description: label })),
+            required: true,
+          },
+        ],
+        decisionCard: {
+          recommended: input.recommended,
+          ...(input.links === undefined ? {} : { links: input.links }),
+        },
+      },
+    });
+    yield* emitEvent({
+      ...context,
+      type: "runtime-request.updated",
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        orchestratorDecision: true,
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+  });
+
   const dispatchRuntimeRequestRespond = Effect.fn("Orchestrator.dispatchRuntimeRequestRespond")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      withdrawDecision = false,
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -13007,6 +13113,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Runtime request ${command.requestId} was not found.`,
         });
+      }
+      if (withdrawDecision) {
+        if (runtimeRequest.orchestratorDecision !== true) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This request is not an orchestrator decision.",
+          });
+        }
+        if (runtimeRequest.status !== "pending") return;
       }
       if (runtimeRequest.status !== "pending") {
         if (
@@ -13310,6 +13426,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...approvalTurnItem,
+            ...(withdrawDecision &&
+            approvalTurnItem.type === "user_input_request" &&
+            approvalTurnItem.decisionCard !== undefined
+              ? { decisionCard: { ...approvalTurnItem.decisionCard, withdrawn: true } }
+              : {}),
             ...(approvalTurnItem.type === "user_input_request" && answers !== undefined
               ? {
                   questionAnswer: {
@@ -18457,6 +18578,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
+        break;
+      case "decision.ask":
+        yield* dispatchDecisionAsk(command, events);
+        break;
+      case "decision.withdraw":
+        yield* dispatchRuntimeRequestRespond(
+          { ...command, type: "runtime-request.respond", decision: "cancel" },
+          events,
+          effects,
+          true,
+        );
         break;
       default:
         return yield* dispatchUnsupported(command);

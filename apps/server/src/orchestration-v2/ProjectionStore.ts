@@ -1486,6 +1486,7 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
+  readonly pending_decision_count: number | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -2041,6 +2042,7 @@ function pendingRuntimeRequestSummary(
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
+    ...(request.orchestratorDecision ? { orchestratorDecision: true, userOnly: true } : {}),
   };
 }
 
@@ -2114,6 +2116,9 @@ export function threadShellFromProjection(
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
       )[0] ?? null,
   );
+  const pendingDecisionCount = projection.runtimeRequests.filter(
+    (request) => request.status === "pending" && request.orchestratorDecision === true,
+  ).length;
 
   const userMessages = projection.messages
     .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
@@ -2260,6 +2265,7 @@ export function threadShellFromProjection(
       ? { delegatedWorkerAttention: projection.thread.delegatedWorkerAttention }
       : {}),
     pendingRuntimeRequest,
+    ...(pendingDecisionCount > 0 ? { pendingDecisionCount } : {}),
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
@@ -2406,6 +2412,7 @@ type ShellThreadState = {
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
+  readonly pendingDecisionCount: number;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
@@ -2604,6 +2611,9 @@ function shellFromState(input: {
       ? { delegatedWorkerAttention: input.state.thread.delegatedWorkerAttention }
       : {}),
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
+    ...(input.state.pendingDecisionCount > 0
+      ? { pendingDecisionCount: input.state.pendingDecisionCount }
+      : {}),
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
@@ -10719,6 +10729,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_request_payload_json,
               (
+                SELECT sum(json_extract(request.payload_json, '$.orchestratorDecision'))
+                FROM orchestration_v2_projection_runtime_requests request
+                WHERE request.thread_id = t.thread_id
+                  AND request.status = 'pending'
+                  AND request.kind = 'user_input'
+              ) AS pending_decision_count,
+              (
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
                 -- history is never fetched. The status IN term must match active_run_idx exactly.
@@ -11600,6 +11617,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.last_error,
           ),
           pendingRuntimeRequest,
+          pendingDecisionCount: row.pending_decision_count ?? 0,
           latestUserMessageAt:
             row.latest_user_message_at === null
               ? null
@@ -11902,14 +11920,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
                   AND (${mayBeLiveSql})
                 UNION ALL
-                -- A side chat reaches its parent only through a wait that needs the user.
+                -- Side chats surface user-only waits and decisions to their parent.
                 SELECT t.thread_id, 1 AS is_child
                 FROM orchestration_v2_projection_threads t
                 WHERE t.deleted_at IS NULL
                   AND t.archived_at IS NULL
                   AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                   AND ${indexedField("$.lineage.sideChat")} = 1
-                  AND t.thread_id IN (
+                  AND (t.thread_id IN (
                     SELECT provider_thread.thread_id
                     FROM orchestration_v2_projection_provider_threads provider_thread,
                       json_each(CASE WHEN json_valid(provider_thread.payload_json)
@@ -11917,7 +11935,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         '$.pendingBackgroundTasks') task
                     WHERE ${providerThreadHasPendingTasksSql}
                       AND json_extract(task.value, '$.needsUserAction') = 1
-                  )
+                  ) OR t.thread_id IN (
+                    SELECT request.thread_id
+                    FROM orchestration_v2_projection_runtime_requests request
+                    WHERE request.status = 'pending'
+                      AND request.kind = 'user_input'
+                      AND json_extract(request.payload_json, '$.orchestratorDecision') = 1
+                  ))
               `;
               if (candidates.length === 0) {
                 return { threadRows: [], providerThreadRows: [], pendingTurnItemRows: [] };
