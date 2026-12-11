@@ -13836,7 +13836,6 @@
   "9118979e7d982335": "Pronto para revisão",
   "68be0490e24fc785": "Aprovar a execução dos workflows",
   "981704551d2ae102": "Confirmar a aprovação?",
-  "cfed8e1691896c65": "Voltar aos pull requests desta thread",
   "a1eaadb274d99e6f": [
     "Abrir ",
     [
@@ -24494,5 +24493,13 @@
   "27e895c119b62bf9": "Atividade do projeto",
   "c0bfe9fb5b1a6799": "Pressione Tab para mudar o destino da citação. Pressione F6 para acessar mais ações. Pressione Enter para adicioná-la a um rascunho. Use Shift+Enter para inserir uma nova linha e Esc para cancelar.",
   "2c9688a7e941d0c6": "Copiar citação",
-  "232dc0f8100109e8": "Adicionar ao rascunho"
+  "232dc0f8100109e8": "Adicionar ao rascunho",
+  "8ed925e35d24797d": "Pull requests do projeto",
+  "8eb94ba079b2d259": "Conecte-se ao ambiente deste projeto para ver os pull requests.",
+  "11f3d374ee9376e9": "Você não tem permissão para ver os pull requests deste projeto.",
+  "aa194afb15d36c64": "Estado do pull request",
+  "21c096e50efc3fe4": "Este projeto não tem um repositório configurado para pull requests.",
+  "181a346ebbedf4a6": "Não foi possível avançar na lista. Tente novamente.",
+  "605daa590068c38d": ["Adicionar ", ["pullRequest"], " ao chat"],
+  "955a3b682fa6a334": "Voltar aos pull requests"
 }
