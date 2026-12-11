@@ -3164,7 +3164,18 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
         nodeId,
         role,
         text: `${name} ${role}`,
-        attachments: [],
+        attachments:
+          role === "user"
+            ? [
+                {
+                  type: "image",
+                  id: `${name}-shot`,
+                  name: "shot.png",
+                  mimeType: "image/png",
+                  sizeBytes: 1,
+                },
+              ]
+            : [],
         streaming: false,
         createdAt: recordsAt(second),
         updatedAt: recordsAt(second),
@@ -3246,6 +3257,13 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
     );
     yield* assertReadsThroughMessageOrdinalIndex(bounded, ["thread_id=?", "<expr>=?"]);
   }
+  const holding = (messageAttachmentIds: ReadonlyArray<string>) =>
+    store
+      .getThreadRecords(threadId, ["messages"], { messageAttachmentIds })
+      .pipe(Effect.map(({ messages }) => messages.map((message) => message.id)));
+  assert.deepEqual(yield* holding(["second-shot", "absent-shot"]), [second.user]);
+  assert.deepEqual(yield* holding(["first-shot", "second-shot"]), [first.user, second.user]);
+  assert.deepEqual(yield* holding([]), []);
 });
 
 it.effect("reads message ordinals through their index", () =>

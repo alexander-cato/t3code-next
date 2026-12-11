@@ -190,6 +190,7 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
+const THREAD_READ_ATTACHMENTS_PER_ITEM = 4;
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -1389,6 +1390,7 @@ function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
+  readonly attachmentOffset?: number;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const itemText = turnItemText(input.row.item);
@@ -1406,6 +1408,9 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
+  const attachmentOffset = input.attachmentOffset ?? 0;
+  const nextAttachmentOffset = attachmentOffset + THREAD_READ_ATTACHMENTS_PER_ITEM;
+  const attachments = message?.attachments.slice(attachmentOffset, nextAttachmentOffset) ?? [];
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1418,6 +1423,18 @@ function timelineItem(input: {
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(attachments.length === 0
+      ? {}
+      : {
+          attachments: attachments.map(({ id, type, name, mimeType, sizeBytes }) => ({
+            id,
+            type,
+            name,
+            mimeType,
+            sizeBytes,
+          })),
+        }),
+    ...(nextAttachmentOffset < (message?.attachments.length ?? 0) ? { nextAttachmentOffset } : {}),
     type: input.row.item.type,
     status: input.row.item.status,
     title: input.row.item.title,
@@ -3975,7 +3992,9 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
-          ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+          ...(input.itemId === undefined
+            ? {}
+            : { textOffset: input.textOffset ?? 0, attachmentOffset: input.attachmentOffset ?? 0 }),
         })),
         newestFirst,
       );
