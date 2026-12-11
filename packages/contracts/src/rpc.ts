@@ -416,7 +416,9 @@ import {
 } from "./device.ts";
 import {
   VirtualMachineError,
-  VirtualMachineCreateInput,
+  VirtualMachineProvisionInput,
+  VirtualMachineInventoryTarget,
+  VirtualMachinePolicyInput,
   VirtualMachineOpenInput,
   VirtualMachineScreenshot,
   VirtualMachineState,
@@ -710,6 +712,8 @@ export const WS_METHODS = {
   virtualMachineClose: "vm.close",
   virtualMachineStop: "vm.stop",
   virtualMachineDelete: "vm.delete",
+  virtualMachineDeleteExternal: "vm.deleteExternal",
+  virtualMachineSetPolicy: "vm.setPolicy",
   virtualMachineDismiss: "vm.dismiss",
   virtualMachineAdopt: "vm.adopt",
   virtualMachineScreenshot: "vm.screenshot",
@@ -2466,7 +2470,7 @@ const WsVmListRpc = Rpc.make(WS_METHODS.virtualMachineList, {
   error: vmRpcError,
 });
 const WsVmCreateRpc = Rpc.make(WS_METHODS.virtualMachineCreate, {
-  payload: VirtualMachineCreateInput,
+  payload: VirtualMachineProvisionInput,
   error: vmRpcError,
 });
 const WsVmOpenRpc = Rpc.make(WS_METHODS.virtualMachineOpen, {
@@ -2498,6 +2502,14 @@ const WsVmScreenshotRpc = Rpc.make(WS_METHODS.virtualMachineScreenshot, {
 });
 const WsVmDeleteRpc = Rpc.make(WS_METHODS.virtualMachineDelete, {
   payload: VirtualMachineTarget,
+  error: vmRpcError,
+});
+const WsVmDeleteExternalRpc = Rpc.make(WS_METHODS.virtualMachineDeleteExternal, {
+  payload: VirtualMachineInventoryTarget,
+  error: vmRpcError,
+});
+const WsVmSetPolicyRpc = Rpc.make(WS_METHODS.virtualMachineSetPolicy, {
+  payload: VirtualMachinePolicyInput,
   error: vmRpcError,
 });
 const WsSubscribeVirtualMachinesRpc = Rpc.make(WS_METHODS.subscribeVirtualMachines, {
@@ -3348,6 +3360,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsVmCloseRpc,
   WsVmStopRpc,
   WsVmDeleteRpc,
+  WsVmDeleteExternalRpc,
+  WsVmSetPolicyRpc,
   WsVmDismissRpc,
   WsVmAdoptRpc,
   WsVmScreenshotRpc,

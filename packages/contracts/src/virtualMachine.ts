@@ -10,6 +10,27 @@ export const VirtualMachineName = TrimmedNonEmptyString.check(
 export const VirtualMachineTarget = Schema.Struct({ name: VirtualMachineName });
 export type VirtualMachineTarget = typeof VirtualMachineTarget.Type;
 
+export const VirtualMachineInventoryTarget = Schema.Struct({
+  name: VirtualMachineName,
+  identity: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+});
+export type VirtualMachineInventoryTarget = typeof VirtualMachineInventoryTarget.Type;
+
+export const VirtualMachinePolicyInput = Schema.Struct({
+  ...VirtualMachineInventoryTarget.fields,
+  policy: Schema.Literals(["keep", "template", "temporary"]),
+});
+export type VirtualMachinePolicyInput = typeof VirtualMachinePolicyInput.Type;
+
+export const VirtualMachineSavedPolicy = Schema.Struct({
+  ...VirtualMachineInventoryTarget.fields,
+  policy: Schema.Literals(["template", "temporary"]),
+  cleanupAfter: Schema.optionalKey(Schema.Number),
+});
+export type VirtualMachineSavedPolicy = typeof VirtualMachineSavedPolicy.Type;
+
+export const VIRTUAL_MACHINE_RETENTION_DAYS = 7;
+
 export const VirtualMachineCreateInput = Schema.Struct({
   name: VirtualMachineName,
   cpu: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 16 })).annotate({
@@ -26,6 +47,17 @@ export const VirtualMachineCreateInput = Schema.Struct({
   ),
 });
 export type VirtualMachineCreateInput = typeof VirtualMachineCreateInput.Type;
+
+export const VirtualMachineProvisionInput = Schema.Struct({
+  ...VirtualMachineCreateInput.fields,
+  source: Schema.optionalKey(
+    Schema.Struct({
+      ...VirtualMachineInventoryTarget.fields,
+      kind: Schema.Literals(["template", "clone"]),
+    }),
+  ),
+});
+export type VirtualMachineProvisionInput = typeof VirtualMachineProvisionInput.Type;
 
 export const VirtualMachineOpenInput = Schema.Struct({
   name: VirtualMachineName,
@@ -45,6 +77,20 @@ const VirtualMachine = Schema.Struct({
   adopted: Schema.optionalKey(Schema.Boolean),
 });
 
+const VirtualMachineInventoryEntry = Schema.Struct({
+  name: VirtualMachineName,
+  location: Schema.String,
+  allocatedBytes: Schema.optionalKey(Schema.Number),
+  identity: Schema.optionalKey(VirtualMachineInventoryTarget.fields.identity),
+  power: Schema.String,
+  canCopy: Schema.Boolean,
+  canSchedule: Schema.Boolean,
+  canDelete: Schema.Boolean,
+  template: Schema.Boolean,
+  cleanupAfter: Schema.optionalKey(Schema.Number),
+});
+export type VirtualMachineInventoryEntry = typeof VirtualMachineInventoryEntry.Type;
+
 export const VirtualMachineState = Schema.Struct({
   enabled: Schema.Boolean,
   available: Schema.Boolean,
@@ -54,6 +100,9 @@ export const VirtualMachineState = Schema.Struct({
   external: Schema.optionalKey(
     Schema.Array(Schema.Struct({ name: VirtualMachineName, status: Schema.String })),
   ),
+  hostName: Schema.optionalKey(Schema.String),
+  inventory: Schema.optionalKey(Schema.Array(VirtualMachineInventoryEntry)),
+  policies: Schema.optionalKey(Schema.Array(VirtualMachineSavedPolicy)),
   sessions: Schema.Array(VirtualMachineSession),
   // Explicit closes must remain distinguishable from sessions lost on server restart.
   closedSessions: Schema.optionalKey(
@@ -64,6 +113,7 @@ export const VirtualMachineState = Schema.Struct({
       name: VirtualMachineName,
       status: Schema.Literals(["creating", "failed"]),
       error: Schema.NullOr(Schema.String),
+      input: Schema.optionalKey(VirtualMachineProvisionInput),
     }),
   ),
 });
@@ -211,6 +261,8 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
       "not-open",
       "busy",
       "source-running",
+      "inventory-changed",
+      "protected",
       "shared",
       "already-exists",
       "command-failed",
@@ -282,6 +334,10 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
         if (this.operation === "adopt")
           return "Shut this VM down in Lume first. T3 gives the guest its access token when it starts the VM.";
         return "Suspend the source VM before cloning it. A clone copies the source's disk, which must not change during the copy.";
+      case "inventory-changed":
+        return "Lume could not verify the same unique VM. Refresh the VM list and select it again.";
+      case "protected":
+        return "This VM is in use, has saved memory, is a template, or is outside the scope of this action. Refresh the VM list.";
       case "shared":
         return `${this.otherThreads ?? "Other"} other thread${this.otherThreads === 1 ? " has" : "s have"} this VM open, and suspending it would end their sessions. Call device_close without shutdown, or ask the user to suspend it from the Device panel.`;
       case "already-exists":

@@ -68,35 +68,45 @@ Suspending a VM from the Device panel ends every agent's session on it. The next
 call from an agent that was using it explains why, and the agent has to open the
 VM again. An agent cannot suspend a VM that another thread has open.
 
-To give each task a clean machine, prepare one VM, install what your project
-needs such as Xcode, and suspend it. An agent can then clone it with `vm_create`
-and `from`. The clone starts in seconds with the base's apps and permission
-grants, and the agent deletes it when done. Each running clone takes one of the
-two macOS VM slots.
+In the Device panel, **Create VM** offers a fresh install, a reusable template,
+or a one-off clone. To add a template, first shut a VM down fully, then choose
+**Mark as template** from its actions menu. A template points to the current VM,
+so future copies include changes you make to that source. **Remove template
+designation** keeps the source and takes it out of the picker. Choose **Clone
+VM** on a shut-down VM to copy it once. Copies have independent disks and include
+the source's apps, files, settings, and any credentials stored in the guest.
 
-The source of a clone can also be a macOS VM in Lume that T3 did not create,
-such as a macOS 27 base with Xcode. `device_list` shows these under the host
-with `managed: false`. `vm_create` with `from` copies a stopped one with
-`lume clone` and adds only the copy to T3, so the source is never started or
-changed. The copy starts stopped, and `device_open` boots it. T3 Code reaches
-the copy over Lume's local network, so allow the app that runs the environment
-server in **System Settings → Privacy & Security → Local Network**. The guest
-must run Cua's guest service the way Cua's own images do; see
-[macOS 27 guests](../internals/macos-vms.md#macos-27-guests). To change such a
-base, clone it, change the clone in T3, suspend it, and clone that from then on.
+The panel distinguishes VMs managed by this environment, VMs you adopted from
+Lume, and VMs discovered in Lume. For discoveries, Lume can report the storage
+location and allocated disk space, but generally cannot tell T3 what created
+them. APFS clones can share disk blocks, so allocated space is an estimate of
+image size and says little about what deletion will free.
 
-You can also run such a VM itself in T3. The Device panel lists macOS VMs in
-Lume that Cua did not make under **Other Lume VMs**. Shut one down in Lume, then
-choose **Open** to add it to T3 and start it. Everything that changes inside it
-stays in that VM, so clone a base instead if you want to keep it unchanged. The
-same Local Network permission and guest service apply. Its menu offers **Remove
-from T3** instead of **Delete**: T3 suspends it if it is running and stops
-listing it as its own, and the VM stays in Lume. Agents can open it once it is
-in T3, but only you can add one.
+**Open** on a discovered VM adopts and starts the original. Everything that
+changes in the guest stays in that VM. **Remove from T3** suspends an adopted VM
+if it is running and returns it to the discovered list with its files intact.
+**Delete from Lume** permanently removes a discovered VM. The VM must be fully
+shut down and free of T3 sessions and template designations. This action
+requires the standard Lume home as the only configured store. Check that
+outside tools and workflows no longer need it before confirming the host and
+VM name.
 
-In the mobile app, the thread's **Devices** menu lists what is open and starts
-or opens any VM. The viewer can reconnect, close the thread's view, or suspend
-the VM. Create, delete, add Lume VMs, and turn VMs on from web or desktop.
+Use **Schedule cleanup** to designate an eligible discovered Lume VM temporary.
+T3 waits at least seven days, then cleans up when the VM is fully shut down and idle. The
+cleanup date appears on the VM. **Keep VM** cancels cleanup, and marking it as
+a template also cancels cleanup. This policy is opt-in per VM. Keep VMs managed
+by other tools under those tools' own retention policies.
+
+Agents can still use `vm_create` with `from` to clone a stopped VM. Lume copies
+start stopped. To open them in T3, the guest must run Cua's guest service and the
+app running the environment server needs **System Settings → Privacy & Security
+→ Local Network** permission on the host. See
+[macOS 27 guests](../internals/macos-vms.md#macos-27-guests).
+
+In the mobile app, the thread's **Devices** menu starts or opens T3-managed and
+adopted VMs. The viewer can reconnect, close the thread's view, or suspend the
+VM. Creation, template and cleanup management, and adding Lume VMs are available
+on web and desktop.
 
 ## Remote connections
 

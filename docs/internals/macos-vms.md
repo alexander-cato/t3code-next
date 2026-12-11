@@ -35,10 +35,27 @@ only the VMs it created, while Apple's limit of two running macOS guests counts
 every VM on the Mac, so the slot holders are visible only there. The same list
 names them when a start fails at the limit.
 
-A clone is `cua sandbox fork` from a suspended VM T3 manages. Cua copies the
-disk with APFS clonefile and restores the saved memory, so the clone is ready in
-seconds with a new machine identity. The source must be suspended because a
-running source would be copied mid-write.
+Legacy `vm_create` inputs still use `cua sandbox fork` for a stopped VM Cua
+manages. The Device panel uses a cold Lume clone for both a one-off copy and a
+new guest from a template. Copying cold avoids resuming another guest's saved
+memory. The template designation stores a reference to the source disk and
+does not reserve extra storage. T3 holds that source against concurrent T3
+starts, removal and adoption until cloning finishes.
+
+Lume VM names and guest machine identifiers can be reused. Template references
+and retention policy bind to the backing disk's filesystem identity. T3 offers
+template, clone and cleanup actions when it can verify the disk in the standard
+`~/.lume` directory. Lume prints its storage paths without escaping, so T3
+requires the standard home to be the only configured store. It uses Lume's
+Foundation path expansion to verify the store and passes that path to new Lume
+clone and delete operations and re-reads inventory before applying an action.
+Automatic cleanup applies to discovered VMs. Cua deletes its registered VMs
+by name through its own daemon, so T3 blocks managed deletion while that name
+has a saved template designation. Lume
+does not expose an atomic compare-and-delete API or outside workflow ownership,
+so users should opt in only guests they have retired from other tools. T3 skips
+guests with saved memory, current sessions, or recent disk and directory
+activity. Its cleanup grace period starts again on server restart.
 
 ### macOS 27 guests
 
@@ -75,7 +92,7 @@ after it shows a short Setup Assistant that must be finished. Then delete the
 installer, empty `~/.cua/spacesd` inside the guest as the last step before
 shutting it down, and `lume clone` the result as the new base.
 
-`vm_create` with `from` naming such a VM runs `lume clone` and then writes the
+A copy of such a VM runs `lume clone` and then writes the
 files that make the clone a Cua sandbox, the same files Cua writes for its own:
 
 - `virtual-machines/cua/<name>.json` under the state directory, Cua's sandbox
