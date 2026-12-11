@@ -8,13 +8,14 @@ export function cycleThreadTerminal(
   threadRef: ScopedThreadRef,
   owner: TerminalFocusOwner,
   direction: "previous" | "next",
+  splitSurfaceId?: string,
 ): boolean {
   const drawer = useTerminalUiStateStore.getState();
   const panels = useRightPanelStore.getState();
   const drawerState = selectThreadTerminalUiState(drawer.terminalUiStateByThreadKey, threadRef);
   const panelState = selectThreadRightPanelState(panels.byThreadKey, threadRef);
   const activeSurface = panelState.surfaces.find(
-    (surface) => surface.id === panelState.activeSurfaceId,
+    (surface) => surface.id === (splitSurfaceId ?? panelState.activeSurfaceId),
   );
   const terminalOrder = new Map(drawerState.terminalIds.map((id, index) => [id, index]));
   const groupRank = (ids: readonly string[]) =>
@@ -25,7 +26,10 @@ export function cycleThreadTerminal(
           .toSorted((left, right) => groupRank(left.terminalIds) - groupRank(right.terminalIds))
           .flatMap((group) => group.terminalIds)
       : panelState.surfaces.flatMap((surface) =>
-          surface.kind === "terminal" ? surface.terminalIds : [],
+          surface.kind === "terminal" &&
+          (splitSurfaceId === undefined || surface.id === splitSurfaceId)
+            ? surface.terminalIds
+            : [],
         );
   const activeTerminalId =
     owner === "drawer"
@@ -34,7 +38,12 @@ export function cycleThreadTerminal(
         ? activeSurface.activeTerminalId
         : null;
   const index = activeTerminalId === null ? -1 : terminalIds.indexOf(activeTerminalId);
-  if (index === -1 || (owner === "drawer" ? !drawerState.terminalOpen : !panelState.isOpen))
+  if (
+    index === -1 ||
+    (owner === "drawer"
+      ? !drawerState.terminalOpen
+      : !panelState.isOpen && splitSurfaceId === undefined)
+  )
     return false;
   const offset = direction === "next" ? 1 : -1;
   const terminalId = terminalIds[(index + offset + terminalIds.length) % terminalIds.length];
@@ -47,7 +56,7 @@ export function cycleThreadTerminal(
     );
     if (!surface) return false;
     panels.activateTerminal(threadRef, surface.id, terminalId);
-    panels.activateSurface(threadRef, surface.id);
+    if (splitSurfaceId === undefined) panels.activateSurface(threadRef, surface.id);
   }
   focusTerminal(threadRef, terminalId);
   return true;

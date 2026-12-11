@@ -115,7 +115,8 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 
 ### Split view and tabs (web/desktop)
 
-- **Split view**: Right-click a thread in the sidebar and choose **Open in split view**, drag it onto the right edge of the chat, or press `mod+\` to open your next tab or last visited thread beside the current one. Drag the divider (or focus it and use the arrow keys) to resize. Narrow windows show only the panes that fit; the rest come back when the window is wider.
+- **Split view**: Right-click a thread in the sidebar and choose **Open in split view**, drag it onto the right or bottom edge of any pane, or press `mod+\` to open your next tab or last visited thread beside the current one. Drag the divider (or focus it and use the arrow keys) to resize. Narrow windows show only the panes that fit; the rest come back when the window is wider.
+- **Browser, terminal, and Changes panes**: Right-click an open tab in the right panel and choose **Split right** or **Split below**. Split again to build a layout with both rows and columns. The panes come back when you return to that thread. Use **Return to right panel** in a pane's header to move the tab back.
 - **In a pane**: Type and send as usual. Click the pane's title to make it the main thread; its old place goes to the thread you were in. Diffs and terminals open in the main view, so opening one from a pane makes that pane the main thread.
 - **Tabs**: Choose **Open in new tab** from a thread's menu, or drag it onto the top of the chat. Each tab shows the thread's status. Moving to another thread replaces the current tab, as in a browser. Cycle tabs with `mod+alt+]` / `mod+alt+[` (also `Ctrl+Tab` on desktop); middle-click or **×** closes one.
 

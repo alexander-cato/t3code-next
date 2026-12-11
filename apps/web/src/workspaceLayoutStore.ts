@@ -4,38 +4,31 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { resolveStorage } from "./lib/storage";
 
-/**
- * Which threads the main area shows, by scoped thread key. The routed thread is always the main
- * pane; `panes` sit to its right and `tabs` are slots the route moves between, like a browser's.
- * With fewer than two tabs there is no strip, and navigating never creates one.
- */
+import {
+  MAIN_PANE,
+  listWorkspacePanes,
+  migrateWorkspacePanes,
+  readWorkspacePaneTree,
+  replaceWorkspacePane,
+  splitWorkspacePane,
+  type SplitDirection,
+  type WorkspacePaneTree,
+} from "./workspacePaneTree";
+
 export interface WorkspaceLayout {
   readonly tabs: readonly string[];
-  readonly panes: readonly string[];
-  /** Fractions of the width for the main pane and then each of `panes`; they sum to 1. */
-  readonly paneSizes: readonly number[];
-  /** Visited threads, newest first: what a split with nothing named opens. */
+  readonly paneTree: WorkspacePaneTree;
   readonly recent: readonly string[];
 }
 
 export const EMPTY_WORKSPACE_LAYOUT: WorkspaceLayout = {
   tabs: [],
-  panes: [],
-  paneSizes: [1],
+  paneTree: MAIN_PANE,
   recent: [],
 };
 
 const MAX_TABS = 20;
 const MAX_RECENT = 20;
-/** Panes beside the main one. Narrower windows show fewer; see `visiblePaneCount`. */
-export const MAX_SPLIT_PANES = 5;
-export const MIN_PANE_WIDTH_PX = 320;
-
-const equalSizes = (count: number): number[] => Array.from({ length: count }, () => 1 / count);
-
-function withPanes(layout: WorkspaceLayout, panes: readonly string[]): WorkspaceLayout {
-  return { ...layout, panes, paneSizes: equalSizes(panes.length + 1) };
-}
 
 /** Moves the layout to the routed thread: the tab it was in now holds it, and a pane showing it swaps with the old main thread. */
 export function followRoute(
@@ -46,17 +39,19 @@ export function followRoute(
   if (nextKey === null || nextKey === previousKey) return layout;
   const recent = [nextKey, ...layout.recent.filter((key) => key !== nextKey)].slice(0, MAX_RECENT);
   let next: WorkspaceLayout = { ...layout, recent };
-  const paneIndex = layout.panes.indexOf(nextKey);
-  if (paneIndex !== -1) {
-    if (previousKey !== null && !layout.panes.includes(previousKey)) {
-      const panes = layout.panes.with(paneIndex, previousKey);
-      next = { ...next, panes };
-    } else {
-      next = withPanes(
-        next,
-        layout.panes.filter((key) => key !== nextKey),
-      );
-    }
+  const panes = listWorkspacePanes(layout.paneTree);
+  if (panes.some((pane) => pane.kind === "chat" && pane.threadKey === nextKey)) {
+    const previousIsSplit = panes.some(
+      (pane) => pane.kind === "chat" && pane.threadKey === previousKey,
+    );
+    next = {
+      ...next,
+      paneTree: replaceWorkspacePane(
+        layout.paneTree,
+        nextKey,
+        previousKey === null || previousIsSplit ? null : { kind: "chat", threadKey: previousKey },
+      ),
+    };
   }
   if (layout.tabs.length > 0 && !layout.tabs.includes(nextKey)) {
     const previousTab = previousKey === null ? -1 : layout.tabs.indexOf(previousKey);
@@ -115,18 +110,22 @@ export function openPane(
   layout: WorkspaceLayout,
   key: string,
   currentKey: string | null,
+  direction: SplitDirection = "horizontal",
+  target?: string,
 ): WorkspaceLayout {
-  if (key === currentKey || layout.panes.includes(key)) return layout;
-  if (layout.panes.length >= MAX_SPLIT_PANES) return layout;
-  return withPanes(layout, [...layout.panes, key]);
+  if (key === currentKey) return layout;
+  const paneTree = splitWorkspacePane(
+    layout.paneTree,
+    { kind: "chat", threadKey: key },
+    direction,
+    target,
+  );
+  return paneTree === layout.paneTree ? layout : { ...layout, paneTree };
 }
 
 export function closePane(layout: WorkspaceLayout, key: string): WorkspaceLayout {
-  if (!layout.panes.includes(key)) return layout;
-  return withPanes(
-    layout,
-    layout.panes.filter((pane) => pane !== key),
-  );
+  const paneTree = replaceWorkspacePane(layout.paneTree, key, null);
+  return paneTree === layout.paneTree ? layout : { ...layout, paneTree };
 }
 
 /** What a split with no thread named opens: the next tab, else the latest visit, not already shown. */
@@ -135,46 +134,18 @@ export function splitCandidate(
   currentKey: string | null,
   isOpenable: (key: string) => boolean,
 ): string | null {
-  const shown = (key: string) => key === currentKey || layout.panes.includes(key);
+  const shown = new Set(
+    listWorkspacePanes(layout.paneTree).flatMap((pane) =>
+      pane.kind === "chat" ? [pane.threadKey] : [],
+    ),
+  );
   const at = currentKey === null ? -1 : layout.tabs.indexOf(currentKey);
   const tabOrder =
     at === -1 ? layout.tabs : [...layout.tabs.slice(at + 1), ...layout.tabs.slice(0, at)];
   for (const key of [...tabOrder, ...layout.recent]) {
-    if (!shown(key) && isOpenable(key)) return key;
+    if (key !== currentKey && !shown.has(key) && isOpenable(key)) return key;
   }
   return null;
-}
-
-/**
- * Moves the divider after pane `index` by `deltaFraction`, keeping both neighbours at least
- * `minFraction` wide. Other panes keep their width.
- */
-export function resizePaneSizes(
-  sizes: readonly number[],
-  index: number,
-  deltaFraction: number,
-  minFraction: number,
-): number[] {
-  const left = sizes[index];
-  const right = sizes[index + 1];
-  if (left === undefined || right === undefined) return [...sizes];
-  const pair = left + right;
-  const nextLeft = Math.min(Math.max(left + deltaFraction, minFraction), pair - minFraction);
-  if (pair < minFraction * 2) return [...sizes];
-  return sizes.with(index, nextLeft).with(index + 1, pair - nextLeft);
-}
-
-/** How many panes beside the main one fit at `widthPx`, so none drops under the minimum width. */
-export function visiblePaneCount(paneCount: number, widthPx: number): number {
-  const fit = Math.floor(widthPx / MIN_PANE_WIDTH_PX) - 1;
-  return Math.max(0, Math.min(paneCount, fit));
-}
-
-/** Sizes for the first `visible` panes, scaled to fill the width when narrower windows hide some. */
-export function visiblePaneSizes(sizes: readonly number[], visible: number): number[] {
-  const shown = sizes.slice(0, visible + 1);
-  const total = shown.reduce((sum, size) => sum + size, 0);
-  return total > 0 ? shown.map((size) => size / total) : equalSizes(visible + 1);
 }
 
 const isThreadKey = (value: unknown): value is string =>
@@ -185,17 +156,10 @@ export function decodeWorkspaceLayout(persisted: unknown): WorkspaceLayout {
   const keys = (field: unknown, max: number) =>
     Array.isArray(field) ? [...new Set(field.filter(isThreadKey))].slice(0, max) : [];
   const tabs = keys(value.tabs, MAX_TABS);
-  const panes = keys(value.panes, MAX_SPLIT_PANES);
-  const sizes = Array.isArray(value.paneSizes) ? value.paneSizes : [];
-  const validSizes =
-    sizes.length === panes.length + 1 &&
-    sizes.every((size) => typeof size === "number" && Number.isFinite(size) && size > 0);
   return {
     tabs: tabs.length < 2 ? [] : tabs,
-    panes,
-    paneSizes: validSizes
-      ? visiblePaneSizes(sizes as number[], panes.length)
-      : equalSizes(panes.length + 1),
+    paneTree:
+      readWorkspacePaneTree(value.paneTree) ?? migrateWorkspacePanes(value.panes, value.paneSizes),
     recent: keys(value.recent, MAX_RECENT),
   };
 }
@@ -204,10 +168,9 @@ interface WorkspaceLayoutStore extends WorkspaceLayout {
   readonly update: (change: (layout: WorkspaceLayout) => WorkspaceLayout) => void;
 }
 
-const layoutOf = ({ tabs, panes, paneSizes, recent }: WorkspaceLayout): WorkspaceLayout => ({
+const layoutOf = ({ tabs, paneTree, recent }: WorkspaceLayout): WorkspaceLayout => ({
   tabs,
-  panes,
-  paneSizes,
+  paneTree,
   recent,
 });
 
@@ -227,7 +190,7 @@ export const useWorkspaceLayoutStore = create<WorkspaceLayoutStore>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
       ),
-      version: 1,
+      version: 2,
       // Whatever an older or hand-edited save holds, hydration ends with a whole layout.
       migrate: (persisted) => decodeWorkspaceLayout(persisted),
       partialize: (state) => layoutOf(state),

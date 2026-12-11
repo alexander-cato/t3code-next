@@ -91,7 +91,7 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-interface RightPanelSurfaceContentProps {
+export interface RightPanelSurfaceContentProps {
   readonly surface: RightPanelSurface | null;
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
   readonly activeSurfaceId: string | null;
