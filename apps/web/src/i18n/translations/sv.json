@@ -23363,9 +23363,6 @@
   "486adb324c7c5bf8": "Orkestreraren och dess agenter läser och skriver de här filerna.",
   "190008a0db0e2963": "Inga filer än. Lägg till anteckningar, specifikationer eller beslut som alla agenter bör känna till.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "Lyssnar",
-  "14efec87000cac9f": ["Ändringar i #", ["number"], ", bevakas av ", ["agent"]],
-  "db97547877309e2f": ["Ändringar i pull request #", ["number"]],
   "07ac404e527bb732": ["Sluta lyssna på ", ["title"]],
   "e156121ac75b5526": "Ta bort",
   "1cf293229983be54": "Väcker den här orkestreraren",
@@ -24611,5 +24608,11 @@
         "other": [["count"], " begäranden behöver dig"]
       }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Pågående arbete",
+  "498919a0542a5d2b": "Mål",
+  "35b5baf931896f8c": "Dölj aktivitetsdetaljer",
+  "957f336e59850b94": "PR:er",
+  "c49ed20890ba60a9": "Utlösare",
+  "143ad3f714c79f2e": ["Intervall: ", ["interval"]]
 }
