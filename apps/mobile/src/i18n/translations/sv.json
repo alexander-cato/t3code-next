@@ -13876,7 +13876,14 @@
     " % använt vid det här laget"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
@@ -14332,5 +14339,27 @@
   "80c5289f372ab3bd": ["Alla versioner efter ", ["installed"], " till och med ", ["offered"], "."],
   "5a315a28d1c6ea9b": ["Ändringar i ", ["offered"], "."],
   "aed47c56586f2114": "Ingen versionsinformation publicerades för den här versionen.",
-  "b3aa98796f9ba1e5": "Det gick inte att läsa in versionsinformationen från den här datorn."
+  "b3aa98796f9ba1e5": "Det gick inte att läsa in versionsinformationen från den här datorn.",
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt behöver dig"],
+        "other": [["count"], " chattar behöver dig"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Öppna begäran om godkännande",
+  "ffcfc3d5389fdadb": "Öppna chatten",
+  "820ab9da43259b4a": "Öppna frågan",
+  "c14b607e164a5c24": "Öppna planen",
+  "babcd4b974e6ebd8": "Öppna pull request",
+  "6c1841338ef69e66": "Åtgärd krävs",
+  "cd510d9826cff631": "Fråga",
+  "915c5e24e0739df5": [["count"], " väntande förfrågningar"],
+  "97bd1866883d1e65": "Öppna förfrågningarna",
+  "468b5a742d557f4e": "Öppna förfrågan",
+  "9141fbfe76a071ce": "Förfrågan är inte tillgänglig",
+  "ad5d0ff0c5b4309a": "Inget behöver din uppmärksamhet just nu."
 }
