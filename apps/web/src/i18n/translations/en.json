@@ -23206,9 +23206,6 @@
   "486adb324c7c5bf8": "The orchestrator and its agents read and write these files.",
   "190008a0db0e2963": "No files yet. Add notes, specs or decisions every agent should know.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "Listening",
-  "14efec87000cac9f": ["Changes to #", ["number"], ", watched by ", ["agent"]],
-  "db97547877309e2f": ["Changes to pull request #", ["number"]],
   "07ac404e527bb732": ["Stop listening to ", ["title"]],
   "e156121ac75b5526": "Remove",
   "1cf293229983be54": "Wakes this orchestrator",
@@ -24404,7 +24401,14 @@
   "20fa4654ec3986da": "Agents at once",
   "0581f1c4e1a28ff5": "Each starts when a working agent finishes.",
   "63353298239c0714": [
-    ["count", "plural", { "one": [["count"], " waiting"], "other": [["count"], " waiting"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " waiting"],
+        "other": [["count"], " waiting"]
+      }
+    ]
   ],
   "80931f81f8cb97f5": ["Waiting on #", ["number"]],
   "3f9f972921a304c0": "Waiting on CI",
@@ -24436,7 +24440,16 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " request needs you"], "other": [["count"], " requests need you"] }
+      {
+        "one": [["count"], " request needs you"],
+        "other": [["count"], " requests need you"]
+      }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Active work",
+  "498919a0542a5d2b": "Goal",
+  "35b5baf931896f8c": "Collapse activity details",
+  "957f336e59850b94": "PRs",
+  "c49ed20890ba60a9": "Triggers",
+  "143ad3f714c79f2e": ["Every ", ["interval"]]
 }
