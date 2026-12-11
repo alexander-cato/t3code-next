@@ -718,6 +718,15 @@ export function ServerSettingsScreen() {
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
+                  "autoSwitchLimitedThreads",
+                  m(msg("Switch accounts at usage limits")),
+                  m(
+                    msg(
+                      "Continue on another signed-in account for the same provider and model when it has quota available.",
+                    ),
+                  ),
+                )}
+                {toggle(
                   "autoResumeLimitedThreads",
                   m(msg("Resume after usage limits")),
                   m(

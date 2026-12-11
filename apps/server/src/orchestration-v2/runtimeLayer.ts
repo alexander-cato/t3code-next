@@ -509,7 +509,7 @@ export const layerProduction = Layer.mergeAll(
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),
   ),
-  UsageLimitRecoveryWorker.layer.pipe(
+  Layer.merge(UsageLimitRecoveryWorker.layer, UsageLimitRecoveryWorker.accountSwitchLayer).pipe(
     Layer.provide(
       Layer.mergeAll(
         ProjectionStore.layer,

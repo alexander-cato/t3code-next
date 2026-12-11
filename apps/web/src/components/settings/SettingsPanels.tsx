@@ -600,6 +600,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? [gt`Auto-settle merged threads`]
       : []),
+    ...(settings.autoSwitchLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoSwitchLimitedThreads
+      ? [gt`Switch accounts at usage limits`]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
@@ -795,6 +798,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+      autoSwitchLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoSwitchLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -2132,6 +2136,24 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="usage-limits" title={gt`Usage limits`}>
+        {!isProjectScope ? (
+          <SettingsRow
+            serverScoped
+            {...setting("auto-switch-limited-threads")}
+            description={gt`Continue on another signed-in account for the same provider and model when it has quota available.`}
+            settingKeys={["autoSwitchLimitedThreads"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["autoSwitchLimitedThreads"]}
+                checked={settings.autoSwitchLimitedThreads}
+                onCheckedChange={(checked) =>
+                  updateSettings({ autoSwitchLimitedThreads: Boolean(checked) })
+                }
+                aria-label={gt`Switch accounts at usage limits`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}

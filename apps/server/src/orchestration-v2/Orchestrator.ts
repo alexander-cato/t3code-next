@@ -8219,15 +8219,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const switchAccount = command.usageLimitSwitchAccountName !== undefined;
+      const recoveryIsCurrent = switchAccount
+        ? (yield* serverSettings.getSettings.pipe(mapDispatchError(command)))
+            .autoSwitchLimitedThreads &&
+          command.dispatchMode.type === "start_immediately" &&
+          run?.usageLimitContinuationOfRunId === undefined &&
+          command.modelSelection !== undefined &&
+          command.modelSelection.instanceId !== run?.providerInstanceId &&
+          command.modelSelection.model === run?.modelSelection.model &&
+          projection.thread.modelSelection.model === run?.modelSelection.model &&
+          !(yield* stopReachedRun(command, command.threadId, command.usageLimitContinuationOfRunId))
+        : recovery?.autoResume === true &&
+          recovery.requestId === command.usageLimitRecoveryRequestId &&
+          recovery.runId === run?.id &&
+          recovery.resetAt === failure?.resetAt &&
+          Date.parse(recovery.resetAt) <= DateTime.toEpochMillis(now);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
-        !recovery?.autoResume ||
-        recovery.requestId !== command.usageLimitRecoveryRequestId ||
-        recovery.runId !== run.id ||
-        recovery.resetAt !== failure.resetAt ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
+        !recoveryIsCurrent ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
@@ -8245,7 +8257,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...projection.thread,
-            ...(recovery?.autoResume &&
+            ...(!switchAccount &&
+            recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
             projection.thread.snoozedUntil != null &&
@@ -8848,13 +8861,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     const notification =
-      command.manualContinuationOfRunId === undefined
-        ? command.notification
-        : {
+      command.usageLimitSwitchAccountName !== undefined &&
+      command.usageLimitContinuationOfRunId !== undefined
+        ? {
             source: { kind: "system" as const },
             outcome: "updated" as const,
-            summary: "Resumed thread",
-          };
+            summary: `Switched to ${command.usageLimitSwitchAccountName} after reaching a usage limit`,
+          }
+        : command.manualContinuationOfRunId === undefined
+          ? command.notification
+          : {
+              source: { kind: "system" as const },
+              outcome: "updated" as const,
+              summary: "Resumed thread",
+            };
     const dispatchText =
       command.manualContinuationOfRunId !== undefined
         ? ""
