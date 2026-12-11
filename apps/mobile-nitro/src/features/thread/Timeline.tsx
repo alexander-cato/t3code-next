@@ -606,7 +606,12 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   return (
     <View layout={props.showMeta ? ASSISTANT_OUTER_META : ASSISTANT_OUTER_COMPACT}>
       {hasText ? (
-        <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
+        <MessageMarkdown
+          threadRef={threadRef}
+          text={text}
+          streaming={message.streaming}
+          liveTaskLinks
+        />
       ) : null}
       {attachments.map((attachment) =>
         isImageAttachment(attachment) ? (
@@ -1569,7 +1574,7 @@ function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} text={props.text} />
+      <MessageMarkdown threadRef={threadRef} text={props.text} liveTaskLinks />
     </View>
   );
 }

@@ -6,13 +6,14 @@ import { useGT } from "gt-react";
 
 import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { useProject, useThreadShell } from "~/state/entities";
+import { useProject, useQuietThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { ContextChip, ContextChipLabel } from "./ContextChip";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
 import { ThreadHoverCardPopup } from "./ThreadHoverCard";
+import { TaskStatusBadge, useThreadTaskStatus } from "./TaskStatusBadge";
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 
 export function ThreadContextChip(props: {
@@ -20,10 +21,12 @@ export function ThreadContextChip(props: {
   projectId?: ProjectId | null;
   copyMarkdown?: string;
   unreadable?: boolean;
+  /** Show the thread's live status, as a task chip in a message. */
+  live?: boolean;
 }) {
   const gt = useGT();
   const { environmentId, threadId } = props.record;
-  const shell = useThreadShell({ environmentId, threadId });
+  const shell = useQuietThreadShell({ environmentId, threadId });
   const lookup = useEnvironmentQuery(
     shell === null && props.projectId === undefined
       ? orchestrationEnvironment.threadLinkMetadata({
@@ -37,6 +40,7 @@ export function ThreadContextChip(props: {
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const title = shell?.title?.trim() || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
+  const status = useThreadTaskStatus(props.live === true ? shell : null);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -63,7 +67,11 @@ export function ThreadContextChip(props: {
                 draggable={false}
               />
             }
-            aria-label={gt`Thread, ${{ title }}`}
+            aria-label={
+              status === null
+                ? gt`Thread, ${{ title }}`
+                : gt`Thread, ${{ title }}, ${{ status: [status.label, status.stage?.label].filter(Boolean).join(", ") }}`
+            }
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >
@@ -72,7 +80,20 @@ export function ThreadContextChip(props: {
             ) : (
               <MessagesSquareIcon />
             )}
-            <ContextChipLabel>{title}</ContextChipLabel>
+            <ContextChipLabel
+              className={status?.quiet ? "font-normal text-muted-foreground" : undefined}
+            >
+              {title}
+            </ContextChipLabel>
+            {status === null ? null : (
+              <TaskStatusBadge
+                status={status}
+                stage={status.stage}
+                decorative
+                size="inline"
+                className="ms-[0.35em] self-baseline"
+              />
+            )}
           </ContextChip>
         }
       />

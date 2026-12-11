@@ -1,14 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { makeThreadFixture } from "../../test-fixtures";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
@@ -16,18 +18,21 @@ const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().by
 
 const state = vi.hoisted(() => ({
   reply: null as unknown,
+  local: null as unknown,
   remote: null as unknown,
   cached: null as unknown,
   linked: new Map<string, string>(),
   connected: [] as Array<string>,
 }));
 vi.mock(import("../../state/entities"), () => ({
-  useThreadShell: ((ref: { environmentId: string } | null) =>
-    ref?.environmentId === "remote"
-      ? state.remote
-      : ref?.environmentId === "saved-vm"
-        ? state.cached
-        : null) as never,
+  useQuietThreadShell: ((ref: { environmentId: string } | null) =>
+    ref?.environmentId === "environment"
+      ? state.local
+      : ref?.environmentId === "remote"
+        ? state.remote
+        : ref?.environmentId === "saved-vm"
+          ? state.cached
+          : null) as never,
   useThreadRefs: (enabled = true) =>
     enabled
       ? [{ environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("older-thread") }]
@@ -70,21 +75,17 @@ function setup() {
     AsyncResult.AsyncResult<Record<string, { title: string; projectId: ProjectId | null }>, string>
   >(AsyncResult.initial());
   state.reply = reply;
+  state.local = null;
   state.linked = new Map();
   state.cached = null;
   state.connected = ["environment", "remote"];
   useRightPanelStore.setState({ byThreadKey: {} });
-  state.remote = {
+  state.remote = makeThreadFixture({
     environmentId: EnvironmentId.make("remote"),
     id: ThreadId.make("older-thread"),
     title: "Remote thread",
     projectId: ProjectId.make("essay-project"),
-    lineage: {
-      rootThreadId: ThreadId.make("older-thread"),
-      parentThreadId: null,
-      relationshipToParent: null,
-    },
-  };
+  });
   return { reply, registry: AtomRegistry.make() };
 }
 
@@ -165,6 +166,86 @@ it.each([{ legacy: false, encoded: false }])(
         .element(screen.getByText("Thread no longer available", { exact: true }))
         .toBeVisible();
     }
+  },
+);
+
+it.for([
+  {
+    run: "running",
+    input: false,
+    online: true,
+    status: "Working",
+    stage: "building",
+    stageLabel: "Building",
+  },
+  {
+    run: "completed",
+    input: true,
+    online: true,
+    status: "Input needed",
+    stage: "testing",
+    stageLabel: "Testing",
+  },
+  {
+    run: "completed",
+    input: false,
+    online: true,
+    status: "Turn complete",
+    stage: "done",
+    stageLabel: "Done",
+  },
+  {
+    run: "running",
+    input: false,
+    online: false,
+    status: null,
+    stage: "building",
+    stageLabel: null,
+  },
+] as const)(
+  "names a linked task's live status: $status",
+  async ({ run, input, online, status, stage, stageLabel }) => {
+    const { registry } = setup();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const environmentId = EnvironmentId.make("environment");
+    const threadId = ThreadId.make("task");
+    state.local = makeThreadFixture({
+      environmentId,
+      id: threadId,
+      title: "Fix login",
+      stage,
+      hasPendingUserInput: input,
+      connectionPhase: online ? "connected" : "offline",
+      runtime: null,
+      latestRun: {
+        runId: RunId.make("run"),
+        status: run,
+        requestedAt: null,
+        startedAt: null,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          link={{ environmentId, threadId }}
+          label="Login"
+          live
+        />
+      </RegistryContext>,
+    );
+    await expect
+      .element(
+        screen.getByRole("link", {
+          name:
+            status === null ? "Thread, Fix login" : `Thread, Fix login, ${status}, ${stageLabel}`,
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    expect(captureAssistantMessageOpening(screen.container, "")?.text).toBe("Fix login");
   },
 );
 

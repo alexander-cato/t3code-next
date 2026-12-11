@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { mFallback } from "gt-i18n";
 import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -11,6 +12,7 @@ import {
   liveThreadLinkMarkdown,
   messageChipColor,
   messageTextColor,
+  taskThreadLinkUrls,
   THREAD_CHIP_ACCENT,
   threadLinkEntries,
   threadLinkKey,
@@ -42,6 +44,52 @@ describe("thread link chips", () => {
     expect(threadLinkEntries(live, look).map((entry) => entry.url)).toEqual([
       "t3-thread://v1/t1",
       "t3-thread://v1/t2",
+    ]);
+  });
+
+  it("collects task autolinks without needing a labeled link in the message", () => {
+    expect(taskThreadLinkUrls("See <t3-thread://v1/task>.")).toEqual(["t3-thread://v1/task"]);
+  });
+
+  it("keeps a legacy remote fallback separate from an explicitly local link", () => {
+    const legacy = "t3-thread://v1/task";
+    const local = "t3-thread://v2/env-a/task";
+    const statuses = new Map([
+      [legacy, { title: "Remote task", color: "working", label: "Working" } as const],
+    ]);
+    const markdown = liveThreadLinkMarkdown(
+      `[Old name](${legacy}) and [Local](${local})`,
+      environmentId,
+      titles({ task: "Local task" }),
+      mFallback,
+      statuses,
+    );
+    expect(markdown).toBe(`[Remote task · Working](${legacy}) and [Local task](${local})`);
+    expect(threadLinkEntries(markdown, { ...look, statuses }).map((entry) => entry.icon)).toEqual([
+      "context-chip-icons/loader-circle.png",
+      "context-chip-icons/messages-square.png",
+    ]);
+  });
+
+  it("keeps the literal ID on a hosted link even when a custom link has a decoded match", () => {
+    const hosted = "https://app.t3.codes/threads/env-a/job%252Fbuild";
+    const custom = "t3-thread://v2/env-a/job%2Fbuild";
+    const statuses = new Map([
+      [custom, { title: "Decoded task", color: "working", label: "Working" } as const],
+    ]);
+    const text = `[Hosted](${hosted}) and [Custom](${custom})`;
+    expect(taskThreadLinkUrls(text)).toEqual([hosted, custom]);
+    const markdown = liveThreadLinkMarkdown(
+      text,
+      environmentId,
+      titles({ "job%2Fbuild": "Literal task" }),
+      mFallback,
+      statuses,
+    );
+    expect(markdown).toBe(`[Literal task](${hosted}) and [Decoded task · Working](${custom})`);
+    expect(threadLinkEntries(markdown, { ...look, statuses }).map((entry) => entry.icon)).toEqual([
+      "context-chip-icons/messages-square.png",
+      "context-chip-icons/loader-circle.png",
     ]);
   });
 

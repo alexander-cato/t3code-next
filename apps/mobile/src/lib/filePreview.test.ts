@@ -197,6 +197,8 @@ vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironm
 vi.mock("../state/entities", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
   useThreadChipIcons: () => new Map(),
+  useThreadChipShells: () => new Map(),
+  useQuietThreadPullRequests: () => [],
   useEnvironmentPreviewTunnelOff: () => false,
 }));
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
@@ -301,7 +303,9 @@ vi.mock("../native/useMarkdownImageSource", () => ({ useMarkdownImageSource: () 
 vi.mock("../native/useEnrichedLinkVariants", () => ({
   enrichedThreadLinkCustomization: () => undefined,
   enrichedContextLinkCustomization: () => undefined,
+  enrichedPullRequestLinkCustomization: () => undefined,
   withChipIcon: (value: unknown) => value,
+  withTaskChipStatus: (value: unknown) => value,
 }));
 vi.mock("../native/NativeScrollViewMarker", () => ({
   NativeScrollViewMarker: ({ children }: { children?: ReactNode }) => children,

@@ -60,7 +60,7 @@ const PRESENTATIONS = {
   response: { accent: "#7f8793", symbol: "", icon: null },
 } as const satisfies Record<string, Look>;
 
-const PULL_REQUEST_PRESENTATIONS = {
+export const PULL_REQUEST_PRESENTATIONS = {
   open: { accent: "#009f6e", symbol: "arrow.triangle.pull", icon: "git-pull-request-arrow" },
   draft: { accent: "#7f8793", symbol: "arrow.triangle.pull", icon: "git-pull-request-draft" },
   merged: { accent: "#8a70dd", symbol: "arrow.triangle.merge", icon: "git-merge" },

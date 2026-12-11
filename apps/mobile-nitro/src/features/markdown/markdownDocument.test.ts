@@ -4,9 +4,18 @@ import {
   extractInlineMarkdownImageUrls,
   markdownLinksJson,
   markdownParts,
+  markdownWebLinkUrls,
   markdownWithMultilineFileLinks,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
+
+it("collects full PR destinations for autolinks and reference definitions", () => {
+  const files = "https://github.com/example/repo/pull/7/files?labels[]=bug";
+  const checks = "https://github.com/example/repo/pull/7/checks?filter=commit(main)";
+  const destinations = markdownWebLinkUrls(`<${files}> and [checks][ci]\n\n[ci]: ${checks}`);
+  expect(destinations).toContain(files);
+  expect(destinations).toContain(checks);
+});
 
 describe("markdownParts", () => {
   it("splits out images alone on a line, but not ones in code or lists", () => {

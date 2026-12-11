@@ -488,8 +488,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
                             selection,
                           }: {
                             text: string;
-                            selection: { start: number };
-                          }) => props.onReadFromSelection?.({ text, start: selection.start }),
+                            selection: { start: number; end?: number };
+                          }) => props.onReadFromSelection?.({ text, ...selection }),
                         },
                       ]
                     : []),

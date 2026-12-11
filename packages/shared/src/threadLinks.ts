@@ -574,7 +574,7 @@ function readParsedThreadDestination(destination: string, decoded: string) {
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
 export function replaceThreadLinks(
   markdown: string,
-  replace: (link: ThreadLink, label: string | undefined) => string | undefined,
+  replace: (link: ThreadLink, label: string | undefined, href: string) => string | undefined,
 ): string {
   if (!hasThreadLinks(markdown)) return markdown;
   // A leading BOM is not content: Markdown blocks such as fences start after it.
@@ -623,7 +623,7 @@ export function replaceThreadLinks(
     const label =
       parsed?.label ??
       (flatLabel && markdown.slice(match.index + 1, match.index + 1 + flatLabel.length));
-    const rewritten = link === null ? undefined : replace(link, label);
+    const rewritten = link === null || href === undefined ? undefined : replace(link, label, href);
     if (rewritten === undefined) continue;
     result += markdown.slice(cursor, match.index) + rewritten;
     cursor = pattern.lastIndex;

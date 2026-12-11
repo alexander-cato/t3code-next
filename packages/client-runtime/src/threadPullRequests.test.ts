@@ -13,6 +13,7 @@ import {
   openFirstPullRequestListLines,
   pullRequestListLines,
   selectInlineLinkedPullRequests,
+  savedPullRequestReferenceState,
   threadPullRequestSearchTerms,
   resolveThreadCurrentPullRequest,
   resolveThreadPullRequestChains,
@@ -399,6 +400,22 @@ describe("selectInlineLinkedPullRequests", () => {
       ).toBe(false);
     }
   });
+});
+
+it("only decorates a saved pull request reference with the matching repository and host", () => {
+  const saved = [link(7, { snapshot: snapshot({ isDraft: true }) }), link(8)];
+  expect(savedPullRequestReferenceState("https://github.com/pingdotgg/t3code/pull/7", saved)).toBe(
+    "draft",
+  );
+  expect(
+    savedPullRequestReferenceState("https://github.com/pingdotgg/other/pull/7", saved),
+  ).toBeNull();
+  expect(
+    savedPullRequestReferenceState("https://github.com:8443/pingdotgg/t3code/pull/7", saved),
+  ).toBeNull();
+  expect(
+    savedPullRequestReferenceState("https://github.com/pingdotgg/t3code/pull/8", saved),
+  ).toBeNull();
 });
 
 describe("linkedPullRequestMenuIcon, linkedPullRequestMenuTitle, and truncateEnd", () => {

@@ -41,3 +41,30 @@ it("finds the markdown a selection reads from, in the block it was made in", () 
   );
   expect(readAloudSelectionSource(markdown, shown, { text: "", start: 0 })).toBeNull();
 });
+
+it("reads from a selected link pill's original title", () => {
+  const markdown = "Start [Deploy job](t3-thread://v1/deploy).";
+  const text = "Start \uFFFC.";
+  const shown = { text, blocks: [{ start: 0, end: text.length, kind: "text" as const }] };
+  expect(readAloudSelectionSource(markdown, shown, { text: "Deploy job", start: 6, end: 7 })).toBe(
+    markdown.indexOf("Deploy job"),
+  );
+});
+
+it("uses the unique spoken label when several paragraphs have a pill at the same offset", () => {
+  const markdown =
+    "Start [Deploy job](t3-thread://v1/deploy).\n\nStart [Check logs](t3-thread://v1/logs).";
+  const paragraph = "Start \uFFFC.";
+  const text = `${paragraph}
+${paragraph}`;
+  const shown = {
+    text,
+    blocks: [
+      { start: 0, end: paragraph.length, kind: "text" as const },
+      { start: paragraph.length + 1, end: text.length, kind: "text" as const },
+    ],
+  };
+  expect(readAloudSelectionSource(markdown, shown, { text: "Check logs", start: 6, end: 7 })).toBe(
+    markdown.indexOf("Check logs"),
+  );
+});

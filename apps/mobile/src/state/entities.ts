@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { taskChipStage } from "@t3tools/client-runtime/orchestrator-presentation";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -15,6 +16,7 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerConfig,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -232,6 +234,15 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
+const EMPTY_THREAD_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
+
+export function useQuietThreadPullRequests(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+    (shell) => shell?.pullRequests ?? EMPTY_THREAD_PULL_REQUESTS,
+  );
+}
+
 export function useChildThreadInputs(ref: ScopedThreadRef) {
   return useAtomValue(environmentThreadShells.childThreadInputsAtom(ref));
 }
@@ -247,6 +258,7 @@ export function useLiveThreadLinkLabels(
   markdown: string,
   environmentId: EnvironmentId,
   linked = NO_LINKED_ENVIRONMENTS,
+  options?: { readonly preserveWrittenLabel: boolean },
 ): string {
   const resolve = useMessages();
   const gt = useGT();
@@ -260,7 +272,9 @@ export function useLiveThreadLinkLabels(
     environmentId,
     (ref, label) => {
       const title = titles.get(threadKey(ref));
-      if (typeof title === "string") return title;
+      if (typeof title === "string") {
+        return options?.preserveWrittenLabel ? label?.trim() || title : title;
+      }
       // A thread only the message's environment can reach keeps its written name.
       const machine = linked.get(ref.environmentId);
       if (machine !== undefined) {
@@ -269,6 +283,7 @@ export function useLiveThreadLinkLabels(
       return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
     },
     resolve,
+    { preserveHosted: options?.preserveWrittenLabel === true },
   );
 }
 
@@ -292,6 +307,49 @@ export function resolveThreadLink(
   return link.environmentId === null
     ? guessThreadLinkRef(link, read(environmentThreadShells.threadRefsAtom))
     : scopeThreadRef(link.environmentId, link.threadId);
+}
+
+type ThreadChipShell = { shell: EnvironmentThreadShell; stage: ReturnType<typeof taskChipStage> };
+
+const EMPTY_THREAD_CHIP_SHELLS: ReadonlyMap<string, ThreadChipShell> = new Map();
+const EMPTY_THREAD_CHIP_SHELLS_ATOM = Atom.make(EMPTY_THREAD_CHIP_SHELLS).pipe(
+  Atom.withLabel("mobile-thread-chip-shells:empty"),
+);
+
+// A message's linked threads this client has a shell for, which is what their live status reads.
+const threadChipShellsAtom = Atom.family((key: string) => {
+  const targets = decodeThreadChipTargets(JSON.parse(key));
+  return Atom.make((get) => {
+    const shells = new Map<string, ThreadChipShell>();
+    for (const target of targets) {
+      const link = parseThreadLinkHref(target.href);
+      const ref = link ? resolveThreadLink(get, link, target.environmentId) : null;
+      const shell = ref ? get(environmentThreadShells.quietThreadShellAtom(ref)) : null;
+      if (shell) {
+        shells.set(target.href, {
+          shell,
+          stage: taskChipStage(
+            shell,
+            get(serverEnvironment.settingsValueAtom(shell.environmentId)),
+          ),
+        });
+      }
+    }
+    return shells;
+  }).pipe(Atom.withLabel(`mobile-thread-chip-shells:${key}`));
+});
+
+/** The shells of the threads `markdown` links to, by href, for live task chips. */
+export function useThreadChipShells(
+  environmentId: EnvironmentId,
+  markdown: string,
+): ReadonlyMap<string, ThreadChipShell> {
+  const targets = threadChipTargets(environmentId, markdown).filter((target) => target.link);
+  return useAtomValue(
+    targets.length === 0
+      ? EMPTY_THREAD_CHIP_SHELLS_ATOM
+      : threadChipShellsAtom(JSON.stringify(targets)),
+  );
 }
 
 export function useThreadChipIcons(

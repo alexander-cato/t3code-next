@@ -48,6 +48,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { memo } from "react";
@@ -408,7 +409,7 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   input: {
     label: msg({ context: "thread status, waiting for user input" })`Input`,
     icon: "questionmark.bubble",
-    color: (theme) => theme.input,
+    color: (theme) => theme.warningForeground,
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
@@ -481,6 +482,12 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
       color: tone.tertiary,
     })),
   ]);
+}
+
+const ATTENTION_STATUS_LAYOUT = { ...ROW_CENTER_LAYOUT, paddingHorizontal: 4 } as const;
+
+function threadStatusIsAttention(status: ThreadListV2Status) {
+  return status === "approval" || status === "input";
 }
 
 type StatusThread = Parameters<typeof resolveThreadListV2RowStatus>[0] &
@@ -747,6 +754,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const hostPressure = live?.hostPressure ?? null;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
+  const attention = !context.selected && threadStatusIsAttention(card.status);
   const statusColor =
     tone.status ??
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
@@ -806,7 +814,12 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             onPress={() => {
               if (card.showsWoke) live?.onAcknowledgeWoke();
             }}
-            layout={ROW_CENTER_LAYOUT}
+            layout={attention ? ATTENTION_STATUS_LAYOUT : ROW_CENTER_LAYOUT}
+            style={
+              attention
+                ? { background: themeColorWithAlpha(statusColor, 0.14), cornerRadius: 8 }
+                : undefined
+            }
           >
             <Icon
               name={card.showsWoke ? "alarm" : card.entry!.icon}
@@ -889,6 +902,7 @@ function renderStatusControl(input: {
   const color =
     tone.status ??
     (card.showsWoke ? theme.warningForeground : (card.entry?.color(theme) ?? tone.time));
+  const attention = tone.status === null && threadStatusIsAttention(card.status);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
@@ -897,7 +911,10 @@ function renderStatusControl(input: {
       onPress={() => {
         if (card.showsWoke) input.onAcknowledgeWoke();
       }}
-      layout={ROW_CENTER_LAYOUT}
+      layout={attention ? ATTENTION_STATUS_LAYOUT : ROW_CENTER_LAYOUT}
+      style={
+        attention ? { background: themeColorWithAlpha(color, 0.14), cornerRadius: 8 } : undefined
+      }
     >
       <Icon
         name={card.showsWoke ? "alarm" : (card.entry?.icon ?? "")}

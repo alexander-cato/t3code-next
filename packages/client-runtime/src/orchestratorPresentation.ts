@@ -1,5 +1,7 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
+  type ServerSettings,
   isListedThreadLineage,
   isOrchestratorThreadId,
   type Orchestrator,
@@ -14,7 +16,12 @@ import {
   type ThreadPullRequestLink,
   type WellKnownTaskStageKey,
 } from "@t3tools/contracts";
-import { type TaskStagePosition, taskStagePosition } from "@t3tools/shared/taskStages";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  resolveTaskStages,
+  type TaskStagePosition,
+  taskStagePosition,
+} from "@t3tools/shared/taskStages";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
@@ -225,6 +232,13 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   return { phase: "idle" } as const;
 }
 
+export function liveThreadTaskStatus(chat: EnvironmentThreadShell | null | undefined) {
+  return chat != null &&
+    (chat.connectionPhase === undefined || chat.connectionPhase === "connected")
+    ? orchestratorChatStatus(chat)
+    : null;
+}
+
 type OrchestratorChatStatus = ReturnType<typeof orchestratorChatStatus>;
 
 const STATUS_COPY = {
@@ -266,6 +280,100 @@ export function orchestratorChatStatusLabel(status: OrchestratorChatStatus, m: M
   return m(STATUS_COPY[status.phase]);
 }
 
+/** How loudly a status shows on a task chip: needs-you stands out, done recedes. */
+type OrchestratorChatStatusTone = "needs-you" | "running" | "waiting" | "problem" | "done";
+
+const STATUS_TONE = {
+  approval: "needs-you",
+  blocked: "needs-you",
+  question: "needs-you",
+  plan: "needs-you",
+  guest: "needs-you",
+  "ci-approval": "needs-you",
+  preparing: "running",
+  queued: "running",
+  starting: "running",
+  working: "running",
+  "agent-wait": "running",
+  failed: "problem",
+  conflicts: "problem",
+  rebase: "problem",
+  "checks-failed": "problem",
+  "changes-requested": "problem",
+  ci: "waiting",
+  draft: "waiting",
+  review: "waiting",
+  "merge-wait": "waiting",
+  waiting: "waiting",
+  complete: "done",
+  idle: "done",
+  settled: "done",
+} as const satisfies Record<OrchestratorChatStatus["phase"], OrchestratorChatStatusTone>;
+
+export function orchestratorChatStatusTone(
+  status: OrchestratorChatStatus,
+): OrchestratorChatStatusTone {
+  return STATUS_TONE[status.phase];
+}
+
+/**
+ * The task status palette: one color per status a task chip or the Tasks panel shows, runtime
+ * statuses and lifecycle stages alike. Clients map each key to a themed color.
+ */
+export const TASK_STATUS_ACCENTS = {
+  queued: "#71717a",
+  planning: "#0369a1",
+  working: "#2563eb",
+  testing: "#0e7490",
+  "agent-wait": "#4f46e5",
+  "needs-input": "#a16207",
+  approval: "#c2410c",
+  ci: "#0f766e",
+  "ci-failed": "#b91c1c",
+  conflicts: "#be123c",
+  "changes-requested": "#c026d3",
+  review: "#7c3aed",
+  draft: "#64748b",
+  "merge-wait": "#047857",
+  merged: "#9333ea",
+  released: "#4d7c0f",
+  failed: "#dc2626",
+  complete: "#15803d",
+  idle: "#64748b",
+} as const;
+export type TaskStatusColor = keyof typeof TASK_STATUS_ACCENTS;
+
+const STATUS_COLOR = {
+  approval: "approval",
+  blocked: "needs-input",
+  question: "needs-input",
+  plan: "needs-input",
+  guest: "needs-input",
+  "ci-approval": "approval",
+  preparing: "queued",
+  queued: "queued",
+  starting: "queued",
+  working: "working",
+  "agent-wait": "agent-wait",
+  failed: "failed",
+  conflicts: "conflicts",
+  rebase: "conflicts",
+  "checks-failed": "ci-failed",
+  "changes-requested": "changes-requested",
+  ci: "ci",
+  draft: "draft",
+  review: "review",
+  "merge-wait": "merge-wait",
+  waiting: "idle",
+  complete: "complete",
+  idle: "idle",
+  settled: "idle",
+} as const satisfies Record<OrchestratorChatStatus["phase"], TaskStatusColor>;
+
+export function orchestratorChatStatusColor(status: OrchestratorChatStatus): TaskStatusColor {
+  return STATUS_COLOR[status.phase];
+}
+
 /** Where the chat's task is in the project's stages; null when the project shows none of them. */
 export function chatTaskStage(
   chat: Pick<
@@ -286,6 +394,17 @@ export function chatTaskStage(
   );
 }
 
+export function taskChipStage(
+  thread: EnvironmentThreadShell,
+  settings: ServerSettings | null | undefined,
+): TaskStagePosition | null {
+  const { taskStages } = resolveProjectSettings(
+    settings ?? DEFAULT_SERVER_SETTINGS,
+    thread.projectId,
+  ).settings;
+  return chatTaskStage(thread, resolveTaskStages(taskStages));
+}
+
 const TASK_STAGE_COPY = {
   queued: msg("Queued"),
   planning: msg("Planning"),
@@ -303,6 +422,30 @@ export function taskStageName(stage: TaskStage, m: M, merged = false): string {
   return stage.key in TASK_STAGE_COPY
     ? m(TASK_STAGE_COPY[stage.key as WellKnownTaskStageKey])
     : stage.key;
+}
+
+const TASK_STAGE_COLOR = {
+  queued: "queued",
+  planning: "planning",
+  building: "working",
+  testing: "testing",
+  review: "review",
+  done: "complete",
+  released: "released",
+} as const satisfies Record<WellKnownTaskStageKey, TaskStatusColor>;
+
+export function taskChipStageColor(position: TaskStagePosition): TaskStatusColor {
+  const key = position.stage.key;
+  if (key === "done" && position.merged) return "merged";
+  return Object.hasOwn(TASK_STAGE_COLOR, key)
+    ? TASK_STAGE_COLOR[key as WellKnownTaskStageKey]
+    : "idle";
+}
+
+export function taskChipStageLabel(position: TaskStagePosition | null, status: string, m: M) {
+  if (position === null) return null;
+  const label = taskStageName(position.stage, m, position.merged);
+  return label === status ? null : label;
 }
 
 /** "Building 3/7", for surfaces that show the stage as plain text. */

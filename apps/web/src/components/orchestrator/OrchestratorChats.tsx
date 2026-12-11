@@ -29,6 +29,7 @@ import { jumpToRequestItem } from "../chat/requestTimelineJump";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import type { OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
+import { TaskStatusBadge } from "../TaskStatusBadge";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -54,12 +55,12 @@ const DOT_CLASS_NAME: Record<OpenChatState, string> = {
   idle: "bg-success",
 };
 
-const COUNT_CLASS_NAME: Record<OpenChatState, string> = {
-  "needs-you": "font-medium text-warning-foreground",
-  failed: "font-medium text-error-foreground",
-  working: "",
-  idle: "",
-};
+const COUNT_COLOR = {
+  "needs-you": "needs-input",
+  failed: "failed",
+  working: "working",
+  idle: "needs-input",
+} as const;
 
 /** A colored dot. Name the state beside it, or pass `label` for screen readers. */
 export function ChatStateDot({
@@ -87,16 +88,19 @@ export function ChatStateCount({
   readonly count: number;
 }) {
   const gt = useGT();
+  const label =
+    state === "needs-you"
+      ? gt`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`
+      : state === "failed"
+        ? gt`${plural({ count }, { one: part`${{ count }} failed`, other: part`${{ count }} failed` })}`
+        : state === "working"
+          ? gt`${plural({ count }, { one: part`${{ count }} working`, other: part`${{ count }} working` })}`
+          : gt`${plural({ count }, { one: part`${{ count }} to check`, other: part`${{ count }} to check` })}`;
   return (
-    <span className={cn("whitespace-nowrap tabular-nums", COUNT_CLASS_NAME[state])}>
-      {state === "needs-you"
-        ? gt`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`
-        : state === "failed"
-          ? gt`${plural({ count }, { one: part`${{ count }} failed`, other: part`${{ count }} failed` })}`
-          : state === "working"
-            ? gt`${plural({ count }, { one: part`${{ count }} working`, other: part`${{ count }} working` })}`
-            : gt`${plural({ count }, { one: part`${{ count }} to check`, other: part`${{ count }} to check` })}`}
-    </span>
+    <TaskStatusBadge
+      status={{ label, color: COUNT_COLOR[state], running: false }}
+      icon={state === "idle" ? "review" : undefined}
+    />
   );
 }
 

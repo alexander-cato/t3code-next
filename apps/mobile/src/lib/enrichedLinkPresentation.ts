@@ -17,7 +17,7 @@ import {
   formatComposerContextHref,
   parseComposerContextHref,
 } from "@t3tools/shared/composerContextReferences";
-import { hasThreadLinks, parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref, replaceThreadLinks } from "@t3tools/shared/threadLinks";
 import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
 
 export function enrichedContextLinkPresentation(
@@ -65,19 +65,15 @@ export function threadChipTargets(
   records?: ReadonlyArray<ComposerContextRecord>,
 ): ReadonlyArray<ThreadChipTarget> {
   const targets = new Map<string, ThreadChipTarget>();
-  if (hasThreadLinks(markdown)) {
-    for (const [, href = ""] of markdown.matchAll(/\]\(<?(t3-thread:\/\/v[12]\/[^\s>)]+)>?\)/g)) {
-      const link = parseThreadLinkHref(href);
-      if (link) {
-        targets.set(href, {
-          href,
-          environmentId: link.environmentId ?? environmentId,
-          threadId: link.threadId,
-          link: true,
-        });
-      }
-    }
-  }
+  replaceThreadLinks(markdown, (link, _label, href) => {
+    targets.set(href, {
+      href,
+      environmentId: link.environmentId ?? environmentId,
+      threadId: link.threadId,
+      link: true,
+    });
+    return undefined;
+  });
   for (const record of records ?? []) {
     if (record.kind !== "thread" || !("threadId" in record)) continue;
     const href = formatComposerContextHref("thread", record.contextId);

@@ -1,3 +1,7 @@
+import {
+  TASK_STATUS_ACCENTS,
+  type TaskStatusColor,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import {
@@ -5,7 +9,13 @@ import {
   isDarkThemeColor,
   themeAccentWithContrast,
 } from "@t3tools/shared/mobileTheme";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import {
+  formatThreadLink,
+  hostedThreadLink,
+  parseThreadLinkHref,
+  replaceThreadLinks,
+  type ThreadLink,
+} from "@t3tools/shared/threadLinks";
 import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
 import { msg } from "gt-i18n";
 
@@ -19,6 +29,50 @@ export const THREAD_CHIP_ACCENT = "#009c96";
 
 /** apps/mobile draws the linked thread's project favicon, else this glyph; the module bundles the glyph only. */
 export const THREAD_CHIP_ICON = "context-chip-icons/messages-square.png";
+
+const TASK_STATUS_ICONS = {
+  queued: "context-chip-icons/circle-dashed.png",
+  planning: "context-chip-icons/compass.png",
+  working: "context-chip-icons/loader-circle.png",
+  testing: "context-chip-icons/flask-conical.png",
+  "agent-wait": "context-chip-icons/hourglass.png",
+  "needs-input": "context-chip-icons/message-circle-question-mark.png",
+  approval: "context-chip-icons/shield-alert.png",
+  ci: "context-chip-icons/circle-dot-dashed.png",
+  "ci-failed": "context-chip-icons/circle-x.png",
+  conflicts: "context-chip-icons/triangle-alert.png",
+  "changes-requested": "context-chip-icons/file-diff.png",
+  review: "context-chip-icons/eye.png",
+  draft: "context-chip-icons/git-pull-request-draft.png",
+  "merge-wait": "context-chip-icons/git-pull-request-arrow.png",
+  merged: "context-chip-icons/git-merge.png",
+  released: "context-chip-icons/package-check.png",
+  failed: "context-chip-icons/octagon-x.png",
+  complete: "context-chip-icons/circle-check.png",
+  idle: "context-chip-icons/circle.png",
+} as const satisfies Record<TaskStatusColor, string>;
+
+export function taskThreadLinkHref(link: ThreadLink) {
+  return link.hosted && link.environmentId !== null
+    ? hostedThreadLink({ environmentId: link.environmentId, threadId: link.threadId })
+    : formatThreadLink(link).slice(1, -1);
+}
+
+export function taskThreadLinkUrls(markdown: string) {
+  const urls = new Set<string>();
+  replaceThreadLinks(markdown, (link) => {
+    urls.add(taskThreadLinkHref(link));
+    return undefined;
+  });
+  return [...urls];
+}
+
+/** A linked thread's live status, which turns its chip into a task chip. */
+export interface ThreadLinkStatus {
+  readonly color: TaskStatusColor;
+  readonly title: string;
+  readonly label: string;
+}
 
 /** The color of a message's text where it is drawn: on the thread's canvas, or in a user bubble. */
 export function messageTextColor(theme: Theme, variant?: MarkdownStyleVariant): string {
@@ -85,12 +139,17 @@ export function liveThreadLinkMarkdown(
   environmentId: EnvironmentId,
   titles: ReadonlyMap<string, ThreadLinkTitle>,
   resolve: MessageResolver,
+  statuses: ReadonlyMap<string, ThreadLinkStatus> = new Map(),
 ): string {
   return relabelThreadLinks(
     markdown,
     environmentId,
-    (ref, label) => {
+    (ref, label, written) => {
       const title = titles.get(threadLinkKey(ref));
+      const status = statuses.get(taskThreadLinkHref(written));
+      if (status !== undefined) {
+        return resolve(msg`${{ title: status.title }} · ${{ status: status.label }}`);
+      }
       if (title === undefined || typeof title === "string") return title;
       // A thread only the message's environment can reach keeps its written name.
       if ("machine" in title) {
@@ -99,6 +158,7 @@ export function liveThreadLinkMarkdown(
       return resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
     },
     resolve,
+    { preserveHosted: true },
   );
 }
 
@@ -108,17 +168,26 @@ export function liveThreadLinkMarkdown(
  */
 export function threadLinkEntries(
   markdown: string,
-  look: { readonly color: string; readonly fontFamily: string },
+  look: {
+    readonly color: string;
+    readonly fontFamily: string;
+    readonly statuses?: ReadonlyMap<string, ThreadLinkStatus>;
+    readonly toneColor?: (accent: string) => string;
+  },
 ): ReadonlyArray<MarkdownLinkEntry> {
   const entries: MarkdownLinkEntry[] = [];
   for (const url of markdownLinkUrls(markdown)) {
-    if (parseThreadLinkHref(normalizeMarkdownLinkDestination(url)) === null) continue;
+    const link = parseThreadLinkHref(normalizeMarkdownLinkDestination(url));
+    if (link === null) continue;
+    const status = look.statuses?.get(taskThreadLinkHref(link));
+    const color =
+      status && look.toneColor ? look.toneColor(TASK_STATUS_ACCENTS[status.color]) : look.color;
     entries.push({
       url,
-      color: look.color,
+      color,
       ...(look.fontFamily === "" ? {} : { fontFamily: look.fontFamily }),
-      icon: THREAD_CHIP_ICON,
-      iconTint: look.color,
+      icon: status ? TASK_STATUS_ICONS[status.color] : THREAD_CHIP_ICON,
+      iconTint: color,
     });
   }
   return entries;

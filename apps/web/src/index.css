@@ -200,6 +200,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-compact--line-height: calc(1.25 / 0.8125);
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: calc(1 / 0.6875);
+  /* A status inside an inline chip, sized from the prose around it. */
+  --text-inline-status: 0.85em;
+  --text-inline-status--line-height: normal;
   --text-3xs: 0.625rem;
   --text-3xs--line-height: calc(0.875 / 0.625);
   --text-4xs: 0.5rem;
@@ -252,6 +255,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* Task status changes: the glyph pops and the badge fades in once, then holds still. */
+  --animate-task-chip-pop: task-chip-pop 320ms ease-out;
+  --animate-task-status-change: task-status-change 480ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -269,6 +275,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-diff-deletion-foreground: var(--diff-deletion-foreground);
   --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
+  --color-task-queued: var(--task-queued);
+  --color-task-planning: var(--task-planning);
+  --color-task-working: var(--task-working);
+  --color-task-testing: var(--task-testing);
+  --color-task-agent-wait: var(--task-agent-wait);
+  --color-task-needs-input: var(--task-needs-input);
+  --color-task-approval: var(--task-approval);
+  --color-task-ci: var(--task-ci);
+  --color-task-ci-failed: var(--task-ci-failed);
+  --color-task-conflicts: var(--task-conflicts);
+  --color-task-changes-requested: var(--task-changes-requested);
+  --color-task-review: var(--task-review);
+  --color-task-draft: var(--task-draft);
+  --color-task-merge-wait: var(--task-merge-wait);
+  --color-task-merged: var(--task-merged);
+  --color-task-released: var(--task-released);
+  --color-task-failed: var(--task-failed);
+  --color-task-complete: var(--task-complete);
+  --color-task-idle: var(--task-idle);
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
   --color-guest-surface: var(--guest-surface);
@@ -386,6 +411,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @keyframes check-draw {
     from {
       stroke-dashoffset: 12;
+    }
+  }
+  @keyframes task-status-change {
+    from {
+      opacity: 0.35;
+    }
+  }
+  @keyframes task-chip-pop {
+    from {
+      opacity: 0;
+      scale: 0.6;
+    }
+    60% {
+      opacity: 1;
+      scale: 1.15;
     }
   }
   @keyframes status-ping {
@@ -1277,6 +1317,26 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --warning-foreground: var(--color-amber-700);
   --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
   --update: var(--primary);
+  /* Task status colors for light and dark surfaces. */
+  --task-queued: var(--color-zinc-500);
+  --task-planning: var(--color-sky-700);
+  --task-working: var(--info-foreground);
+  --task-testing: var(--color-cyan-700);
+  --task-agent-wait: var(--color-indigo-600);
+  --task-needs-input: var(--warning-foreground);
+  --task-approval: var(--color-orange-700);
+  --task-ci: var(--color-teal-700);
+  --task-ci-failed: var(--color-red-800);
+  --task-conflicts: var(--color-rose-700);
+  --task-changes-requested: var(--color-fuchsia-700);
+  --task-review: var(--color-violet-700);
+  --task-draft: var(--color-slate-500);
+  --task-merge-wait: var(--color-emerald-700);
+  --task-merged: var(--color-purple-700);
+  --task-released: var(--color-lime-700);
+  --task-failed: var(--error-foreground);
+  --task-complete: var(--color-green-700);
+  --task-idle: var(--muted-foreground);
   --update-foreground: var(--primary);
   /* Keep every sidebar primitive on the same light surface hierarchy, including
      portaled mobile sheets and settings navigation outside the app sidebar. */
@@ -1331,6 +1391,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
     --update-foreground: var(--color-blue-400);
+    --task-queued: var(--color-zinc-400);
+    --task-planning: var(--color-sky-400);
+    --task-testing: var(--color-cyan-400);
+    --task-agent-wait: var(--color-indigo-300);
+    --task-approval: var(--color-orange-400);
+    --task-ci: var(--color-teal-400);
+    --task-conflicts: var(--color-rose-400);
+    --task-changes-requested: var(--color-fuchsia-400);
+    --task-review: var(--color-violet-400);
+    --task-draft: var(--color-slate-400);
+    --task-merge-wait: var(--color-emerald-400);
+    --task-merged: var(--color-purple-400);
+    --task-released: var(--color-lime-400);
+    --task-complete: var(--color-green-400);
+    --task-ci-failed: var(--color-red-300);
     --sidebar: var(--card);
     --sidebar-control-surface: var(--muted);
     --sidebar-row-hover: var(--accent);

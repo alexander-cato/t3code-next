@@ -54,6 +54,7 @@ import {
   View,
   type TextLayoutEvent,
 } from "react-native";
+import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -132,6 +133,7 @@ interface StatusLabel {
   readonly icon: AppSymbolName;
   readonly className: string;
   readonly iconTintClassName: string;
+  readonly attention?: boolean;
 }
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
   connecting: {
@@ -155,14 +157,16 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield",
+    attention: true,
     className: "text-warning-foreground",
     iconTintClassName: "accent-warning-foreground",
   },
   input: {
     label: msg({ context: "thread status, waiting for user input" })`Input`,
     icon: "questionmark.bubble",
-    className: "text-adaptive-indigo-600-300",
-    iconTintClassName: "accent-adaptive-indigo-600-300",
+    attention: true,
+    className: "text-warning-foreground",
+    iconTintClassName: "accent-warning-foreground",
   },
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
@@ -260,6 +264,8 @@ export type ThreadRowStatusValue =
       readonly timerStartedAt: string | null;
     };
 
+const STATUS_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
+
 /** A thread row's run status, shared by the thread list and the Thread rows preview. */
 export function ThreadRowStatus(props: {
   readonly environmentId: EnvironmentId;
@@ -269,6 +275,11 @@ export function ThreadRowStatus(props: {
   const gt = useGT();
   const m = useMessages();
   const { selected, value } = props;
+  const statusKey = value.kind === "woke" ? value.kind : value.label.icon;
+  const [previous, setPrevious] = useState({ statusKey, version: 0 });
+  if (previous.statusKey !== statusKey) {
+    setPrevious({ statusKey, version: previous.version + 1 });
+  }
   if (value.kind === "woke") {
     return (
       <Pressable
@@ -301,7 +312,14 @@ export function ThreadRowStatus(props: {
   }
   const { label } = value;
   return (
-    <View className="flex-row items-center gap-1">
+    <Animated.View
+      key={previous.version}
+      entering={previous.version === 0 ? undefined : STATUS_ENTERING}
+      className={cn(
+        "flex-row items-center gap-1",
+        label.attention && !selected && "rounded-full bg-warning px-1.5",
+      )}
+    >
       <SymbolView
         name={label.icon}
         size={13}
@@ -326,7 +344,7 @@ export function ThreadRowStatus(props: {
           />
         )}
       </Text>
-    </View>
+    </Animated.View>
   );
 }
 

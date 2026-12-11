@@ -74,6 +74,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <ChatMarkdown
               text={messageText}
               renderInsights
+              liveTaskLinks
               previewMarkdownFences
               cwd={ctx.markdownCwd}
               agentDirectories={() =>
@@ -133,6 +134,7 @@ export function SentMessageTimelineRow({
       >
         <ChatMarkdown
           text={row.text}
+          liveTaskLinks
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}

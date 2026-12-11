@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type OrchestratorList,
   ProjectId,
@@ -25,6 +26,9 @@ import {
   orchestratorProjectActivityPreview,
   orchestratorsFromThreads,
   ownThreadPullRequests,
+  taskChipStage,
+  taskChipStageColor,
+  taskChipStageLabel,
   projectStandingKey,
   projectStandings,
 } from "./orchestratorPresentation.ts";
@@ -483,4 +487,18 @@ it("reports a chat's own pull request, not one it only watches", () => {
   const watcher = chat("land", [watchedLink, { ...watchedLink, number: 144, snapshot: null }]);
   expect(ownThreadPullRequests(watcher)).toEqual([]);
   expect(orchestratorChatStatus(watcher)).not.toHaveProperty("pr");
+});
+
+it("presents a task chip with its project’s stage name and omits a repeated status", () => {
+  const thread = { ...presentThreadShell(environmentId, v2ThreadShell), stage: "testing" };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    projectSettingsOverrides: {
+      [thread.projectId]: { taskStages: [{ key: "testing", label: "Quality check" }] },
+    },
+  };
+  const stage = taskChipStage(thread, settings);
+  expect(taskChipStageLabel(stage, "Working", mFallback)).toBe("Quality check");
+  expect(taskChipStageLabel(stage, "Quality check", mFallback)).toBeNull();
+  expect(stage && taskChipStageColor(stage)).toBe("testing");
 });

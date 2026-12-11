@@ -1,3 +1,4 @@
+import { TaskStatusBadge } from "../TaskStatusBadge";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -379,7 +380,21 @@ function OrchestratorAgentRows({
                   className="text-sidebar-muted-foreground text-xs"
                 />
               ) : null}
-              <span className="shrink-0 text-sidebar-muted-foreground text-xs">{status}</span>
+              {phase === "working" || phase === "needs-you" ? (
+                <TaskStatusBadge
+                  status={{
+                    label: status,
+                    color: phase === "working" ? "working" : "needs-input",
+                    running:
+                      phase === "working" &&
+                      thread?.runtime?.status === "running" &&
+                      !thread.remoteWorking,
+                  }}
+                  size="small"
+                />
+              ) : (
+                <span className="shrink-0 text-sidebar-muted-foreground text-xs">{status}</span>
+              )}
             </ThreadRow>
           </li>
         );

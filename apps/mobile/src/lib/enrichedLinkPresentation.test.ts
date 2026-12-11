@@ -81,6 +81,25 @@ describe("Enriched link presentation", () => {
         link: false,
       },
     ]);
+    expect(
+      threadChipTargets(
+        here,
+        "[Hosted](https://app.t3.codes/threads/env-there/hosted) and [Custom](<t3-thread://v2/env-there/job(test)>).",
+      ),
+    ).toEqual([
+      {
+        href: "https://app.t3.codes/threads/env-there/hosted",
+        environmentId: there,
+        threadId: "hosted",
+        link: true,
+      },
+      {
+        href: "t3-thread://v2/env-there/job(test)",
+        environmentId: there,
+        threadId: "job(test)",
+        link: true,
+      },
+    ]);
     expect(threadChipTargets(here, "No links here.")).toEqual([]);
   });
 });

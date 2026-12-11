@@ -1,10 +1,12 @@
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import type { PullRequestState, ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   makeThreadPullRequests,
   pullRequestListLines,
   type PullRequestListLine,
 } from "@t3tools/source-control-core/shared/threadPullRequests";
+
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -33,6 +35,27 @@ export const {
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
 } = makeThreadPullRequests(sourceControlClients);
+
+export function pullRequestReferenceKey(url: string) {
+  const identity = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  if (!identity) return null;
+  const address = new URL(url);
+  return address.port ? { ...identity, authority: address.host } : identity;
+}
+
+export function savedPullRequestReferenceState(
+  url: string,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): PullRequestState | "draft" | null {
+  const identity = pullRequestReferenceKey(url);
+  if (!identity) return null;
+  const snapshot = visibleThreadPullRequests(links).find((link) => {
+    const saved = pullRequestReferenceKey(link.url);
+    return saved !== null && threadPullRequestKeysEqual(saved, identity);
+  })?.snapshot;
+  if (!snapshot) return null;
+  return snapshot.state === "open" && snapshot.isDraft ? "draft" : snapshot.state;
+}
 
 const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
 export const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;
