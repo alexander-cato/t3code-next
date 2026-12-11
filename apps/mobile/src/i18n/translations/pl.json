@@ -15567,5 +15567,45 @@
   "565c8d59be70e5db": ["Dodano do czatu: ", ["pullRequest"]],
   "605daa590068c38d": ["Dodaj ", ["pullRequest"], " do czatu"],
   "21c096e50efc3fe4": "W tym projekcie nie skonfigurowano repozytorium dla pull requestów.",
-  "9c5012ffad51f359": "Brak pull requestów"
+  "9c5012ffad51f359": "Brak pull requestów",
+  "87e30ca7d2a94a55": "Część informacji o tym wydaniu jest niedostępna.",
+  "6fc8b1494c16a222": "Ten dostawca nie publikuje informacji o wydaniu, które T3 Code może tu pokazać.",
+  "3f9c77434e27e2d7": "GitHub ogranicza żądania z tego komputera. Spróbuj ponownie za kilka minut.",
+  "3a9a3a1b6f8fdf3b": "Nie udało się pobrać informacji o wydaniu. Sprawdź połączenie i spróbuj ponownie.",
+  "2832cbd39a70de75": "Nie udało się wczytać informacji o wydaniu z tego komputera.",
+  "c415d95c5d207906": "Wczytywanie informacji o wydaniu…",
+  "521e789a11556105": "Dla tego wydania nie opublikowano informacji.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " kolejne zmiany na GitHubie"],
+        "many": [["count"], " kolejnych zmian na GitHubie"],
+        "one": [["count"], " kolejna zmiana na GitHubie"],
+        "other": [["count"], " kolejnych zmian na GitHubie"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "Zobacz wydanie na GitHubie",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " starsze wydanie na stronie dostawcy"],
+        "few": [["count"], " starsze wydania na stronie dostawcy"],
+        "many": [["count"], " starszych wydań na stronie dostawcy"],
+        "other": [["count"], " starszych wydań na stronie dostawcy"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Wszystkie wydania na stronie dostawcy",
+  "6cd200004bc49d1f": "Ukryj informacje o wydaniu",
+  "484fd94731ac5c9f": ["Co nowego w ", ["provider"]],
+  "3921cceee05d5540": "Co nowego",
+  "80c5289f372ab3bd": ["Wszystkie wydania po ", ["installed"], " aż do ", ["offered"], "."],
+  "5a315a28d1c6ea9b": ["Zmiany w ", ["offered"], "."],
+  "aed47c56586f2114": "Dla tego wydania nie opublikowano informacji.",
+  "b3aa98796f9ba1e5": "Nie udało się wczytać informacji o wydaniu z tego komputera."
 }
