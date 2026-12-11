@@ -35,6 +35,7 @@ import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
+import { getInstalledThemePlugins, THEME_PLUGIN_ID_PREFIX } from "./themePlugins";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
 export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
@@ -1276,8 +1277,46 @@ export function updateThemeColorFamily(
 
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
 
+let pluginSnapshot: ReturnType<typeof getInstalledThemePlugins> | undefined;
+let enabledPluginThemes: ReadonlyArray<ThemeDefinition> = [];
+
+export function getEnabledPluginThemes(): ReadonlyArray<ThemeDefinition> {
+  const installed = getInstalledThemePlugins();
+  if (installed !== pluginSnapshot) {
+    pluginSnapshot = installed;
+    enabledPluginThemes = installed.flatMap(({ enabled, manifest }) => {
+      if (!enabled) return [];
+      const { id, name, appearance, colors, variants } = manifest;
+      const other = appearance === "dark" ? "light" : "dark";
+      const otherColors = variants?.[other];
+      return [
+        {
+          id: THEME_PLUGIN_ID_PREFIX + id,
+          label: name,
+          appearance,
+          colors: { ...getDefaultThemeColors(appearance), ...lenientThemeColorOverrides(colors) },
+          ...(otherColors
+            ? {
+                variants: {
+                  [other]: {
+                    ...getDefaultThemeColors(other),
+                    ...lenientThemeColorOverrides(otherColors),
+                  },
+                },
+              }
+            : {}),
+        },
+      ];
+    });
+  }
+  return enabledPluginThemes;
+}
+
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
+  if (themeId.startsWith(THEME_PLUGIN_ID_PREFIX)) {
+    return getEnabledPluginThemes().find((definition) => definition.id === themeId) ?? null;
+  }
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??

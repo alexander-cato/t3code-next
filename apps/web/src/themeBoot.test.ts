@@ -199,6 +199,32 @@ describe("index.html boot script", () => {
     expect(boot.isDark).toBe(runtimeResolvedAppearance(storage, prefersDark) === "dark");
   });
 
+  it("paints a selected plugin's palette on boot only while it is enabled", () => {
+    const manifest = {
+      version: 1,
+      kind: "theme",
+      id: "grove",
+      name: "Plugin Grove",
+      description: "A palette.",
+      appearance: "dark",
+      colors: { canvas: "#151923" },
+    };
+    const boot = (enabled: boolean) =>
+      runBootScript({
+        storage: {
+          [THEME_STORAGE_KEY]: "plugin:grove",
+          "t3code:theme-plugin:v1:grove": JSON.stringify({ manifest, enabled }),
+        },
+        prefersDark: false,
+      });
+    expect(boot(true)).toMatchObject({
+      isDark: true,
+      themeId: "plugin:grove",
+      bootVariables: { "--boot-background": "#151923" },
+    });
+    expect(boot(false)).toMatchObject({ isDark: false, themeId: undefined });
+  });
+
   it("keeps every built-in boot splash in sync with the real palettes", () => {
     for (const theme of [T3_CHAT_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME]) {
       expect(theme.appearance).toBe("light");

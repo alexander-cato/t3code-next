@@ -179,11 +179,11 @@
         const isThemePreferenceMode = (value) =>
           value === "light" || value === "dark" || value === "system";
         const isThemeAppearance = (value) => value === "light" || value === "dark";
-        const isStoredCustomTheme = (value) => {
+        const isStoredCustomTheme = (value, namespaced = false) => {
           if (
             !isRecord(value) ||
             !isThemeId(value.id) ||
-            RESERVED_THEME_IDS.includes(value.id) ||
+            (!namespaced && RESERVED_THEME_IDS.includes(value.id)) ||
             !isThemeLabel(value.label) ||
             !isThemeAppearance(value.appearance) ||
             !isRecord(value.colors)
@@ -209,8 +209,30 @@
             return null;
           }
         };
+        const findPluginTheme = (themeId) => {
+          const id = themeId.slice("plugin:".length);
+          if (!isThemeId(id)) return null;
+          try {
+            const raw = window.localStorage.getItem("t3code:theme-plugin:v1:" + id);
+            if (!raw || raw.length > 32768) return null;
+            const { enabled, manifest } = JSON.parse(raw);
+            if (
+              enabled !== true ||
+              manifest?.id !== id ||
+              manifest.version !== 1 ||
+              manifest.kind !== "theme"
+            ) {
+              return null;
+            }
+            const theme = { ...manifest, label: manifest.name };
+            return isStoredCustomTheme(theme, true) ? { ...theme, id: themeId } : null;
+          } catch {
+            return null;
+          }
+        };
         // Same precedence as getThemeDefinition: saved custom themes, then published ones.
         const findCustomTheme = (themeId) => {
+          if (themeId.startsWith("plugin:")) return findPluginTheme(themeId);
           if (RESERVED_THEME_IDS.includes(themeId)) return null;
           return (
             findStoredTheme(CUSTOM_THEMES_STORAGE_KEY, themeId) ??
