@@ -3131,13 +3131,6 @@ export default function ChatView(props: ChatViewProps) {
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
-    const defaultSelection =
-      draftDefaultModelSelection ??
-      resolveProjectDefaultProviderModelSelection(
-        providerStatuses,
-        settings,
-        draftThread?.projectId ?? null,
-      );
     const fallback =
       !isServerThread &&
       multipleModelSelections === null &&
@@ -3152,10 +3145,7 @@ export default function ChatView(props: ChatViewProps) {
       ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
       : null;
     const fallbackItems: ComposerBannerStackItem[] =
-      fallback &&
-      fallbackSelection &&
-      defaultSelection &&
-      fallbackWindow !== dismissedFallbackWindow
+      fallback && fallbackSelection && fallbackWindow !== dismissedFallbackWindow
         ? [
             modelFallbackBannerItem(
               {
@@ -3165,13 +3155,8 @@ export default function ChatView(props: ChatViewProps) {
                     ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
                   fallbackSelection.model,
                 defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
-                defaultModelName:
-                  fallback.provider.models.find((model) => model.slug === defaultSelection.model)
-                    ?.name ?? defaultSelection.model,
                 resetsAt: fallback.resetsAt,
                 timestampFormat,
-                onUseDefault: () =>
-                  onProviderModelSelectStable(defaultSelection.instanceId, defaultSelection.model),
                 onDismiss: () => setDismissedFallbackWindow(fallbackWindow),
               },
               messages,
