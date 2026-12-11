@@ -24827,5 +24827,7 @@
   "3c6f974e1c974ded": "Eigene Antwort",
   "e72fde0355deef79": "Antwort senden",
   "754d86e69b0674a2": "Ab hier als ungelesen markieren",
-  "6d92b479022389de": "Zur ersten ungelesenen Nachricht springen"
+  "6d92b479022389de": "Zur ersten ungelesenen Nachricht springen",
+  "8b5fa8bd90596479": ["Wacht um ", ["time"], " auf"],
+  "cb4d9814141cfc5c": ["Wacht am ", ["date"], " auf"]
 }

@@ -354,6 +354,16 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+      layerManagedProjectFoldersProvided,
+      layerSecretRequestsProvided,
+    ),
+  ),
+);
 const layerOrchestratorServiceProvided = Layer.merge(
   OrchestratorService.layer,
   OrchestratorBriefs.layer,
@@ -363,6 +373,7 @@ const layerOrchestratorServiceProvided = Layer.merge(
       layerOrchestratorStoreProvided,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
+      layerScheduledTaskProvided,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
@@ -372,16 +383,6 @@ const layerProjectOrchestratorProvisioning = OrchestratorService.layerProvisionP
       layerOrchestratorServiceProvided,
       ProjectStore.layer,
       OrchestrationEventStore.layer,
-    ),
-  ),
-);
-const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerThreadLaunchProvided,
-      layerThreadManagementProvided,
-      layerManagedProjectFoldersProvided,
-      layerSecretRequestsProvided,
     ),
   ),
 );

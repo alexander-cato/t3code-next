@@ -998,8 +998,11 @@ export function isChatRunning(chat: EnvironmentThreadShell): boolean {
   );
 }
 
-/** What a project waits on while nothing runs; a number is a pull request's. */
-export type ProjectWait = "ci" | "agent" | "other" | number;
+/**
+ * What a project waits on while nothing runs; a number is a pull request's, and `wakeAt` the next
+ * run of a scheduled task bound to its orchestrator.
+ */
+export type ProjectWait = "ci" | "agent" | "other" | number | { readonly wakeAt: string };
 
 function projectWait(chat: EnvironmentThreadShell): ProjectWait {
   const status = orchestratorChatStatus(chat);
@@ -1031,23 +1034,44 @@ const PROJECT_ROW_COUNTED_STATES = ["needs-you", "failed", "working", "idle"] as
 
 /**
  * The orchestrator's own chat is not in the standing, so it is passed here; its finished turn
- * counts only until it is read.
+ * counts only until it is read. A chat the Hub lists as needing the user, such as one whose
+ * workflow run the viewer may approve, counts as needing the user here too.
  */
 export function projectRowStatus(
   standing: ProjectStanding | undefined,
   own: { readonly shell: EnvironmentThreadShell; readonly unread: boolean } | null,
+  viewer: {
+    readonly canWriteSourceControl: boolean;
+    /** The orchestrator's next scheduled wake, which alone makes the project wait. */
+    readonly nextWakeAt?: string | undefined;
+  },
 ): ProjectRowStatus | null {
-  const ownState = own === null ? null : orchestratorAgentState({ settled: false }, own.shell);
-  const inProgress = [...(standing?.chats.working ?? [])];
+  const needsYouInHub = (chat: EnvironmentThreadShell) =>
+    orchestratorHubBucket(orchestratorChatStatus(chat), viewer.canWriteSourceControl) ===
+    "needs-you";
+  const needsYou = [...(standing?.chats["needs-you"] ?? [])];
+  const chats: Record<"working" | "failed" | "idle", EnvironmentThreadShell[]> = {
+    working: [],
+    failed: [],
+    idle: [],
+  };
+  for (const state of ["working", "failed", "idle"] as const) {
+    for (const chat of standing?.chats[state] ?? []) {
+      (needsYouInHub(chat) ? needsYou : chats[state]).push(chat);
+    }
+  }
+  let ownState = own === null ? null : orchestratorAgentState({ settled: false }, own.shell);
+  if (own !== null && ownState !== "needs-you" && needsYouInHub(own.shell)) ownState = "needs-you";
+  const inProgress = [...chats.working];
   if (own !== null && ownState === "working") inProgress.push(own.shell);
   const running = inProgress.filter(isChatRunning);
   const counts = {
     "needs-you":
-      orchestratorNeedsYouRequestCount(standing?.chats["needs-you"] ?? []) +
+      orchestratorNeedsYouRequestCount(needsYou) +
       (ownState === "needs-you" ? Math.max(1, own?.shell.pendingDecisionCount ?? 0) : 0),
-    failed: (standing?.chats.failed.length ?? 0) + Number(ownState === "failed"),
+    failed: chats.failed.length + Number(ownState === "failed"),
     working: running.length,
-    idle: (standing?.chats.idle.length ?? 0) + Number(ownState === "idle" && own?.unread === true),
+    idle: chats.idle.length + Number(ownState === "idle" && own?.unread === true),
   };
   for (const kind of PROJECT_ROW_COUNTED_STATES) {
     if (counts[kind] > 0) return { kind, count: counts[kind] };
@@ -1056,6 +1080,9 @@ export function projectRowStatus(
   if (waiting[0] !== undefined) {
     return { kind: "waiting", count: waiting.length, wait: projectWait(waiting[0]) };
   }
+  if (viewer.nextWakeAt !== undefined) {
+    return { kind: "waiting", count: 1, wait: { wakeAt: viewer.nextWakeAt } };
+  }
   const activeAt = [standing?.lastActiveAt, own?.shell.latestRun?.completedAt]
     .filter((at) => at != null)
     .sort()
@@ -1063,7 +1090,38 @@ export function projectRowStatus(
   return activeAt === undefined ? null : { kind: "quiet", activeAt };
 }
 
-/** "Waiting on CI", "Waiting on #3", or "2 waiting". */
+// Intl formatters are slow to build on Hermes, so each is made once.
+let wakeTimeFormat: Intl.DateTimeFormat | undefined;
+let wakeDateFormat: Intl.DateTimeFormat | undefined;
+
+function projectWakeLabel(wakeAt: string, m: M): string {
+  const at = DateTime.toDate(DateTime.makeUnsafe(wakeAt));
+  if (at.toDateString() === DateTime.toDate(DateTime.nowUnsafe()).toDateString()) {
+    wakeTimeFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    return m(
+      msg({
+        context: "a project waits for its orchestrator's scheduled wake today, at a time",
+      })`Wakes at ${{
+        time: wakeTimeFormat.format(at),
+      }}`,
+    );
+  }
+  wakeDateFormat ??= new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return m(
+    msg({
+      context: "a project waits for its orchestrator's scheduled wake on a later day",
+    })`Wakes ${{
+      date: wakeDateFormat.format(at),
+    }}`,
+  );
+}
+
+/** "Waiting on CI", "Waiting on #3", "Wakes at 14:30", or "2 waiting". */
 export function projectWaitingLabel(
   status: Extract<ProjectRowStatus, { kind: "waiting" }>,
   m: M,
@@ -1076,6 +1134,7 @@ export function projectWaitingLabel(
       })`${plural({ count }, { one: part`${{ count }} waiting`, other: part`${{ count }} waiting` })}`,
     );
   }
+  if (typeof wait === "object") return projectWakeLabel(wait.wakeAt, m);
   if (typeof wait === "number") {
     return m(
       msg({ context: "a project waits on a pull request, by number" })`Waiting on #${{

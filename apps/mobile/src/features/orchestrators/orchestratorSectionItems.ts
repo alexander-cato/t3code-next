@@ -60,11 +60,23 @@ export function orchestratorSectionItemsAreEqual(
 ): boolean {
   return (
     previous.type === item.type &&
-    Object.entries(item).every(
-      ([field, value]) => (previous as unknown as Record<string, unknown>)[field] === value,
-    )
+    Object.entries(item).every(([field, value]) => {
+      const before = (previous as unknown as Record<string, unknown>)[field];
+      return field === "wait" ? sameWait(before, value) : before === value;
+    })
   );
 }
+
+// A scheduled wake is an object, rebuilt with each list.
+const sameWait = (before: unknown, after: unknown) =>
+  before === after ||
+  (typeof before === "object" &&
+    before !== null &&
+    "wakeAt" in before &&
+    typeof after === "object" &&
+    after !== null &&
+    "wakeAt" in after &&
+    before.wakeAt === after.wakeAt);
 
 /** Orchestrators and their open agents are listed under Orchestrators; pinned ones also stay in Pinned. */
 export function isNestedInOrchestrators(

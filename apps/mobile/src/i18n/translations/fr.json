@@ -14612,5 +14612,7 @@
   "9306554bf666ffbb": "Décision répondue",
   "5d7ab4378a9dede0": "Décision demandée",
   "e39e1641c0526f25": "Marquer comme non lu à partir d’ici",
-  "dc086eb67c39ec63": "Aller au premier message non lu"
+  "dc086eb67c39ec63": "Aller au premier message non lu",
+  "8b5fa8bd90596479": ["Réveil à ", ["time"]],
+  "cb4d9814141cfc5c": ["Réveil le ", ["date"]]
 }

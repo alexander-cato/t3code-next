@@ -14329,5 +14329,7 @@
   "9306554bf666ffbb": "Decision answered",
   "5d7ab4378a9dede0": "Decision requested",
   "e39e1641c0526f25": "Mark unread from here",
-  "dc086eb67c39ec63": "Jump to first unread"
+  "dc086eb67c39ec63": "Jump to first unread",
+  "8b5fa8bd90596479": ["Wakes ", ["time"]],
+  "cb4d9814141cfc5c": ["Wakes ", ["date"]]
 }

@@ -14606,5 +14606,7 @@
   "9306554bf666ffbb": "Entscheidung beantwortet",
   "5d7ab4378a9dede0": "Entscheidung angefragt",
   "e39e1641c0526f25": "Ab hier als ungelesen markieren",
-  "dc086eb67c39ec63": "Zur ersten ungelesenen Nachricht springen"
+  "dc086eb67c39ec63": "Zur ersten ungelesenen Nachricht springen",
+  "8b5fa8bd90596479": ["Wacht um ", ["time"], " auf"],
+  "cb4d9814141cfc5c": ["Wacht am ", ["date"], " auf"]
 }

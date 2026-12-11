@@ -14,7 +14,12 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { ContextMenuSource, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type ContextMenuSource,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -34,6 +39,7 @@ import {
   useOrchestratorEnvironmentIds,
   useProjectStandings,
 } from "../../state/orchestrators";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useUiStateStore } from "../../uiStateStore";
 import { CHAT_STATE_LABELS, ChatStateCount, RelativeTime } from "../orchestrator/OrchestratorChats";
 import { useOrchestratorPanelStore } from "../orchestrator/orchestratorPanelStore";
@@ -73,6 +79,10 @@ export function useSidebarOrchestrators(input: {
 }) {
   const { orchestrators } = useOrchestratorArrangement();
   const environmentIds = useOrchestratorEnvironmentIds();
+  const sourceControlWriters = useEnvironmentsWithScope(
+    environmentIds.map((environmentId) => ({ environmentId })),
+    AuthSourceControlWriteScope,
+  );
   const standings = useProjectStandings();
   const threads = useQuietThreadShells();
   const now = new Date(useSnoozeWakeClock(threads)).toISOString();
@@ -112,6 +122,10 @@ export function useSidebarOrchestrators(input: {
               unread: hasUnread(ownKey, shell),
             }
           : null,
+        {
+          canWriteSourceControl: sourceControlWriters.has(ref.environmentId),
+          nextWakeAt: orchestrator?.nextWakeAt,
+        },
       );
     },
     scopedProjectKeys: input.scopedProjectKeys,

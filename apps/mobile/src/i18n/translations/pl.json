@@ -15674,5 +15674,7 @@
   "9306554bf666ffbb": "Udzielono odpowiedzi",
   "5d7ab4378a9dede0": "Oczekuje na decyzję",
   "e39e1641c0526f25": "Oznacz jako nieprzeczytane od tego miejsca",
-  "dc086eb67c39ec63": "Przejdź do pierwszej nieprzeczytanej wiadomości"
+  "dc086eb67c39ec63": "Przejdź do pierwszej nieprzeczytanej wiadomości",
+  "8b5fa8bd90596479": ["Budzi się o ", ["time"]],
+  "cb4d9814141cfc5c": ["Budzi się ", ["date"]]
 }

@@ -24429,5 +24429,7 @@
   "3c6f974e1c974ded": "Custom answer",
   "e72fde0355deef79": "Send answer",
   "754d86e69b0674a2": "Mark unread from here",
-  "6d92b479022389de": "Jump to first unread"
+  "6d92b479022389de": "Jump to first unread",
+  "8b5fa8bd90596479": ["Wakes ", ["time"]],
+  "cb4d9814141cfc5c": ["Wakes ", ["date"]]
 }
