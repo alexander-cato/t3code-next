@@ -24761,5 +24761,7 @@
   "3c6f974e1c974ded": "Respuesta personalizada",
   "e72fde0355deef79": "Enviar respuesta",
   "754d86e69b0674a2": "Marcar como no leído desde aquí",
-  "6d92b479022389de": "Ir al primer mensaje sin leer"
+  "6d92b479022389de": "Ir al primer mensaje sin leer",
+  "8b5fa8bd90596479": ["Despierta: ", ["time"]],
+  "cb4d9814141cfc5c": ["Despierta: ", ["date"]]
 }

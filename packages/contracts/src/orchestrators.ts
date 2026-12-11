@@ -52,6 +52,8 @@ export const Orchestrator = Schema.Struct({
   agentLimit: Schema.optional(OrchestratorAgentLimit),
   /** Launches waiting for one of those agents to finish, oldest first. */
   queue: Schema.optional(Schema.Array(OrchestratorQueuedAgent)),
+  /** The soonest run of an enabled scheduled task bound to its chat. Absent when none is due. */
+  nextWakeAt: Schema.optional(IsoDateTime),
 });
 export type Orchestrator = typeof Orchestrator.Type;
 

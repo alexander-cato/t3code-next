@@ -24875,5 +24875,7 @@
   "3c6f974e1c974ded": "Réponse personnalisée",
   "e72fde0355deef79": "Envoyer la réponse",
   "754d86e69b0674a2": "Marquer comme non lu à partir d’ici",
-  "6d92b479022389de": "Aller au premier message non lu"
+  "6d92b479022389de": "Aller au premier message non lu",
+  "8b5fa8bd90596479": ["Réveil à ", ["time"]],
+  "cb4d9814141cfc5c": ["Réveil le ", ["date"]]
 }

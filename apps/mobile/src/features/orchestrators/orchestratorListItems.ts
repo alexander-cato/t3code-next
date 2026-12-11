@@ -34,6 +34,8 @@ export interface OrchestratorListInput {
   readonly showsAll: boolean;
   /** `projectStandingKey`s of the projects whose agents are listed. */
   readonly expandedKeys: ReadonlyArray<string>;
+  /** Where the viewer may approve workflow runs, which then need them. */
+  readonly sourceControlWriters: ReadonlySet<EnvironmentId>;
 }
 
 /** The shells of an orchestrator's agents that are still in play. */
@@ -61,7 +63,8 @@ export function buildOrchestratorListItems(input: {
     items: ReadonlyArray<ThreadListV2Item>,
   ) => ReadonlyArray<ThreadListV2ListItem>;
 }): ReadonlyArray<ThreadListV2ListItem> {
-  const { arrangement, scopes, collapsed, showsAll, expandedKeys } = input.orchestrators;
+  const { arrangement, scopes, collapsed, showsAll, expandedKeys, sourceControlWriters } =
+    input.orchestrators;
   const { threads, selectedThreadKey } = input;
   const scopedKeys =
     input.projectRefs == null ? null : new Set(input.projectRefs.map(projectStandingKey));
@@ -105,7 +108,10 @@ export function buildOrchestratorListItems(input: {
         ? null
         : scopedThreadKey(orchestrator.environmentId, orchestrator.threadId);
     const standing = standings.get(key);
-    const status = projectStatus(standing, chatKey === null ? undefined : shells.get(chatKey));
+    const status = projectStatus(standing, chatKey === null ? undefined : shells.get(chatKey), {
+      canWriteSourceControl: sourceControlWriters.has(project.environmentId),
+      nextWakeAt: orchestrator?.nextWakeAt,
+    });
     if (status.state === "needs-you") needsYouCount += status.count;
     const agents = openAgentThreads(orchestrator, shells);
     const isSelected = (thread: EnvironmentThreadShell) =>

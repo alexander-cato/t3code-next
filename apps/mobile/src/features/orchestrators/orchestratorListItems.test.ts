@@ -3,7 +3,13 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, makeOrchestratorThreadId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  makeOrchestratorThreadId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -93,6 +99,7 @@ const build = ({
       collapsed: false,
       showsAll: false,
       expandedKeys: [],
+      sourceControlWriters: new Set(),
       ...orchestrators,
     },
     threads: [],
@@ -216,6 +223,24 @@ describe("project rows", () => {
         thread(orchestratorId, { hasPendingUserInput: true }),
       ]),
     ).toMatchObject({ state: "needs-you", count: 2 });
+    const finished = (lastVisitedAt: string) =>
+      thread(orchestratorId, {
+        lastVisitedAt,
+        latestRun: {
+          runId: RunId.make("run-orchestrator"),
+          status: "completed",
+          requestedAt: NOW,
+          startedAt: NOW,
+          completedAt: NOW,
+          assistantMessageId: null,
+        },
+      });
+    // Its own unread turn is to check, as on web; once read it is quiet.
+    expect(status([finished("2000-01-01T00:00:00.000Z")])).toMatchObject({
+      state: "idle",
+      count: 1,
+    });
+    expect(status([finished(NOW)])).toMatchObject({ state: null });
   });
 
   it("names the environment only for projects that share a name", () => {
