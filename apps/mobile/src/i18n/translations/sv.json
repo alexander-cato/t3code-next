@@ -14369,5 +14369,7 @@
   "0fffdb73d513d796": "Släppt",
   "0a8b3d4c29fb5388": ["Fas: ", ["name"], ", steg ", ["step"], " av ", ["steps"]],
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
-  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
+  "c6bef9b8089a7e6a": "Byt konto när en användningsgräns nås",
+  "c882f6a0d0c2f951": "Fortsätt med ett annat inloggat konto som har tillgänglig kvot för samma leverantör och modell."
 }
