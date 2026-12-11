@@ -245,6 +245,50 @@ test("deduplicates and bounds highlights while leaving room for a new upstream h
   assert.equal((notes.match(/^- \*\*T3 Code \(Upstream\):/gm) ?? []).length, 1);
 });
 
+test("collapses repeated change descriptions and drops attribution tails", async () => {
+  const repeated = [
+    ...Array.from({ length: 13 }, (_, index) =>
+      commit(10 + index, "fix(orchestrator): localize needs-you request actions"),
+    ),
+    commit(30, "fix: enable automatic updates"),
+    commit(31, "revert: enable automatic updates"),
+    commit(32, "fix: restore pane focus (#55)"),
+  ];
+  const { options } = fixture({
+    releases: [
+      [
+        release(
+          2,
+          [
+            "* fix(orchestrator): localize needs-you request actions by @dev in https://github.com/pingdotgg/t3code/pull/148",
+            "* fix(orchestrator): localize needs-you request actions by @other in https://github.com/pingdotgg/t3code/pull/149",
+            "* fix(orchestrator): clarify needs-you requests by @dev in https://github.com/pingdotgg/t3code/pull/150",
+            "* fix: restore pane focus (#100) by @dependabot[bot] in https://github.com/pingdotgg/t3code/pull/151",
+            "* revert: remember pinned threads by @dev in https://github.com/pingdotgg/t3code/pull/152",
+          ].join("\n"),
+        ),
+        release(1, "- Old highlight."),
+      ],
+    ],
+    ranges: {
+      [`${previous}...${current}`]: [repeated],
+      [`${upstream}...${current}`]: [repeated],
+    },
+  });
+  const notes = summary(await generateForkReleaseNotes(options));
+  assert.equal(
+    notes.trim(),
+    "## CCode\n\n- **CCode:** Restore pane focus\n" +
+      "- **CCode:** Revert enable automatic updates\n" +
+      "- **CCode:** Enable automatic updates\n" +
+      "- **CCode:** Localize needs-you request actions\n\n" +
+      "## T3 Code (Upstream)\n\n" +
+      "- **T3 Code (Upstream):** Clarify needs-you requests\n" +
+      "- **T3 Code (Upstream):** Revert remember pinned threads",
+  );
+  assert.doesNotMatch(notes, /fix\(|by @dev|github\.com\/pingdotgg\/t3code\/pull/);
+});
+
 test("ignores invalid release entries and rejects incomplete API responses", async () => {
   const { options } = fixture({
     releases: [
