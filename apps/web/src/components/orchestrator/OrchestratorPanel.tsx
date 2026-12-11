@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  isChatRunning,
   orchestratorChatStatus,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
@@ -235,7 +236,8 @@ function ProjectChats({
     filter === "all" &&
     host?.latestRun != null &&
     !chats["needs-you"].includes(host) &&
-    !chats.working.includes(host);
+    !chats.working.includes(host) &&
+    !chats.failed.includes(host);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-2.5">
       {showFilterBar ? (
@@ -326,7 +328,10 @@ function ProjectChats({
           {agentWork.map(({ state, entries }) => (
             <section key={state} className="grid gap-1">
               <h3 className="flex h-6 items-center gap-1.5 px-1 font-medium text-muted-foreground text-xs">
-                <ChatStateDot state={state} />
+                <ChatStateDot
+                  state={state}
+                  chat={entries.find(({ chat }) => isChatRunning(chat))?.chat ?? entries[0]?.chat}
+                />
                 <span>
                   {state === "working"
                     ? gt`In progress`

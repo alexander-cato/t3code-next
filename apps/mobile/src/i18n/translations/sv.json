@@ -14406,5 +14406,15 @@
   "e39e1641c0526f25": "Markera som oläst härifrån",
   "dc086eb67c39ec63": "Gå till första olästa meddelandet",
   "8b5fa8bd90596479": ["Vaknar kl. ", ["time"]],
-  "cb4d9814141cfc5c": ["Vaknar ", ["date"]]
+  "cb4d9814141cfc5c": ["Vaknar ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " begäran behöver dig"],
+        "other": [["count"], " begäranden behöver dig"]
+      }
+    ]
+  ]
 }

@@ -14575,5 +14575,15 @@
   "e39e1641c0526f25": "Marcar como no leído desde aquí",
   "dc086eb67c39ec63": "Ir al primer mensaje sin leer",
   "8b5fa8bd90596479": ["Despierta: ", ["time"]],
-  "cb4d9814141cfc5c": ["Despierta: ", ["date"]]
+  "cb4d9814141cfc5c": ["Despierta: ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitud te necesita"],
+        "other": [["count"], " solicitudes te necesitan"]
+      }
+    ]
+  ]
 }

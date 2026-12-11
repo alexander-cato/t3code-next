@@ -24760,5 +24760,15 @@
   "754d86e69b0674a2": "Marcar como não lido a partir daqui",
   "6d92b479022389de": "Ir para a primeira mensagem não lida",
   "8b5fa8bd90596479": ["Acorda: ", ["time"]],
-  "cb4d9814141cfc5c": ["Acorda: ", ["date"]]
+  "cb4d9814141cfc5c": ["Acorda: ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitação precisa de você"],
+        "other": [["count"], " solicitações precisam de você"]
+      }
+    ]
+  ]
 }

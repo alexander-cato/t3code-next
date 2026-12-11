@@ -14331,5 +14331,12 @@
   "e39e1641c0526f25": "Mark unread from here",
   "dc086eb67c39ec63": "Jump to first unread",
   "8b5fa8bd90596479": ["Wakes ", ["time"]],
-  "cb4d9814141cfc5c": ["Wakes ", ["date"]]
+  "cb4d9814141cfc5c": ["Wakes ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " request needs you"], "other": [["count"], " requests need you"] }
+    ]
+  ]
 }
