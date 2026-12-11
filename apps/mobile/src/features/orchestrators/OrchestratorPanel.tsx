@@ -3,6 +3,7 @@ import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   orchestratorHubChatCount,
   orchestratorHubChats,
+  orchestratorNeedsYouCount,
   orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityOverflowLabel,
@@ -137,9 +138,11 @@ export function OrchestratorPanel(props: {
             ? null
             : orchestratorProjectActivityHostLabel(preview.host, messages)
           : activity
-        : state === "idle"
-          ? orchestratorHubChatCount(state, count, messages)
-          : PROJECT_CHAT_STATE_COPY[state].count(count);
+        : state === "needs-you"
+          ? orchestratorNeedsYouCount(count, messages)
+          : state === "idle"
+            ? orchestratorHubChatCount(state, count, messages)
+            : PROJECT_CHAT_STATE_COPY[state].count(count);
     return label === null ? [] : [{ state, label }];
   });
   return (
@@ -336,7 +339,8 @@ function OpenSheetButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint={props.params.state === "working" ? gt`Open orchestrator hub` : undefined}
+      accessibilityLabel={props.params.state === "needs-you" ? m(props.label) : undefined}
+      accessibilityHint={props.params.state ? gt`Open orchestrator hub` : undefined}
       className="max-w-full min-h-[44px] min-w-[44px] justify-center active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
       onPress={() => {
         Keyboard.dismiss();
@@ -347,12 +351,22 @@ function OpenSheetButton(props: {
         });
       }}
     >
-      <Text
-        accessibilityLiveRegion={props.params.state === "working" ? "polite" : undefined}
-        className={cn("text-xs tabular-nums", props.className)}
-      >
-        {m(props.label)}
-      </Text>
+      <View className="min-w-0 flex-row items-center gap-1.5">
+        {props.params.state === "needs-you" && (
+          <SymbolView
+            name="exclamationmark.circle"
+            size={14}
+            tintColorClassName="warning-foreground"
+            accessible={false}
+          />
+        )}
+        <Text
+          accessibilityLiveRegion={props.params.state === "working" ? "polite" : undefined}
+          className={cn("shrink text-xs tabular-nums", props.className)}
+        >
+          {m(props.label)}
+        </Text>
+      </View>
     </Pressable>
   );
 }

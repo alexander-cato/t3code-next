@@ -90,6 +90,7 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   type MessageId,
+  type TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScheduledTaskId,
@@ -469,8 +470,8 @@ export interface ThreadFeedProps {
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
-  /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
-  readonly jumpToMessageId?: MessageId | null;
+  /** A message or request card to scroll to when it is in the feed. */
+  readonly jumpToMessageId?: MessageId | TurnItemId | null;
   readonly onJumpedToMessage?: () => void;
   /** Opens the feed at this row instead of its end, when the first render holds the row. */
   readonly resumePosition?: ThreadWorkGroupScrollPosition;
@@ -3176,7 +3177,7 @@ function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
-  revealedMessageId: MessageId | null,
+  revealedMessageId: MessageId | TurnItemId | null,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -3388,7 +3389,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
-    readonly revealedMessageId: MessageId | null;
+    readonly revealedMessageId: MessageId | TurnItemId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
