@@ -17,9 +17,7 @@ export { RunningTaskGlyph, TaskStatusBadge, useTaskStatusChanges } from "./ui/ta
 
 const noSettings = Atom.make(null);
 
-export function useThreadTaskStatus(
-  shell: EnvironmentThreadShell | null,
-):
+export function useThreadTaskStatus(shell: EnvironmentThreadShell | null):
   | (TaskStatus & {
       readonly quiet: boolean;
       readonly stage: Pick<TaskStatus, "label" | "color"> | null;
