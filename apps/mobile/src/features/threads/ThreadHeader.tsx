@@ -56,6 +56,7 @@ export function ThreadHeader(props: {
   const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
   if (props.orchestrator?.action) actions.push(props.orchestrator.action);
+  if (props.orchestrator?.pullRequestsAction) actions.push(props.orchestrator.pullRequestsAction);
   if (props.hasSubagents && props.onOpenAgentsInspector) {
     actions.push({
       accessibilityLabel: gt`Agents`,

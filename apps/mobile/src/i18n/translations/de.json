@@ -14482,5 +14482,15 @@
     ]
   ],
   "069c70601b56ee6a": "Orchestrator-Hub öffnen",
-  "6dc9750828d5f55c": ["Orchestrator · ", ["phase"]]
+  "6dc9750828d5f55c": ["Orchestrator · ", ["phase"]],
+  "8ed925e35d24797d": "Pull Requests des Projekts",
+  "8eb94ba079b2d259": "Verbinde dich mit der Umgebung dieses Projekts, um Pull Requests anzusehen.",
+  "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
+  "7b0aa21dde485b57": "Offen",
+  "d60b6b409d88cae5": "Zusammengeführt",
+  "cc61c0e08d01bcfe": "Alle",
+  "565c8d59be70e5db": ["Zum Chat hinzugefügt: ", ["pullRequest"]],
+  "605daa590068c38d": ["", ["pullRequest"], " zum Chat hinzufügen"],
+  "21c096e50efc3fe4": "Für dieses Projekt ist kein Repository für Pull Requests konfiguriert.",
+  "9c5012ffad51f359": "Keine Pull Requests"
 }

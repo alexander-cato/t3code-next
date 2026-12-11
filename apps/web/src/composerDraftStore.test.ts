@@ -79,6 +79,7 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
+import { buildPullRequestReferenceContext } from "./components/pullRequest/pullRequestDetail.logic";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
 import {
   buildMessageContext,
@@ -1736,6 +1737,50 @@ describe("composerDraftStore inline context references", () => {
     );
     store.removeReviewComment(threadRef, "rc-1");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("```ts\nconst x = 1;\n```");
+  });
+  it("appends PRs sharing a number without changing either environment's existing draft", () => {
+    const store = useComposerDraftStore.getState();
+    const otherRef = scopeThreadRef(EnvironmentId.make("other-environment"), threadId);
+    const entry = {
+      number: 7,
+      title: "Follow up",
+      headBranch: "update",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+    } as const;
+    const first = buildPullRequestReferenceContext({
+      ...entry,
+      url: "https://github.com/example/web/pull/7",
+    });
+    const second = buildPullRequestReferenceContext({
+      ...entry,
+      url: "https://github.com/example/server/pull/7",
+    });
+    store.setPrompt(threadRef, "Compare these changes");
+    store.setPrompt(otherRef, "My other draft");
+    store.addReviewComment(threadRef, reviewComment);
+    for (const citation of [first, second, first]) {
+      store.addReviewComment(threadRef, citation, { insertAtCaret: false });
+    }
+
+    const draft = store.getComposerDraft(threadRef);
+    expect(draft?.prompt.startsWith(`Compare these changes ${reviewLink}`)).toBe(true);
+    const message = buildMessageContext({
+      terminalContexts: draft?.terminalContexts ?? [],
+      reviewComments: draft?.reviewComments ?? [],
+      previewAnnotations: draft?.previewAnnotations ?? [],
+    });
+    expect(
+      message?.records
+        .flatMap((record) =>
+          record.kind === "review-comment" && "pullRequest" in record && record.pullRequest
+            ? [record.pullRequest.url]
+            : [],
+        )
+        .sort(),
+    ).toEqual([first.pullRequest?.url, second.pullRequest?.url].sort());
+    expect(store.getComposerDraft(otherRef)?.prompt).toBe("My other draft");
   });
 });
 

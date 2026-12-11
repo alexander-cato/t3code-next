@@ -761,7 +761,14 @@ describe("rightPanelStore", () => {
     useRightPanelStore.getState().openPullRequest(refA, first);
     useRightPanelStore.getState().openPullRequest(refA, second);
     const url = "https://gitlab.example.com/pingdotgg/t3code/-/merge_requests/4909";
-    useRightPanelStore.getState().openPullRequest(refA, { ...first, url });
+    useRightPanelStore.getState().openPullRequest(refA, {
+      ...first,
+      url,
+      returnToProjectList: true,
+    });
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({ returnToProjectList: true });
     useRightPanelStore.getState().openPullRequest(refA, first);
 
     const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
@@ -775,6 +782,7 @@ describe("rightPanelStore", () => {
     ).toMatchObject({ url });
     expect(state.surfaces[1]).not.toHaveProperty("url");
     expect(state.surfaces[0]).not.toHaveProperty("revealUrl");
+    expect(state.surfaces[0]).not.toHaveProperty("returnToProjectList");
   });
 
   it("tracks split panes and the active pane within a terminal surface", () => {

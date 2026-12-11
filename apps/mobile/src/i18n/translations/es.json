@@ -14453,5 +14453,15 @@
     ]
   ],
   "069c70601b56ee6a": "Abrir el panel del orquestador",
-  "6dc9750828d5f55c": ["Orquestador · ", ["phase"]]
+  "6dc9750828d5f55c": ["Orquestador · ", ["phase"]],
+  "8ed925e35d24797d": "Solicitudes de incorporación del proyecto",
+  "8eb94ba079b2d259": "Conéctate al entorno de este proyecto para ver las solicitudes de incorporación.",
+  "6f0e108a57a89d78": "Solicitudes de incorporación no disponibles",
+  "7b0aa21dde485b57": "Abiertas",
+  "d60b6b409d88cae5": "Fusionadas",
+  "cc61c0e08d01bcfe": "Todas",
+  "565c8d59be70e5db": ["Añadida al chat: ", ["pullRequest"]],
+  "605daa590068c38d": ["Añadir ", ["pullRequest"], " al chat"],
+  "21c096e50efc3fe4": "Este proyecto no tiene un repositorio configurado para solicitudes de incorporación.",
+  "9c5012ffad51f359": "No hay solicitudes de incorporación"
 }

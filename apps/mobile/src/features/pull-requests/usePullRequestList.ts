@@ -111,11 +111,16 @@ async function loadNextPages(
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
-      const next = appendPullRequestListPage(
-        currentPages((atom) => registry.get(atom), target) ?? pages,
-        response.value,
-        input,
-      );
+      const current = currentPages((atom) => registry.get(atom), target);
+      if (
+        !current ||
+        current.nextCursors !== pages.nextCursors ||
+        current.limit !== pages.limit ||
+        current.truncated !== pages.truncated
+      ) {
+        return;
+      }
+      const next = appendPullRequestListPage(current, response.value, input);
       const sameAsSent =
         JSON.stringify(Object.entries(input.cursors ?? pages.nextCursors).sort()) ===
         JSON.stringify(Object.entries(next.nextCursors).sort());
@@ -139,6 +144,7 @@ async function refreshHeads(
 ) {
   const responses = await Promise.allSettled(
     targets.map(async (target) => {
+      const shown = currentPages((atom) => registry.get(atom), target);
       await runAtomCommand(
         registry,
         composerPullRequests.invalidate,
@@ -157,10 +163,9 @@ async function refreshHeads(
       );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
-      registry.set(
-        pullRequestListPagesFamily(pullRequestListPagesKey(target)),
-        pullRequestListHead(null, response.value),
-      );
+      const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
+      const previous = response.value.errors.length > 0 ? (registry.get(pagesAtom) ?? shown) : null;
+      registry.set(pagesAtom, pullRequestListHead(previous, response.value));
     }),
   );
   return requestErrors(responses);

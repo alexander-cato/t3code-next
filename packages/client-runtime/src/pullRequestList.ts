@@ -1,5 +1,7 @@
 import {
+  ProjectId,
   PullRequestInvolvement,
+  type PullRequestListInput,
   PullRequestListFilters,
   PullRequestListState,
   resolvePullRequestAuthorFilter,
@@ -11,7 +13,11 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
-import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -40,6 +46,8 @@ export const DEFAULT_PR_LIST_CONTROLS: PullRequestListControls = {
   filters: {},
   sort: "updated",
 };
+
+export const PR_LIST_PAGE_SIZE = 30;
 
 const compareTimestamps = (left: string, right: string) =>
   (Date.parse(left) || 0) - (Date.parse(right) || 0);
@@ -90,6 +98,98 @@ export function pullRequestListKey(
   item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
 ) {
   return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
+}
+
+export function mergePullRequestListEntries(
+  previous: readonly PullRequestListEntry[],
+  incoming: readonly PullRequestListEntry[],
+) {
+  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
+  for (const entry of incoming) {
+    const key = pullRequestListKey(entry);
+    const held = entries.get(key);
+    if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
+  }
+  return [...entries.values()].sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt));
+}
+
+export interface PullRequestListPages {
+  readonly head: PullRequestListResult;
+  readonly entries: readonly PullRequestListEntry[];
+  readonly nextCursors: PullRequestListResult["nextCursors"];
+  readonly truncated: boolean;
+  readonly limit: number;
+  readonly continued: boolean;
+}
+
+export function pullRequestListHead(
+  previous: PullRequestListPages | null,
+  head: PullRequestListResult,
+): PullRequestListPages {
+  if (previous?.head === head) return previous;
+  if (previous && head.errors.length > 0 && head.entries.length === 0 && !head.truncated) {
+    return { ...previous, head };
+  }
+  const complete = !head.truncated && head.errors.length === 0;
+  return previous?.continued && !complete
+    ? { ...previous, head, entries: mergePullRequestListEntries(previous.entries, head.entries) }
+    : {
+        head,
+        entries: head.entries,
+        nextCursors: head.nextCursors,
+        truncated: head.truncated,
+        limit: PR_LIST_PAGE_SIZE,
+        continued: false,
+      };
+}
+
+/** The recorded pages with the current list head on top; before any answer is recorded, the head alone. */
+export function shownPullRequestListPages(
+  recorded: PullRequestListPages | null,
+  head: PullRequestListResult | null,
+): PullRequestListPages | null {
+  return head ? pullRequestListHead(recorded, head) : recorded;
+}
+
+export function pullRequestListInput(
+  controls: PullRequestListControls,
+  query: string,
+): PullRequestListInput {
+  const parsed = parsePullRequestQuery(query);
+  return {
+    state: controls.state,
+    involvement: controls.involvement,
+    filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
+    limit: PR_LIST_PAGE_SIZE,
+    ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+    ...(parsed.text ? { query: parsed.text } : {}),
+  };
+}
+
+export function nextPullRequestListInput(
+  pages: PullRequestListPages,
+  input: PullRequestListInput,
+): PullRequestListInput | null {
+  if (Object.keys(pages.nextCursors).length)
+    return { ...input, limit: PR_LIST_PAGE_SIZE, cursors: pages.nextCursors };
+  return pages.truncated && pages.limit < 500
+    ? { ...input, limit: Math.min(pages.limit + PR_LIST_PAGE_SIZE, 500) }
+    : null;
+}
+
+export function appendPullRequestListPage(
+  previous: PullRequestListPages,
+  page: PullRequestListResult,
+  input: PullRequestListInput,
+): PullRequestListPages {
+  return {
+    ...previous,
+    entries: mergePullRequestListEntries(previous.entries, page.entries),
+    nextCursors: page.nextCursors,
+    truncated: page.truncated,
+    limit: input.limit ?? PR_LIST_PAGE_SIZE,
+    continued: true,
+  };
 }
 
 const FILTER_CHOICE_LIMIT = 100;

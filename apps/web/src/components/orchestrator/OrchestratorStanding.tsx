@@ -38,6 +38,8 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import ChatMarkdown from "../ChatMarkdown";
+import { preloadProjectPullRequestsPanel } from "../chat/rightPanelSurfacePreload";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
 import { Button, type ButtonVariant } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -98,6 +100,9 @@ export function OrchestratorStanding({
   const isHubOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "hub",
   );
+  const projectPullRequestsOpen = useRightPanelStore(
+    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "project-pull-requests",
+  );
   const totalOpenCount = OPEN_CHAT_STATES.reduce((sum, state) => sum + chats[state].length, 0);
   const needsYouCount = chats["needs-you"].length;
   const toggleLabel = collapsed ? gt`Show summary` : gt`Hide summary`;
@@ -137,6 +142,27 @@ export function OrchestratorStanding({
           ) : null}
           <div className="ms-auto flex items-center gap-1">
             <OrchestratorListening threadRef={threadRef} />
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant={projectPullRequestsOpen ? "secondary" : "ghost-muted"}
+                  aria-pressed={projectPullRequestsOpen}
+                  aria-label={gt`Project pull requests`}
+                  onPointerEnter={preloadProjectPullRequestsPanel}
+                  onFocus={preloadProjectPullRequestsPanel}
+                  onClick={() =>
+                    useRightPanelStore.getState().toggle(threadRef, "project-pull-requests")
+                  }
+                />
+              }
+              label={gt`Project pull requests`}
+            >
+              <PullRequestGlyph.pullRequest aria-hidden />
+              <span>
+                <T>Pull requests</T>
+              </span>
+            </SharedTooltipTrigger>
             {collapsed || brief === null ? null : (
               <span className="px-1 text-muted-foreground text-xs">
                 {brief.status === "updating" ? (

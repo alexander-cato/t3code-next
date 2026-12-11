@@ -31,6 +31,7 @@ import {
 } from "../../state/orchestrators";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { ORCHESTRATOR_SYMBOL } from "./projectStatus";
 import { useSetOrchestratorExpanded } from "./useOrchestratorList";
 
@@ -170,6 +171,7 @@ export interface OrchestratorHeaderControls {
   readonly title?: string;
   readonly subtitle?: string;
   readonly action?: AppBarAction;
+  readonly pullRequestsAction?: AppBarAction;
   readonly menu?: AppBarMenu;
 }
 
@@ -193,6 +195,12 @@ export function useOrchestratorHeaderControls(
     return {
       title: project?.title ?? thread.title,
       subtitle: gt`Orchestrator`,
+      pullRequestsAction: {
+        icon: PullRequestGlyph.pullRequest,
+        separateBackground: false,
+        accessibilityLabel: gt`Project pull requests`,
+        onPress: () => navigation.navigate("ProjectPullRequests", { environmentId, threadId }),
+      },
       ...(thread.archivedAt === null
         ? {
             action: {

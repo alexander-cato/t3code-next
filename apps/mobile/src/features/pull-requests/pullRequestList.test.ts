@@ -88,6 +88,30 @@ describe("mobile PR list pagination", () => {
     expect(next.entries.map((row) => row.number)).toEqual([3, 2, 1]);
     expect(nextPullRequestListInput(next, { state: "open" })).toBeNull();
   });
+  it("keeps pages through an empty partial answer and replaces them on a complete answer", () => {
+    const first = pullRequestListHead(null, page([entry(3)], { repo: "first" }));
+    const continued = appendPullRequestListPage(first, page([entry(2)], { repo: "second" }), {
+      state: "open",
+      cursors: first.nextCursors,
+    });
+    for (const previous of [first, continued]) {
+      const partial = pullRequestListHead(previous, {
+        ...page([]),
+        errors: [
+          { projectId: entry(3).projectId, projectTitle: "Project", message: "Forge unavailable" },
+        ],
+      });
+      expect(partial.entries).toBe(previous.entries);
+      expect(partial.head.errors).toHaveLength(1);
+      expect(nextPullRequestListInput(partial, { state: "open" })?.cursors).toEqual(
+        previous.nextCursors,
+      );
+
+      const recovered = pullRequestListHead(partial, page([]));
+      expect(recovered.entries).toEqual([]);
+      expect(nextPullRequestListInput(recovered, { state: "open" })).toBeNull();
+    }
+  });
   it("deduplicates page boundaries and never overwrites a fresh row with an older slice", () => {
     const current = entry(2, { title: "Retitled", observedAt: 20 });
     expect(

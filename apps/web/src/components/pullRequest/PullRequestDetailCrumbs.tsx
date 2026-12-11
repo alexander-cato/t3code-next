@@ -46,7 +46,7 @@ function BackButton({ onBack, focusable }: { onBack: () => void; focusable: bool
           {...(focusable ? {} : { tabIndex: -1 })}
           onClick={onBack}
           className="-ml-1.5"
-          aria-label={gt`Back to this thread's pull requests`}
+          aria-label={gt`Back to pull requests`}
         >
           <ArrowLeftIcon aria-hidden className="size-3.5" />
         </Button>
@@ -147,9 +147,9 @@ export function PullRequestDetailCrumbs({
             : "translate-y-0 opacity-100 delay-50 duration-150",
         )}
       >
+        {onBack ? <BackButton onBack={onBack} focusable /> : null}
         {ready ? (
           <>
-            {onBack ? <BackButton onBack={onBack} focusable /> : null}
             <SharedTooltipTrigger
               render={
                 repositoryUrl ? (
@@ -199,9 +199,9 @@ export function PullRequestDetailCrumbs({
             : "pointer-events-none translate-y-1 opacity-0 duration-100",
         )}
       >
+        {onBack ? <BackButton onBack={onBack} focusable={condensed} /> : null}
         {ready ? (
           <>
-            {onBack ? <BackButton onBack={onBack} focusable={condensed} /> : null}
             <NumberLink
               detail={detail}
               threadRef={threadRef}

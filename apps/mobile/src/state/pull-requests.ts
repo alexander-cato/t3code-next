@@ -3,6 +3,7 @@ import {
   editHeldPullRequestListEntries,
   createPullRequestStackAtomFamily,
   patchPullRequestListEntries,
+  pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId, PullRequestListInput, PullRequestRef } from "@t3tools/contracts";
@@ -14,6 +15,7 @@ import { observePullRequestSummary } from "./pull-request-observations";
 import {
   EMPTY_PULL_REQUEST_STATS_CACHE,
   pullRequestListHead,
+  shownPullRequestListPages,
   withAnsweredPullRequestStats,
   withListedPullRequests,
   type PullRequestListPages,
@@ -115,10 +117,19 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
         registry.refresh(
           composerPullRequests.listStats({ environmentId: target.environmentId, input }),
         );
-      if (target.input.cursors === undefined)
-        registry.update(pullRequestListPagesFamily(pullRequestListPagesKey(target)), (previous) =>
-          pullRequestListHead(previous, value),
-        );
+      if (target.input.cursors === undefined) {
+        const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
+        registry.update(pagesAtom, (previous) => {
+          const cachedHead =
+            previous === null && value.errors.length > 0
+              ? AsyncResult.getOrElse(
+                  registry.get(pullRequestHostAnswer(composerPullRequests.list(target))),
+                  () => null,
+                )
+              : null;
+          return pullRequestListHead(shownPullRequestListPages(previous, cachedHead), value);
+        });
+      }
     }),
   listStats: (target, value, registry) =>
     Effect.sync(() =>
