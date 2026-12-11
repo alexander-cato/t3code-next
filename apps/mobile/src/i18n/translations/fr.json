@@ -14577,5 +14577,7 @@
   "0fffdb73d513d796": "Publié",
   "0a8b3d4c29fb5388": ["Phase : ", ["name"], ", étape ", ["step"], " sur ", ["steps"]],
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
-  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
+  "c6bef9b8089a7e6a": "Changer de compte à la limite d’utilisation",
+  "c882f6a0d0c2f951": "Continuez avec un autre compte connecté qui dispose d’un quota pour le même fournisseur et le même modèle."
 }
