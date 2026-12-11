@@ -171,6 +171,9 @@ nightlies. When those are the only conflicts, the sync merges them key by key an
 itself; `node .github/scripts/catalog-merge.cjs` does the same during a manual merge.
 `pnpm-lock.yaml` can merge without a conflict and still be broken: take the nightly's lockfile and
 run `vp i`.
+The fork drops upstream's request for model and harness attribution. When a nightly conflicts in
+the Pull requests section of `AGENTS.md`, `.github/pull_request_template.md`, or step 8 of
+`.github/triage/PLAYBOOK.md`, keep the fork's version of that line.
 
 Installed clients update from this repository's releases; the earlier `alexander-cato/t3code` fork
 is retired.
