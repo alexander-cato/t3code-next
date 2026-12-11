@@ -23520,9 +23520,6 @@
   "486adb324c7c5bf8": "O orquestrador e seus agentes leem e escrevem estes arquivos.",
   "190008a0db0e2963": "Nenhum arquivo ainda. Adicione notas, especificações ou decisões que todo agente deve conhecer.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "Ouvindo",
-  "14efec87000cac9f": ["Mudanças em #", ["number"], ", acompanhadas por ", ["agent"]],
-  "db97547877309e2f": ["Mudanças no pull request #", ["number"]],
   "07ac404e527bb732": ["Parar de ouvir ", ["title"]],
   "e156121ac75b5526": "Remover",
   "1cf293229983be54": "Acorda este orquestrador",
@@ -24770,5 +24767,11 @@
         "other": [["count"], " solicitações precisam de você"]
       }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Trabalho ativo",
+  "498919a0542a5d2b": "Meta",
+  "35b5baf931896f8c": "Recolher detalhes da atividade",
+  "957f336e59850b94": "PRs",
+  "c49ed20890ba60a9": "Gatilhos",
+  "143ad3f714c79f2e": ["A cada ", ["interval"]]
 }
