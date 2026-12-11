@@ -23037,14 +23037,8 @@
   "f7b0c00141d87c13": "시작",
   "46ccb47f58947c8e": "설정 다시 시도",
   "77495ec6987d41f7": [["name"], " 생성 실패 닫기"],
-  "e896002c81b6354c": "Lume · macOS · 실행 중",
-  "0ea8e65238c1decf": "Lume · macOS · 중지됨",
-  "e43f1a0ebca1cd14": "이 환경 · macOS · 실행 중",
-  "a80665aa4af3cfc6": "이 환경 · macOS · 중지됨",
   "e8779588285d680e": [["name"], " 일시 중단"],
   "263a68303cccdf1c": [["name"], " 작업"],
-  "02fc40a7dd509b77": "Lume · macOS · 일시 중단됨",
-  "ba8208dc06361fd7": "Lume · macOS · T3 외부에서 실행 중. 여기에서 열려면 Lume에서 종료하세요.",
   "dcc4cf75ffa51094": ["T3에서 ", ["name"], " 열기"],
   "49e12082c47c17b0": "가상 머신 만들기",
   "91fb4e8691c3ac83": "앱 테스트와 에이전트 제어를 위한 별도의 Mac입니다.",
@@ -23060,7 +23054,6 @@
   "557a9d40c18ad861": "CPU와 메모리를 해제하고 이 VM의 열린 보기를 모두 연결 해제합니다.",
   "ef6d074c05a41966": "T3에서 제거",
   "0c4e93327f3126c6": "VM 삭제",
-  "503585e910b8c6b1": "이 Mac의 다른 Lume VM입니다. 하나를 열면 원래 VM을 T3에서 실행합니다.",
   "83defb7c89354a34": "열기",
   "b3c33d4ff2705e1c": [
     "T3에서 ",
@@ -23070,30 +23063,11 @@
     },
     "을(를) 열까요?"
   ],
-  "ab52c5cdf91a27dd": "T3가 이 VM을 직접 시작하므로 VM 내부의 변경 사항은 이 VM에 그대로 남습니다. 데스크톱은 VM에 Cua 게스트 서비스가 설치된 경우에만 표시됩니다. 나중에 T3에서 제거하면 Lume으로 되돌릴 수 있으며, T3는 VM을 삭제하지 않습니다.",
   "643324664fb14f81": "T3에서 열기",
   "f341b53e2f8d158c": "가상 머신 이름",
   "152a237db32d71f4": "영문자나 숫자로 시작하세요. 영문자, 숫자, 하이픈, 밑줄을 최대 64자까지 사용할 수 있습니다.",
-  "ac23831df21547f7": "macOS Tahoe, new download",
-  "4dc17bf95f515def": "Copy of Lume VM",
-  "4ca5cc9ae684dafd": [
-    "Copy of ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · CPU 4개 · 메모리 8GB",
   "219276a9e53bd45b": "첫 다운로드: 약 24GB. 디스크 여유 공간을 60GB 이상 확보하세요.",
-  "245f82694022d0fa": "macOS VM은 동시에 최대 2개까지 실행할 수 있습니다.",
-  "bdd972b8d8c52f44": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
-  ],
   "d68fca257dfc2e60": [
     "T3에서 ",
     {
@@ -23313,5 +23287,77 @@
   "4ab0677a63bebe07": "제공된 업데이트의 변경 사항입니다.",
   "b3aa98796f9ba1e5": "이 컴퓨터에서 릴리스 노트를 불러올 수 없습니다.",
   "00f100cab165a2df": "새로운 기능",
-  "484fd94731ac5c9f": [["provider"], "의 새로운 기능"]
+  "484fd94731ac5c9f": [["provider"], "의 새로운 기능"],
+  "dfb34e51f71e4745": "Provisioning",
+  "5cfa91623f32ca85": "Name matches multiple VMs",
+  "4fe8634efd59c21d": "Unknown state",
+  "358aec093489df14": "T3-managed",
+  "02f0e4ed8556f2d7": "Adopted from Lume",
+  "4ed1b808edcb98e4": "Discovered in Lume · Origin unknown",
+  "eb3f20af03ddb206": ["Storage: ", ["location"]],
+  "c063ba547fd21fbb": [["size"], " allocated"],
+  "053890755314bb5e": ["Temporary · Cleanup after ", ["time"], " when shut down"],
+  "21800851883c8869": "Copying the source VM…",
+  "197009310f5b7f89": ["Discovered on ", ["host"]],
+  "b648789dec524e9c": "Discovered Lume VMs",
+  "cbceda3780941dfb": "Cleanup scheduled · VM unverified",
+  "a080e25854ebb3ec": "Template source unverified",
+  "799b89acfdbe7ed3": "Clone a virtual machine",
+  "c25ffb1bfcdc3a1b": "Template",
+  "c88488818c0f58c1": "Source VM",
+  "40a8bee627d714a7": "Choose a template",
+  "81bb7b1addc069d2": "Choose a source VM",
+  "1e4b8a1680d49742": "No templates are ready. Mark a shut-down VM as a template from its actions menu.",
+  "447bfb72275d9da6": "No VMs are ready to clone. The source must be shut down in Lume without saved memory.",
+  "065ebe325d328722": "A template points to the current source VM. Each new VM is an independent copy.",
+  "c618265cad047628": "Make a one-off copy while keeping the source VM intact.",
+  "ce6b8ef728836903": ["Delete ", ["name"], " from Lume?"],
+  "3809ccfc3edb05ea": ["Schedule cleanup for ", ["name"], "?"],
+  "49224cf131525fac": ["Mark ", ["name"], " as a template?"],
+  "c869073cb8609285": ["Keep ", ["name"], " as an ordinary VM?"],
+  "8688504caad99fd9": "This permanently removes the VM and all files inside it. Confirm that no other tools or workflows need this VM.",
+  "a06bdd67a3a41f92": [
+    "T3 will permanently delete this VM and its files after ",
+    ["days"],
+    " days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows."
+  ],
+  "abfb9dd395be0c02": "Future VMs can copy this source from the template picker. This keeps the existing VM and cancels any scheduled cleanup.",
+  "a348eb24fae281e4": "This clears the template designation or scheduled cleanup and keeps the VM and its files.",
+  "8c987206de30dcce": "Permanently delete VM",
+  "6a7c2e65ca63c490": "Schedule cleanup",
+  "8b94dd555a63b360": "Mark as template",
+  "8711089477d83d41": "Keep VM",
+  "5157a52bca78f577": "Reusable template",
+  "2bde57713e39c93a": "Clone VM",
+  "92a424488816f709": "Remove template designation",
+  "c2b5939e9b927c64": "Mark as template",
+  "f94aa109be19f00c": "Keep VM",
+  "d93bd39f38ae45f9": "Schedule cleanup",
+  "824d5ce4649657eb": "Delete from Lume",
+  "2b012de0d31e90c2": "T3 starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from T3 later to return it to the discovered list and keep its files.",
+  "a9f4714fb7dff25b": "Fresh macOS install",
+  "09b1b277a36296ff": "Create from template",
+  "3346b10f676a4e07": "Clone an existing VM",
+  "22635629f9d9431e": "The copy includes the guest disk, apps, settings, and any credentials stored inside it.",
+  "7ab1c921b4375012": "The selected source is unavailable. Choose another or shut it down fully in Lume.",
+  "e3fac8e84dfccffe": [
+    "Host ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Storage",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "63da96300764660e": [
+    "Host ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

@@ -1,9 +1,14 @@
 import {
+  VIRTUAL_MACHINE_RETENTION_DAYS,
   VirtualMachineError,
+  VirtualMachineSavedPolicy,
+  type VirtualMachineInventoryTarget,
+  type VirtualMachineInventoryEntry,
+  type VirtualMachinePolicyInput,
   VirtualMachineName,
   type ThreadId,
   type VirtualMachineControlInput,
-  type VirtualMachineCreateInput,
+  type VirtualMachineProvisionInput,
   type VirtualMachineDownloadInput,
   type VirtualMachineExecInput,
   type VirtualMachineExecResult,
@@ -25,6 +30,7 @@ import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -75,7 +81,20 @@ const LumeMachine = Schema.Struct({
   os: Schema.optional(Schema.NullOr(Schema.String)),
   cpuCount: Schema.optional(Schema.NullOr(Schema.Number)),
   memorySize: Schema.optional(Schema.NullOr(Schema.Number)),
+  locationName: Schema.optional(Schema.String),
+  savedState: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  diskSize: Schema.optional(Schema.Struct({ allocated: Schema.Number })),
 });
+type LumeMachine = typeof LumeMachine.Type;
+const PolicyRegistry = Schema.fromJsonString(Schema.Array(VirtualMachineSavedPolicy));
+const encodePolicyRegistry = Schema.encodeEffect(PolicyRegistry);
+const MINUTE_MS = 60_000;
+const CLEANUP_IDLE_MS = 30 * MINUTE_MS;
+const RETENTION_MS = VIRTUAL_MACHINE_RETENTION_DAYS * 24 * 60 * MINUTE_MS;
+const machineKey = (name: string) => name.toLowerCase();
+const lumePower = (machine: LumeMachine) =>
+  machine.status === "stopped" && machine.savedState ? "suspended" : machine.status;
+const isMacMachine = (machine: LumeMachine) => (machine.os ?? "macOS").toLowerCase() === "macos";
 // Apple's Virtualization framework runs at most two macOS guests per Mac.
 const MACOS_GUEST_LIMIT = 2;
 type Entry = { readonly name: string; readonly status: string; readonly adopted?: boolean };
@@ -276,7 +295,9 @@ export class VirtualMachineService extends Context.Service<
     readonly configure: (
       enabled: boolean,
     ) => Effect.Effect<VirtualMachineState, VirtualMachineError>;
-    readonly create: (input: VirtualMachineCreateInput) => Effect.Effect<void, VirtualMachineError>;
+    readonly create: (
+      input: VirtualMachineProvisionInput,
+    ) => Effect.Effect<void, VirtualMachineError>;
     readonly open: (
       input: VirtualMachineOpenInput,
     ) => Effect.Effect<VirtualMachineViewer, VirtualMachineError>;
@@ -292,6 +313,13 @@ export class VirtualMachineService extends Context.Service<
     ) => Effect.Effect<void, VirtualMachineError>;
     /** Deletes the VM, or for one adopted in place, suspends it and unregisters it from T3. */
     readonly remove: (name: string) => Effect.Effect<void, VirtualMachineError>;
+    readonly removeExternal: (
+      target: VirtualMachineInventoryTarget,
+    ) => Effect.Effect<void, VirtualMachineError>;
+    readonly sweepExpired: Effect.Effect<void>;
+    readonly setPolicy: (
+      input: VirtualMachinePolicyInput,
+    ) => Effect.Effect<void, VirtualMachineError>;
     /** Registers a stopped Lume VM made outside Cua, in place, so T3 can open it. */
     readonly adopt: (name: string) => Effect.Effect<VirtualMachineState, VirtualMachineError>;
     readonly dismiss: (name: string) => Effect.Effect<void, VirtualMachineError>;
@@ -354,11 +382,13 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const runner = yield* ProcessRunner.ProcessRunner;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const scope = yield* Scope.Scope;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const hostName = yield* HostProcess.Hostname;
   const root = path.join(config.stateDir, "virtual-machines");
   const stateDir = path.join(root, "cua");
   const settingsPath = path.join(root, "settings.json");
@@ -381,6 +411,8 @@ const make = Effect.gen(function* () {
         )
     : Option.some<ReadonlyArray<string>>([]);
   const adopted = new Set(Option.getOrElse(savedAdopted, (): ReadonlyArray<string> => []));
+  const isRegisteredInPlace = (name: string) =>
+    [...adopted].some((entry) => machineKey(entry) === machineKey(name));
   const requireAdoptedRegistry = Option.isSome(savedAdopted)
     ? Effect.void
     : Effect.fail(new VirtualMachineError({ operation: "adopted-registry", reason: "storage" }));
@@ -401,11 +433,73 @@ const make = Effect.gen(function* () {
       Effect.flatMap((contents) => writePrivate(root, "adopted.json", contents)),
     ),
   );
+  const policiesPath = path.join(root, "inventory-policy.json");
+  const savedPolicies = yield* fs.readFileString(policiesPath).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed("[]"),
+    ),
+    Effect.flatMap(Schema.decodeUnknownEffect(PolicyRegistry)),
+    Effect.option,
+  );
+  let policies = Option.getOrElse(
+    savedPolicies,
+    (): ReadonlyArray<VirtualMachineSavedPolicy> => [],
+  );
+  const requirePolicyRegistry = Option.isSome(savedPolicies)
+    ? Effect.void
+    : Effect.fail(new VirtualMachineError({ operation: "inventory-policy", reason: "storage" }));
+  const writePolicies = Effect.fn("VirtualMachineService.writePolicies")(function* (
+    next: ReadonlyArray<VirtualMachineSavedPolicy>,
+  ) {
+    yield* encodePolicyRegistry(next).pipe(
+      Effect.flatMap((contents) => writePrivate(root, "inventory-policy.json", contents)),
+      Effect.mapError(
+        (cause) =>
+          new VirtualMachineError({ operation: "inventory-policy", reason: "storage", cause }),
+      ),
+    );
+    policies = next;
+    inventoryRevision++;
+    yield* publish((value) => ({
+      ...value,
+      policies,
+      ...(value.inventory
+        ? {
+            inventory: value.inventory.map(({ cleanupAfter: _previous, ...entry }) => {
+              const policy = policies.find(
+                (candidate) =>
+                  candidate.name === entry.name && candidate.identity === entry.identity,
+              );
+              const template = policy?.policy === "template";
+              const canSchedule =
+                entry.canCopy &&
+                !template &&
+                !isRegisteredInPlace(entry.name) &&
+                value.external?.some((machine) => machine.name === entry.name) === true;
+              return {
+                ...entry,
+                template,
+                canSchedule,
+                canDelete: canSchedule,
+                ...(policy?.cleanupAfter === undefined
+                  ? {}
+                  : { cleanupAfter: policy.cleanupAfter }),
+              };
+            }),
+          }
+        : {}),
+    }));
+  });
+  let cloningSource: string | undefined;
+  const idleSince = new Map<string, number>();
   const cuaVmm = (name: string) => path.join(homeDirectory, ".cua", "vmm", "lume", name);
   const state = yield* Ref.make<VirtualMachineState>({
     enabled: saved.enabled,
     available: false,
     unavailableReason: null,
+    hostName,
+    policies,
     machines: [],
     sessions: [],
     closedSessions: [],
@@ -555,7 +649,9 @@ const make = Effect.gen(function* () {
           ? "lume ls"
           : args[0] === "clone"
             ? "lume clone"
-            : "cua";
+            : args[0] === "delete"
+              ? "lume delete"
+              : "cua";
     const diagnosticId = `vm-${(yield* random.uuidV4().pipe(Effect.orDie)).replaceAll("-", "").slice(0, 12)}`;
     const details = {
       operation,
@@ -742,6 +838,14 @@ const make = Effect.gen(function* () {
     if (platform !== "darwin" || arch !== "arm64")
       return yield* new VirtualMachineError({ operation: "access", reason: "unavailable" });
   });
+  const managedMachines = Effect.fn("VirtualMachineService.managedMachines")(function* () {
+    const result = yield* run("list", ["sandbox", "ls", "--local", "--no-size"]);
+    return (yield* decode(Schema.Array(CuaMachine), result.stdout))
+      .filter((machine) => machine.location === "local" && machine.runtime === "lume")
+      .map(({ name, status }) =>
+        adopted.has(name) ? { name, status, adopted: true } : { name, status },
+      );
+  });
   const list = Effect.fn("VirtualMachineService.list")(function* (withExternal = false) {
     const request = ++inventoryRequest;
     const revision = inventoryRevision;
@@ -765,30 +869,57 @@ const make = Effect.gen(function* () {
         : { ...value, available, unavailableReason },
     );
     if (!before.enabled || !available) return before;
-    const [result, external] = yield* Effect.all(
+    const [machines, snapshot] = yield* Effect.all(
       [
-        run("list", ["sandbox", "ls", "--local", "--no-size"]),
-        // Lume being unreadable must not hide T3's own VMs.
-        withExternal ? externalMachines().pipe(Effect.option) : Effect.succeedNone,
+        managedMachines(),
+        // A failed Lume refresh must not hide T3's own VMs or offer stale external actions.
+        withExternal ? loadLumeInventory().pipe(Effect.option) : Effect.succeedNone,
       ],
       { concurrency: 2 },
     );
-    const machines = (yield* decode(Schema.Array(CuaMachine), result.stdout))
-      .filter((machine) => machine.location === "local" && machine.runtime === "lume")
-      .map(({ name, status }) =>
-        adopted.has(name) ? { name, status, adopted: true } : { name, status },
-      );
+    const details = Option.isSome(snapshot)
+      ? yield* describeInventory(snapshot.value, machines)
+      : [];
     return yield* publish((value) => {
-      // A listing read before a create, start, adoption or removal must not undo its result.
       if (revision !== inventoryRevision) return value;
       let next = value;
-      if (Option.isSome(external) && request >= publishedExternalRequest) {
+      if (withExternal && request >= publishedExternalRequest) {
         publishedExternalRequest = request;
-        // An adopted VM or a Lume clone is T3's now, though Cua did not make it.
-        const entries = external.value.filter(
-          (entry) => !machines.some((machine) => machine.name === entry.name),
-        );
-        if (!sameEntries(value.external ?? [], entries)) next = { ...value, external: entries };
+        const external = Option.match(snapshot, {
+          onNone: () => [],
+          onSome: ({ hosts, owned }) => {
+            const names = new Set<string>();
+            return hosts
+              .filter((machine) => {
+                const key = machineKey(machine.name);
+                if (
+                  names.has(key) ||
+                  owned.has(key) ||
+                  !isMacMachine(machine) ||
+                  !isVirtualMachineName(machine.name) ||
+                  machines.some((entry) => machineKey(entry.name) === key)
+                )
+                  return false;
+                names.add(key);
+                return true;
+              })
+              .map((machine) => ({
+                name: machine.name,
+                status:
+                  hosts.filter((host) => machineKey(host.name) === machineKey(machine.name))
+                    .length > 1
+                    ? "ambiguous"
+                    : lumePower(machine),
+              }))
+              .toSorted((a, b) => a.name.localeCompare(b.name));
+          },
+        });
+        if (
+          !sameEntries(value.external ?? [], external) ||
+          !NodeUtil.isDeepStrictEqual(value.inventory ?? [], details)
+        ) {
+          next = { ...value, external, inventory: details };
+        }
       }
       if (request < publishedInventoryRequest) return next;
       publishedInventoryRequest = request;
@@ -906,21 +1037,208 @@ const make = Effect.gen(function* () {
       Schema.Array(LumeMachine),
       result.stdout.replace(/^\[\d{4}-\d\d-\d\dT[^\n]*\n?/gm, ""),
     );
-    return machines.filter((machine) => (machine.os ?? "macOS").toLowerCase() === "macos");
+    return machines;
   });
   // Cua lists the Lume VMs it made, its cached base images included, in this folder.
   const cuaOwned = fs.readDirectory(path.join(homeDirectory, ".cua", "vmm", "lume", "owned")).pipe(
-    Effect.map((files) => new Set(files.map((file) => file.replace(/\.json$/, "")))),
-    Effect.orElseSucceed(() => new Set<string>()),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed([]),
+    ),
+    Effect.map((files) => new Set(files.map((file) => machineKey(file.replace(/\.json$/, ""))))),
+    Effect.mapError(
+      (cause) => new VirtualMachineError({ operation: "inventory", reason: "storage", cause }),
+    ),
   );
   const isVirtualMachineName = Schema.is(VirtualMachineName);
-  /** Lume VMs made outside Cua, which the user may adopt in place. */
-  const externalMachines = Effect.fn("VirtualMachineService.externalMachines")(function* () {
-    const [machines, owned] = yield* Effect.all([lumeMachines(), cuaOwned], { concurrency: 2 });
-    return machines
-      .filter((machine) => !owned.has(machine.name) && isVirtualMachineName(machine.name))
-      .map(({ name, status }) => ({ name, status }))
-      .toSorted((a, b) => a.name.localeCompare(b.name));
+  const loadLumeInventory = Effect.fn("VirtualMachineService.loadLumeInventory")(function* () {
+    const [hosts, owned] = yield* Effect.all([lumeMachines(), cuaOwned], { concurrency: 2 });
+    return { hosts, owned };
+  });
+  type LumeInventory = Effect.Success<ReturnType<typeof loadLumeInventory>>;
+
+  const lumeHome = Effect.fn("VirtualMachineService.lumeHome")(function* () {
+    const result = yield* runner
+      .run({
+        command: "lume",
+        args: ["config", "storage", "list"],
+        timeout: "30 seconds",
+        maxOutputBytes: 64 * 1024,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(result) || result.value.code !== 0) return;
+    // Lume prints unescaped paths. Only its complete single-store response is unambiguous.
+    const listing = result.value.stdout;
+    const homeListing = "VM Storage Locations:\n  - home: ";
+    const suffix = " (default)\n";
+    const tildeHome = listing === `${homeListing}~/.lume${suffix}`;
+    const processHomeStore = path.join(homeDirectory, ".lume");
+    if (!tildeHome && listing !== `${homeListing}${processHomeStore}${suffix}`) return;
+    const canonicalHome = yield* fs.realPath(homeDirectory).pipe(Effect.option);
+    if (Option.isNone(canonicalHome)) return;
+    const expected = path.join(canonicalHome.value, ".lume");
+    let expanded = processHomeStore;
+    if (tildeHome) {
+      // Lume uses NSString tilde expansion, including Foundation's home overrides.
+      const native = yield* runner
+        .run({
+          command: "/usr/bin/osascript",
+          args: [
+            "-l",
+            "JavaScript",
+            "-e",
+            'ObjC.import("Foundation"); ObjC.unwrap($("~/.lume").stringByExpandingTildeInPath)',
+          ],
+          timeout: "10 seconds",
+          maxOutputBytes: 64 * 1024,
+        })
+        .pipe(Effect.option);
+      if (Option.isNone(native) || native.value.code !== 0) return;
+      expanded = native.value.stdout.replace(/\n$/, "");
+    }
+    if (!path.isAbsolute(expanded) || /\p{Cc}/u.test(expanded)) return;
+    const actual = yield* fs.realPath(expanded).pipe(Effect.option);
+    if (Option.getOrUndefined(actual) === expected) return expected;
+  });
+
+  // A template follows the backing disk even when Lume changes the guest's configuration.
+  // The home layout provides a path we can verify against the disk's filesystem identity.
+  const inspectDisk = Effect.fn("VirtualMachineService.inspectDisk")(function* (
+    machine: LumeMachine,
+    storage: string | undefined,
+  ) {
+    if (machine.locationName !== "home" || !storage) return;
+    const directory = path.join(storage, machine.name);
+    const disk = path.join(directory, "disk.img");
+    const absolute = yield* fs.realPath(disk).pipe(Effect.option);
+    if (Option.getOrUndefined(absolute) !== disk) return;
+    const [stat, folder] = yield* Effect.all(
+      [fs.stat(disk).pipe(Effect.option), fs.stat(directory).pipe(Effect.option)],
+      { concurrency: 2 },
+    );
+    if (Option.isNone(stat) || stat.value.type !== "File") return;
+    const { dev, ino, birthtime, mtime } = stat.value;
+    if (Option.isNone(ino) || Option.isNone(birthtime) || Option.isNone(mtime)) return;
+    const fingerprint = [disk, String(dev), String(ino.value), String(+birthtime.value)]
+      .map((part) => `${part.length}:${part}`)
+      .join("");
+    const identity = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(fingerprint));
+    const directoryMtime = Option.flatMap(folder, (info) => info.mtime);
+    if (Option.isNone(directoryMtime)) return;
+    return { identity, modifiedAt: Math.max(+mtime.value, +directoryMtime.value) };
+  });
+  const isIdle = (name: string, current: VirtualMachineState) =>
+    machineKey(name) !== cloningSource &&
+    !current.sessions.some((entry) => machineKey(entry.name) === machineKey(name)) &&
+    !current.operations.some(
+      (entry) => machineKey(entry.name) === machineKey(name) && entry.status === "creating",
+    );
+  const describeInventory = Effect.fn("VirtualMachineService.describeInventory")(function* (
+    { hosts, owned }: LumeInventory,
+    managed: ReadonlyArray<Entry>,
+  ) {
+    const current = yield* Ref.get(state);
+    const storage = hosts.some((host) => host.locationName === "home")
+      ? yield* lumeHome()
+      : undefined;
+    return yield* Effect.forEach(
+      hosts.filter(
+        (host) => isMacMachine(host) && isVirtualMachineName(host.name) && host.locationName,
+      ),
+      (host) =>
+        Effect.gen(function* () {
+          const key = machineKey(host.name);
+          const managedVm = managed.find((entry) => entry.name === host.name);
+          const external =
+            !managed.some((entry) => machineKey(entry.name) === key) && !owned.has(key);
+          if (!managedVm && !external) return;
+          const unique = hosts.filter((entry) => machineKey(entry.name) === key).length === 1;
+          if (!unique) return;
+          const disk = yield* inspectDisk(host, storage);
+          const policy = policies.find(
+            (entry) => entry.name === host.name && entry.identity === disk?.identity,
+          );
+          const cold =
+            host.os?.toLowerCase() === "macos" &&
+            host.status === "stopped" &&
+            host.savedState === false;
+          const idle = isIdle(host.name, current) && (!managedVm || managedVm.status === "stopped");
+          const trustworthy =
+            disk !== undefined && Option.isSome(savedPolicies) && Option.isSome(savedAdopted);
+          const canCopy = trustworthy && cold && idle;
+          const registeredInPlace = isRegisteredInPlace(host.name);
+          const canSchedule =
+            canCopy && external && !registeredInPlace && policy?.policy !== "template";
+          return {
+            name: host.name,
+            location: host.locationName!,
+            power: lumePower(host),
+            ...(host.diskSize && host.diskSize.allocated > 0
+              ? { allocatedBytes: host.diskSize.allocated }
+              : {}),
+            ...(disk ? { identity: disk.identity } : {}),
+            canCopy,
+            canSchedule,
+            canDelete: canSchedule,
+            template: policy?.policy === "template",
+            ...(policy?.cleanupAfter === undefined ? {} : { cleanupAfter: policy.cleanupAfter }),
+          } satisfies VirtualMachineInventoryEntry;
+        }),
+      { concurrency: 4 },
+    ).pipe(Effect.map((entries) => entries.filter((entry) => entry !== undefined)));
+  });
+
+  const identifyLumeTarget = Effect.fn("VirtualMachineService.identifyLumeTarget")(function* (
+    name: string,
+    operation: string,
+  ) {
+    const storage = yield* lumeHome();
+    if (!storage) return yield* new VirtualMachineError({ operation, reason: "inventory-changed" });
+    const hosts = yield* lumeMachines();
+    const candidates = hosts.filter((entry) => machineKey(entry.name) === machineKey(name));
+    const host = candidates[0];
+    const disk =
+      candidates.length === 1 && host?.name === name && host.os?.toLowerCase() === "macos"
+        ? yield* inspectDisk(host, storage)
+        : undefined;
+    if (!host || !disk)
+      return yield* new VirtualMachineError({ operation, reason: "inventory-changed" });
+    return { hosts, host, disk, storage };
+  });
+  const verifyTarget = Effect.fn("VirtualMachineService.verifyTarget")(function* (
+    target: VirtualMachineInventoryTarget,
+    operation: string,
+  ) {
+    yield* requireEnabled();
+    yield* requireAdoptedRegistry;
+    yield* requirePolicyRegistry;
+    const [owned, managed] = yield* Effect.all([cuaOwned, managedMachines()], { concurrency: 2 });
+    const key = machineKey(target.name);
+    const registered = managed.filter((entry) => machineKey(entry.name) === key);
+    if (registered.length > 1 || (registered.length === 1 && registered[0]?.name !== target.name))
+      return yield* new VirtualMachineError({ operation, reason: "inventory-changed" });
+    const managedVm = registered[0];
+    if (!managedVm && owned.has(key))
+      return yield* new VirtualMachineError({ operation, reason: "protected" });
+    const { hosts, host, disk, storage } = yield* identifyLumeTarget(target.name, operation);
+    if (disk.identity !== target.identity)
+      return yield* new VirtualMachineError({ operation, reason: "inventory-changed" });
+    return {
+      host,
+      hosts,
+      disk,
+      storage,
+      managedVm,
+      adopted: isRegisteredInPlace(target.name),
+      cold:
+        host.status === "stopped" &&
+        host.savedState === false &&
+        (!managedVm || managedVm.status === "stopped"),
+      idle: isIdle(target.name, yield* Ref.get(state)),
+      policy: policies.find(
+        (entry) => entry.name === target.name && entry.identity === target.identity,
+      ),
+    };
   });
   const hostInventory = Effect.fn("VirtualMachineService.hostInventory")(function* () {
     yield* requireEnabled();
@@ -928,7 +1246,7 @@ const make = Effect.gen(function* () {
     const machines = yield* lumeMachines();
     return {
       runningLimit: MACOS_GUEST_LIMIT,
-      machines: machines.map((machine) => ({
+      machines: machines.filter(isMacMachine).map((machine) => ({
         name: machine.name,
         status: machine.status,
         cpu: machine.cpuCount ?? null,
@@ -940,7 +1258,7 @@ const make = Effect.gen(function* () {
       })),
     };
   });
-  const createArgs = (input: VirtualMachineCreateInput) => [
+  const createArgs = (input: VirtualMachineProvisionInput) => [
     "sandbox",
     "create",
     MACOS_IMAGE,
@@ -993,10 +1311,20 @@ const make = Effect.gen(function* () {
     );
   /** Clones a Lume VM that Cua did not make and registers the clone; the source is never changed. */
   const cloneLumeMachine = Effect.fn("VirtualMachineService.cloneLumeMachine")(function* (
-    source: VirtualMachineHostInventory["machines"][number],
+    source: {
+      readonly name: string;
+      readonly cpu: number | null;
+      readonly memoryGb: number | null;
+    },
     name: string,
+    storage?: string,
   ) {
-    const args = ["clone", source.name, name];
+    const args = [
+      "clone",
+      source.name,
+      name,
+      ...(storage ? ["--source-storage", storage, "--dest-storage", storage] : []),
+    ];
     const result = yield* runner
       .run({ command: "lume", args, timeout: "10 minutes", maxOutputBytes: 1024 * 1024 })
       .pipe(Effect.catch((cause) => failCommand("create", args, cause)));
@@ -1030,7 +1358,7 @@ const make = Effect.gen(function* () {
           Effect.andThen(
             runner.run({
               command: "lume",
-              args: ["delete", name, "--force"],
+              args: ["delete", name, "--force", ...(storage ? ["--storage", storage] : [])],
               timeout: "2 minutes",
             }),
           ),
@@ -1048,16 +1376,28 @@ const make = Effect.gen(function* () {
     yield* requireAdoptedRegistry;
     if ((yield* list()).machines.some((machine) => machine.name === name)) return yield* list(true);
     const [machines, owned] = yield* Effect.all([lumeMachines(), cuaOwned], { concurrency: 2 });
-    const source = machines.find((machine) => machine.name === name);
-    if (!source || owned.has(name))
+    const candidates = machines.filter((machine) => machineKey(machine.name) === machineKey(name));
+    const source =
+      candidates.length === 1 && candidates[0]?.name === name ? candidates[0] : undefined;
+    const temporary = policies.find(
+      (entry) => machineKey(entry.name) === machineKey(name) && entry.policy === "temporary",
+    );
+    if (cloningSource === machineKey(name))
+      return yield* new VirtualMachineError({ operation: "adopt", reason: "protected" });
+    if (!source || !isMacMachine(source) || owned.has(machineKey(name)))
       return yield* new VirtualMachineError({ operation: "adopt", reason: "not-found" });
+    if (temporary) {
+      const disk = yield* inspectDisk(source, yield* lumeHome());
+      if (!disk || temporary.identity === disk.identity)
+        return yield* new VirtualMachineError({ operation: "adopt", reason: "protected" });
+    }
     const vmm = cuaVmm(name);
     const tokenPath = path.join(vmm, "setup", "env-token");
     // The guest service reads its token at boot. A guest T3 suspended still holds the old one.
     const existing = (yield* fs
       .readFileString(tokenPath)
       .pipe(Effect.orElseSucceed(() => ""))).trim();
-    if (source.status !== "stopped" && !(source.status === "suspended" && existing))
+    if (lumePower(source) !== "stopped" && !(lumePower(source) === "suspended" && existing))
       return yield* new VirtualMachineError({ operation: "adopt", reason: "source-running" });
     const uuid = random.uuidV4().pipe(Effect.orDie);
     const token = existing || `${yield* uuid}${yield* uuid}`.replaceAll("-", "");
@@ -1113,8 +1453,97 @@ const make = Effect.gen(function* () {
     }));
     yield* list(true).pipe(Effect.ignore);
   });
+  const setPolicy = Effect.fn("VirtualMachineService.setPolicy")(function* (
+    input: VirtualMachinePolicyInput,
+  ) {
+    if (input.policy === "keep") {
+      yield* requirePolicyRegistry;
+      const next = policies.filter(
+        (entry) => entry.name !== input.name || entry.identity !== input.identity,
+      );
+      if (next.length === policies.length) return;
+      idleSince.delete(input.identity);
+      yield* Effect.uninterruptible(writePolicies(next));
+      return;
+    }
+    const verified = yield* verifyTarget(input, "set-policy");
+    if (
+      !verified.cold ||
+      !verified.idle ||
+      (input.policy === "temporary" &&
+        (verified.managedVm || verified.adopted || verified.policy?.policy === "template"))
+    )
+      return yield* new VirtualMachineError({ operation: "set-policy", reason: "protected" });
+    const next = policies.filter(
+      (entry) => entry.name !== input.name || entry.identity !== input.identity,
+    );
+    if (input.policy === "template") {
+      next.push({ name: input.name, identity: input.identity, policy: "template" });
+    } else {
+      const now = yield* Clock.currentTimeMillis;
+      next.push({
+        name: input.name,
+        identity: input.identity,
+        policy: "temporary",
+        cleanupAfter: now + RETENTION_MS,
+      });
+    }
+    idleSince.delete(input.identity);
+    yield* Effect.uninterruptible(writePolicies(next));
+    yield* list(true).pipe(Effect.ignore);
+  });
+
+  const removeFromInventory = Effect.fn("VirtualMachineService.removeFromInventory")(function* (
+    target: VirtualMachineInventoryTarget,
+    automatic = false,
+  ) {
+    const verified = yield* verifyTarget(target, "delete");
+    if (
+      !verified.cold ||
+      !verified.idle ||
+      verified.adopted ||
+      verified.policy?.policy === "template" ||
+      verified.managedVm
+    ) {
+      idleSince.delete(target.identity);
+      return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
+    }
+    if (automatic) {
+      if (verified.policy?.policy !== "temporary" || verified.policy.cleanupAfter === undefined)
+        return;
+      const now = yield* Clock.currentTimeMillis;
+      const since = idleSince.get(target.identity) ?? now;
+      idleSince.set(target.identity, since);
+      if (
+        now <
+        Math.max(
+          verified.policy.cleanupAfter,
+          since + CLEANUP_IDLE_MS,
+          verified.disk.modifiedAt + CLEANUP_IDLE_MS,
+        )
+      )
+        return;
+    }
+    const args = ["delete", target.name, "--storage", verified.storage, "--force"];
+    const result = yield* runner
+      .run({ command: "lume", args, timeout: "2 minutes", maxOutputBytes: 1024 * 1024 })
+      .pipe(Effect.catch((cause) => failCommand("delete", args, cause)));
+    if (result.code !== 0) return yield* failCommand("delete", args, result);
+    inventoryRevision++;
+    yield* publish((value) => ({
+      ...value,
+      external: value.external?.filter((entry) => entry.name !== target.name) ?? [],
+      inventory: value.inventory?.filter((entry) => entry.name !== target.name) ?? [],
+    }));
+    idleSince.delete(target.identity);
+    yield* writePolicies(policies.filter((entry) => entry.identity !== target.identity)).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not clear VM policy after deletion", error)),
+    );
+    yield* list(true).pipe(Effect.ignore);
+  });
+
   const create = Effect.fn("VirtualMachineService.create")(function* (
-    input: VirtualMachineCreateInput,
+    input: VirtualMachineProvisionInput,
   ) {
     yield* requireEnabled();
     const current = yield* list();
@@ -1125,6 +1554,57 @@ const make = Effect.gen(function* () {
     if (current.operations.some((operation) => operation.status === "creating")) {
       return yield* new VirtualMachineError({ operation: "create", reason: "busy" });
     }
+    if (input.source && input.from)
+      return yield* new VirtualMachineError({ operation: "create", reason: "inventory-changed" });
+    const from = input.source?.name ?? input.from;
+    let lumeSource: VirtualMachineHostInventory["machines"][number] | undefined;
+    let hosts: ReadonlyArray<LumeMachine> | undefined;
+    let sourceStorage: string | undefined;
+    if (input.source) {
+      const verified = yield* verifyTarget(input.source, "create");
+      if (
+        !verified.cold ||
+        !verified.idle ||
+        (input.source.kind === "template" && verified.policy?.policy !== "template")
+      )
+        return yield* new VirtualMachineError({ operation: "create", reason: "protected" });
+      const { host } = verified;
+      hosts = verified.hosts;
+      sourceStorage = verified.storage;
+      lumeSource = {
+        name: host.name,
+        status: host.status,
+        cpu: host.cpuCount ?? null,
+        memoryGb: host.memorySize == null ? null : host.memorySize / 1024 ** 3,
+        managed: verified.managedVm !== undefined,
+      };
+    }
+    if (from !== undefined) {
+      hosts ??= yield* lumeMachines();
+      const candidates = hosts.filter((machine) => machineKey(machine.name) === machineKey(from));
+      if (candidates.length > 1)
+        return yield* new VirtualMachineError({ operation: "create", reason: "inventory-changed" });
+      if (hosts.some((machine) => machineKey(machine.name) === machineKey(input.name)))
+        return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
+      if (!input.source) {
+        const source = current.machines.find((machine) => machine.name === from);
+        const host = candidates[0]?.name === from ? candidates[0] : undefined;
+        if (!source && host && isMacMachine(host)) {
+          lumeSource = {
+            name: host.name,
+            status: host.status,
+            cpu: host.cpuCount ?? null,
+            memoryGb: host.memorySize == null ? null : host.memorySize / 1024 ** 3,
+            managed: false,
+          };
+        }
+        const status = source?.status ?? lumeSource?.status;
+        if (status === undefined)
+          return yield* new VirtualMachineError({ operation: "create", reason: "not-found" });
+        if (status !== "stopped" || !isIdle(from, current))
+          return yield* new VirtualMachineError({ operation: "create", reason: "source-running" });
+      }
+    }
     // A VM adopted under this name was deleted outside T3; the new one is T3's to delete.
     if (adopted.delete(input.name))
       yield* saveAdopted.pipe(
@@ -1132,41 +1612,31 @@ const make = Effect.gen(function* () {
           (cause) => new VirtualMachineError({ operation: "create", reason: "storage", cause }),
         ),
       );
-    // A source outside Cua, such as a prepared macOS 27 base, is cloned with Lume instead.
-    let lumeSource: VirtualMachineHostInventory["machines"][number] | undefined;
-    if (input.from !== undefined) {
-      const source = current.machines.find((machine) => machine.name === input.from);
-      if (!source) {
-        const host = yield* hostInventory();
-        lumeSource = host.machines.find((machine) => machine.name === input.from);
-        if (host.machines.some((machine) => machine.name === input.name))
-          return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
-      }
-      const status = (source ?? lumeSource)?.status;
-      if (status === undefined)
-        return yield* new VirtualMachineError({ operation: "create", reason: "not-found" });
-      if (status !== "stopped")
-        return yield* new VirtualMachineError({ operation: "create", reason: "source-running" });
-    }
+    if (from !== undefined) cloningSource = machineKey(from);
     yield* publish((value) => ({
       ...value,
       operations: [
         ...value.operations.filter((operation) => operation.name !== input.name),
-        { name: input.name, status: "creating", error: null },
+        { name: input.name, status: "creating", error: null, ...(from ? { input } : {}) },
       ],
     }));
     // A fork restores the source's saved memory, so a clone of a suspended VM resumes its desktop.
     const command =
-      input.from === undefined
+      from === undefined
         ? run("create", createArgs(input), { timeout: "60 minutes" })
         : lumeSource
-          ? cloneLumeMachine(lumeSource, input.name)
-          : run("create", ["sandbox", "fork", `local:${input.from}`, input.name], {
+          ? cloneLumeMachine(lumeSource, input.name, sourceStorage)
+          : run("create", ["sandbox", "fork", `local:${from}`, input.name], {
               timeout: "10 minutes",
             });
     yield* withSlotHolders(command).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          cloningSource = undefined;
+        }),
+      ),
       Effect.andThen(() =>
-        list().pipe(
+        list(true).pipe(
           // Provisioning reached the desktop. A failed refresh must not offer creation again.
           Effect.catch(() =>
             publish((value) => ({
@@ -1291,6 +1761,21 @@ const make = Effect.gen(function* () {
     closures.delete(sessionKey(input.threadId, input.name));
     yield* publish((value) => ({
       ...value,
+      ...(value.inventory
+        ? {
+            inventory: value.inventory.map((entry) =>
+              entry.name === input.name
+                ? {
+                    ...entry,
+                    power: "running",
+                    canCopy: false,
+                    canSchedule: false,
+                    canDelete: false,
+                  }
+                : entry,
+            ),
+          }
+        : {}),
       machines: value.machines.map((machine) =>
         machine.name === input.name ? { ...machine, status: "ready" } : machine,
       ),
@@ -1327,6 +1812,23 @@ const make = Effect.gen(function* () {
     if (remove) guests.delete(name);
     yield* publish((value) => ({
       ...value,
+      ...(value.inventory
+        ? {
+            inventory: remove
+              ? value.inventory.filter((entry) => entry.name !== name)
+              : value.inventory.map((entry) =>
+                  entry.name === name
+                    ? {
+                        ...entry,
+                        power: "suspended",
+                        canCopy: false,
+                        canSchedule: false,
+                        canDelete: false,
+                      }
+                    : entry,
+                ),
+          }
+        : {}),
       machines: remove
         ? value.machines.filter((machine) => machine.name !== name)
         : value.machines.map((machine) =>
@@ -1462,8 +1964,42 @@ const make = Effect.gen(function* () {
       (session) => session.name === name && session.threadId !== threadId,
     ).length;
   });
+  const sweepExpired = Effect.fn("VirtualMachineService.sweepExpired")(function* () {
+    if (!(yield* Ref.get(state)).enabled || Option.isNone(savedPolicies)) {
+      idleSince.clear();
+      return;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    for (const policy of policies) {
+      if (
+        policy.policy !== "temporary" ||
+        policy.cleanupAfter === undefined ||
+        now < policy.cleanupAfter - CLEANUP_IDLE_MS
+      )
+        continue;
+      yield* TxReentrantLock.withWriteLock(
+        configurationLock,
+        removeFromInventory(policy, true),
+      ).pipe(
+        Effect.catch((error) => {
+          idleSince.delete(policy.identity);
+          return error.reason === "protected" || error.reason === "inventory-changed"
+            ? Effect.void
+            : Effect.logWarning("VM automatic cleanup paused", error);
+        }),
+      );
+    }
+  });
+  if (platform === "darwin" && arch === "arm64")
+    yield* sweepExpired().pipe(
+      Effect.repeat(Schedule.spaced("5 minutes")),
+      Effect.delay("5 minutes"),
+      Effect.forkIn(scope),
+    );
+
   return VirtualMachineService.of({
     state: Ref.get(state),
+    sweepExpired: sweepExpired(),
     subscribe: PubSub.subscribe(changes),
     list: list(true),
     // Lock wrappers keep the named operation spans without adding another span.
@@ -1474,7 +2010,17 @@ const make = Effect.gen(function* () {
       return yield* TxReentrantLock.withWriteLock(configurationLock, create(input));
     }),
     open: Effect.fnUntraced(function* (input) {
-      return yield* withMachine(input.name, open(input), { threadId: input.threadId });
+      return yield* withMachine(
+        input.name,
+        Effect.gen(function* () {
+          if (cloningSource === machineKey(input.name))
+            return yield* new VirtualMachineError({ operation: "open", reason: "busy" });
+          for (const policy of policies)
+            if (policy.name === input.name) idleSince.delete(policy.identity);
+          return yield* open(input);
+        }),
+        { threadId: input.threadId },
+      );
     }),
     close: Effect.fnUntraced(function* (input) {
       yield* withMachine(input.name, forget(input.name, input.threadId, "close"), {
@@ -1486,6 +2032,8 @@ const make = Effect.gen(function* () {
       yield* withMachine(
         name,
         Effect.gen(function* () {
+          if (cloningSource === machineKey(name))
+            return yield* new VirtualMachineError({ operation: "stop", reason: "busy" });
           const otherThreads = forThread === undefined ? 0 : yield* otherSessions(forThread, name);
           if (otherThreads > 0)
             return yield* new VirtualMachineError({
@@ -1499,16 +2047,30 @@ const make = Effect.gen(function* () {
       );
     }),
     remove: Effect.fnUntraced(function* (name) {
-      // Decided under the lock, so a removal queued behind an adoption sees the VM as adopted.
       yield* withMachine(
         name,
-        requireAdoptedRegistry.pipe(
-          Effect.andThen(
-            Effect.suspend(() => (adopted.has(name) ? release(name) : changePower(name, true))),
-          ),
-        ),
+        Effect.gen(function* () {
+          yield* requireAdoptedRegistry;
+          if (cloningSource === machineKey(name))
+            return yield* new VirtualMachineError({ operation: "delete", reason: "busy" });
+          if (adopted.has(name)) return yield* release(name);
+          yield* requirePolicyRegistry;
+          if (
+            policies.some(
+              (entry) => machineKey(entry.name) === machineKey(name) && entry.policy === "template",
+            )
+          )
+            return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
+          yield* changePower(name, true);
+        }),
         { exclusive: true },
       );
+    }),
+    removeExternal: Effect.fnUntraced(function* (input) {
+      yield* TxReentrantLock.withWriteLock(configurationLock, removeFromInventory(input));
+    }),
+    setPolicy: Effect.fnUntraced(function* (input) {
+      yield* TxReentrantLock.withWriteLock(configurationLock, setPolicy(input));
     }),
     adopt: Effect.fnUntraced(function* (name) {
       return yield* TxReentrantLock.withWriteLock(configurationLock, adoptMachine(name));

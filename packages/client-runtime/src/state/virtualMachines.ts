@@ -50,6 +50,14 @@ export function createVirtualMachineEnvironmentAtoms<R, E>(
       label: "environment-data:vm:screenshot",
       tag: WS_METHODS.virtualMachineScreenshot,
     }),
+    removeExternal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vm:removeExternal",
+      tag: WS_METHODS.virtualMachineDeleteExternal,
+    }),
+    setPolicy: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vm:setPolicy",
+      tag: WS_METHODS.virtualMachineSetPolicy,
+    }),
     remove: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vm:remove",
       tag: WS_METHODS.virtualMachineDelete,

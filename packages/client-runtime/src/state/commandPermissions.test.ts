@@ -505,6 +505,8 @@ it.effect.each([
   { method: WS_METHODS.virtualMachineClose, scope: AuthOrchestrationOperateScope },
   { method: WS_METHODS.virtualMachineStop, scope: AuthOrchestrationOperateScope },
   { method: WS_METHODS.virtualMachineDelete, scope: AuthOrchestrationOperateScope },
+  { method: WS_METHODS.virtualMachineDeleteExternal, scope: AuthEnvironmentMaintainScope },
+  { method: WS_METHODS.virtualMachineSetPolicy, scope: AuthEnvironmentMaintainScope },
   { method: WS_METHODS.virtualMachineDismiss, scope: AuthOrchestrationOperateScope },
   { method: WS_METHODS.virtualMachineAdopt, scope: AuthOrchestrationOperateScope },
   { method: WS_METHODS.virtualMachineScreenshot, scope: AuthOrchestrationOperateScope },

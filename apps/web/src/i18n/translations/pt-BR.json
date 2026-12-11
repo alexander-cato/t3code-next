@@ -24266,14 +24266,8 @@
   "f7b0c00141d87c13": "Iniciar",
   "46ccb47f58947c8e": "Tentar configuração novamente",
   "77495ec6987d41f7": ["Dispensar a criação com falha de ", ["name"]],
-  "e896002c81b6354c": "Lume · macOS · Em execução",
-  "0ea8e65238c1decf": "Lume · macOS · Parada",
-  "e43f1a0ebca1cd14": "Este ambiente · macOS · Em execução",
-  "a80665aa4af3cfc6": "Este ambiente · macOS · Parada",
   "e8779588285d680e": ["Suspender ", ["name"]],
   "263a68303cccdf1c": ["Ações de ", ["name"]],
-  "02fc40a7dd509b77": "Lume · macOS · Suspensa",
-  "ba8208dc06361fd7": "Lume · macOS · Em execução fora do T3. Desligue-a no Lume para abri-la aqui.",
   "dcc4cf75ffa51094": ["Abrir ", ["name"], " no T3"],
   "49e12082c47c17b0": "Criar uma máquina virtual",
   "91fb4e8691c3ac83": "Um Mac separado para testar apps e ser controlado por agentes.",
@@ -24289,7 +24283,6 @@
   "557a9d40c18ad861": "Libera CPU e memória e desconecta todas as visualizações abertas desta VM.",
   "ef6d074c05a41966": "Remover do T3",
   "0c4e93327f3126c6": "Excluir VM",
-  "503585e910b8c6b1": "Outras VMs do Lume neste Mac. Abrir uma delas executa a VM original no T3.",
   "83defb7c89354a34": "Abrir",
   "b3c33d4ff2705e1c": [
     "Abrir ",
@@ -24299,30 +24292,11 @@
     },
     " no T3?"
   ],
-  "ab52c5cdf91a27dd": "O T3 inicia esta VM por conta própria, então tudo o que mudar dentro dela permanece nesta VM. A área de trabalho dela só aparece se o serviço convidado do Cua estiver instalado nela. Remova-a do T3 depois para devolvê-la ao Lume; o T3 nunca a exclui.",
   "643324664fb14f81": "Abrir no T3",
   "f341b53e2f8d158c": "Nome da máquina virtual",
   "152a237db32d71f4": "Comece com uma letra ou número. Use até 64 letras, números, hifens ou sublinhados.",
-  "ac23831df21547f7": "macOS Tahoe, new download",
-  "4dc17bf95f515def": "Copy of Lume VM",
-  "4ca5cc9ae684dafd": [
-    "Copy of ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7929b2d4bd72df7c": "Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute; the original stays untouched.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPUs · 8 GB de memória",
   "219276a9e53bd45b": "Primeiro download: cerca de 24 GB. Mantenha pelo menos 60 GB de espaço livre em disco.",
-  "245f82694022d0fa": "Até duas VMs macOS podem ser executadas ao mesmo tempo.",
-  "bdd972b8d8c52f44": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can no longer be copied because it is running or was removed. Shut it down in Lume or choose another source."
-  ],
   "d68fca257dfc2e60": [
     "Remover ",
     {
@@ -24548,5 +24522,77 @@
   "4ab0677a63bebe07": "Mudanças na atualização oferecida.",
   "b3aa98796f9ba1e5": "Não foi possível carregar as notas da versão desta máquina.",
   "00f100cab165a2df": "Novidades",
-  "484fd94731ac5c9f": ["Novidades do ", ["provider"]]
+  "484fd94731ac5c9f": ["Novidades do ", ["provider"]],
+  "dfb34e51f71e4745": "Provisioning",
+  "5cfa91623f32ca85": "Name matches multiple VMs",
+  "4fe8634efd59c21d": "Unknown state",
+  "358aec093489df14": "T3-managed",
+  "02f0e4ed8556f2d7": "Adopted from Lume",
+  "4ed1b808edcb98e4": "Discovered in Lume · Origin unknown",
+  "eb3f20af03ddb206": ["Storage: ", ["location"]],
+  "c063ba547fd21fbb": [["size"], " allocated"],
+  "053890755314bb5e": ["Temporary · Cleanup after ", ["time"], " when shut down"],
+  "21800851883c8869": "Copying the source VM…",
+  "197009310f5b7f89": ["Discovered on ", ["host"]],
+  "b648789dec524e9c": "Discovered Lume VMs",
+  "cbceda3780941dfb": "Cleanup scheduled · VM unverified",
+  "a080e25854ebb3ec": "Template source unverified",
+  "799b89acfdbe7ed3": "Clone a virtual machine",
+  "c25ffb1bfcdc3a1b": "Template",
+  "c88488818c0f58c1": "Source VM",
+  "40a8bee627d714a7": "Choose a template",
+  "81bb7b1addc069d2": "Choose a source VM",
+  "1e4b8a1680d49742": "No templates are ready. Mark a shut-down VM as a template from its actions menu.",
+  "447bfb72275d9da6": "No VMs are ready to clone. The source must be shut down in Lume without saved memory.",
+  "065ebe325d328722": "A template points to the current source VM. Each new VM is an independent copy.",
+  "c618265cad047628": "Make a one-off copy while keeping the source VM intact.",
+  "ce6b8ef728836903": ["Delete ", ["name"], " from Lume?"],
+  "3809ccfc3edb05ea": ["Schedule cleanup for ", ["name"], "?"],
+  "49224cf131525fac": ["Mark ", ["name"], " as a template?"],
+  "c869073cb8609285": ["Keep ", ["name"], " as an ordinary VM?"],
+  "8688504caad99fd9": "This permanently removes the VM and all files inside it. Confirm that no other tools or workflows need this VM.",
+  "a06bdd67a3a41f92": [
+    "T3 will permanently delete this VM and its files after ",
+    ["days"],
+    " days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows."
+  ],
+  "abfb9dd395be0c02": "Future VMs can copy this source from the template picker. This keeps the existing VM and cancels any scheduled cleanup.",
+  "a348eb24fae281e4": "This clears the template designation or scheduled cleanup and keeps the VM and its files.",
+  "8c987206de30dcce": "Permanently delete VM",
+  "6a7c2e65ca63c490": "Schedule cleanup",
+  "8b94dd555a63b360": "Mark as template",
+  "8711089477d83d41": "Keep VM",
+  "5157a52bca78f577": "Reusable template",
+  "2bde57713e39c93a": "Clone VM",
+  "92a424488816f709": "Remove template designation",
+  "c2b5939e9b927c64": "Mark as template",
+  "f94aa109be19f00c": "Keep VM",
+  "d93bd39f38ae45f9": "Schedule cleanup",
+  "824d5ce4649657eb": "Delete from Lume",
+  "2b012de0d31e90c2": "T3 starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from T3 later to return it to the discovered list and keep its files.",
+  "a9f4714fb7dff25b": "Fresh macOS install",
+  "09b1b277a36296ff": "Create from template",
+  "3346b10f676a4e07": "Clone an existing VM",
+  "22635629f9d9431e": "The copy includes the guest disk, apps, settings, and any credentials stored inside it.",
+  "7ab1c921b4375012": "The selected source is unavailable. Choose another or shut it down fully in Lume.",
+  "e3fac8e84dfccffe": [
+    "Host ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Storage",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "63da96300764660e": [
+    "Host ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ]
 }

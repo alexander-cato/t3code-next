@@ -26,6 +26,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.virtualMachineClose]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.virtualMachineDeleteExternal]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.virtualMachineSetPolicy]: AuthEnvironmentMaintainScope,
   [WS_METHODS.virtualMachineDismiss]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineAdopt]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineScreenshot]: AuthOrchestrationOperateScope,

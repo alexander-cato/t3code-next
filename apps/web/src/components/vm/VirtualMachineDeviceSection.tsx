@@ -1,9 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, VirtualMachineName, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  VIRTUAL_MACHINE_RETENTION_DAYS,
+  VirtualMachineName,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type VirtualMachineProvisionInput,
+  type VirtualMachineInventoryEntry,
+  type VirtualMachineInventoryTarget,
+  type VirtualMachinePolicyInput,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   ArrowUpRight,
+  Copy,
+  Pin,
+  Timer,
   Check,
   CircleAlert,
   Monitor,
@@ -16,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useLocale, Var } from "gt-react";
 
 import {
   AlertDialog,
@@ -34,10 +46,18 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Radio, RadioGroup } from "~/components/ui/radio-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "~/components/ui/wizard";
+import { formatBytes } from "~/lib/formatBytes";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
@@ -50,8 +70,137 @@ import { isRunningVirtualMachine } from "./VirtualMachineDeviceView";
 import { requestVirtualMachineOpen } from "./virtualMachinePanelSession";
 
 const isValidName = Schema.is(VirtualMachineName);
-// VM names cannot contain "@", so this never names a clone source.
-const NEW_DOWNLOAD = "@download";
+type CreateMode = "fresh" | "template" | "clone";
+type CreateSource = NonNullable<VirtualMachineProvisionInput["source"]>;
+type CreateDraft = { readonly mode: CreateMode; readonly source: CreateSource | null };
+const freshDraft: CreateDraft = { mode: "fresh", source: null };
+type InventoryAction = VirtualMachineInventoryTarget & {
+  readonly action: "delete" | VirtualMachinePolicyInput["policy"];
+  readonly host: string;
+  readonly location?: string;
+};
+
+function VmDetails(props: {
+  readonly status: string;
+  readonly origin: "managed" | "adopted" | "discovered";
+  readonly details: VirtualMachineInventoryEntry | undefined;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const { details, origin } = props;
+  const status = origin === "discovered" ? props.status : (details?.power ?? props.status);
+  const power =
+    {
+      ready: gt`Running`,
+      running: gt`Running`,
+      stopped: gt`Stopped`,
+      suspended: gt`Suspended`,
+      provisioning: gt`Provisioning`,
+      ambiguous: gt`Name matches multiple VMs`,
+    }[status] ?? gt`Unknown state`;
+  const ownership = {
+    managed: gt`T3-managed`,
+    adopted: gt`Adopted from Lume`,
+    discovered: gt`Discovered in Lume · Origin unknown`,
+  }[origin];
+  const cleanup =
+    details?.cleanupAfter === undefined
+      ? null
+      : new Intl.DateTimeFormat(locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }).format(details.cleanupAfter);
+  return (
+    <>
+      <span className="text-xs text-muted-foreground">
+        {ownership} · {power}
+      </span>
+      {details && (
+        <span className="text-xs text-muted-foreground">
+          {gt`Storage: ${{ location: details.location }}`}
+          {details.allocatedBytes !== undefined && (
+            <> · {gt`${{ size: formatBytes(details.allocatedBytes) }} allocated`}</>
+          )}
+        </span>
+      )}
+      {details?.template && (
+        <span className="text-xs text-muted-foreground">
+          <T>Reusable template</T>
+        </span>
+      )}
+      {cleanup && (
+        <span className="text-xs text-muted-foreground">{gt`Temporary · Cleanup after ${{ time: cleanup }} when shut down`}</span>
+      )}
+    </>
+  );
+}
+
+function VmInventoryActions(props: {
+  readonly details: VirtualMachineInventoryEntry | undefined;
+  readonly canCreate: boolean;
+  readonly canMaintain: boolean;
+  readonly clone: (source: CreateSource) => void;
+  readonly selectAction: (
+    target: VirtualMachineInventoryTarget,
+    action: InventoryAction["action"],
+    location: string,
+  ) => void;
+}) {
+  const { details, canCreate, canMaintain } = props;
+  const identity = details?.identity;
+  if (!details || !identity) return null;
+  const target = { name: details.name, identity };
+  return (
+    <>
+      <MenuItem
+        disabled={!canCreate || !details.canCopy}
+        onClick={() => props.clone({ ...target, kind: "clone" })}
+      >
+        <Copy /> <T>Clone VM</T>
+      </MenuItem>
+      {details.template ? (
+        <MenuItem
+          disabled={!canMaintain}
+          onClick={() => props.selectAction(target, "keep", details.location)}
+        >
+          <Unlink /> <T>Remove template designation</T>
+        </MenuItem>
+      ) : (
+        <MenuItem
+          disabled={!canMaintain || !details.canCopy}
+          onClick={() => props.selectAction(target, "template", details.location)}
+        >
+          <Pin /> <T>Mark as template</T>
+        </MenuItem>
+      )}
+      {details.cleanupAfter !== undefined ? (
+        <MenuItem
+          disabled={!canMaintain}
+          onClick={() => props.selectAction(target, "keep", details.location)}
+        >
+          <Pin /> <T>Keep VM</T>
+        </MenuItem>
+      ) : (
+        details.canSchedule && (
+          <MenuItem
+            disabled={!canMaintain}
+            onClick={() => props.selectAction(target, "temporary", details.location)}
+          >
+            <Timer /> <T>Schedule cleanup</T>
+          </MenuItem>
+        )
+      )}
+      {details.canDelete && (
+        <MenuItem
+          disabled={!canMaintain}
+          onClick={() => props.selectAction(target, "delete", details.location)}
+        >
+          <Trash2 /> <T>Delete from Lume</T>
+        </MenuItem>
+      )}
+    </>
+  );
+}
 
 function LumeSetupGuide(props: { readonly reason: string }) {
   return (
@@ -183,6 +332,10 @@ export function VirtualMachineDeviceSection(props: {
   const state = query.data;
   const canConfigure = useAtomValue(vm.configure.permissionAtom(environmentId));
   const canOperate = useAtomValue(vm.open.permissionAtom(environmentId));
+  const canSetPolicy = useAtomValue(vm.setPolicy.permissionAtom(environmentId));
+  const canRemoveExternal = useAtomValue(vm.removeExternal.permissionAtom(environmentId));
+  const setPolicy = useAtomCommand(vm.setPolicy, { reportFailure: false });
+  const removeExternal = useAtomCommand(vm.removeExternal, { reportFailure: false });
   const configure = useAtomCommand(vm.configure, { reportFailure: false });
   const create = useAtomCommand(vm.create, { reportFailure: false });
   const stop = useAtomCommand(vm.stop, { reportFailure: false });
@@ -193,9 +346,12 @@ export function VirtualMachineDeviceSection(props: {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [source, setSource] = useState(NEW_DOWNLOAD);
+  const [draft, setDraft] = useState<CreateDraft>(freshDraft);
   // "Retry setup" must repeat a failed clone from its own source, not download Tahoe.
-  const [attemptedSources, setAttemptedSources] = useState<Readonly<Record<string, string>>>({});
+  const [attemptedSources, setAttemptedSources] = useState<Readonly<Record<string, CreateDraft>>>(
+    {},
+  );
+  const [inventoryAction, setInventoryAction] = useState<InventoryAction | null>(null);
   const [deleteName, setDeleteName] = useState<string | null>(null);
   const [adoptName, setAdoptName] = useState<string | null>(null);
   const failure = error ?? props.discoveryError;
@@ -206,7 +362,9 @@ export function VirtualMachineDeviceSection(props: {
       ? /^[a-zA-Z0-9]/.test(name)
         ? gt`Use only letters, numbers, hyphens, and underscores.`
         : gt`Start the name with a letter or number.`
-      : state.machines.some((machine) => machine.name === name)
+      : [...state.machines, ...(state.external ?? [])].some(
+            (machine) => machine.name.toLowerCase() === name.toLowerCase(),
+          )
         ? gt`A virtual machine with this name already exists. Choose a different name.`
         : null;
   const creationRunning = state.operations.some((entry) => entry.status === "creating");
@@ -237,20 +395,79 @@ export function VirtualMachineDeviceSection(props: {
       openMachine(machineName);
   };
   const external = state.external ?? [];
-  // Lume clones only a shut-down VM, such as a prepared macOS 27 base.
-  const cloneSources = external.filter((machine) => machine.status === "stopped");
-  const from = source === NEW_DOWNLOAD ? undefined : source;
-  const sourceUnavailable =
-    from !== undefined && !cloneSources.some((machine) => machine.name === from);
+  const inventory = new Map((state.inventory ?? []).map((entry) => [entry.name, entry]));
+  const unverifiedPolicies = (state.policies ?? []).filter(
+    (policy) =>
+      !state.enabled ||
+      !state.available ||
+      inventory.get(policy.name)?.identity !== policy.identity,
+  );
+  const templateNames = new Set(
+    (state.policies ?? [])
+      .filter((policy) => policy.policy === "template")
+      .map((policy) => policy.name.toLowerCase()),
+  );
+  const sources = [...inventory.values()]
+    .filter(
+      (entry) => entry.identity && entry.canCopy && (draft.mode !== "template" || entry.template),
+    )
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+  const selectedSource = sources.find(
+    (entry) => entry.name === draft.source?.name && entry.identity === draft.source?.identity,
+  );
+  const sourceUnavailable = draft.mode !== "fresh" && !selectedSource;
   const createMachine = async () => {
-    if (!isValidName(name) || nameError || sourceUnavailable || !canOperate) return;
-    const input = { name, cpu: 4, memoryGb: 8, ...(from ? { from } : {}) };
+    if (!isValidName(name) || nameError || sourceUnavailable || !canOperate || busy !== null)
+      return;
+    const input: VirtualMachineProvisionInput = {
+      name,
+      cpu: 4,
+      memoryGb: 8,
+      ...(draft.source ? { source: draft.source } : {}),
+    };
     if (await run(name, () => create({ environmentId, input }))) {
-      setAttemptedSources((current) => ({ ...current, [name]: source }));
+      setAttemptedSources((current) => ({ ...current, [name]: draft }));
       setCreating(false);
       setName("");
-      setSource(NEW_DOWNLOAD);
+      setDraft(freshDraft);
     }
+  };
+  const beginClone = (source: CreateSource) => {
+    setName("");
+    setDraft({ mode: "clone", source });
+    setError(null);
+    setCreating(true);
+  };
+  const selectAction = (
+    target: VirtualMachineInventoryTarget,
+    action: InventoryAction["action"],
+    location?: string,
+  ) => {
+    if (state.hostName)
+      setInventoryAction({
+        ...target,
+        action,
+        host: state.hostName,
+        ...(location ? { location } : {}),
+      });
+  };
+  const applyInventoryAction = async (selected: InventoryAction) => {
+    const { action, name, identity } = selected;
+    if (busy !== null || (action === "delete" ? !canRemoveExternal : !canSetPolicy)) return;
+    setInventoryAction(null);
+    if (action === "delete") {
+      await run(name, () => removeExternal({ environmentId, input: { name, identity } }));
+    } else {
+      await run(name, () =>
+        setPolicy({ environmentId, input: { name, identity, policy: action } }),
+      );
+    }
+  };
+  const inventoryActions = {
+    canCreate: canOperate && !creationRunning && busy === null,
+    canMaintain: canSetPolicy && canRemoveExternal && Boolean(state.hostName) && busy === null,
+    clone: beginClone,
+    selectAction,
   };
 
   const deleteAdopted =
@@ -275,7 +492,12 @@ export function VirtualMachineDeviceSection(props: {
             variant="outline"
             size="sm"
             disabled={!canOperate || !state.available || creationRunning}
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              setName("");
+              setDraft(freshDraft);
+              setError(null);
+              setCreating(true);
+            }}
           >
             <Plus /> <T>Create VM</T>
           </Button>
@@ -340,6 +562,8 @@ export function VirtualMachineDeviceSection(props: {
         <DiscoveryList>
           {state.operations.map((operation) => {
             const machine = state.machines.find((entry) => entry.name === operation.name);
+            const copying =
+              operation.input?.source !== undefined || operation.input?.from !== undefined;
             const preparingDesktop = machine !== undefined && isRunningVirtualMachine(machine);
             return (
               <div
@@ -362,10 +586,12 @@ export function VirtualMachineDeviceSection(props: {
                     {operation.status === "creating"
                       ? preparingDesktop
                         ? gt`Preparing desktop and input…`
-                        : gt`Downloading and preparing macOS…`
+                        : copying
+                          ? gt`Copying the source VM…`
+                          : gt`Downloading and preparing macOS…`
                       : operation.error}
                   </p>
-                  {operation.status === "creating" && (
+                  {operation.status === "creating" && !copying && (
                     <div
                       className="flex w-24 gap-1 pt-1"
                       aria-label={
@@ -394,7 +620,15 @@ export function VirtualMachineDeviceSection(props: {
                           return;
                         }
                         setName(operation.name);
-                        setSource(attemptedSources[operation.name] ?? NEW_DOWNLOAD);
+                        const previous = operation.input?.source;
+                        setDraft(
+                          previous
+                            ? { mode: previous.kind, source: previous }
+                            : (attemptedSources[operation.name] ??
+                                (operation.input?.from
+                                  ? { mode: "clone", source: null }
+                                  : freshDraft)),
+                        );
                         setCreating(true);
                       }}
                     >
@@ -445,15 +679,11 @@ export function VirtualMachineDeviceSection(props: {
                     </TooltipTrigger>
                     <TooltipPopup>{machine.name}</TooltipPopup>
                   </Tooltip>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {machine.adopted
-                      ? running
-                        ? gt`Lume · macOS · Running`
-                        : gt`Lume · macOS · Stopped`
-                      : running
-                        ? gt`This environment · macOS · Running`
-                        : gt`This environment · macOS · Stopped`}
-                  </span>
+                  <VmDetails
+                    status={machine.status}
+                    origin={machine.adopted ? "adopted" : "managed"}
+                    details={inventory.get(machine.name)}
+                  />
                 </div>
                 {running && (
                   <Tooltip>
@@ -517,7 +747,19 @@ export function VirtualMachineDeviceSection(props: {
                     <MoreHorizontal />
                   </MenuTrigger>
                   <MenuPopup align="end">
-                    <MenuItem disabled={!canOperate} onClick={() => setDeleteName(machine.name)}>
+                    <VmInventoryActions
+                      details={inventory.get(machine.name)}
+                      {...inventoryActions}
+                    />
+                    <MenuItem
+                      disabled={
+                        !canOperate ||
+                        (!machine.adopted &&
+                          (templateNames.has(machine.name.toLowerCase()) ||
+                            inventory.get(machine.name)?.template))
+                      }
+                      onClick={() => setDeleteName(machine.name)}
+                    >
                       {machine.adopted ? (
                         <>
                           <Unlink /> <T>Remove from T3</T>
@@ -538,43 +780,105 @@ export function VirtualMachineDeviceSection(props: {
       {state.enabled && state.available && external.length > 0 && (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">
-            <T>Other Lume VMs on this Mac. Opening one runs the original VM in T3.</T>
+            {state.hostName
+              ? gt`Discovered on ${{ host: state.hostName }}`
+              : gt`Discovered Lume VMs`}
           </p>
           <DiscoveryList>
-            {external.map((machine) => {
-              const openable = machine.status === "stopped" || machine.status === "suspended";
-              return (
-                <div key={machine.name} className="flex items-center gap-3 px-3 py-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                    <Monitor className="size-4" />
-                  </span>
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-medium text-foreground">
-                      {machine.name}
+            {external
+              .filter(
+                (machine, index) =>
+                  external.findIndex(
+                    (entry) => entry.name.toLowerCase() === machine.name.toLowerCase(),
+                  ) === index,
+              )
+              .map((machine) => {
+                const ambiguous =
+                  machine.status === "ambiguous" ||
+                  external.filter(
+                    (entry) => entry.name.toLowerCase() === machine.name.toLowerCase(),
+                  ).length > 1;
+                const details = ambiguous ? undefined : inventory.get(machine.name);
+                const openable =
+                  !ambiguous &&
+                  details?.cleanupAfter === undefined &&
+                  (machine.status === "stopped" || machine.status === "suspended");
+                return (
+                  <div key={machine.name} className="flex items-center gap-3 px-3 py-3">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
+                      <Monitor className="size-4" />
                     </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {openable
-                        ? machine.status === "stopped"
-                          ? gt`Lume · macOS · Stopped`
-                          : gt`Lume · macOS · Suspended`
-                        : gt`Lume · macOS · Running outside T3. Shut it down in Lume to open it here.`}
-                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {machine.name}
+                      </span>
+                      <VmDetails
+                        status={ambiguous ? "ambiguous" : machine.status}
+                        origin="discovered"
+                        details={details}
+                      />
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!canOperate || !openable || busy !== null}
+                      aria-label={gt`Open ${{ name: machine.name }} in T3`}
+                      onClick={() => setAdoptName(machine.name)}
+                    >
+                      {busy === machine.name ? <Spinner size="xs" /> : <ArrowUpRight />}
+                      <T context="verb, opens a virtual machine">Open</T>
+                    </Button>
+                    {details?.identity && (
+                      <Menu>
+                        <MenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={gt`Actions for ${{ name: machine.name }}`}
+                            />
+                          }
+                        >
+                          <MoreHorizontal />
+                        </MenuTrigger>
+                        <MenuPopup align="end">
+                          <VmInventoryActions details={details} {...inventoryActions} />
+                        </MenuPopup>
+                      </Menu>
+                    )}
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!canOperate || !openable || busy !== null}
-                    aria-label={gt`Open ${{ name: machine.name }} in T3`}
-                    onClick={() => setAdoptName(machine.name)}
-                  >
-                    {busy === machine.name ? <Spinner size="xs" /> : <ArrowUpRight />}
-                    <T context="verb, opens a virtual machine">Open</T>
-                  </Button>
-                </div>
-              );
-            })}
+                );
+              })}
           </DiscoveryList>
         </div>
+      )}
+      {unverifiedPolicies.length > 0 && (
+        <DiscoveryList>
+          {unverifiedPolicies.map((policy) => (
+            <div key={policy.identity} className="flex items-center gap-3 px-3 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-sm font-medium">{policy.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {policy.policy === "temporary"
+                    ? gt`Cleanup scheduled · VM unverified`
+                    : gt`Template source unverified`}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!inventoryActions.canMaintain}
+                onClick={() => selectAction(policy, "keep")}
+              >
+                {policy.policy === "temporary" ? (
+                  <T>Keep VM</T>
+                ) : (
+                  <T>Remove template designation</T>
+                )}
+              </Button>
+            </div>
+          ))}
+        </DiscoveryList>
       )}
       <AlertDialog
         open={adoptName !== null}
@@ -591,9 +895,9 @@ export function VirtualMachineDeviceSection(props: {
             </AlertDialogTitle>
             <AlertDialogDescription>
               <T>
-                T3 starts this VM itself, so anything that changes inside it stays in this VM. Its
-                desktop appears only if Cua's guest service is installed in it. Remove it from T3
-                later to hand it back to Lume; T3 never deletes it.
+                T3 starts the original VM. Changes inside it stay there. The desktop requires Cua's
+                guest service. Remove it from T3 later to return it to the discovered list and keep
+                its files.
               </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -621,7 +925,9 @@ export function VirtualMachineDeviceSection(props: {
             }}
           >
             <WizardHeader
-              title={gt`Create a virtual machine`}
+              title={
+                draft.mode === "clone" ? gt`Clone a virtual machine` : gt`Create a virtual machine`
+              }
               description={gt`A separate Mac for testing apps and agent control.`}
             />
             <WizardPanel>
@@ -651,66 +957,103 @@ export function VirtualMachineDeviceSection(props: {
                     {nameError}
                   </p>
                 )}
-                {(cloneSources.length > 0 || from !== undefined) && (
-                  <RadioGroup
-                    aria-label={gt`Start the virtual machine from`}
-                    value={source}
-                    onValueChange={(value) => setSource(String(value))}
+                <RadioGroup
+                  aria-label={gt`Start the virtual machine from`}
+                  value={draft.mode}
+                  onValueChange={(value) => {
+                    if (value === "fresh" || value === "template" || value === "clone") {
+                      setDraft({ mode: value, source: null });
+                    }
+                  }}
+                >
+                  <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+                    <Radio value="fresh" />
+                    <T>Fresh macOS install</T>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+                    <Radio value="template" />
+                    <T>Create from template</T>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+                    <Radio value="clone" />
+                    <T>Clone an existing VM</T>
+                  </label>
+                </RadioGroup>
+                {draft.mode !== "fresh" && (
+                  <Select
+                    value={draft.source?.identity ?? null}
+                    onValueChange={(identity) => {
+                      const choice = sources.find((entry) => entry.identity === identity);
+                      if (choice?.identity && draft.mode !== "fresh") {
+                        setDraft({
+                          mode: draft.mode,
+                          source: {
+                            name: choice.name,
+                            identity: choice.identity,
+                            kind: draft.mode,
+                          },
+                        });
+                      }
+                    }}
                   >
-                    <label className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
-                      <Radio value={NEW_DOWNLOAD} />
-                      <span className="font-medium">
-                        <T>macOS Tahoe, new download</T>
-                      </span>
-                    </label>
-                    {cloneSources.map((machine) => (
-                      <label
-                        key={machine.name}
-                        className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm"
+                    <SelectTrigger
+                      aria-label={draft.mode === "template" ? gt`Template` : gt`Source VM`}
+                    >
+                      <SelectValue
+                        placeholder={
+                          draft.mode === "template" ? gt`Choose a template` : gt`Choose a source VM`
+                        }
                       >
-                        <Radio value={machine.name} />
-                        <span className="min-w-0 flex-1 truncate font-medium">{machine.name}</span>
-                        <span className="shrink-0 text-xs text-muted-foreground">
-                          <T>Copy of Lume VM</T>
-                        </span>
-                      </label>
-                    ))}
-                  </RadioGroup>
+                        {draft.source?.name}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup alignItemWithTrigger={false}>
+                      {sources.map((entry) => (
+                        <SelectItem key={entry.identity} value={entry.identity}>
+                          {entry.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
                 )}
-                <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
-                  {from ? (
+                {draft.mode !== "fresh" && sources.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {draft.mode === "template"
+                      ? gt`No templates are ready. Mark a shut-down VM as a template from its actions menu.`
+                      : gt`No VMs are ready to clone. The source must be shut down in Lume without saved memory.`}
+                  </p>
+                )}
+                <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs text-muted-foreground">
+                  {draft.mode === "fresh" ? (
                     <>
-                      <p className="font-medium">
-                        <T>
-                          Copy of <Var>{from}</Var>
-                        </T>
+                      <p className="font-medium text-foreground">
+                        <T>macOS Tahoe · 4 CPUs · 8 GB memory</T>
                       </p>
-                      <p className="text-muted-foreground">
-                        <T>
-                          Keeps its macOS version, apps, CPUs, and memory. Ready in about a minute;
-                          the original stays untouched.
-                        </T>
+                      <p>
+                        <T>First download: about 24 GB. Keep at least 60 GB of disk space free.</T>
                       </p>
                     </>
                   ) : (
                     <>
-                      <p className="font-medium">
-                        <T>macOS Tahoe · 4 CPUs · 8 GB memory</T>
+                      <p>
+                        {draft.mode === "template"
+                          ? gt`A template points to the current source VM. Each new VM is an independent copy.`
+                          : gt`Make a one-off copy while keeping the source VM intact.`}
                       </p>
-                      <p className="text-muted-foreground">
-                        <T>First download: about 24 GB. Keep at least 60 GB of disk space free.</T>
+                      <p>
+                        <T>
+                          The copy includes the guest disk, apps, settings, and any credentials
+                          stored inside it.
+                        </T>
                       </p>
                     </>
                   )}
-                  <p className="text-muted-foreground">
-                    <T>Up to two macOS VMs can run at once.</T>
-                  </p>
                 </div>
-                {sourceUnavailable && (
+                {sourceUnavailable && draft.source && (
                   <p role="alert" className="text-xs text-destructive">
                     <T>
-                      <Var>{from}</Var> can no longer be copied because it is running or was
-                      removed. Shut it down in Lume or choose another source.
+                      The selected source is unavailable. Choose another or shut it down fully in
+                      Lume.
                     </T>
                   </p>
                 )}
@@ -736,12 +1079,75 @@ export function VirtualMachineDeviceSection(props: {
                 }
               >
                 {busy === name && <Spinner size="xs" />}
-                <T>Create VM</T>
+                {draft.mode === "clone" ? <T>Clone VM</T> : <T>Create VM</T>}
               </Button>
             </WizardFooter>
           </form>
         </WizardPopup>
       </Dialog>
+      <AlertDialog
+        open={inventoryAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setInventoryAction(null);
+        }}
+      >
+        {inventoryAction && (
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {inventoryAction.action === "delete"
+                  ? gt`Delete ${{ name: inventoryAction.name }} from Lume?`
+                  : inventoryAction.action === "temporary"
+                    ? gt`Schedule cleanup for ${{ name: inventoryAction.name }}?`
+                    : inventoryAction.action === "template"
+                      ? gt`Mark ${{ name: inventoryAction.name }} as a template?`
+                      : gt`Keep ${{ name: inventoryAction.name }} as an ordinary VM?`}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {inventoryAction.location ? (
+                  <T>
+                    Host <Var>{inventoryAction.host}</Var> · Storage{" "}
+                    <Var>{inventoryAction.location}</Var>
+                  </T>
+                ) : (
+                  <T>
+                    Host <Var>{inventoryAction.host}</Var>
+                  </T>
+                )}
+                <br />
+                {inventoryAction.action === "delete"
+                  ? gt`This permanently removes the VM and all files inside it. Confirm that no other tools or workflows need this VM.`
+                  : inventoryAction.action === "temporary"
+                    ? gt`T3 will permanently delete this VM and its files after ${{ days: VIRTUAL_MACHINE_RETENTION_DAYS }} days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows.`
+                    : inventoryAction.action === "template"
+                      ? gt`Future VMs can copy this source from the template picker. This keeps the existing VM and cancels any scheduled cleanup.`
+                      : gt`This clears the template designation or scheduled cleanup and keeps the VM and its files.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                variant={inventoryAction.action === "delete" ? "destructive" : "default"}
+                disabled={
+                  busy !== null ||
+                  (inventoryAction.action === "delete" ? !canRemoveExternal : !canSetPolicy)
+                }
+                onClick={() => void applyInventoryAction(inventoryAction)}
+              >
+                {inventoryAction.action === "delete"
+                  ? gt`Permanently delete VM`
+                  : inventoryAction.action === "temporary"
+                    ? gt`Schedule cleanup`
+                    : inventoryAction.action === "template"
+                      ? gt`Mark as template`
+                      : gt`Keep VM`}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        )}
+      </AlertDialog>
       <AlertDialog
         open={deleteName !== null}
         onOpenChange={(value) => {

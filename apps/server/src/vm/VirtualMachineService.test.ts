@@ -3,8 +3,15 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ThreadId, VirtualMachineError, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import {
+  ThreadId,
+  VirtualMachineError,
+  VIRTUAL_MACHINE_RETENTION_DAYS,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Scope from "effect/Scope";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -67,7 +74,12 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
   readonly exec?:
     | Effect.Effect<ProcessRunner.ProcessRunOutput>
     | ((command: string) => ProcessRunner.ProcessRunOutput);
-  readonly lume?: ProcessRunner.ProcessRunOutput;
+  readonly lumeStorage?: () => string;
+  readonly homeDirectory?: (root: string) => string;
+  readonly foundationHome?: (root: string) => string;
+  readonly lume?:
+    | ProcessRunner.ProcessRunOutput
+    | ((args: readonly string[]) => ProcessRunner.ProcessRunOutput);
   readonly list?: (
     count: number,
   ) => ProcessRunner.ProcessRunOutput | Effect.Effect<ProcessRunner.ProcessRunOutput> | undefined;
@@ -175,7 +187,17 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
   const runner = ProcessRunner.ProcessRunner.of({
     run: Effect.fn("fixture.run")(function* (input) {
       calls.push(input);
-      if (input.command === "lume") return options?.lume ?? output("[]");
+      if (input.command === "/usr/bin/osascript")
+        return output(path.join(options?.foundationHome?.(root) ?? root, ".lume") + "\n");
+      if (input.command === "lume" && input.args.join(" ") === "config storage list") {
+        return output(
+          options?.lumeStorage?.() ?? "VM Storage Locations:\n  - home: ~/.lume (default)\n",
+        );
+      }
+      if (input.command === "lume")
+        return typeof options?.lume === "function"
+          ? options.lume(input.args)
+          : (options?.lume ?? output("[]"));
       const args = input.args.slice(4);
       const origin =
         args[2] === "local:second-vm" ? "http://192.168.64.3:3211" : "http://192.168.64.2:3211";
@@ -244,19 +266,39 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
       }
     }),
   });
-  const services = yield* Layer.build(
-    VirtualMachineService.layer.pipe(
-      Layer.provide(ServerConfig.layerTest(root, root)),
-      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, guestFetch)),
-      Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner)),
-      Layer.provide(Layer.succeed(HostProcess.Platform, options?.platform ?? "darwin")),
-      Layer.provide(Layer.succeed(HostProcess.Architecture, "arm64")),
-      Layer.provide(Layer.succeed(HostProcess.HomeDirectory, root)),
-      Layer.provide(Layer.succeed(HostProcess.Environment, { PATH: bin, ...options?.environment })),
+  const layer = VirtualMachineService.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(root, root)),
+    Layer.provide(Layer.succeed(FetchHttpClient.Fetch, guestFetch)),
+    Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, runner)),
+    Layer.provide(Layer.succeed(HostProcess.Platform, options?.platform ?? "darwin")),
+    Layer.provide(Layer.succeed(HostProcess.Architecture, "arm64")),
+    Layer.provide(
+      Layer.effect(
+        HostProcess.HomeDirectory,
+        Effect.sync(() => options?.homeDirectory?.(root) ?? root),
+      ),
     ),
+    Layer.provide(Layer.succeed(HostProcess.Environment, { PATH: bin, ...options?.environment })),
   );
-  const vms = Context.get(services, VirtualMachineService.VirtualMachineService);
-  return { vms, calls, root, fs, path, requests, gateway };
+  const start = Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Scope.Scope, "sequential");
+    const services = yield* Layer.buildWithScope(layer, scope);
+    return {
+      vms: Context.get(services, VirtualMachineService.VirtualMachineService),
+      close: Scope.close(scope, Exit.void),
+    };
+  });
+  const service = yield* start;
+  return {
+    ...service,
+    calls,
+    root,
+    fs,
+    path,
+    requests,
+    gateway,
+    restart: service.close.pipe(Effect.andThen(start)),
+  };
 });
 
 const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -2352,4 +2394,384 @@ it.effect("names the running VMs when a start hits Apple's two-guest limit", () 
       expect(plain.runningMachines).toBeUndefined();
     }),
   ),
+);
+
+const inventoryHost = (name: string, details: Record<string, unknown> = {}) => ({
+  name,
+  status: "stopped",
+  os: "macOS",
+  locationName: "home",
+  savedState: false,
+  diskSize: { allocated: 12_000_000_000, total: 120_000_000_000 },
+  machineIdentifier: `guest-${name}`,
+  macAddress: "02:00:00:00:00:01",
+  ...details,
+});
+
+const writeFixtureDisk = Effect.fn("writeFixtureDisk")(function* (
+  { fs, path, root }: Pick<Effect.Success<ReturnType<typeof fixture>>, "fs" | "path" | "root">,
+  name: string,
+) {
+  const dir = path.join(root, ".lume", name);
+  yield* fs.makeDirectory(dir, { recursive: true });
+  const disk = path.join(dir, "disk.img");
+  yield* fs.writeFileString(disk, `guest data for ${name}`);
+  return disk;
+});
+
+it.effect(
+  "copies a designated template or regular VM without changing its source, and protects templates from deletion",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const hosts = [
+          inventoryHost("plain"),
+          inventoryHost("reusable"),
+          inventoryHost("running", { status: "running" }),
+          inventoryHost("sleeping", { savedState: true }),
+        ];
+        const host = yield* fixture({
+          machines: [],
+          lume: (args) => (args[0] === "ls" ? output(json(hosts)) : output("{}")),
+        });
+        const { vms, fs, calls } = host;
+        const disk = yield* writeFixtureDisk(host, "reusable");
+        yield* writeFixtureDisk(host, "plain");
+        yield* writeFixtureDisk(host, "running");
+        yield* writeFixtureDisk(host, "sleeping");
+        const state = yield* vms.list;
+        const target = (name: string) => ({
+          name,
+          identity: state.inventory!.find((entry) => entry.name === name)!.identity!,
+        });
+        expect(state.external).toContainEqual({ name: "sleeping", status: "suspended" });
+        expect(state.inventory).toContainEqual(
+          expect.objectContaining({ name: "running", canDelete: false, canCopy: false }),
+        );
+        expect(state.inventory).toContainEqual(
+          expect.objectContaining({
+            name: "reusable",
+            allocatedBytes: 12_000_000_000,
+            template: false,
+          }),
+        );
+        const create = { name: "copy", cpu: 4, memoryGb: 8 };
+        expect(
+          yield* vms
+            .create({ ...create, source: { ...target("plain"), kind: "template" } })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "protected" });
+        yield* vms.setPolicy({ ...target("reusable"), policy: "template" });
+        expect(yield* vms.removeExternal(target("reusable")).pipe(Effect.flip)).toMatchObject({
+          reason: "protected",
+        });
+        for (const [kind, source] of [
+          ["template", "reusable"],
+          ["clone", "plain"],
+        ] as const) {
+          const subscription = yield* vms.subscribe;
+          yield* vms.create({
+            ...create,
+            name: `copy-${kind}`,
+            source: { ...target(source), kind },
+          });
+          yield* Stream.fromSubscription(subscription).pipe(
+            Stream.filter((next) => next.operations.length === 0),
+            Stream.runHead,
+          );
+        }
+        expect(
+          calls
+            .filter((entry) => entry.command === "lume" && entry.args[0] === "clone")
+            .map((entry) => entry.args.slice(1, 3)),
+        ).toEqual([
+          ["reusable", "copy-template"],
+          ["plain", "copy-clone"],
+        ]);
+        const pinned = target("reusable");
+        yield* fs.rename(disk, `${disk}.template`);
+        yield* writeFixtureDisk(host, pinned.name);
+        const replacement = {
+          name: pinned.name,
+          identity: (yield* vms.list).inventory!.find((entry) => entry.name === pinned.name)!
+            .identity!,
+        };
+        yield* vms.setPolicy({ ...replacement, policy: "temporary" });
+        expect((yield* vms.state).policies).toContainEqual({ ...pinned, policy: "template" });
+        yield* fs.rename(disk, `${disk}.replacement`);
+        yield* fs.rename(`${disk}.template`, disk);
+        expect(yield* vms.removeExternal(pinned).pipe(Effect.flip)).toMatchObject({
+          reason: "protected",
+        });
+        yield* vms.setPolicy({ ...replacement, policy: "keep" });
+        yield* vms.setPolicy({ ...target("reusable"), policy: "keep" });
+        expect(yield* fs.readFileString(disk)).toBe("guest data for reusable");
+        expect(
+          (yield* vms.list).inventory!.find((entry) => entry.name === "reusable")?.template,
+        ).toBe(false);
+        expect(
+          yield* vms
+            .create({ ...create, source: { ...target("reusable"), kind: "template" } })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "protected" });
+      }),
+    ),
+);
+
+it.effect(
+  "revalidates confirmed Lume cleanup against backing disks, name collisions, power, and backend errors",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        let hosts = [inventoryHost("external")];
+        let inventoryFails = false;
+        let configuredHome = "~/.lume";
+        let homeIsDefault = true;
+        let blockCua = false;
+        const enteredCua = yield* Deferred.make<void>();
+        const releaseCua = yield* Deferred.make<void>();
+        const host = yield* fixture({
+          machines: [],
+          lumeStorage: () =>
+            homeIsDefault
+              ? `VM Storage Locations:\n  - home: ${configuredHome} (default)\n`
+              : `VM Storage Locations:\n  - home: ${configuredHome}\n  - other: /Volumes/other/lume (default)\n`,
+          list: () =>
+            blockCua
+              ? Deferred.succeed(enteredCua, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseCua)),
+                  Effect.as(output("[]")),
+                )
+              : undefined,
+          lume: (args) => {
+            if (args[0] === "ls")
+              return inventoryFails ? output("inventory unavailable", 1) : output(json(hosts));
+            if (args[0] === "delete") hosts = [];
+            return output("{}");
+          },
+        });
+        const disk = yield* writeFixtureDisk(host, "external");
+        const target = {
+          name: "external",
+          identity: (yield* host.vms.list).inventory![0]!.identity!,
+        };
+        const remove = host.vms.removeExternal(target);
+        configuredHome = "/Volumes/secondary/lume";
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ reason: "inventory-changed" });
+        expect((yield* host.vms.list).inventory?.[0]?.identity).toBeUndefined();
+        homeIsDefault = false;
+        configuredHome = "~/.lume\r";
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ reason: "inventory-changed" });
+        expect((yield* host.vms.list).inventory?.[0]?.identity).toBeUndefined();
+        homeIsDefault = true;
+        configuredHome = "~/.lume\n  - decoy: /Volumes/secondary/lume";
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ reason: "inventory-changed" });
+        expect((yield* host.vms.list).inventory?.[0]?.identity).toBeUndefined();
+        configuredHome = "~/.lume";
+        const before = host.calls.length;
+        blockCua = true;
+        const applying = yield* remove.pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(enteredCua);
+        expect(host.calls.slice(before).some((entry) => entry.command === "lume")).toBe(false);
+        hosts = [inventoryHost("external", { status: "running" })];
+        blockCua = false;
+        yield* Deferred.succeed(releaseCua, undefined);
+        expect(yield* Fiber.join(applying)).toMatchObject({ reason: "protected" });
+        hosts = [
+          inventoryHost("external"),
+          inventoryHost("EXTERNAL", { locationName: "other-store", os: "linux" }),
+        ];
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ reason: "inventory-changed" });
+        const ambiguous = yield* host.vms.list;
+        expect(ambiguous.external).toEqual([{ name: "external", status: "ambiguous" }]);
+        expect(ambiguous.inventory ?? []).toEqual([]);
+        hosts = [inventoryHost("external")];
+        yield* host.vms.setPolicy({ ...target, policy: "temporary" });
+        inventoryFails = true;
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ reason: "command-failed" });
+        const unavailable = yield* host.vms.list;
+        expect(unavailable.policies).toContainEqual(
+          expect.objectContaining({ ...target, policy: "temporary" }),
+        );
+        yield* host.vms.setPolicy({ ...target, policy: "keep" });
+        expect((yield* host.vms.state).policies).toEqual([]);
+        inventoryFails = false;
+        yield* host.fs.rename(disk, `${disk}.previous`);
+        yield* writeFixtureDisk(host, "external");
+        expect(yield* remove.pipe(Effect.flip)).toMatchObject({ reason: "inventory-changed" });
+        expect(host.calls.filter((entry) => entry.args[0] === "delete")).toEqual([]);
+        yield* host.vms.removeExternal({
+          ...target,
+          identity: (yield* host.vms.list).inventory![0]!.identity!,
+        });
+        expect(host.calls.filter((entry) => entry.args[0] === "delete")).toMatchObject([
+          {
+            command: "lume",
+            args: [
+              "delete",
+              "external",
+              "--storage",
+              yield* host.fs.realPath(host.path.join(host.root, ".lume")),
+              "--force",
+            ],
+          },
+        ]);
+        expect((yield* host.vms.state).external).toEqual([]);
+        expect(yield* host.fs.readFileString(`${disk}.previous`)).toBe("guest data for external");
+      }),
+    ),
+);
+
+it.effect(
+  "resumes opted-in cleanup after restart while keeping rescued, running, and RPC-held VMs",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        // Fixture filesystem timestamps come from the host, while retention uses the test clock.
+        yield* TestClock.setTime(Date.UTC(2100, 0, 1));
+        let hosts = ["temporary", "rescued", "in-use", "active-ci", "ordinary"].map((name) =>
+          inventoryHost(name),
+        );
+        let registered = false;
+        const host = yield* fixture({
+          list: () =>
+            output(
+              json(
+                registered
+                  ? [{ name: "in-use", status: "stopped", runtime: "lume", location: "local" }]
+                  : [],
+              ),
+            ),
+          lume: (args) => {
+            if (args[0] === "ls") return output(json(hosts));
+            if (args[0] === "delete") hosts = hosts.filter((entry) => entry.name !== args[1]);
+            return output("{}");
+          },
+        });
+        for (const entry of hosts) yield* writeFixtureDisk(host, entry.name);
+        const { inventory } = yield* host.vms.list;
+        for (const name of ["temporary", "rescued", "in-use", "active-ci"]) {
+          yield* host.vms.setPolicy({
+            name,
+            identity: inventory!.find((entry) => entry.name === name)!.identity!,
+            policy: "temporary",
+          });
+        }
+        const rescue = inventory!.find((entry) => entry.name === "rescued")!;
+        yield* host.vms.setPolicy({
+          name: rescue.name,
+          identity: rescue.identity!,
+          policy: "keep",
+        });
+        const scheduled = (yield* host.vms.state).inventory!.find(
+          (entry) => entry.name === "temporary",
+        )!;
+        expect(scheduled.cleanupAfter).toBe(
+          (yield* Clock.currentTimeMillis) + VIRTUAL_MACHINE_RETENTION_DAYS * 86_400_000,
+        );
+        registered = true;
+        yield* host.close;
+        yield* TestClock.setTime(scheduled.cleanupAfter!);
+        const { vms } = yield* host.restart;
+        yield* vms.open({ name: "in-use", threadId });
+        hosts = hosts.map((entry) =>
+          entry.name === "active-ci" ? { ...entry, status: "running" } : entry,
+        );
+        const cleanupCalls = () =>
+          host.calls.filter((entry) => entry.command === "lume" && entry.args[0] === "delete");
+        yield* vms.sweepExpired;
+        expect(cleanupCalls()).toEqual([]);
+        yield* TestClock.adjust("30 minutes");
+        yield* vms.sweepExpired;
+        yield* vms.sweepExpired;
+        expect(cleanupCalls().map((entry) => entry.args[1])).toEqual(["temporary"]);
+        expect(
+          host.calls.some((entry) => entry.command === "cua" && entry.args.includes("rm")),
+        ).toBe(false);
+        expect((yield* vms.list).inventory!.map((entry) => entry.name)).toEqual([
+          "rescued",
+          "in-use",
+          "active-ci",
+          "ordinary",
+        ]);
+      }),
+    ),
+);
+
+it.effect("protects a managed template name until its saved designation is cleared", () =>
+  provide(
+    Effect.gen(function* () {
+      let lumeVm = inventoryHost("base");
+      const host = yield* fixture({
+        machines: ["base"],
+        lume: () => output(json([lumeVm])),
+      });
+      const disk = yield* writeFixtureDisk(host, "base");
+      const { inventory } = yield* host.vms.list;
+      const identity = inventory![0]!.identity!;
+      expect(
+        yield* host.vms
+          .setPolicy({ name: "base", identity, policy: "temporary" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "protected" });
+      yield* host.vms.setPolicy({
+        name: "base",
+        identity,
+        policy: "template",
+      });
+      lumeVm = inventoryHost("base", {
+        machineIdentifier: "changed",
+        macAddress: "02:00:00:00:00:02",
+      });
+      expect((yield* host.vms.list).inventory![0]).toMatchObject({ identity, template: true });
+      expect(yield* host.vms.remove("base").pipe(Effect.flip)).toMatchObject({
+        reason: "protected",
+      });
+      yield* host.fs.rename(disk, `${disk}.old`);
+      yield* writeFixtureDisk(host, "base");
+      expect(yield* host.vms.remove("base").pipe(Effect.flip)).toMatchObject({
+        reason: "protected",
+      });
+      expect(host.calls.some((call) => call.args.includes("rm"))).toBe(false);
+      yield* host.vms.setPolicy({ name: "base", identity, policy: "keep" });
+      yield* host.vms.remove("base");
+      expect(host.calls.filter((call) => call.args.includes("rm"))).toHaveLength(1);
+      expect(yield* host.fs.readFileString(`${disk}.old`)).toBe("guest data for base");
+    }),
+  ),
+);
+
+it.effect.each(["process", "Foundation"] as const)(
+  "protects same-named disks when the %s home points to a different Lume store",
+  (changedHome) =>
+    provide(
+      Effect.gen(function* () {
+        let processHome: string | undefined;
+        let foundationHome: string | undefined;
+        const host = yield* fixture({
+          machines: [],
+          homeDirectory: (accountHome) => processHome ?? accountHome,
+          foundationHome: (accountHome) => foundationHome ?? accountHome,
+          lume: output(json([inventoryHost("review")])),
+        });
+        const original = yield* writeFixtureDisk(host, "review");
+        const { inventory } = yield* host.vms.list;
+        const target = { name: "review", identity: inventory![0]!.identity! };
+        const newHome = host.path.join(host.root, "overridden-home");
+        if (changedHome === "process") processHome = newHome;
+        else foundationHome = newHome;
+        const other = yield* writeFixtureDisk({ ...host, root: newHome }, "review");
+        yield* host.fs.writeFileString(other, "different guest with the same name");
+        const { vms } = yield* host.restart;
+        expect((yield* vms.list).inventory?.[0]?.identity).toBeUndefined();
+        expect(yield* vms.removeExternal(target).pipe(Effect.flip)).toMatchObject({
+          reason: "inventory-changed",
+        });
+        expect(
+          host.calls.some((call) => call.command === "lume" && call.args[0] === "delete"),
+        ).toBe(false);
+        expect(yield* host.fs.readFileString(original)).toBe("guest data for review");
+        expect(yield* host.fs.readFileString(other)).toBe("different guest with the same name");
+      }),
+    ),
 );
