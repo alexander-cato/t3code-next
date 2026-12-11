@@ -236,11 +236,10 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   return { phase: "idle" } as const;
 }
 
-// Watches, monitors and delegated chats wait on something else; a delegated chat counts itself.
+// A subagent's child thread is never listed, so the parent stands for its run. Watches and
+// monitors wait on something outside.
 function backgroundTaskRuns(task: EnvironmentThreadShell["pendingBackgroundTasks"][number]) {
-  return task.kind === "subagent"
-    ? task.childThreadId === undefined
-    : task.kind === "command" && task.awaited === true;
+  return task.kind === "subagent" || (task.kind === "command" && task.awaited === true);
 }
 
 export function liveThreadTaskStatus(chat: EnvironmentThreadShell | null | undefined) {
@@ -859,7 +858,8 @@ export function orchestratorSubscriptions(input: {
 export interface ProjectStanding {
   /**
    * Open chats by state. Settled and snoozed ones and the orchestrator's own chat are left out.
-   * `working` holds every chat in progress, waits on CI or a merge included: see `isChatRunning`.
+   * `working` holds chats whose agent is still engaged, parked on a pull request watch included:
+   * see `isChatRunning`.
    */
   readonly chats: Readonly<
     Record<Exclude<OrchestratorAgentState, "settled">, ReadonlyArray<EnvironmentThreadShell>>
@@ -924,11 +924,21 @@ export function projectStandings(
   return standings;
 }
 
-/** Whether a provider turn is running for the chat now, rather than waiting on something else. */
+/**
+ * Whether a provider turn runs for the chat now, rather than it waiting on something else. Work it
+ * delegated to a linked environment counts: nothing here lists that run.
+ */
 export function isChatRunning(chat: EnvironmentThreadShell): boolean {
   if (chat.remoteWorking) return true;
-  const { phase } = orchestratorChatStatus(chat);
-  return phase === "working" || phase === "preparing" || phase === "queued" || phase === "starting";
+  if (chat.blockedOnThreadWait === true) return false;
+  const runtime = chat.runtime?.status;
+  if (runtime === "idle") return chat.pendingBackgroundTasks.some(backgroundTaskRuns);
+  return (
+    runtime === "running" ||
+    runtime === "preparing" ||
+    runtime === "queued" ||
+    runtime === "starting"
+  );
 }
 
 /** What a project waits on while nothing runs; a number is a pull request's. */

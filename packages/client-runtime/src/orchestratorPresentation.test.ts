@@ -518,6 +518,19 @@ it("tells running work from waits and the user's turn on a project row", () => {
       ...patch,
     });
   const running = shell("running", { status: "running" });
+  const at = "2026-12-01T00:00:00.000Z";
+  const prWatchState = {
+    startedAt: at,
+    headSha: "abcdef",
+    failedChecks: [],
+    passed: false,
+    passedChecks: [],
+    remarksThrough: at,
+    remarkIds: [],
+    conflicting: false,
+    wakes: 0,
+    checksPending: true,
+  } as const satisfies ThreadPullRequestLink["watch"];
   const prWatch = {
     kind: "monitor",
     taskId: "pull-request-watch:github.com/acme/app#3",
@@ -549,7 +562,28 @@ it("tells running work from waits and the user's turn on a project row", () => {
 
   expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");
   expect(isChatRunning(awaitingMerge)).toBe(false);
-  expect(isChatRunning(delegated)).toBe(false);
+  // Neither child thread is listed, so its parent stands for the run.
+  expect(isChatRunning(delegated)).toBe(true);
+  expect(isChatRunning({ ...running, blockedOnThreadWait: true })).toBe(false);
+  expect(isChatRunning({ ...running, remoteWorking: true })).toBe(true);
+  const gated = {
+    ...running,
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "acme/app",
+        number: 4,
+        url: "https://github.com/acme/app/pull/4",
+        source: "created",
+        linkedAt: at,
+        stack: null,
+        snapshot: null,
+        watch: { ...prWatchState, awaitingApproval: ["Release deploy"] },
+      },
+    ],
+  } satisfies EnvironmentThreadShell;
+  expect(orchestratorChatStatus(gated).phase).toBe("ci-approval");
+  expect(isChatRunning(gated)).toBe(true);
   expect(isChatRunning(nativeSubagent)).toBe(true);
   expect(isChatRunning(running)).toBe(true);
 
@@ -563,7 +597,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
       shell: delegated,
       unread: false,
     }),
-  ).toEqual({ kind: "working", count: 1 });
+  ).toEqual({ kind: "working", count: 2 });
   // An orchestrator that ended its turn with a question in prose has nothing structured to show.
   expect(
     projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done, unread: true }),
