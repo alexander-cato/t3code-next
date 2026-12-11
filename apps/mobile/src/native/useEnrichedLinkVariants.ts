@@ -1,4 +1,14 @@
 import { modelChipIcon } from "../lib/contextChipIconSource";
+import {
+  liveThreadTaskStatus,
+  type taskChipStage,
+  taskChipStageLabel,
+  orchestratorChatStatusLabel,
+  orchestratorChatStatusColor,
+} from "@t3tools/client-runtime/orchestrator-presentation";
+import { savedPullRequestReferenceState } from "@t3tools/client-runtime/thread-pull-requests";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { msg } from "gt-react-native";
 import { useMemo } from "react";
 import {
   assistantCitationLabel,
@@ -6,9 +16,14 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { Image } from "react-native";
 import type { LinkPillContent, MarkdownStyle } from "react-native-enriched-markdown";
-import type { ComposerContextRecord } from "@t3tools/contracts";
+import type { ComposerContextRecord, ThreadPullRequestLink } from "@t3tools/contracts";
 import type { MessageResolver } from "../i18n/messages";
-import { contextChipAccent, contextChipPresentation } from "../lib/composerChipPresentation";
+import {
+  contextChipAccent,
+  contextChipPresentation,
+  taskStatusChipPresentation,
+  PULL_REQUEST_CHIP_PRESENTATIONS,
+} from "../lib/composerChipPresentation";
 import { CONTEXT_CHIP_ICON_SOURCES } from "../lib/contextChipIcons.generated";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { contextChipIconSource } from "../lib/contextChipIconSource";
@@ -51,6 +66,47 @@ export function enrichedContextLinkCustomization(
 
 export function enrichedThreadLinkCustomization(href: string) {
   return chipCustomization(enrichedThreadLinkPresentation(href));
+}
+
+export function withTaskChipStatus(
+  customization: MarkdownLinkCustomization | undefined,
+  target: { shell: EnvironmentThreadShell; stage: ReturnType<typeof taskChipStage> } | undefined,
+  resolve: MessageResolver,
+): MarkdownLinkCustomization | undefined {
+  const status = liveThreadTaskStatus(target?.shell);
+  const title = target?.shell.title.trim();
+  if (!customization?.chip || !title || status === null) return customization;
+  const tone = taskStatusChipPresentation(orchestratorChatStatusColor(status));
+  const label = orchestratorChatStatusLabel(status, resolve);
+  const stage = taskChipStageLabel(target?.stage ?? null, label, resolve);
+  const statusWithStage = stage ? `${label} · ${stage}` : label;
+  return {
+    ...customization,
+    // The pill truncates at the tail. Keep the status visible and copy the original link text.
+    label: resolve(msg`${{ status: statusWithStage }} · ${{ title }}`),
+    icon: CONTEXT_CHIP_ICON_SOURCES[tone.icon],
+    chip: { accent: tone.accent, tintsIcon: true },
+  };
+}
+
+export function enrichedPullRequestLinkCustomization(
+  href: string,
+  links: ReadonlyArray<ThreadPullRequestLink>,
+  theme: ReturnType<typeof useUniwindTheme>,
+  textStyle: SelectableMarkdownTextProps["textStyle"],
+): MarkdownLinkCustomization | undefined {
+  if (links.length === 0) return undefined;
+  const state = savedPullRequestReferenceState(href, links);
+  if (state === null) return undefined;
+  const { accent, icon } = PULL_REQUEST_CHIP_PRESENTATIONS[state];
+  return {
+    color: textStyle.linkColor,
+    icon: CONTEXT_CHIP_ICON_SOURCES[icon],
+    iconTintColor:
+      state === "draft"
+        ? theme["--color-foreground-muted"]
+        : (contextChipAccent(accent, theme, textStyle.color) ?? textStyle.linkColor),
+  };
 }
 
 export function withChipIcon(

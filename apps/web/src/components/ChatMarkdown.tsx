@@ -236,6 +236,8 @@ import {
   markdownDestination,
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
+import { pullRequestReferenceKey } from "@t3tools/client-runtime/thread-pull-requests";
+import { MarkdownPullRequestLinkContent } from "./chat/MarkdownPullRequestLinkContent";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -255,6 +257,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 interface ChatMarkdownProps {
   renderInsights?: boolean;
+  liveTaskLinks?: boolean;
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -601,6 +604,7 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    liveTaskLinks = false,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1153,6 +1157,7 @@ function useChatMarkdownState(
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
+    liveTaskLinks,
     markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
@@ -1382,6 +1387,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openIssueLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
+      liveTaskLinks,
       openExternalLink,
       openExternalLinkInPreview,
       projects,
@@ -1415,6 +1421,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           threadRef={threadRef}
           link={threadLink}
           label={label}
+          live={liveTaskLinks}
         />
       ) : (
         <span>{label ?? gt`Thread`}</span>
@@ -1497,6 +1504,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
+      const ordinaryLinkContent =
+        faviconHost && hasText && !isPullRequestAutolink ? (
+          <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+            {linkChildren}
+          </MarkdownExternalLinkContent>
+        ) : (
+          linkChildren
+        );
+      const pullRequestIdentity =
+        liveTaskLinks && environmentId && hasText && pullRequestCandidateUrl
+          ? pullRequestReferenceKey(pullRequestCandidateUrl)
+          : undefined;
       const link = (
         <a
           {...props}
@@ -1663,12 +1682,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
             });
           }}
         >
-          {faviconHost && hasText && !isPullRequestAutolink ? (
-            <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+          {pullRequestIdentity && environmentId ? (
+            <MarkdownPullRequestLinkContent
+              environmentId={environmentId}
+              projectId={threadRef ? (readThreadShell(threadRef)?.projectId ?? null) : null}
+              identity={pullRequestIdentity}
+              fallback={ordinaryLinkContent}
+            >
               {linkChildren}
-            </MarkdownExternalLinkContent>
+            </MarkdownPullRequestLinkContent>
           ) : (
-            linkChildren
+            ordinaryLinkContent
           )}
         </a>
       );

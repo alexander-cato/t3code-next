@@ -2,27 +2,44 @@
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import chip_bot from "../../../../mobile/assets/context-chip-icons/bot.png";
+import chip_circle_alert from "../../../../mobile/assets/context-chip-icons/circle-alert.png";
+import chip_circle_check from "../../../../mobile/assets/context-chip-icons/circle-check.png";
 import chip_circle_dashed from "../../../../mobile/assets/context-chip-icons/circle-dashed.png";
+import chip_circle_dot_dashed from "../../../../mobile/assets/context-chip-icons/circle-dot-dashed.png";
+import chip_circle_x from "../../../../mobile/assets/context-chip-icons/circle-x.png";
+import chip_circle from "../../../../mobile/assets/context-chip-icons/circle.png";
+import chip_compass from "../../../../mobile/assets/context-chip-icons/compass.png";
+import chip_eye from "../../../../mobile/assets/context-chip-icons/eye.png";
+import chip_file_diff from "../../../../mobile/assets/context-chip-icons/file-diff.png";
 import chip_film from "../../../../mobile/assets/context-chip-icons/film.png";
+import chip_flask_conical from "../../../../mobile/assets/context-chip-icons/flask-conical.png";
 import chip_git_merge from "../../../../mobile/assets/context-chip-icons/git-merge.png";
 import chip_git_pull_request_arrow from "../../../../mobile/assets/context-chip-icons/git-pull-request-arrow.png";
 import chip_git_pull_request_closed from "../../../../mobile/assets/context-chip-icons/git-pull-request-closed.png";
 import chip_git_pull_request_draft from "../../../../mobile/assets/context-chip-icons/git-pull-request-draft.png";
+import chip_hourglass from "../../../../mobile/assets/context-chip-icons/hourglass.png";
 import chip_image from "../../../../mobile/assets/context-chip-icons/image.png";
+import chip_loader_circle from "../../../../mobile/assets/context-chip-icons/loader-circle.png";
+import chip_message_circle_question_mark from "../../../../mobile/assets/context-chip-icons/message-circle-question-mark.png";
 import chip_message_circle from "../../../../mobile/assets/context-chip-icons/message-circle.png";
 import chip_messages_square from "../../../../mobile/assets/context-chip-icons/messages-square.png";
 import chip_mouse_pointer_click from "../../../../mobile/assets/context-chip-icons/mouse-pointer-click.png";
+import chip_octagon_x from "../../../../mobile/assets/context-chip-icons/octagon-x.png";
+import chip_package_check from "../../../../mobile/assets/context-chip-icons/package-check.png";
 import chip_provider_claudeAgent from "../../../../mobile/assets/context-chip-icons/provider-claudeAgent.png";
 import chip_provider_codex from "../../../../mobile/assets/context-chip-icons/provider-codex.png";
 import chip_provider_cursor from "../../../../mobile/assets/context-chip-icons/provider-cursor.png";
+import chip_provider_devin from "../../../../mobile/assets/context-chip-icons/provider-devin.png";
 import chip_provider_fx from "../../../../mobile/assets/context-chip-icons/provider-fx.png";
 import chip_provider_kiro from "../../../../mobile/assets/context-chip-icons/provider-kiro.png";
 import chip_provider_muse from "../../../../mobile/assets/context-chip-icons/provider-muse.png";
 import chip_provider_opencode from "../../../../mobile/assets/context-chip-icons/provider-opencode.png";
 import chip_provider_pi from "../../../../mobile/assets/context-chip-icons/provider-pi.png";
 import chip_server from "../../../../mobile/assets/context-chip-icons/server.png";
+import chip_shield_alert from "../../../../mobile/assets/context-chip-icons/shield-alert.png";
 import chip_skill from "../../../../mobile/assets/context-chip-icons/skill.png";
 import chip_terminal from "../../../../mobile/assets/context-chip-icons/terminal.png";
+import chip_triangle_alert from "../../../../mobile/assets/context-chip-icons/triangle-alert.png";
 
 /** apps/mobile's chip glyphs and provider logos, with the asset name native chips load. */
 export const chipIcons: Record<string, { readonly image: ImageLoader; readonly asset: string }> = {
@@ -30,13 +47,49 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_bot,
     asset: "nitro_image_ec32130674ac3e144c75d5aa85165d24dc12b5b402110527c54eb18da2b4be90",
   },
+  "circle-alert": {
+    image: chip_circle_alert,
+    asset: "nitro_image_51f5d5a70119d2e68548e46f6781d040cc1a3318192f9635a3a14010d453970a",
+  },
+  "circle-check": {
+    image: chip_circle_check,
+    asset: "nitro_image_fc9aad61fd4f99f8b819e3db1520ecac316767e81b038b242a5e4c2253ffaaa0",
+  },
   "circle-dashed": {
     image: chip_circle_dashed,
     asset: "nitro_image_b2e2af842b2396f3baf5fec9f7c3ae0a2aef2f38a1357da5ca87ff35de1fde58",
   },
+  "circle-dot-dashed": {
+    image: chip_circle_dot_dashed,
+    asset: "nitro_image_985a164830ccf9eb089b41d9ac3f71d7b6d92949cac6aa8330998678277dcc70",
+  },
+  "circle-x": {
+    image: chip_circle_x,
+    asset: "nitro_image_8ca24ffe66ad84864213627696c79a6dcd69b3491e5d5a973b3c98af183e40d0",
+  },
+  circle: {
+    image: chip_circle,
+    asset: "nitro_image_c8bad89d9ed4d333e5c4c3bdddafca391c039beb3925f3af8c8275d09c6b27c2",
+  },
+  compass: {
+    image: chip_compass,
+    asset: "nitro_image_09e654d428a385d1e185cf3f9de0ece036a3ad71bf73814bd1ef2ee7add14b19",
+  },
+  eye: {
+    image: chip_eye,
+    asset: "nitro_image_80acff17f0e7b767f658489bc8d2c3eb5847d6416857dc2474672145f6069eeb",
+  },
+  "file-diff": {
+    image: chip_file_diff,
+    asset: "nitro_image_3b5f3ad4f9a04161160472c7bba7598b2ab598a44190b29774d49ab80679934c",
+  },
   film: {
     image: chip_film,
     asset: "nitro_image_537bbad623b69c5b17137d7100cd3b4b1063147cd65a1d2a304e615ec0ae3835",
+  },
+  "flask-conical": {
+    image: chip_flask_conical,
+    asset: "nitro_image_8efc3b57a7a65e7aa072b0492dab568f7b72a649aea80f994376f54f8777cbc7",
   },
   "git-merge": {
     image: chip_git_merge,
@@ -54,9 +107,21 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_git_pull_request_draft,
     asset: "nitro_image_6040feb10d28081410a76f494ba33da86ae08f25e9db71202d5a088755168bab",
   },
+  hourglass: {
+    image: chip_hourglass,
+    asset: "nitro_image_efc572c4235915723d692f67f1fc5c37fd6d69bf0b478bb2f277107932acc1fe",
+  },
   image: {
     image: chip_image,
     asset: "nitro_image_b4db4e1804f8cc72b7045f9851beee0e3bb07926ac3ce81dc53d1769f672bc05",
+  },
+  "loader-circle": {
+    image: chip_loader_circle,
+    asset: "nitro_image_89febbe5a68f27f6644d702e63eb729613184490726d7250198ddfd7e2d5eb66",
+  },
+  "message-circle-question-mark": {
+    image: chip_message_circle_question_mark,
+    asset: "nitro_image_c7d6c6575ac92a571e1e94524fac9f0cc7700333d74bbfeb3945fc7883d9544d",
   },
   "message-circle": {
     image: chip_message_circle,
@@ -70,6 +135,14 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_mouse_pointer_click,
     asset: "nitro_image_29e3ed2e7c690d035c573888178b03bf6e1a33f4e3fbce4e3534c30fd74dd266",
   },
+  "octagon-x": {
+    image: chip_octagon_x,
+    asset: "nitro_image_5e09fade691b623048f1a2e28f7ec8189b474614c03bfc9bff616b481fb132fc",
+  },
+  "package-check": {
+    image: chip_package_check,
+    asset: "nitro_image_0b8c00c3460de1927d015d0f3653c731f3289e5d28ac94954bb4a718c827acaa",
+  },
   "provider-claudeAgent": {
     image: chip_provider_claudeAgent,
     asset: "nitro_image_5a39d8b097e2773b5ed5a6a1aef29758118201c2d1db6f484bfa1bf682f507f3",
@@ -81,6 +154,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   "provider-cursor": {
     image: chip_provider_cursor,
     asset: "nitro_image_22b9931f2afe0933e45a8630a52b654a6b55172d02bad213e50bc37153f4289f",
+  },
+  "provider-devin": {
+    image: chip_provider_devin,
+    asset: "nitro_image_b3bd67700b73d02e2346ff28e9e92b75850c54544f2eec9aeb4073211e876d5a",
   },
   "provider-fx": {
     image: chip_provider_fx,
@@ -106,6 +183,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_server,
     asset: "nitro_image_f54fa2a95380616326371c761838c6f27ac826d5a80fdc6519f559f98e721270",
   },
+  "shield-alert": {
+    image: chip_shield_alert,
+    asset: "nitro_image_98729036e56f5088634debbfbe371ebf3384f514c33c7558aa45795a6ce2197c",
+  },
   skill: {
     image: chip_skill,
     asset: "nitro_image_3c979ab244adeb0131a228bd3c97f1fa6db9eceab87a34f1353ccd7a3b4dbeb2",
@@ -113,6 +194,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   terminal: {
     image: chip_terminal,
     asset: "nitro_image_aae01d745f6500a978cef4910de1ffde3c1d22f47eea9d5f6d4beac12a567b27",
+  },
+  "triangle-alert": {
+    image: chip_triangle_alert,
+    asset: "nitro_image_4a61517b3445d85c47f50013202db34d21afc99b44a9d2fdd1685e20754e680d",
   },
 };
 

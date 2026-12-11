@@ -31,8 +31,10 @@ import {
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
 import {
   enrichedContextLinkCustomization,
+  enrichedPullRequestLinkCustomization,
   enrichedThreadLinkCustomization,
   withChipIcon,
+  withTaskChipStatus,
 } from "../../native/useEnrichedLinkVariants";
 import {
   enrichedSkillInstructionsPath,
@@ -344,7 +346,9 @@ import {
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
   useQuietThreadShell,
+  useQuietThreadPullRequests,
   useThreadChipIcons,
+  useThreadChipShells,
 } from "../../state/entities";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -1436,6 +1440,8 @@ function ArtifactTemplateCard(props: {
 
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  readonly liveTaskLinks?: boolean;
+  readonly pullRequestThreadId?: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -1451,6 +1457,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly readAloudReadable?: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
     props.environmentId,
@@ -1458,6 +1465,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       hasThreadLinks(props.markdown) ? props.environmentId : null,
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
+    { preserveWrittenLabel: props.liveTaskLinks === true },
   );
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
@@ -1477,6 +1485,16 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   };
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
+  const threadShells = useThreadChipShells(
+    props.environmentId,
+    props.liveTaskLinks === true ? liveMarkdown : "",
+  );
+  const pullRequests = useQuietThreadPullRequests(
+    props.pullRequestThreadId && /https?:\/\//i.test(props.markdown)
+      ? { environmentId: props.environmentId, threadId: props.pullRequestThreadId }
+      : null,
+  );
+  const theme = useUniwindTheme();
   const withGallery = useFilePreviewGallery();
   const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
@@ -1486,7 +1504,17 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
     linkCustomization: (href) =>
-      withChipIcon(props.linkHandlers.linkCustomization?.(href), threadIcons.get(href)),
+      enrichedPullRequestLinkCustomization(
+        href,
+        pullRequests,
+        theme,
+        props.markdownStyles.nativeTextStyle,
+      ) ??
+      withTaskChipStatus(
+        withChipIcon(props.linkHandlers.linkCustomization?.(href), threadIcons.get(href)),
+        threadShells.get(href),
+        messages,
+      ),
   };
 
   return (
@@ -2262,6 +2290,8 @@ function renderFeedEntry(
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={entry.text}
+            liveTaskLinks
+            pullRequestThreadId={props.threadId}
             environmentId={props.environmentId}
             markdownStyles={markdownStyles.assistant}
             linkHandlers={props.markdownLinkHandlers}
@@ -2846,6 +2876,8 @@ function renderFeedEntry(
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
               markdown={renderedText}
+              liveTaskLinks
+              pullRequestThreadId={props.threadId}
               environmentId={props.environmentId}
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}

@@ -15637,5 +15637,7 @@
   "d87e7a2bb3c542f4": "Testowanie",
   "5664e5b41918f53b": "W przeglądzie",
   "0fffdb73d513d796": "Wydane",
-  "0a8b3d4c29fb5388": ["Etap: ", ["name"], ", krok ", ["step"], " z ", ["steps"]]
+  "0a8b3d4c29fb5388": ["Etap: ", ["name"], ", krok ", ["step"], " z ", ["steps"]],
+  "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
 }

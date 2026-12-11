@@ -3,6 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { RunningTaskGlyph, useTaskStatusChanges } from "../TaskStatusBadge";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import {
   OrchestratorOwnershipMark,
@@ -668,7 +669,14 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+function TopStatusIcon(props: {
+  icon: keyof typeof TOP_STATUS_ICONS;
+  className: string;
+  running: boolean;
+}) {
+  if (props.running && props.icon === "working") {
+    return <RunningTaskGlyph className={props.className} />;
+  }
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
@@ -947,7 +955,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ? gt({ context: "thread status: working on a goal" })`Goal`
                 : gt({ context: "thread status" })`Working`,
           icon: "working" as const,
-          className: "text-info-foreground",
+          className: "text-task-working",
         }
       : status === "waiting"
         ? {
@@ -959,13 +967,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           ? {
               label: gt({ context: "thread status: needs approval" })`Approval`,
               icon: "approval" as const,
-              className: "text-warning-foreground",
+              className: "rounded-full bg-task-approval/14 px-1 text-task-approval",
             }
           : status === "input"
             ? {
                 label: gt({ context: "thread status: needs user input" })`Input`,
                 icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
+                className: "rounded-full bg-task-needs-input/14 px-1 text-task-needs-input",
               }
             : status === "request"
               ? {
@@ -1011,6 +1019,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           className: "text-muted-foreground",
         }
       : runStatus;
+  const statusChanges = useTaskStatusChanges(topStatus?.label ?? null);
+  const actuallyRunning =
+    status === "working" && thread.runtime?.status === "running" && !thread.remoteWorking;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1536,8 +1547,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       />
     ) : (
-      <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-        <TopStatusIcon icon={topStatus.icon} className="size-4" />
+      <span
+        key={statusChanges}
+        className={cn(
+          "inline-flex items-center gap-1 font-medium",
+          statusChanges > 0 && "motion-safe:animate-task-status-change",
+          topStatus.className,
+        )}
+      >
+        <TopStatusIcon icon={topStatus.icon} running={actuallyRunning} className="size-4" />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
@@ -1927,12 +1945,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ) : outline && topStatus ? (
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
+                      key={statusChanges}
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
+                        statusChanges > 0 && "motion-safe:animate-task-status-change",
                         topStatus.className,
                       )}
                     >
-                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
+                      <TopStatusIcon
+                        icon={topStatus.icon}
+                        running={actuallyRunning}
+                        className="size-3"
+                      />
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">

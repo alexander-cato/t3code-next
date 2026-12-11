@@ -26396,5 +26396,6 @@
   "afa0454dd9a8e1de": ["Przenieś ", ["name"], " później"],
   "1f0e16da2e65523f": "Nazwa nowego etapu",
   "354f8b7fe810d13d": "Dodaj etap, np. Przegląd projektu",
-  "6d80e70a6789291e": "cykl życia postęp planowanie implementacja testowanie przegląd scalone wydane wdrożone agenci"
+  "6d80e70a6789291e": "cykl życia postęp planowanie implementacja testowanie przegląd scalone wydane wdrożone agenci",
+  "e64b68d558226780": ["Wątek, ", ["title"], ", ", ["status"]]
 }

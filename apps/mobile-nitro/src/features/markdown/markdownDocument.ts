@@ -182,6 +182,16 @@ function linkUrls(markdown: string): ReadonlySet<string> {
 /** The URLs of the document's markdown links and linked inline code spans. */
 export const markdownLinkUrls = cached(linkUrls);
 
+/** Candidate web destinations include autolinks and URLs in reference definitions. */
+export const markdownWebLinkUrls = cached((markdown: string) => {
+  const urls = new Set([...markdownLinkUrls(markdown)].filter((url) => /^https?:\/\//i.test(url)));
+  for (const [url] of markdown.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+    urls.add(url);
+    urls.add(url.replace(/[.,;:!?\])]+$/, ""));
+  }
+  return urls;
+});
+
 const fileLinksByColor = new Map<string, (markdown: string) => string>();
 
 /**

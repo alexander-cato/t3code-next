@@ -50,7 +50,7 @@ export const PROJECT_CHAT_STATE_COPY: Record<
         context: "how many of a project's finished chats are still open",
       })`${{ count }} to check`,
     icon: "bubble.left",
-    className: "text-foreground-muted",
+    className: "text-warning-foreground",
   },
 };
 

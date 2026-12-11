@@ -80,6 +80,7 @@ import {
   type ThreadInspectorPreviewTarget,
   useThreadInspectorPreviewOpener,
 } from "./threadInspectorContext.ts";
+import { usePullRequestMarkdownLinks } from "./pullRequestMarkdownLinks.ts";
 import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
@@ -625,6 +626,7 @@ interface MessageMarkdownProps {
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
   readonly streaming?: boolean;
+  readonly liveTaskLinks?: boolean;
   readonly directory?: string | null;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
@@ -636,7 +638,8 @@ interface MessageMarkdownProps {
  * every other row costs no subscription.
  */
 export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkdownProps) {
-  return hasThreadLinks(props.text) || hasMentionCandidates(props.text) ? (
+  const mayShowPullRequests = props.liveTaskLinks === true && /https?:\/\//i.test(props.text);
+  return hasThreadLinks(props.text) || hasMentionCandidates(props.text) || mayShowPullRequests ? (
     <LiveLinkMarkdown {...props} />
   ) : (
     <MessageMarkdownContent {...props} />
@@ -644,13 +647,24 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkd
 });
 
 function LiveLinkMarkdown(props: MessageMarkdownProps) {
-  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId, props.variant);
+  const chips = useThreadLinkChips(
+    props.text,
+    props.threadRef.environmentId,
+    props.variant,
+    props.liveTaskLinks === true,
+  );
   const mentions = useMentionLinks(props.threadRef, props.text, props.variant);
+  const pullRequests = usePullRequestMarkdownLinks(
+    props.threadRef,
+    props.text,
+    props.liveTaskLinks === true && /https?:\/\//i.test(props.text),
+    props.variant,
+  );
   return (
     <MessageMarkdownContent
       {...props}
       text={chips.text}
-      linksJson={joinLinksJson(mentions.linksJson, chips.linksJson)}
+      linksJson={joinLinksJson(joinLinksJson(mentions.linksJson, chips.linksJson), pullRequests)}
       mentionTarget={mentions.target}
     />
   );

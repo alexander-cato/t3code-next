@@ -24529,5 +24529,6 @@
   "afa0454dd9a8e1de": ["Flytta ", ["name"], " senare"],
   "1f0e16da2e65523f": "Namn på ny fas",
   "354f8b7fe810d13d": "Lägg till en fas, till exempel Designgranskning",
-  "6d80e70a6789291e": "livscykel framsteg planering bygger testning granskning mergad släppt driftsatt agenter"
+  "6d80e70a6789291e": "livscykel framsteg planering bygger testning granskning mergad släppt driftsatt agenter",
+  "e64b68d558226780": ["Tråd, ", ["title"], ", ", ["status"]]
 }

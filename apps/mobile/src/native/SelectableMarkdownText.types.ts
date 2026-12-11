@@ -84,6 +84,7 @@ export interface SelectableMarkdownTextProps {
   readonly onReadFromSelection?: (selection: {
     readonly text: string;
     readonly start: number;
+    readonly end?: number;
   }) => void;
   readonly fileContextMenu?: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction?: (href: string, actionId: string) => void;

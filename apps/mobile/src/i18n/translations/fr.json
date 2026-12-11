@@ -14575,5 +14575,7 @@
   "d87e7a2bb3c542f4": "Tests",
   "5664e5b41918f53b": "En revue",
   "0fffdb73d513d796": "Publié",
-  "0a8b3d4c29fb5388": ["Phase : ", ["name"], ", étape ", ["step"], " sur ", ["steps"]]
+  "0a8b3d4c29fb5388": ["Phase : ", ["name"], ", étape ", ["step"], " sur ", ["steps"]],
+  "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
 }

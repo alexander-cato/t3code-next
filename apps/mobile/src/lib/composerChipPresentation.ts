@@ -1,4 +1,8 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  TASK_STATUS_ACCENTS,
+  type TaskStatusColor,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
@@ -118,12 +122,39 @@ export function composerChipSizeSuffix(
     : "";
 }
 
-const PULL_REQUEST_CHIP_PRESENTATIONS = {
+export const PULL_REQUEST_CHIP_PRESENTATIONS = {
   open: { accent: "#009f6e", icon: "git-pull-request-arrow" },
   draft: { accent: "#7f8793", icon: "git-pull-request-draft" },
   merged: { accent: "#8a70dd", icon: "git-merge" },
   closed: { accent: "#d55665", icon: "git-pull-request-closed" },
 } as const satisfies Record<string, ContextChipPresentation>;
+
+/** The task status palette, from web's `--task-*` tokens (TaskStatusBadge.tsx). */
+const TASK_STATUS_ICONS = {
+  queued: "circle-dashed",
+  planning: "compass",
+  working: "loader-circle",
+  testing: "flask-conical",
+  "agent-wait": "hourglass",
+  "needs-input": "message-circle-question-mark",
+  approval: "shield-alert",
+  ci: "circle-dot-dashed",
+  "ci-failed": "circle-x",
+  conflicts: "triangle-alert",
+  "changes-requested": "file-diff",
+  review: "eye",
+  draft: "git-pull-request-draft",
+  "merge-wait": "git-pull-request-arrow",
+  merged: "git-merge",
+  released: "package-check",
+  failed: "octagon-x",
+  complete: "circle-check",
+  idle: "circle",
+} as const satisfies Record<TaskStatusColor, ContextChipIcon>;
+
+export function taskStatusChipPresentation(color: TaskStatusColor) {
+  return { accent: TASK_STATUS_ACCENTS[color], icon: TASK_STATUS_ICONS[color] };
+}
 
 export function contextChipPresentation(
   kind: string,

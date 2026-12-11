@@ -1,6 +1,7 @@
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
   intersecting: boolean;
+  pauseWhileBlurred: boolean;
 }
 
 const animations = new Map<Element, ObservedAnimation>();
@@ -9,7 +10,10 @@ let reducedMotion: MediaQueryList | null = null;
 
 function updateAnimation(animation: ObservedAnimation) {
   const running =
-    animation.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches;
+    animation.intersecting &&
+    document.visibilityState === "visible" &&
+    !reducedMotion?.matches &&
+    (!animation.pauseWhileBlurred || document.hasFocus());
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
@@ -21,7 +25,11 @@ function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
-export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
+/** `pauseWhileBlurred` also pauses it while another app or window has focus. */
+export function observeVisibleAnimation(
+  element: HTMLElement | SVGElement | null,
+  options?: { readonly pauseWhileBlurred?: boolean },
+) {
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
@@ -42,7 +50,15 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     });
   }
 
-  const animation = { element, intersecting: false };
+  const animation = {
+    element,
+    intersecting: false,
+    pauseWhileBlurred: options?.pauseWhileBlurred === true,
+  };
+  if (animation.pauseWhileBlurred) {
+    window.addEventListener("focus", updateAnimations);
+    window.addEventListener("blur", updateAnimations);
+  }
   animations.set(element, animation);
   observer.observe(element);
 
@@ -58,6 +74,8 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
       reducedMotion?.removeEventListener("change", updateAnimations);
       reducedMotion = null;
       document.removeEventListener("visibilitychange", updateAnimations);
+      window.removeEventListener("focus", updateAnimations);
+      window.removeEventListener("blur", updateAnimations);
     }
   };
 }

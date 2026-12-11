@@ -1,4 +1,11 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+  type PullRequestSummary,
+} from "@t3tools/contracts";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
@@ -20,6 +27,14 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   filesystemMetadata: vi.fn(),
 }));
 const parsedSources = vi.hoisted(() => [] as string[]);
+const cachedPullRequests = vi.hoisted(() => new Map<string, PullRequestSummary>());
+vi.mock(import("../state/pullRequests"), async (original) => ({
+  ...(await original()),
+  useLinkedThreadPullRequestSummary: (_environmentId, _projectId, link) =>
+    link
+      ? (cachedPullRequests.get(`${link.host}/${link.repository}/${link.number}`) ?? null)
+      : null,
+}));
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
 vi.mock(import("../useNativeFileDrag"), async (original) => {
   const actual = await original();
@@ -548,6 +563,45 @@ describe("ChatMarkdown code block language", () => {
       )
       .toBeGreaterThan(1);
   });
+});
+
+it("shows cached pull request states only on opted-in Markdown links", async () => {
+  setup();
+  const url = "https://github.com/example/known/pull/7";
+  const unknownUrl = "https://github.com/example/unknown/pull/7";
+  const summary: PullRequestSummary = {
+    provider: SourceControlProviderKind.make("github"),
+    projectId: ProjectId.make("known"),
+    repository: "example/known",
+    number: 7,
+    title: "Ship release",
+    url,
+    state: "merged",
+    isDraft: false,
+    headBranch: "release",
+    baseBranch: "main",
+    updatedAt: "2026-12-11T00:00:00Z",
+    author: { login: "example", name: null, avatarUrl: null },
+  };
+  cachedPullRequests.set("github.com/example/known/7", summary);
+  try {
+    const text = `[Release](${url}) and [Other](${unknownUrl})`;
+    const environmentId = EnvironmentId.make("pull-request-links");
+    await using assistant = await renderText(text, { environmentId, liveTaskLinks: true });
+    const known = assistant.container.querySelector(`a[href="${url}"]`);
+    const unknown = assistant.container.querySelector(`a[href="${unknownUrl}"]`);
+    expect(known?.textContent).toBe("Release (Merged)");
+    expect(known?.querySelector(".lucide-git-merge")).not.toBeNull();
+    expect(unknown?.textContent).toBe("Other");
+    expect(unknown?.querySelector(".lucide-git-merge")).toBeNull();
+
+    await using ordinary = await renderText(text, { environmentId });
+    const plain = ordinary.container.querySelector(`a[href="${url}"]`);
+    expect(plain?.textContent).toBe("Release");
+    expect(plain?.querySelector(".lucide-git-merge")).toBeNull();
+  } finally {
+    cachedPullRequests.clear();
+  }
 });
 
 describe("ChatMarkdown favicon privacy", () => {

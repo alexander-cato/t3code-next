@@ -203,7 +203,7 @@ function OrchestratorRow(
   const copy = item.state === null ? null : PROJECT_CHAT_STATE_COPY[item.state];
   const status = copy && m(copy.count(item.count));
   const statusClassName =
-    copy === null || item.state === "idle"
+    copy === null
       ? mutedClassName
       : cn("font-t3-bold", selected ? selectedThreadRowColors.foregroundClassName : copy.className);
   const toggle = () => setExpanded(projectRef, !item.expanded);
@@ -235,7 +235,15 @@ function OrchestratorRow(
         )}
       </View>
       {status !== null ? (
-        <Text className={cn("text-xs tabular-nums", statusClassName)}>{status}</Text>
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            !selected && item.state === "needs-you" && "rounded-full bg-warning px-1.5",
+            statusClassName,
+          )}
+        >
+          {status}
+        </Text>
       ) : item.lastActiveAt !== null ? (
         <Text className={cn("text-xs tabular-nums", mutedClassName)}>
           <RelativeTime timestamp={item.lastActiveAt} />

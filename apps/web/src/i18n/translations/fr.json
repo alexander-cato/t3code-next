@@ -24805,5 +24805,6 @@
   "afa0454dd9a8e1de": ["Déplacer ", ["name"], " plus tard"],
   "1f0e16da2e65523f": "Nom de la nouvelle phase",
   "354f8b7fe810d13d": "Ajoutez une phase, par exemple Revue du design",
-  "6d80e70a6789291e": "cycle de vie progression planification développement tests revue fusionné publié déployé agents"
+  "6d80e70a6789291e": "cycle de vie progression planification développement tests revue fusionné publié déployé agents",
+  "e64b68d558226780": ["Fil, ", ["title"], ", ", ["status"]]
 }
