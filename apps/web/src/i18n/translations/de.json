@@ -24758,5 +24758,7 @@
   "1f0e16da2e65523f": "Name der neuen Phase",
   "354f8b7fe810d13d": "Phase hinzufügen, z. B. Design-Review",
   "6d80e70a6789291e": "Lebenszyklus Fortschritt Planung Umsetzung Testen Prüfung gemergt veröffentlicht bereitgestellt Agenten",
-  "e64b68d558226780": ["Thread, ", ["title"], ", ", ["status"]]
+  "e64b68d558226780": ["Thread, ", ["title"], ", ", ["status"]],
+  "c6bef9b8089a7e6a": "Konto bei Nutzungslimits wechseln",
+  "c882f6a0d0c2f951": "Mit einem anderen angemeldeten Konto für denselben Anbieter und dasselbe Modell fortfahren, wenn dort Kontingent verfügbar ist."
 }
