@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectStanding,
+  isChatRunning,
   orchestratorHubChatCount,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
@@ -28,6 +29,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   CircleAlertIcon,
+  HourglassIcon,
   NetworkIcon,
 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
@@ -360,7 +362,12 @@ function ChatCount({
         {needsYou ? (
           <CircleAlertIcon aria-hidden />
         ) : state === "working" ? (
-          <ActivityIcon aria-hidden />
+          // Only a chat whose turn runs is at work; the rest wait on CI, a review or a merge.
+          chats.some(isChatRunning) ? (
+            <ActivityIcon aria-hidden />
+          ) : (
+            <HourglassIcon aria-hidden />
+          )
         ) : (
           <ChatStateDot state={state} />
         )}
@@ -392,7 +399,7 @@ function ChatCount({
         {needsYou ? null : (
           <div className="flex items-center justify-between gap-2 pb-1.5">
             <span className="flex items-center gap-1.5 font-medium text-xs text-muted-foreground">
-              <ChatStateDot state={state} />
+              <ChatStateDot state={state} chat={chats.find(isChatRunning) ?? chats[0]} />
               <span>
                 {state === "working"
                   ? gt`In progress`
