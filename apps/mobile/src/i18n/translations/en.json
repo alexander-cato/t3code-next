@@ -14209,5 +14209,15 @@
     ]
   ],
   "069c70601b56ee6a": "Open orchestrator hub",
-  "6dc9750828d5f55c": ["Orchestrator · ", ["phase"]]
+  "6dc9750828d5f55c": ["Orchestrator · ", ["phase"]],
+  "8ed925e35d24797d": "Project pull requests",
+  "8eb94ba079b2d259": "Connect to this project's environment to browse pull requests.",
+  "6f0e108a57a89d78": "Pull requests unavailable",
+  "7b0aa21dde485b57": "Open",
+  "d60b6b409d88cae5": "Merged",
+  "cc61c0e08d01bcfe": "All",
+  "565c8d59be70e5db": ["Added to chat: ", ["pullRequest"]],
+  "605daa590068c38d": ["Add ", ["pullRequest"], " to chat"],
+  "21c096e50efc3fe4": "This project has no repository configured for pull requests.",
+  "9c5012ffad51f359": "No pull requests"
 }

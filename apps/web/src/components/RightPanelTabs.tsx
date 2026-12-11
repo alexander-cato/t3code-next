@@ -742,6 +742,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "project-pull-requests":
+      return resolve(msg("Pull requests"));
     case "hub":
       return resolve(
         msg({ context: "right panel tab with a project's chats and shared files" })`Orchestrator`,
@@ -862,6 +864,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "project-pull-requests":
+      return <PullRequestGlyph.pullRequest className="size-3 shrink-0" />;
     case "hub":
       return <HubTabIcon threadRef={hubThreadRef} />;
     case "notes":

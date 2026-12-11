@@ -7,6 +7,7 @@ import type {
   ProjectId,
   ProjectScript,
   ResolvedKeybindingsConfig,
+  ScopedProjectRef,
   ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -31,10 +32,11 @@ import {
 } from "../PersistentThreadTerminals";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
+import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import {
   loadIssueDetailPanel,
+  loadProjectPullRequestsPanel,
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
@@ -60,6 +62,8 @@ const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
+
+const ProjectPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadProjectPullRequestsPanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -108,6 +112,7 @@ interface RightPanelSurfaceContentProps {
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
+  readonly orchestratorProject: ScopedProjectRef | null;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
@@ -133,6 +138,23 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
           />
         </Suspense>
       )}
+      {props.visible &&
+      props.orchestratorProject &&
+      props.surfaces.some((surface) => surface.kind === "project-pull-requests") ? (
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          hidden={props.surface?.kind !== "project-pull-requests"}
+        >
+          <Suspense fallback={<PullRequestListGhost rows={5} />}>
+            <ProjectPullRequestsPanel
+              key={scopedThreadKey(props.threadRef)}
+              threadRef={props.threadRef}
+              projectRef={props.orchestratorProject}
+              composerDraftTarget={props.composerDraftTarget}
+            />
+          </Suspense>
+        </div>
+      ) : null}
       <ActiveSurfaceContent {...props} />
     </>
   );
@@ -188,6 +210,9 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
           />
         );
       }
+      const canReturnToProjectList =
+        surface.returnToProjectList &&
+        props.surfaces.some((candidate) => candidate.kind === "project-pull-requests");
       return (
         <Suspense fallback={null}>
           <PullRequestDetailPanel
@@ -203,6 +228,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
                   ? {}
                   : { environmentId: surface.environmentId }),
                 projectId: reference.projectId,
+                ...(canReturnToProjectList ? { returnToProjectList: true } : {}),
                 repository: reference.repository,
                 number: reference.number,
                 ...(reference.host ? { host: reference.host } : {}),
@@ -235,7 +261,11 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
               surface,
             )}
             composerDraftTarget={props.composerDraftTarget}
-            onBack={pullRequest.onBack}
+            onBack={
+              canReturnToProjectList
+                ? () => useRightPanelStore.getState().open(threadRef, "project-pull-requests")
+                : pullRequest.onBack
+            }
           />
         </Suspense>
       );
@@ -294,6 +324,8 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
+    case "project-pull-requests":
+      return null;
     case "hub":
       return <OrchestratorPanel threadRef={threadRef} />;
     case "notes":

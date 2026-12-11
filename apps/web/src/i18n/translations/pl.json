@@ -14981,7 +14981,6 @@
   "9118979e7d982335": "Gotowy do przeglądu",
   "68be0490e24fc785": "Zatwierdź uruchomienie przepływów pracy",
   "981704551d2ae102": "Potwierdzić zatwierdzenie?",
-  "cfed8e1691896c65": "Powrót do pull requestów tego wątku",
   "a1eaadb274d99e6f": [
     "Otwórz ",
     [
@@ -26197,5 +26196,13 @@
   "27e895c119b62bf9": "Aktywność projektu",
   "c0bfe9fb5b1a6799": "Naciśnij Tab, aby zmienić miejsce dodania cytatu. Naciśnij F6, aby przejść do dodatkowych działań. Użyj Enter, aby dodać cytat do szkicu. Shift+Enter wstawia nowy wiersz, a Esc anuluje.",
   "2c9688a7e941d0c6": "Kopiuj cytat",
-  "232dc0f8100109e8": "Dodaj do szkicu"
+  "232dc0f8100109e8": "Dodaj do szkicu",
+  "8ed925e35d24797d": "Pull requesty projektu",
+  "8eb94ba079b2d259": "Połącz się ze środowiskiem tego projektu, aby przeglądać pull requesty.",
+  "11f3d374ee9376e9": "Nie masz uprawnień do przeglądania pull requestów tego projektu.",
+  "aa194afb15d36c64": "Stan pull requesta",
+  "21c096e50efc3fe4": "W tym projekcie nie skonfigurowano repozytorium dla pull requestów.",
+  "181a346ebbedf4a6": "Nie udało się wczytać dalszej części listy. Spróbuj ponownie.",
+  "605daa590068c38d": ["Dodaj ", ["pullRequest"], " do czatu"],
+  "955a3b682fa6a334": "Wróć do pull requestów"
 }

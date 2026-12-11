@@ -210,13 +210,18 @@ export function usePullRequestScope(
   };
 }
 
-export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuery: string) {
+export function useSubmittedPullRequestQuery(typedQuery: string) {
   const [sentQuery, setSentQuery] = useState(typedQuery);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that sends the typed query after SEARCH_DEBOUNCE_MS
   useEffect(() => {
     const timer = window.setTimeout(() => setSentQuery(typedQuery), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [typedQuery]);
+  return { sentQuery, submitQuery: (query: string) => setSentQuery(query.trim()) };
+}
+
+export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuery: string) {
+  const { sentQuery, submitQuery } = useSubmittedPullRequestQuery(typedQuery);
   const typedParsed = parsePullRequestQuery(typedQuery);
   const sentParsed = parsePullRequestQuery(sentQuery);
 
@@ -236,7 +241,7 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
   const hasLocalFilters = Object.keys(localFilters).length > 0;
   return {
     sentQuery,
-    submitQuery: (query: string) => setSentQuery(query.trim()),
+    submitQuery,
     querySettled: typedQuery === sentQuery,
     typedParsed,
     sentParsed,

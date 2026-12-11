@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -54,16 +54,42 @@ export function ListRowLabel(props: {
   );
 }
 
+interface PullRequestListRowActions {
+  readonly getActions?:
+    | ((item: EnvironmentPullRequestListEntry) => MenuProps["actions"])
+    | undefined;
+  readonly onAction?: ((item: EnvironmentPullRequestListEntry, action: string) => void) | undefined;
+}
+
+function PullRequestListRowMenu({
+  item,
+  getActions,
+  onAction,
+  children,
+}: PullRequestListRowActions & { item: EnvironmentPullRequestListEntry; children: ReactNode }) {
+  if (!getActions) return children;
+  return (
+    <Menu
+      shouldOpenOnLongPress
+      title={`#${item.number} · ${item.repository}`}
+      actions={getActions(item)}
+      onPressAction={({ nativeEvent }) => onAction?.(item, nativeEvent.event)}
+    >
+      {children}
+    </Menu>
+  );
+}
+
 export const PullRequestListRow = memo(
-  function PullRequestListRow(props: {
-    readonly item: EnvironmentPullRequestListEntry;
-    readonly onSelect: (item: EnvironmentPullRequestListEntry) => void;
-    readonly selected: boolean;
-    readonly sidebar: boolean;
-    readonly busy: boolean;
-    readonly getActions: (item: EnvironmentPullRequestListEntry) => MenuProps["actions"];
-    readonly onAction: (item: EnvironmentPullRequestListEntry, action: string) => void;
-  }) {
+  function PullRequestListRow(
+    props: PullRequestListRowActions & {
+      readonly item: EnvironmentPullRequestListEntry;
+      readonly onSelect: (item: EnvironmentPullRequestListEntry) => void;
+      readonly selected: boolean;
+      readonly sidebar: boolean;
+      readonly busy: boolean;
+    },
+  ) {
     const { item } = props;
     const foreground = props.selected
       ? selectedThreadRowColors.foregroundClassName
@@ -102,12 +128,7 @@ export const PullRequestListRow = memo(
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;
     return (
       <View style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
-        <Menu
-          shouldOpenOnLongPress
-          title={`#${item.number} · ${item.repository}`}
-          actions={props.getActions(item)}
-          onPressAction={({ nativeEvent }) => props.onAction(item, nativeEvent.event)}
-        >
+        <PullRequestListRowMenu item={item} getActions={props.getActions} onAction={props.onAction}>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ selected: props.selected, busy: props.busy }}
@@ -139,7 +160,11 @@ export const PullRequestListRow = memo(
             ]
               .filter((part) => part !== null)
               .join(", ")}
-            accessibilityHint={gt`Double tap to open. Touch and hold for quick actions.`}
+            accessibilityHint={
+              props.getActions
+                ? gt`Double tap to open. Touch and hold for quick actions.`
+                : undefined
+            }
             onPress={() => props.onSelect(item)}
             disabled={props.busy}
             style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
@@ -248,7 +273,7 @@ export const PullRequestListRow = memo(
               </View>
             </View>
           </Pressable>
-        </Menu>
+        </PullRequestListRowMenu>
       </View>
     );
   },

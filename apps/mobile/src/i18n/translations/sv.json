@@ -14286,5 +14286,15 @@
     ]
   ],
   "069c70601b56ee6a": "Öppna orkestratorns hubb",
-  "6dc9750828d5f55c": ["Orkestrerare · ", ["phase"]]
+  "6dc9750828d5f55c": ["Orkestrerare · ", ["phase"]],
+  "8ed925e35d24797d": "Projektets pull requests",
+  "8eb94ba079b2d259": "Anslut till projektets miljö för att bläddra bland pull requests.",
+  "6f0e108a57a89d78": "Pull requests är inte tillgängliga",
+  "7b0aa21dde485b57": "Öppna",
+  "d60b6b409d88cae5": "Sammanfogade",
+  "cc61c0e08d01bcfe": "Alla",
+  "565c8d59be70e5db": ["Tillagd i chatten: ", ["pullRequest"]],
+  "605daa590068c38d": ["Lägg till ", ["pullRequest"], " i chatten"],
+  "21c096e50efc3fe4": "Projektet saknar ett konfigurerat repo för pull requests.",
+  "9c5012ffad51f359": "Inga pull requests"
 }

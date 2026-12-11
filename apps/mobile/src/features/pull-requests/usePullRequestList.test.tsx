@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
+  ProjectId,
   type PullRequestListInput,
   type PullRequestListResult,
 } from "@t3tools/contracts";
@@ -146,3 +147,51 @@ it("keeps load-more failures retryable", async () => {
   expect(probe.latest.hasMore).toBe(false);
   expect(probe.latest.continued).toBe(true);
 });
+
+it("keeps a cached continuation when retry returns an empty partial answer", async () => {
+  let head: Partial<PullRequestListResult> = {
+    nextCursors: { "github.com org/repo": "next" },
+    truncated: true,
+  };
+  using probe = setup(["healthy"], () => head);
+  expect(probe.latest.hasMore).toBe(true);
+
+  head = {
+    errors: [
+      {
+        projectId: ProjectId.make("project"),
+        projectTitle: "Project",
+        message: "Forge unavailable",
+      },
+    ],
+  };
+  await act(async () => probe.latest.onRefresh());
+  expect(probe.latest.data.errors.map((error) => error.message)).toEqual(["Forge unavailable"]);
+  expect(probe.latest.hasMore).toBe(true);
+});
+
+it.each(["cursor", "limit"] as const)(
+  "drops a late %s continuation after a complete background refresh",
+  async (kind) => {
+    const nextCursors: PullRequestListResult["nextCursors"] =
+      kind === "cursor" ? { "github.com org/repo": "next" } : {};
+    let head: Partial<PullRequestListResult> = { nextCursors, truncated: true };
+    const continuation = Promise.withResolvers<Partial<PullRequestListResult>>();
+    using probe = setup(["healthy"], (input) =>
+      input.cursors || input.limit === 60 ? continuation.promise : head,
+    );
+    await act(async () => probe.latest.onRefresh());
+    await act(async () => probe.latest.loadMore());
+    expect(probe.latest.loadingMore).toBe(true);
+
+    head = { nextCursors: kind === "cursor" ? {} : nextCursors, truncated: false };
+    await act(async () => probe.refreshHead());
+    expect(probe.latest.hasMore).toBe(false);
+    await act(async () => {
+      continuation.resolve({ truncated: true, nextCursors: { "github.com org/repo": "older" } });
+    });
+    expect(probe.latest.loadingMore).toBe(false);
+    expect(probe.latest.continued).toBe(false);
+    expect(probe.latest.hasMore).toBe(false);
+  },
+);

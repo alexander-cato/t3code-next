@@ -13611,7 +13611,6 @@
   "9118979e7d982335": "Ready for review",
   "68be0490e24fc785": "Approve workflows to run",
   "981704551d2ae102": "Confirm approve?",
-  "cfed8e1691896c65": "Back to this thread's pull requests",
   "a1eaadb274d99e6f": [
     "Open ",
     [
@@ -24162,5 +24161,13 @@
   "27e895c119b62bf9": "Project activity",
   "c0bfe9fb5b1a6799": "Tab to change where the quote goes. F6 for more actions. Enter to add it to a draft. Shift+Enter for a new line. Escape to cancel.",
   "2c9688a7e941d0c6": "Copy quote",
-  "232dc0f8100109e8": "Add to draft"
+  "232dc0f8100109e8": "Add to draft",
+  "8ed925e35d24797d": "Project pull requests",
+  "8eb94ba079b2d259": "Connect to this project's environment to browse pull requests.",
+  "11f3d374ee9376e9": "You don't have permission to browse this project's pull requests.",
+  "aa194afb15d36c64": "Pull request state",
+  "21c096e50efc3fe4": "This project has no repository configured for pull requests.",
+  "181a346ebbedf4a6": "Couldn't advance the list. Try again.",
+  "605daa590068c38d": ["Add ", ["pullRequest"], " to chat"],
+  "955a3b682fa6a334": "Back to pull requests"
 }

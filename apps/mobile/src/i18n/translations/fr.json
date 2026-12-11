@@ -14494,5 +14494,15 @@
     ]
   ],
   "069c70601b56ee6a": "Ouvrir le panneau de l’orchestrateur",
-  "6dc9750828d5f55c": ["Orchestrateur · ", ["phase"]]
+  "6dc9750828d5f55c": ["Orchestrateur · ", ["phase"]],
+  "8ed925e35d24797d": "Demandes de fusion du projet",
+  "8eb94ba079b2d259": "Connectez-vous à l’environnement de ce projet pour consulter les demandes de fusion.",
+  "6f0e108a57a89d78": "Demandes de fusion indisponibles",
+  "7b0aa21dde485b57": "Ouvertes",
+  "d60b6b409d88cae5": "Fusionnées",
+  "cc61c0e08d01bcfe": "Toutes",
+  "565c8d59be70e5db": ["Ajouté à la conversation : ", ["pullRequest"]],
+  "605daa590068c38d": ["Ajouter ", ["pullRequest"], " à la conversation"],
+  "21c096e50efc3fe4": "Aucun dépôt n’est configuré pour les demandes de fusion de ce projet.",
+  "9c5012ffad51f359": "Aucune demande de fusion"
 }

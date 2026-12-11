@@ -30,6 +30,7 @@ const RIGHT_PANEL_KINDS = [
   "terminal",
   "pull-request",
   "pull-requests",
+  "project-pull-requests",
   "hub",
   "notes",
   "design",
@@ -102,8 +103,10 @@ export type RightPanelSurface =
       /** A clicked link waiting for the panel to show where it points; cleared once shown. */
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
+      returnToProjectList?: true;
     }
   | { id: "pull-requests"; kind: "pull-requests" }
+  | { id: "project-pull-requests"; kind: "project-pull-requests" }
   /** An orchestrator's agents and shared files. Saved state keeps the old "hub" name. */
   | { id: "hub"; kind: "hub" }
   /** The thread's notes, pinned messages and backlinks. */
@@ -270,6 +273,7 @@ interface RightPanelStoreState {
       /** A clicked link to reveal; reopening a surface passes only its `url`. */
       revealUrl?: string;
       detailTab?: PullRequestDetailTab;
+      returnToProjectList?: true;
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
@@ -377,6 +381,8 @@ const singletonSurface = (
       return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
+    case "project-pull-requests":
+      return { id: "project-pull-requests", kind };
     case "hub":
       return { id: "hub", kind };
     case "notes":
@@ -538,6 +544,7 @@ export function pullRequestSurface(target: {
   number: number;
   url?: string;
   detailTab?: PullRequestDetailTab;
+  returnToProjectList?: true;
 }): PullRequestSurface {
   return {
     id: pullRequestSurfaceId(target),
@@ -549,6 +556,7 @@ export function pullRequestSurface(target: {
     number: target.number,
     ...(typeof target.url === "string" ? { url: target.url } : {}),
     ...(target.detailTab === undefined ? {} : { detailTab: target.detailTab }),
+    ...(target.returnToProjectList === true ? { returnToProjectList: true } : {}),
   };
 }
 
@@ -1131,7 +1139,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if (current.proactiveDiffTurnId === request.turnId) return state;
             const activePanel = selectActiveRightPanel(state.byThreadKey, ref);
             const pullRequestActive =
-              activePanel === "pull-request" || activePanel === "pull-requests";
+              activePanel === "pull-request" ||
+              activePanel === "pull-requests" ||
+              activePanel === "project-pull-requests";
             opened =
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision &&
@@ -1291,13 +1301,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = pullRequestSurface(target);
             const next = upsertSurface(current, surface);
             const { url, revealUrl } = target;
-            if (!url && !revealUrl) return next;
             return {
               ...next,
               surfaces: next.surfaces.map((entry) => {
                 if (entry.id !== surface.id || entry.kind !== "pull-request") return entry;
+                const { returnToProjectList: _origin, ...previous } = entry;
+                if (!url && !revealUrl) return { ...previous, ...surface };
                 // A later link replaces one not yet shown.
-                const { revealUrl: _previous, ...rest } = entry;
+                const { revealUrl: _previous, ...rest } = previous;
                 return { ...rest, ...surface, ...(revealUrl ? { revealUrl } : {}) };
               }),
             };
