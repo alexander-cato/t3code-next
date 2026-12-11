@@ -43,6 +43,7 @@ import { type TerminalContextSelection } from "../../lib/terminalContext";
 import {
   focusActiveDrawerTerminal,
   focusActivePanelTerminal,
+  focusedSplitTerminalSurfaceId,
   focusTerminal,
 } from "../../lib/terminalFocus";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
@@ -346,20 +347,20 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     void launched.result;
   };
   const addTerminalSurfaceStable = useStableCallback(addTerminalSurface);
-  const splitPanelTerminal = (direction: "horizontal" | "vertical" = "horizontal") => {
-    if (
-      !activeThreadRef ||
-      activeRightPanelSurface?.kind !== "terminal" ||
-      activeRightPanelSurface.terminalIds.length >= MAX_TERMINALS_PER_GROUP
-    ) {
+  const splitPanelTerminal = (
+    direction: "horizontal" | "vertical" = "horizontal",
+    requestedSurfaceId?: string,
+  ) => {
+    const surfaceId = requestedSurfaceId ?? activeRightPanelSurface?.id;
+    if (!activeThreadRef || !surfaceId) return;
+    const store = useRightPanelStore.getState();
+    const surface = selectThreadRightPanelState(store.byThreadKey, activeThreadRef).surfaces.find(
+      (entry) => entry.id === surfaceId,
+    );
+    if (surface?.kind !== "terminal" || surface.terminalIds.length >= MAX_TERMINALS_PER_GROUP)
       return;
-    }
-    const surfaceId = activeRightPanelSurface.id;
     const launched = terminalActions.launchTerminal({
-      place: (terminalId) =>
-        useRightPanelStore
-          .getState()
-          .splitTerminal(activeThreadRef, surfaceId, terminalId, direction),
+      place: (terminalId) => store.splitTerminal(activeThreadRef, surfaceId, terminalId, direction),
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
@@ -370,11 +371,12 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     splitPanelTerminal("vertical");
   };
   const splitPanelTerminalVerticalStable = useStableCallback(splitPanelTerminalVertical);
-  const activatePanelTerminal = (terminalId: string) => {
-    if (!activeThreadRef || activeRightPanelSurface?.kind !== "terminal") return;
-    useRightPanelStore
-      .getState()
-      .activateTerminal(activeThreadRef, activeRightPanelSurface.id, terminalId);
+  const activatePanelTerminal = (terminalId: string, requestedSurfaceId?: string) => {
+    const surfaceId =
+      requestedSurfaceId ??
+      (activeRightPanelSurface?.kind === "terminal" ? activeRightPanelSurface.id : undefined);
+    if (!activeThreadRef || !surfaceId) return;
+    useRightPanelStore.getState().activateTerminal(activeThreadRef, surfaceId, terminalId);
     focusTerminal(activeThreadRef, terminalId);
   };
   const activatePanelTerminalStable = useStableCallback(activatePanelTerminal);
@@ -427,28 +429,48 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     },
     "terminal.previous": ({ terminalFocusOwner }) => {
       if (!activeThreadRef || !terminalFocusOwner) return false;
-      return cycleThreadTerminal(activeThreadRef, terminalFocusOwner, "previous");
+      return cycleThreadTerminal(
+        activeThreadRef,
+        terminalFocusOwner,
+        "previous",
+        focusedSplitTerminalSurfaceId(),
+      );
     },
     "terminal.next": ({ terminalFocusOwner }) => {
       if (!activeThreadRef || !terminalFocusOwner) return false;
-      return cycleThreadTerminal(activeThreadRef, terminalFocusOwner, "next");
+      return cycleThreadTerminal(
+        activeThreadRef,
+        terminalFocusOwner,
+        "next",
+        focusedSplitTerminalSurfaceId(),
+      );
     },
     "terminal.split": ({ terminalFocusOwner }) => {
       if (!hasTerminalWriteAccess()) return false;
-      if (terminalFocusOwner === "right-panel") return void splitPanelTerminal();
+      if (terminalFocusOwner === "right-panel")
+        return void splitPanelTerminal("horizontal", focusedSplitTerminalSurfaceId());
       openTerminalIfClosed();
       splitTerminal();
     },
     "terminal.splitVertical": ({ terminalFocusOwner }) => {
       if (!hasTerminalWriteAccess()) return false;
-      if (terminalFocusOwner === "right-panel") return void splitPanelTerminal("vertical");
+      if (terminalFocusOwner === "right-panel")
+        return void splitPanelTerminal("vertical", focusedSplitTerminalSurfaceId());
       openTerminalIfClosed();
       splitTerminal("vertical");
     },
     "terminal.close": ({ terminalFocusOwner }) => {
       if (!hasTerminalWriteAccess()) return false;
-      if (terminalFocusOwner === "right-panel" && activeRightPanelSurface?.kind === "terminal") {
-        requestClosePanelTerminal(activeRightPanelSurface.activeTerminalId);
+      if (terminalFocusOwner === "right-panel") {
+        const splitSurfaceId = focusedSplitTerminalSurfaceId();
+        const surface =
+          splitSurfaceId === undefined
+            ? activeRightPanelSurface
+            : selectThreadRightPanelState(
+                useRightPanelStore.getState().byThreadKey,
+                activeThreadRef,
+              ).surfaces.find((entry) => entry.id === splitSurfaceId);
+        if (surface?.kind === "terminal") requestClosePanelTerminal(surface.activeTerminalId);
         return;
       }
       if (terminalUiState.terminalOpen) requestCloseTerminal(terminalUiState.activeTerminalId);

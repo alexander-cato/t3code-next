@@ -2,7 +2,14 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { Columns2Icon, Maximize2Icon, PanelTopIcon, XIcon } from "lucide-react";
+import {
+  Columns2Icon,
+  Maximize2Icon,
+  PanelRightIcon,
+  PanelTopIcon,
+  Rows2Icon,
+  XIcon,
+} from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -13,6 +20,7 @@ import {
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { isElectron } from "../../env";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useResizeDrag } from "../../hooks/useResizeDrag";
 import { observeResize } from "../../lib/observeResize";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -24,14 +32,16 @@ import {
   openThreadInSplit,
   promoteSplitPane,
 } from "../../workspaceActions";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { updateWorkspaceLayout, useWorkspaceLayoutStore } from "../../workspaceLayoutStore";
 import {
-  MIN_PANE_WIDTH_PX,
-  resizePaneSizes,
-  updateWorkspaceLayout,
-  useWorkspaceLayoutStore,
-  visiblePaneCount,
-  visiblePaneSizes,
-} from "../../workspaceLayoutStore";
+  MAIN_PANE,
+  listWorkspacePanes,
+  measureWorkspace,
+  paneKey,
+  resizeWorkspaceSplit,
+  type WorkspacePane,
+} from "../../workspacePaneTree";
 import ChatView from "../ChatView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import {
@@ -44,141 +54,144 @@ import { ThreadActivityDot } from "./ThreadActivityDot";
 import { useOpenableThreadKeys } from "./useOpenableThreadKeys";
 import { SPLIT_PANE_THREAD_ATTRIBUTE } from "./WorkspaceNavigation";
 
-const KEYBOARD_RESIZE_STEP = 0.02;
+import { WorkspaceToolPanesContext } from "./workspaceToolPanes";
 
-/**
- * The routed thread with the split panes beside it. The main pane always renders through the same
- * element, so opening or closing a pane never remounts its chat. Panes that do not fit the width
- * wait off screen; the store keeps them for a wider window.
- */
+const KEYBOARD_RESIZE_STEP = 0.02;
+type WorkspaceDivider = ReturnType<typeof measureWorkspace>["dividers"][number];
+
 export function SplitThreadLayout({
   mainThreadKey,
   enabled,
   children,
 }: {
   readonly mainThreadKey: string | null;
-  /** False under Settings or Usage, where only the main thread stays mounted. */
   readonly enabled: boolean;
   readonly children: ReactNode;
 }) {
-  const storedPanes = useWorkspaceLayoutStore((state) => state.panes);
-  const storedSizes = useWorkspaceLayoutStore((state) => state.paneSizes);
-  const openablePanes = useOpenableThreadKeys(storedPanes);
+  const tree = useWorkspaceLayoutStore((state) => (enabled ? state.paneTree : MAIN_PANE));
+  const mainRef = mainThreadKey === null ? null : parseScopedThreadKey(mainThreadKey);
+  const panelSurfaces = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, enabled ? mainRef : null).surfaces,
+  );
+  const openable = useOpenableThreadKeys(
+    listWorkspacePanes(tree).flatMap((pane) => (pane.kind === "chat" ? [pane.threadKey] : [])),
+  );
   const containerRef = useRef<HTMLDivElement>(null);
-  const [fitCount, setFitCount] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [toolTargets, setToolTargets] = useState<ReadonlyMap<string, HTMLDivElement>>(
+    () => new Map(),
+  );
+  const [resize, setResize] = useState<{
+    split: WorkspaceDivider["split"];
+    fraction: number;
+  } | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the layout's width to know how many panes fit
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the space available to the splits
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
     return observeResize(element, (entries) => {
-      const entry = entries.at(-1);
-      if (entry) setFitCount(visiblePaneCount(Number.MAX_SAFE_INTEGER, entry.contentRect.width));
+      const rect = entries.at(-1)?.contentRect;
+      if (rect) setSize({ width: rect.width, height: rect.height });
     });
   }, []);
 
-  const shownPanes =
-    enabled && mainThreadKey !== null
-      ? storedPanes
-          .map((key, index) => ({ key, storeIndex: index + 1 }))
-          .filter(({ key }) => key !== mainThreadKey && openablePanes.includes(key))
-          .slice(0, fitCount)
-      : [];
-  const sizes = visiblePaneSizes(
-    [storedSizes[0] ?? 1, ...shownPanes.map(({ storeIndex }) => storedSizes[storeIndex] ?? 1)],
-    shownPanes.length,
+  const placed = measureWorkspace(
+    resize ? resizeWorkspaceSplit(tree, resize.split, resize.fraction) : tree,
+    size.width,
+    size.height,
+    (pane) => {
+      if (!enabled || mainThreadKey === null || pane.kind === "main") return false;
+      if (pane.kind === "chat") {
+        return pane.threadKey !== mainThreadKey && openable.includes(pane.threadKey);
+      }
+      return (
+        pane.threadKey === mainThreadKey &&
+        panelSurfaces.some((surface) => surface.id === pane.surfaceId && surface.kind === pane.kind)
+      );
+    },
   );
-  const split = shownPanes.length > 0;
-  const mainRef = mainThreadKey === null ? null : parseScopedThreadKey(mainThreadKey);
 
+  // Key each pane independently of the tree structure so splitting never remounts a chat.
   return (
     <div ref={containerRef} className="relative flex min-h-0 min-w-0 flex-1">
-      <div
-        data-split-main-pane
-        // Fixed titlebar controls inside the main chat stay over the main pane, not the last split.
-        className={cn("relative flex min-h-0 min-w-0 flex-col", split && "[contain:layout]")}
-        style={{ flex: `${sizes[0]} 1 0px`, minWidth: split ? MIN_PANE_WIDTH_PX : undefined }}
+      <WorkspaceToolPanesContext
+        value={enabled && mainRef ? { targets: toolTargets, container: containerRef } : null}
       >
-        {children}
-        {enabled && mainRef !== null ? (
-          <SplitDropZone environmentId={mainRef.environmentId} mainThreadKey={mainThreadKey} />
-        ) : null}
-      </div>
-      {shownPanes.map(({ key }, index) => (
-        <SplitPaneSlot
-          key={key}
-          threadKey={key}
-          sizes={sizes}
-          paneIndex={index + 1}
-          last={index === shownPanes.length - 1}
-          containerRef={containerRef}
-          onResize={(nextSizes) =>
-            commitVisibleSizes(nextSizes, [0, ...shownPanes.map(({ storeIndex }) => storeIndex)])
-          }
-        />
+        {placed.panes.map(({ pane, rect }) => {
+          const key = paneKey(pane);
+          const main = pane.kind === "main";
+          const split = placed.panes.length > 1;
+          const ownsTitleBarEnd = rect.top === 0 && rect.left + rect.width >= size.width - 1;
+          return (
+            <div
+              key={key}
+              data-split-main-pane={main || undefined}
+              className={cn(
+                "absolute flex min-h-0 min-w-0 flex-col",
+                split ? "[contain:layout]" : "inset-0",
+              )}
+              style={split ? rect : undefined}
+            >
+              {main ? (
+                children
+              ) : pane.kind === "chat" ? (
+                <SplitThreadPane threadKey={pane.threadKey} ownsTitleBarEnd={ownsTitleBarEnd} />
+              ) : (
+                <SplitToolPane
+                  pane={pane}
+                  ownsTitleBarEnd={ownsTitleBarEnd}
+                  setToolTargets={setToolTargets}
+                />
+              )}
+              {enabled && mainRef !== null ? (
+                <SplitDropZone environmentId={mainRef.environmentId} targetKey={key} />
+              ) : null}
+            </div>
+          );
+        })}
+      </WorkspaceToolPanesContext>
+      {placed.dividers.map((divider) => (
+        <SplitDivider key={divider.key} divider={divider} onPreview={setResize} />
       ))}
     </div>
   );
 }
 
-/** Writes the shown panes' widths back, keeping the share of panes too wide to show. */
-function commitVisibleSizes(visibleSizes: readonly number[], storeIndexes: readonly number[]) {
-  updateWorkspaceLayout((layout) => {
-    const shownTotal = storeIndexes.reduce((sum, index) => sum + (layout.paneSizes[index] ?? 0), 0);
-    if (!(shownTotal > 0)) return layout;
-    const paneSizes = [...layout.paneSizes];
-    storeIndexes.forEach((storeIndex, index) => {
-      paneSizes[storeIndex] = (visibleSizes[index] ?? 0) * shownTotal;
-    });
-    return { ...layout, paneSizes };
-  });
-}
-
-function SplitPaneSlot(props: {
-  readonly threadKey: string;
-  /** Width fractions of every shown pane, the main one first. */
-  readonly sizes: readonly number[];
-  /** This pane's index in `sizes`; its divider sits between it and the one before. */
-  readonly paneIndex: number;
-  readonly last: boolean;
-  readonly containerRef: React.RefObject<HTMLDivElement | null>;
-  readonly onResize: (sizes: number[]) => void;
+function SplitDivider({
+  divider,
+  onPreview,
+}: {
+  readonly divider: WorkspaceDivider;
+  readonly onPreview: (next: { split: WorkspaceDivider["split"]; fraction: number } | null) => void;
 }) {
   const gt = useGT();
-  const { sizes, paneIndex } = props;
-  const leftSize = sizes[paneIndex - 1]!;
-  const size = sizes[paneIndex]!;
-  const minFraction = () =>
-    MIN_PANE_WIDTH_PX / Math.max(props.containerRef.current?.getBoundingClientRect().width ?? 0, 1);
-  const drag = useResizeDrag<HTMLDivElement>((event) => {
-    const right = event.currentTarget.parentElement;
-    const left = right?.previousElementSibling;
-    if (!(right instanceof HTMLElement) || !(left instanceof HTMLElement)) return null;
-    const leftWidth = left.getBoundingClientRect().width;
-    const pairWidth = leftWidth + right.getBoundingClientRect().width;
-    const pairSize = leftSize + size;
-    const leftAt = (width: number) => (width / pairWidth) * pairSize;
+  const { position, size, min, max, rect } = divider;
+  const horizontal = divider.split.direction === "horizontal";
+  function commit(split: WorkspaceDivider["split"], fraction: number) {
+    updateWorkspaceLayout((layout) => ({
+      ...layout,
+      paneTree: resizeWorkspaceSplit(layout.paneTree, split, fraction),
+    }));
+  }
+  const drag = useResizeDrag<HTMLDivElement>(() => {
+    // The projected divider changes during a drag. Pointer-down captures the saved branch.
+    const split = divider.split;
+    if (max <= min) return null;
     return {
-      width: leftWidth,
+      width: position,
       edge: "right",
-      bounds: { min: MIN_PANE_WIDTH_PX, max: pairWidth - MIN_PANE_WIDTH_PX },
-      // Writes the flex weights straight to the two panes, so the chats do not re-render per frame.
-      resize: (width) => {
-        left.style.flexGrow = String(leftAt(width));
-        right.style.flexGrow = String(pairSize - leftAt(width));
-        return width;
+      axis: horizontal ? "x" : "y",
+      focusHandle: true,
+      bounds: { min, max },
+      resize: (length) => {
+        onPreview({ split, fraction: length / size });
+        return length;
       },
-      finish: (width, moved) => {
-        if (moved)
-          props.onResize(
-            sizes.with(paneIndex - 1, leftAt(width)).with(paneIndex, pairSize - leftAt(width)),
-          );
+      finish: (length, moved) => {
+        if (moved) commit(split, length / size);
       },
-      cleanup: (committed) => {
-        if (committed) return;
-        left.style.flexGrow = String(leftSize);
-        right.style.flexGrow = String(size);
-      },
+      cleanup: () => onPreview(null),
     };
   });
   const handlers = {
@@ -190,35 +203,100 @@ function SplitPaneSlot(props: {
     onLostPointerCapture: drag.onLostPointerCapture,
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const backwards = horizontal ? "ArrowLeft" : "ArrowUp";
+    const forwards = horizontal ? "ArrowRight" : "ArrowDown";
+    if (event.key !== backwards && event.key !== forwards) return;
     event.preventDefault();
-    const step = event.key === "ArrowLeft" ? -KEYBOARD_RESIZE_STEP : KEYBOARD_RESIZE_STEP;
-    props.onResize(resizePaneSizes(sizes, paneIndex - 1, step, minFraction()));
+    event.stopPropagation();
+    const delta = size * KEYBOARD_RESIZE_STEP * (event.key === backwards ? -1 : 1);
+    const next = Math.min(max, Math.max(min, position + delta));
+    if (next !== position) commit(divider.split, next / size);
   };
   return (
     <div
-      className="relative flex min-h-0 min-w-0 flex-col border-l border-border"
-      style={{ flex: `${size} 1 0px`, minWidth: MIN_PANE_WIDTH_PX }}
+      role="separator"
+      tabIndex={0}
+      aria-orientation={horizontal ? "vertical" : "horizontal"}
+      aria-label={gt`Resize split view`}
+      aria-valuemin={Math.round((min / size) * 100)}
+      aria-valuemax={Math.round((max / size) * 100)}
+      aria-valuenow={Math.round((position / size) * 100)}
+      className={cn(
+        "group absolute z-40 touch-none select-none outline-none",
+        horizontal ? "-ml-1 cursor-col-resize" : "-mt-1 cursor-row-resize",
+      )}
+      style={horizontal ? { ...rect, width: 8 } : { ...rect, height: 8 }}
+      {...handlers}
+      onKeyDown={onKeyDown}
     >
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-label={gt`Resize split view`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round((leftSize / (leftSize + size)) * 100)}
-        className="group absolute inset-y-0 -left-1 z-40 w-2 cursor-col-resize touch-none select-none outline-none"
-        {...handlers}
-        onKeyDown={onKeyDown}
-      >
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors duration-150 group-hover:bg-primary/50 group-focus-visible:bg-primary/60 group-active:bg-primary/60"
-        />
-      </div>
-      <SplitThreadPane threadKey={props.threadKey} ownsTitleBarEnd={props.last} />
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute bg-border group-hover:bg-primary/50 group-focus-visible:bg-primary/60 group-active:bg-primary/60",
+          horizontal ? "inset-y-0 left-1/2 w-px" : "inset-x-0 top-1/2 h-px",
+        )}
+      />
     </div>
+  );
+}
+
+function SplitToolPane({
+  pane,
+  ownsTitleBarEnd,
+  setToolTargets,
+}: {
+  readonly pane: Extract<WorkspacePane, { surfaceId: string }>;
+  readonly ownsTitleBarEnd: boolean;
+  readonly setToolTargets: React.Dispatch<
+    React.SetStateAction<ReadonlyMap<string, HTMLDivElement>>
+  >;
+}) {
+  const gt = useGT();
+  const title =
+    pane.kind === "terminal" ? gt`Terminal` : pane.kind === "preview" ? gt`Browser` : gt`Changes`;
+  const { surfaceId } = pane;
+  const registerTarget = useStableCallback((element: HTMLDivElement | null) => {
+    setToolTargets((previous) => {
+      if (element === null ? !previous.has(surfaceId) : previous.get(surfaceId) === element) {
+        return previous;
+      }
+      const next = new Map(previous);
+      if (element) next.set(surfaceId, element);
+      else next.delete(surfaceId);
+      return next;
+    });
+  });
+  function returnToPanel() {
+    closeSplitPane(paneKey(pane));
+    const ref = parseScopedThreadKey(pane.threadKey);
+    if (ref) useRightPanelStore.getState().activateSurface(ref, surfaceId);
+  }
+  return (
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={title}>
+      <header
+        className={cn(
+          "flex h-[var(--workspace-topbar-height)] shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3",
+          isElectron && ownsTitleBarEnd && "wco:pr-(--workspace-native-controls-inset)",
+        )}
+      >
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={gt`Return to right panel`}
+          title={gt`Return to right panel`}
+          onClick={returnToPanel}
+        >
+          <PanelRightIcon />
+        </Button>
+      </header>
+      <div
+        ref={registerTarget}
+        data-workspace-terminal-surface={pane.kind === "terminal" ? surfaceId : undefined}
+        tabIndex={-1}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      />
+    </section>
   );
 }
 
@@ -300,30 +378,21 @@ function SplitThreadPane(props: {
   );
 }
 
-/**
- * While a thread is dragged out of the sidebar or palette, the main pane's top edge opens it in a
- * new tab and its right edge opens it beside.
- */
 function SplitDropZone({
   environmentId,
-  mainThreadKey,
+  targetKey,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly mainThreadKey: string | null;
+  readonly targetKey: string;
 }) {
   const dragging = useThreadContextDragActive();
   return dragging ? (
     <>
-      <WorkspaceDropTarget
-        environmentId={environmentId}
-        targetKey={`tab:${mainThreadKey ?? ""}`}
-        placement="tab"
-      />
-      <WorkspaceDropTarget
-        environmentId={environmentId}
-        targetKey={`split:${mainThreadKey ?? ""}`}
-        placement="split"
-      />
+      {targetKey === "main" ? (
+        <WorkspaceDropTarget environmentId={environmentId} targetKey={targetKey} placement="tab" />
+      ) : null}
+      <WorkspaceDropTarget environmentId={environmentId} targetKey={targetKey} placement="right" />
+      <WorkspaceDropTarget environmentId={environmentId} targetKey={targetKey} placement="below" />
     </>
   ) : null;
 }
@@ -335,35 +404,39 @@ function WorkspaceDropTarget({
 }: {
   readonly environmentId: EnvironmentId;
   readonly targetKey: string;
-  readonly placement: "tab" | "split";
+  readonly placement: "tab" | "right" | "below";
 }) {
   const gt = useGT();
   const router = useRouter();
   const targetRef = useRef<HTMLDivElement>(null);
-  useThreadContextDrop(targetRef, environmentId, targetKey, (refs) => {
+  useThreadContextDrop(targetRef, environmentId, JSON.stringify([targetKey, placement]), (refs) => {
     const ref: ScopedThreadRef | undefined = refs[0];
     if (!ref) return;
     if (placement === "tab") openThreadInNewTab(router, ref);
-    else openThreadInSplit(router, ref);
+    else
+      openThreadInSplit(router, ref, placement === "right" ? "horizontal" : "vertical", targetKey);
   });
+  const Icon =
+    placement === "tab" ? PanelTopIcon : placement === "right" ? Columns2Icon : Rows2Icon;
   return (
     <div
       ref={targetRef}
       {...threadContextDropTargetProps()}
       className={cn(
         "absolute z-30 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary/40 bg-background/80 text-sm text-muted-foreground backdrop-blur-sm data-[thread-context-over=true]:border-primary data-[thread-context-over=true]:bg-primary/10 data-[thread-context-over=true]:text-foreground",
-        placement === "tab"
-          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[calc(min(max(25%,7rem),18rem)+1rem)] left-2 h-12"
-          : "inset-y-2 right-2 w-1/4 min-w-28 max-w-72 flex-col",
+        placement === "tab" &&
+          "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[calc(min(max(25%,7rem),18rem)+1rem)] left-2 h-12",
+        placement === "right" && "top-2 right-2 bottom-2 w-1/4 min-w-28 max-w-72 flex-col",
+        placement === "below" && "right-[calc(min(max(25%,7rem),18rem)+1rem)] bottom-2 left-2 h-14",
       )}
     >
-      {placement === "tab" ? (
-        <PanelTopIcon className="size-5" />
-      ) : (
-        <Columns2Icon className="size-5" />
-      )}
+      <Icon className="size-5" />
       <span className="px-3 text-center">
-        {placement === "tab" ? gt`Drop to open in a new tab` : gt`Drop to open beside`}
+        {placement === "tab"
+          ? gt`Drop to open in a new tab`
+          : placement === "right"
+            ? gt`Drop to open beside`
+            : gt`Drop to open below`}
       </span>
     </div>
   );

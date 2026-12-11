@@ -15,7 +15,7 @@ import { msg } from "gt-react";
 import { stackedThreadToast, toastManager } from "./components/ui/toast";
 import { m } from "./i18n/messages";
 import { nextNeedsYou, rankNeedsYou, type NeedsYouEntry } from "./needsYou";
-import { useRightPanelStore } from "./rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readDelegatedUnderParent, readThreadShell, readThreadShells } from "./state/entities";
 import { environmentThreadShells } from "./state/threads";
@@ -30,6 +30,18 @@ import {
   splitCandidate,
   updateWorkspaceLayout,
 } from "./workspaceLayoutStore";
+
+import type { WorkspaceToolSurface } from "./components/workspace/workspaceToolPanes";
+import {
+  filterWorkspacePanes,
+  listWorkspacePanes,
+  measureWorkspace,
+  paneKey,
+  replaceWorkspacePane,
+  splitWorkspacePane,
+  type SplitDirection,
+  type WorkspacePane,
+} from "./workspacePaneTree";
 
 export function routeThreadKey(router: AnyRouter): string | null {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
@@ -62,14 +74,19 @@ export function openThreadInNewTab(router: AnyRouter, ref: ScopedThreadRef): voi
 }
 
 /** Opens `ref` beside the main thread; with no thread routed, it simply becomes the main one. */
-export function openThreadInSplit(router: AnyRouter, ref: ScopedThreadRef): void {
+export function openThreadInSplit(
+  router: AnyRouter,
+  ref: ScopedThreadRef,
+  direction?: SplitDirection,
+  target?: string,
+): void {
   const key = scopedThreadKey(ref);
   const current = routeThreadKey(router);
   if (current === null) {
     navigateToThreadKey(router, key);
     return;
   }
-  updateWorkspaceLayout((layout) => openPane(layout, key, current));
+  updateWorkspaceLayout((layout) => openPane(layout, key, current, direction, target));
 }
 
 /** Splits with the next tab or the latest visited thread; says so when there is none. */
@@ -90,6 +107,51 @@ export function splitWithNextThread(router: AnyRouter): void {
     return;
   }
   updateWorkspaceLayout((layout) => openPane(layout, candidate, current));
+}
+
+export function splitRightPanelSurface(
+  ref: ScopedThreadRef,
+  surface: WorkspaceToolSurface,
+  direction: SplitDirection,
+  bounds: { width: number; height: number },
+): void {
+  const threadKey = scopedThreadKey(ref);
+  const store = useRightPanelStore.getState();
+  const panel = selectThreadRightPanelState(store.byThreadKey, ref);
+  if (!panel.surfaces.some((entry) => entry.id === surface.id)) return;
+  const pane: WorkspacePane = { kind: surface.kind, threadKey, surfaceId: surface.id };
+  const layout = readWorkspaceLayout();
+  const available = filterWorkspacePanes(
+    layout.paneTree,
+    (entry) =>
+      entry.kind === "main" ||
+      entry.kind === "chat" ||
+      store.byThreadKey[entry.threadKey]?.surfaces.some((tab) => tab.id === entry.surfaceId) ===
+        true,
+  );
+  const remaining = replaceWorkspacePane(available, paneKey(pane), null);
+  const paneTree = splitWorkspacePane(remaining, pane, direction, "main");
+  const { panes } = measureWorkspace(paneTree, bounds.width, bounds.height, (entry) =>
+    entry.kind === "chat"
+      ? entry.threadKey !== threadKey && isOpenableThreadKey(entry.threadKey)
+      : entry.kind !== "main" && entry.threadKey === threadKey,
+  );
+  if (!panes.some((entry) => entry.pane === pane)) {
+    toastManager.add(
+      stackedThreadToast({ type: "info", title: m(msg("Close a split pane to make room.")) }),
+    );
+    return;
+  }
+  updateWorkspaceLayout(() => ({ ...layout, paneTree }));
+  const splitIds = new Set(
+    listWorkspacePanes(paneTree).flatMap((entry) =>
+      "surfaceId" in entry && entry.threadKey === threadKey ? [entry.surfaceId] : [],
+    ),
+  );
+  if (panel.activeSurfaceId !== null && !splitIds.has(panel.activeSurfaceId)) return;
+  const fallback = panel.surfaces.find((entry) => !splitIds.has(entry.id));
+  if (fallback) store.activateSurface(ref, fallback.id);
+  else store.close(ref);
 }
 
 export function closeSplitPane(key: string): void {

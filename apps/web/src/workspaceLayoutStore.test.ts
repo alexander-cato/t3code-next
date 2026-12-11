@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   EMPTY_WORKSPACE_LAYOUT,
-  MAX_SPLIT_PANES,
   adjacentTab,
   closePane,
   closeTab,
@@ -10,12 +9,20 @@ import {
   followRoute,
   openPane,
   openTab,
-  resizePaneSizes,
   splitCandidate,
-  visiblePaneCount,
-  visiblePaneSizes,
   type WorkspaceLayout,
 } from "./workspaceLayoutStore";
+
+import {
+  MAIN_PANE,
+  MAX_SPLIT_PANES,
+  listWorkspacePanes,
+  measureWorkspace,
+  migrateWorkspacePanes,
+  paneKey,
+  replaceWorkspacePane,
+  splitWorkspacePane,
+} from "./workspacePaneTree";
 
 const A = "env:a";
 const B = "env:b";
@@ -47,15 +54,21 @@ describe("followRoute", () => {
   });
 
   it("swaps a pane with the main thread when the pane's thread is routed", () => {
-    const next = followRoute(layout({ panes: [B, C], paneSizes: [0.5, 0.3, 0.2] }), A, B);
-    expect(next.panes).toEqual([A, C]);
-    expect(next.paneSizes).toEqual([0.5, 0.3, 0.2]);
+    const next = followRoute(
+      layout({ paneTree: migrateWorkspacePanes([B, C], [0.5, 0.3, 0.2]) }),
+      A,
+      B,
+    );
+    expect(next.paneTree).toEqual(migrateWorkspacePanes([A, C], [0.5, 0.3, 0.2]));
   });
 
   it("drops the pane when there is no main thread to swap in", () => {
-    const next = followRoute(layout({ panes: [B, C], paneSizes: [0.5, 0.3, 0.2] }), null, B);
-    expect(next.panes).toEqual([C]);
-    expect(next.paneSizes).toEqual([0.5, 0.5]);
+    const next = followRoute(
+      layout({ paneTree: migrateWorkspacePanes([B, C], [0.5, 0.3, 0.2]) }),
+      null,
+      B,
+    );
+    expect(next.paneTree).toEqual(migrateWorkspacePanes([C], [0.8, 0.2]));
   });
 });
 
@@ -94,11 +107,13 @@ describe("tabs", () => {
 describe("split panes", () => {
   it("opens panes to the right with equal widths, never the main thread twice", () => {
     const one = openPane(EMPTY_WORKSPACE_LAYOUT, B, A);
-    expect(one.panes).toEqual([B]);
-    expect(one.paneSizes).toEqual([0.5, 0.5]);
+    expect(one.paneTree).toEqual(migrateWorkspacePanes([B], [0.5, 0.5]));
     expect(openPane(one, A, A)).toBe(one);
     expect(openPane(one, B, A)).toBe(one);
-    expect(closePane(openPane(one, C, A), B).panes).toEqual([C]);
+    expect(listWorkspacePanes(closePane(openPane(one, C, A), B).paneTree).map(paneKey)).toEqual([
+      "main",
+      C,
+    ]);
   });
 
   it("stops at the pane limit", () => {
@@ -106,27 +121,46 @@ describe("split panes", () => {
     for (let index = 0; index <= MAX_SPLIT_PANES; index += 1) {
       next = openPane(next, `env:pane-${index}`, A);
     }
-    expect(next.panes).toHaveLength(MAX_SPLIT_PANES);
+    expect(listWorkspacePanes(next.paneTree)).toHaveLength(MAX_SPLIT_PANES + 1);
   });
 
   it("picks the next tab, then the latest visit, that is not already on screen", () => {
-    const tabs = layout({ tabs: [A, B, C], panes: [B], recent: [A, D] });
+    const tabs = layout({
+      tabs: [A, B, C],
+      paneTree: migrateWorkspacePanes([B], [0.5, 0.5]),
+      recent: [A, D],
+    });
     expect(splitCandidate(tabs, A, () => true)).toBe(C);
     expect(splitCandidate(layout({ recent: [A, B, D] }), A, (key) => key !== B)).toBe(D);
     expect(splitCandidate(layout({ recent: [A] }), A, () => true)).toBeNull();
   });
 
-  it("moves only the divider's two neighbours, and keeps both above the minimum", () => {
-    expect(resizePaneSizes([0.4, 0.3, 0.3], 1, 0.1, 0.1)).toEqual([0.4, 0.4, 0.19999999999999996]);
-    expect(resizePaneSizes([0.5, 0.5], 0, 0.9, 0.2)).toEqual([0.8, 0.19999999999999996]);
-    expect(resizePaneSizes([0.5, 0.5], 0, -0.9, 0.2)).toEqual([0.2, 0.8]);
+  it("keeps a vertical split beside the main chat and collapses its branch when a pane closes", () => {
+    const chat = { kind: "chat", threadKey: B } as const;
+    const terminal = { kind: "terminal", threadKey: A, surfaceId: "terminal:one" } as const;
+    const sideBySide = splitWorkspacePane(MAIN_PANE, chat, "horizontal", "main");
+    const nested = splitWorkspacePane(sideBySide, terminal, "vertical", B);
+    const { panes, dividers } = measureWorkspace(nested, 1200, 600, () => true);
+    expect(panes.map(({ pane, rect }) => [pane.kind, rect])).toEqual([
+      ["main", { left: 0, top: 0, width: 600, height: 600 }],
+      ["chat", { left: 600, top: 0, width: 600, height: 300 }],
+      ["terminal", { left: 600, top: 300, width: 600, height: 300 }],
+    ]);
+    expect(dividers.map(({ split }) => split.direction)).toEqual(["horizontal", "vertical"]);
+    expect(replaceWorkspacePane(nested, paneKey(terminal), null)).toEqual(sideBySide);
+    expect(
+      measureWorkspace(nested, 600, 600, () => true).panes.map(({ pane }) => pane.kind),
+    ).toEqual(["main"]);
+    expect(
+      measureWorkspace(nested, 1200, 380, () => true).panes.map(({ pane }) => pane.kind),
+    ).toEqual(["main", "chat"]);
   });
 
-  it("fits only as many panes as stay usable, and rescales the shown ones", () => {
-    expect(visiblePaneCount(3, 700)).toBe(1);
-    expect(visiblePaneCount(3, 300)).toBe(0);
-    expect(visiblePaneCount(2, 4000)).toBe(2);
-    expect(visiblePaneSizes([0.5, 0.25, 0.25], 1)).toEqual([2 / 3, 1 / 3]);
+  it("restores the measured widths from a saved row of chat panes", () => {
+    const tree = decodeWorkspaceLayout({ panes: [B, C], paneSizes: [0.5, 0.3, 0.2] }).paneTree;
+    expect(
+      measureWorkspace(tree, 2000, 600, () => true).panes.map(({ rect }) => rect.width),
+    ).toEqual([1000, 600, 400]);
   });
 });
 
@@ -139,7 +173,7 @@ describe("decodeWorkspaceLayout", () => {
         paneSizes: [1],
         recent: [D, 7],
       }),
-    ).toEqual({ tabs: [A, B], panes: [C], paneSizes: [0.5, 0.5], recent: [D] });
+    ).toEqual({ tabs: [A, B], paneTree: migrateWorkspacePanes([C], [1, 1]), recent: [D] });
   });
 
   it("turns a lone tab or garbage into the empty layout", () => {

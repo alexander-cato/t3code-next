@@ -56,7 +56,6 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { OrchestratorStanding } from "./orchestrator/OrchestratorStanding";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
-import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -67,6 +66,18 @@ import {
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import {
+  RightPanelSurfaceContent,
+  type RightPanelSurfaceContentProps,
+} from "./chat/RightPanelSurfaceContent";
+import { createPortal } from "react-dom";
+import { closeSplitPane, splitRightPanelSurface } from "../workspaceActions";
+import {
+  WorkspaceToolPanesContext,
+  type WorkspaceToolSurface,
+} from "./workspace/workspaceToolPanes";
+import { toolPaneKey, type SplitDirection } from "../workspacePaneTree";
+import { Button } from "./ui/button";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
@@ -223,6 +234,7 @@ import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
+  type RightPanelSurface,
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
@@ -1326,6 +1338,15 @@ export default function ChatView(props: ChatViewProps) {
     selectActiveRightPanel(state.byThreadKey, activeThreadRef),
   );
   const diffOpen = activeRightPanelKind === "diff";
+  const toolPanes = use(WorkspaceToolPanesContext);
+  const splitToolTargets = toolPanes?.targets;
+  const openSurfaceInSplit = useStableCallback(
+    (surface: WorkspaceToolSurface, direction: SplitDirection) => {
+      const bounds = toolPanes?.container.current?.getBoundingClientRect();
+      if (activeThreadRef && bounds)
+        splitRightPanelSurface(activeThreadRef, surface, direction, bounds);
+    },
+  );
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
@@ -2868,6 +2889,15 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectCwd,
     onDiffPanelOpen,
   });
+  const activateWorkspaceSurface = useStableCallback((surface: RightPanelSurface) => {
+    const target = splitToolTargets?.get(surface.id);
+    if (target && activeThreadRef) {
+      useRightPanelStore.getState().close(activeThreadRef);
+      target.focus();
+      return;
+    }
+    activateRightPanelSurfaceStable(surface);
+  });
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,
@@ -3985,65 +4015,96 @@ export default function ChatView(props: ChatViewProps) {
     return embedded ? null : <NoActiveThreadState />;
   }
 
-  const rightPanelContent = activeThreadRef ? (
-    <RightPanelSurfaceContent
-      surface={renderedRightPanelSurface}
-      surfaces={renderedRightPanelSurfaces}
-      activeSurfaceId={activeRightPanelSurface?.id ?? null}
-      threadRef={activeThreadRef}
-      environmentId={activeThread.environmentId}
-      visible={rightPanelOpen}
-      composerDraftTarget={composerDraftTarget}
-      keybindings={keybindings}
-      previewScripts={activeProject ? activeProjectScripts : undefined}
-      workspaceMutationId={workspaceMutationId}
-      workspaceRevision={workspaceRevision.revision}
-      getShortcutContext={getShortcutContextStable}
-      onSendAnnotation={sendPreviewAnnotationStable}
-      onCloseSurface={closeRightPanelSurface}
-      sideChatParentPanel={sideChatParentPanel}
-      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
-      onOpenInMainView={openSurfaceInMainView}
-      terminal={{
-        launchContext: activeTerminalLaunchContext ?? null,
+  const rightPanelTerminal = {
+    launchContext: activeTerminalLaunchContext ?? null,
+    keybindings,
+    onAddTerminalContext: addTerminalContextToDraftStable,
+    onSplitTerminal: splitPanelTerminalStable,
+    onSplitTerminalVertical: splitPanelTerminalVerticalStable,
+    onNewTerminal: addTerminalSurfaceStable,
+    onActiveTerminalChange: activatePanelTerminalStable,
+    onCloseTerminal: closePanelTerminalStable,
+    splitShortcutLabel: splitTerminalShortcutLabel ?? undefined,
+    splitVerticalShortcutLabel: splitTerminalVerticalShortcutLabel ?? undefined,
+    newShortcutLabel: newTerminalShortcutLabel ?? undefined,
+    closeShortcutLabel: closeTerminalShortcutLabel ?? undefined,
+  };
+  const rightPanelContent: RightPanelSurfaceContentProps | null = activeThreadRef
+    ? {
+        surface: renderedRightPanelSurface,
+        surfaces: renderedRightPanelSurfaces,
+        activeSurfaceId: activeRightPanelSurface?.id ?? null,
+        threadRef: activeThreadRef,
+        environmentId: activeThread.environmentId,
+        visible: rightPanelOpen,
+        composerDraftTarget: composerDraftTarget,
         keybindings,
-        onAddTerminalContext: addTerminalContextToDraftStable,
-        onSplitTerminal: splitPanelTerminalStable,
-        onSplitTerminalVertical: splitPanelTerminalVerticalStable,
-        onNewTerminal: addTerminalSurfaceStable,
-        onActiveTerminalChange: activatePanelTerminalStable,
-        onCloseTerminal: closePanelTerminalStable,
-        splitShortcutLabel: splitTerminalShortcutLabel ?? undefined,
-        splitVerticalShortcutLabel: splitTerminalVerticalShortcutLabel ?? undefined,
-        newShortcutLabel: newTerminalShortcutLabel ?? undefined,
-        closeShortcutLabel: closeTerminalShortcutLabel ?? undefined,
-      }}
-      pullRequest={{
-        capabilityKnown: pullRequestsCapabilityKnown,
-        supported: supportsPullRequests,
-        projectId: activeThread.projectId,
-        pullRequests: visiblePullRequests,
-        linkedPullRequest: linkedThreadPullRequest,
-        branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
-        onBack:
-          pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
-            ? addPullRequestsSurfaceStable
-            : undefined,
-      }}
-      orchestratorProject={isOrchestratorChat ? activeProjectRef : null}
-      issuesSupported={serverConfig?.environment.capabilities.issues === true}
-      files={{
-        projectId: activeProject?.id,
-        projectName: activeProject?.title ?? null,
-        workspaceRoot: activeWorkspaceRoot,
-        availableEditors,
-        pendingSurfaceIds: pendingFileSurfaceIds,
-        onOpenFile: openFileSurfaceStable,
-        onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
-        onPendingChange: handleFilePendingChangeStable,
-      }}
-    />
-  ) : null;
+        previewScripts: activeProject ? activeProjectScripts : undefined,
+        workspaceMutationId: workspaceMutationId,
+        workspaceRevision: workspaceRevision.revision,
+        getShortcutContext: getShortcutContextStable,
+        onSendAnnotation: sendPreviewAnnotationStable,
+        onCloseSurface: closeRightPanelSurface,
+        sideChatParentPanel,
+        onBackToSubagents: subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined,
+        onOpenInMainView: openSurfaceInMainView,
+        terminal: rightPanelTerminal,
+        pullRequest: {
+          capabilityKnown: pullRequestsCapabilityKnown,
+          supported: supportsPullRequests,
+          projectId: activeThread.projectId,
+          pullRequests: visiblePullRequests,
+          linkedPullRequest: linkedThreadPullRequest,
+          branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+          onBack:
+            pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
+              ? addPullRequestsSurfaceStable
+              : undefined,
+        },
+        orchestratorProject: isOrchestratorChat ? activeProjectRef : null,
+        issuesSupported: serverConfig?.environment.capabilities.issues === true,
+        files: {
+          projectId: activeProject?.id,
+          projectName: activeProject?.title ?? null,
+          workspaceRoot: activeWorkspaceRoot,
+          availableEditors,
+          pendingSurfaceIds: pendingFileSurfaceIds,
+          onOpenFile: openFileSurfaceStable,
+          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
+          onPendingChange: handleFilePendingChangeStable,
+        },
+      }
+    : null;
+  const splitToolPortals =
+    !embedded && rightPanelContent && splitToolTargets?.size
+      ? rightPanelState.surfaces.map((surface) => {
+          const target = splitToolTargets.get(surface.id);
+          if (!target) return null;
+          return createPortal(
+            <RightPanelSurfaceContent
+              {...rightPanelContent}
+              surface={surface}
+              surfaces={[]}
+              activeSurfaceId={surface.id}
+              visible
+              terminal={
+                surface.kind === "terminal"
+                  ? {
+                      ...rightPanelTerminal,
+                      onSplitTerminal: () => splitPanelTerminalStable("horizontal", surface.id),
+                      onSplitTerminalVertical: () =>
+                        splitPanelTerminalStable("vertical", surface.id),
+                      onActiveTerminalChange: (terminalId) =>
+                        activatePanelTerminalStable(terminalId, surface.id),
+                    }
+                  : rightPanelTerminal
+              }
+            />,
+            target,
+            surface.id,
+          );
+        })
+      : null;
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
@@ -4896,11 +4957,12 @@ export default function ChatView(props: ChatViewProps) {
           desktopByTabId={activePreviewState.desktopByTabId}
           previewRuntimeTabId={resolvePreviewRuntimeTabId}
           terminalLabelsById={activeTerminalLabelsById}
-          onActivate={activateRightPanelSurfaceStable}
+          onActivate={activateWorkspaceSurface}
           onKeepFile={keepFileSurfaceStable}
           onCloseSurface={closeRightPanelSurfaceStable}
           onCloseSelectedSurfaces={closeSelectedRightPanelSurfaces}
           onOpenInMainView={openSurfaceInMainView}
+          {...(splitToolTargets && isServerThread ? { onSplitSurface: openSurfaceInSplit } : {})}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
               useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
@@ -4937,9 +4999,27 @@ export default function ChatView(props: ChatViewProps) {
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
-          {rightPanelContent}
+          {renderedRightPanelSurface && splitToolTargets?.has(renderedRightPanelSurface.id) ? (
+            <div className="flex flex-1 items-center justify-center">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  closeSplitPane(
+                    toolPaneKey(scopedThreadKey(activeThreadRef), renderedRightPanelSurface.id),
+                  )
+                }
+              >
+                {gt`Return to right panel`}
+              </Button>
+            </div>
+          ) : rightPanelContent ? (
+            <RightPanelSurfaceContent {...rightPanelContent} />
+          ) : null}
         </ChatRightPanel>
       ) : null}
+
+      {splitToolPortals}
 
       <RevertConfirmHost
         threadKey={routeThreadKey}

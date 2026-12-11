@@ -144,6 +144,9 @@ import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
+import { canSplitSurface, type WorkspaceToolSurface } from "./workspace/workspaceToolPanes";
+import type { SplitDirection } from "../workspacePaneTree";
+
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
 }
@@ -179,6 +182,7 @@ export interface RightPanelTabsProps {
   onOpenInMainView?: (
     surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
   ) => void;
+  onSplitSurface?: (surface: WorkspaceToolSurface, direction: SplitDirection) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -277,6 +281,8 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   | "open-in-main-view"
+  | "split-right"
+  | "split-below"
   | "keep-open"
   | "rename"
   | "copy-path"
@@ -1696,6 +1702,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
+    if (props.onSplitSurface && canSplitSurface(surface)) {
+      items.push(
+        { id: "split-right", label: gt`Split right` },
+        { id: "split-below", label: gt`Split below` },
+      );
+    }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
     }
@@ -1754,6 +1766,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);
+        }
+        break;
+      case "split-right":
+      case "split-below":
+        if (canSplitSurface(surface)) {
+          props.onSplitSurface?.(surface, action === "split-right" ? "horizontal" : "vertical");
         }
         break;
       case "keep-open":

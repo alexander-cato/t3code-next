@@ -15,6 +15,11 @@ export function getTerminalFocusOwner(): TerminalFocusOwner | null {
   return null;
 }
 
+export function focusedSplitTerminalSurfaceId(): string | undefined {
+  return document.activeElement?.closest<HTMLElement>("[data-workspace-terminal-surface]")?.dataset
+    .workspaceTerminalSurface;
+}
+
 export function isTerminalFocused(): boolean {
   return getTerminalFocusOwner() !== null;
 }
