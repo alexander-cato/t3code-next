@@ -15650,5 +15650,8 @@
   "7cd6f886b6e8a9d1": "Więcej agentów jednocześnie",
   "e6c3901a982077ca": "W kolejce",
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "20fa4654ec3986da": "Agenci jednocześnie"
+  "20fa4654ec3986da": "Agenci jednocześnie",
+  "63353298239c0714": ["Oczekujące: ", ["count"]],
+  "80931f81f8cb97f5": ["Czeka na #", ["number"]],
+  "3f9f972921a304c0": "Czeka na CI"
 }

@@ -129,7 +129,7 @@ export function buildOrchestratorListItems(input: {
       listed:
         showsAll ||
         index < ORCHESTRATOR_ROW_LIMIT ||
-        (status.state !== null && status.state !== "idle") ||
+        (status.state !== null && status.state !== "idle" && status.state !== "waiting") ||
         (chatKey !== null && chatKey === selectedThreadKey) ||
         agents.some(isSelected),
     };

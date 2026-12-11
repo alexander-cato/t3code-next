@@ -1,10 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  orchestratorAgentState,
-  type ProjectStanding,
-} from "@t3tools/client-runtime/orchestrator-presentation";
+import type { ProjectRowStatus } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { OrchestratorAgent, ScopedThreadRef } from "@t3tools/contracts";
 
 import type { OrchestratorProject } from "../../orchestratorProjects";
@@ -18,27 +14,7 @@ const PRESSING_CHAT_STATES = ["needs-you", "failed", "working"] as const;
 export const OPEN_CHAT_STATES = [...PRESSING_CHAT_STATES, "idle"] as const;
 export type OpenChatState = (typeof OPEN_CHAT_STATES)[number];
 
-export type OrchestratorRowStatus =
-  | { readonly kind: OpenChatState; readonly count: number }
-  | { readonly kind: "quiet"; readonly activeAt: string };
-
-/** The orchestrator's own chat counts too, though a finished turn only until it is read. */
-export function orchestratorRowStatus(
-  standing: ProjectStanding | undefined,
-  own: { readonly shell: EnvironmentThreadShell; readonly unread: boolean } | null,
-): OrchestratorRowStatus | null {
-  const ownState = own === null ? null : orchestratorAgentState({ settled: false }, own.shell);
-  for (const kind of OPEN_CHAT_STATES) {
-    const ownCount = ownState === kind && (kind !== "idle" || own?.unread) ? 1 : 0;
-    const count = (standing?.chats[kind].length ?? 0) + ownCount;
-    if (count > 0) return { kind, count };
-  }
-  const activeAt = [standing?.lastActiveAt, own?.shell.latestRun?.completedAt]
-    .filter((at) => at != null)
-    .toSorted()
-    .at(-1);
-  return activeAt === undefined ? null : { kind: "quiet", activeAt };
-}
+export type OrchestratorRowStatus = ProjectRowStatus;
 
 export interface SidebarOrchestratorRow extends OrchestratorProject {
   /** Null until the chat is first opened. */

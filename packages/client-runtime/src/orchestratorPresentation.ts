@@ -202,8 +202,14 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   if (runtime === "preparing" || runtime === "queued" || runtime === "starting") {
     return { phase: runtime } as const;
   }
-  if (chat.blockedOnThreadWait === true) return { phase: "agent-wait" } as const;
+  if (chat.blockedOnThreadWait === true && (chat.runningSubagentCount ?? 0) === 0) {
+    return { phase: "agent-wait" } as const;
+  }
   if (runtime === "running") return { phase: "working" } as const;
+  // A turn that ended on its own subagent or awaited command still has work running.
+  if (runtime === "idle" && chat.pendingBackgroundTasks.some(backgroundTaskRuns)) {
+    return { phase: "working" } as const;
+  }
   if (runtime === "failed") return { phase: "failed", detail: chat.runtime?.lastError } as const;
   if (ci !== undefined) return { phase: "ci", pr: ci } as const;
   if (pr?.snapshot?.mergeability === "conflicting" || pr?.watch?.conflicting === true) {
@@ -230,6 +236,12 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   if (runtime === "waiting" || isThreadWorking(chat)) return { phase: "waiting" } as const;
   if (chat.latestRun?.status === "completed") return { phase: "complete" } as const;
   return { phase: "idle" } as const;
+}
+
+// A subagent's child thread is never listed, so the parent stands for its run. Watches and
+// monitors wait on something outside.
+function backgroundTaskRuns(task: EnvironmentThreadShell["pendingBackgroundTasks"][number]) {
+  return task.kind === "subagent" || (task.kind === "command" && task.awaited === true);
 }
 
 export function liveThreadTaskStatus(chat: EnvironmentThreadShell | null | undefined) {
@@ -846,7 +858,11 @@ export function orchestratorSubscriptions(input: {
 }
 
 export interface ProjectStanding {
-  /** Open chats by state. Settled and snoozed ones and the orchestrator's own chat are left out. */
+  /**
+   * Open chats by state. Settled and snoozed ones and the orchestrator's own chat are left out.
+   * `working` holds chats whose agent is still engaged, parked on a pull request watch included:
+   * see `isChatRunning`.
+   */
   readonly chats: Readonly<
     Record<Exclude<OrchestratorAgentState, "settled">, ReadonlyArray<EnvironmentThreadShell>>
   >;
@@ -908,4 +924,113 @@ export function projectStandings(
       standing.chats[state].push(thread);
   }
   return standings;
+}
+
+/**
+ * Whether a provider turn runs for the chat now, rather than it waiting on something else. Its
+ * subagents count, as their threads are never listed; a linked environment lists its own run.
+ */
+export function isChatRunning(chat: EnvironmentThreadShell): boolean {
+  if (chat.blockedOnThreadWait === true) return (chat.runningSubagentCount ?? 0) > 0;
+  const runtime = chat.runtime?.status;
+  if (runtime === "idle") return chat.pendingBackgroundTasks.some(backgroundTaskRuns);
+  return (
+    runtime === "running" ||
+    runtime === "preparing" ||
+    runtime === "queued" ||
+    runtime === "starting"
+  );
+}
+
+/** What a project waits on while nothing runs; a number is a pull request's. */
+export type ProjectWait = "ci" | "agent" | "other" | number;
+
+function projectWait(chat: EnvironmentThreadShell): ProjectWait {
+  const status = orchestratorChatStatus(chat);
+  if (status.phase === "ci") return "ci";
+  if ("pr" in status && status.pr !== undefined) return status.pr.number;
+  if (status.phase === "agent-wait") return "agent";
+  // The orchestrator watches its agents' pull requests, which are not its own.
+  for (const task of chat.pendingBackgroundTasks) {
+    if (task.kind === "monitor" && task.pullRequest !== undefined) {
+      return task.pullRequest.number;
+    }
+  }
+  return "other";
+}
+
+/**
+ * The one status a project's row shows, most pressing first. `idle` counts finished chats still
+ * open for the user to check. Waiting on a pull request, CI or another agent is never working.
+ */
+export type ProjectRowStatus =
+  | {
+      readonly kind: Exclude<OrchestratorAgentState, "settled">;
+      readonly count: number;
+    }
+  | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
+  | { readonly kind: "quiet"; readonly activeAt: string };
+
+const PROJECT_ROW_COUNTED_STATES = ["needs-you", "failed", "working", "idle"] as const;
+
+/**
+ * The orchestrator's own chat is not in the standing, so it is passed here; its finished turn
+ * counts only until it is read.
+ */
+export function projectRowStatus(
+  standing: ProjectStanding | undefined,
+  own: { readonly shell: EnvironmentThreadShell; readonly unread: boolean } | null,
+): ProjectRowStatus | null {
+  const ownState = own === null ? null : orchestratorAgentState({ settled: false }, own.shell);
+  const inProgress = [...(standing?.chats.working ?? [])];
+  if (own !== null && ownState === "working") inProgress.push(own.shell);
+  const running = inProgress.filter(isChatRunning);
+  const counts = {
+    "needs-you": (standing?.chats["needs-you"].length ?? 0) + Number(ownState === "needs-you"),
+    failed: (standing?.chats.failed.length ?? 0) + Number(ownState === "failed"),
+    working: running.length,
+    idle: (standing?.chats.idle.length ?? 0) + Number(ownState === "idle" && own?.unread === true),
+  };
+  for (const kind of PROJECT_ROW_COUNTED_STATES) {
+    if (counts[kind] > 0) return { kind, count: counts[kind] };
+  }
+  const waiting = inProgress.filter((chat) => !running.includes(chat));
+  if (waiting[0] !== undefined) {
+    return { kind: "waiting", count: waiting.length, wait: projectWait(waiting[0]) };
+  }
+  const activeAt = [standing?.lastActiveAt, own?.shell.latestRun?.completedAt]
+    .filter((at) => at != null)
+    .sort()
+    .at(-1);
+  return activeAt === undefined ? null : { kind: "quiet", activeAt };
+}
+
+/** "Waiting on CI", "Waiting on #3", or "2 waiting". */
+export function projectWaitingLabel(
+  status: Extract<ProjectRowStatus, { kind: "waiting" }>,
+  m: M,
+): string {
+  const { count, wait } = status;
+  if (count > 1) {
+    return m(
+      msg({
+        context: "how many of a project's chats wait on CI, a pull request or another agent",
+      })`${plural({ count }, { one: part`${{ count }} waiting`, other: part`${{ count }} waiting` })}`,
+    );
+  }
+  if (typeof wait === "number") {
+    return m(
+      msg({ context: "a project waits on a pull request, by number" })`Waiting on #${{
+        number: wait,
+      }}`,
+    );
+  }
+  switch (wait) {
+    case "ci":
+      return m(msg({ context: "a project waits for its CI checks" })`Waiting on CI`);
+    case "agent":
+      return m(STATUS_COPY["agent-wait"]);
+    case "other":
+      return m(STATUS_COPY.waiting);
+  }
 }

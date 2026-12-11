@@ -14588,5 +14588,8 @@
   "7cd6f886b6e8a9d1": "Plus d’agents simultanés",
   "e6c3901a982077ca": "En file d’attente",
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "20fa4654ec3986da": "Agents simultanés"
+  "20fa4654ec3986da": "Agents simultanés",
+  "63353298239c0714": [["count"], " en attente"],
+  "80931f81f8cb97f5": ["En attente de #", ["number"]],
+  "3f9f972921a304c0": "En attente de la CI"
 }

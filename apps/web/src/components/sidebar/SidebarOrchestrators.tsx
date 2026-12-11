@@ -2,8 +2,13 @@ import { TaskStatusBadge } from "../TaskStatusBadge";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  isChatRunning,
   orchestratorAgentState,
+  orchestratorChatStatus,
+  orchestratorChatStatusColor,
   orchestratorChatStatusLabel,
+  projectRowStatus,
+  projectWaitingLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -40,7 +45,6 @@ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   arrangeSidebarOrchestrators,
-  orchestratorRowStatus,
   sidebarOrchestratorThreadKeys,
   type SidebarOrchestratorRow,
 } from "./SidebarOrchestrators.logic";
@@ -100,7 +104,7 @@ export function useSidebarOrchestrators(input: {
       const ownKey =
         orchestrator && scopedThreadKey(scopeThreadRef(ref.environmentId, orchestrator.threadId));
       const shell = ownKey ? threadByKey.get(ownKey) : undefined;
-      return orchestratorRowStatus(
+      return projectRowStatus(
         standings.get(key),
         ownKey && shell
           ? {
@@ -216,6 +220,7 @@ function ActiveProjectRow({
   ...props
 }: SidebarActiveOrchestratorsProps & { readonly row: SidebarOrchestratorRow }) {
   const gt = useGT();
+  const messages = useMessages();
   const [opening, setOpening] = useState(false);
   const { agents, listedAgents, expanded, status, threadRef } = row;
   const { title } = row.project;
@@ -271,6 +276,15 @@ function ActiveProjectRow({
           <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
             {status === null ? null : status.kind === "quiet" ? (
               <RelativeTime at={status.activeAt} />
+            ) : status.kind === "waiting" ? (
+              <TaskStatusBadge
+                status={{
+                  label: projectWaitingLabel(status, messages),
+                  color: "idle",
+                  running: false,
+                }}
+                icon="agent-wait"
+              />
             ) : (
               <ChatStateCount state={status.kind} count={status.count} />
             )}
@@ -346,18 +360,21 @@ function OrchestratorAgentRows({
         const key = scopedThreadKey(ref);
         const thread = props.section.threadByKey.get(key);
         const state = orchestratorAgentState(agent, thread);
+        // In progress but not running: show what it waits on, as its task chip does.
+        const wait =
+          state === "working" && thread && !isChatRunning(thread)
+            ? orchestratorChatStatus(thread)
+            : null;
         const phase =
-          state !== "settled" && thread?.pendingBackgroundTasks.some((task) => task.needsUserAction)
-            ? "needs-you"
-            : state === "idle" && thread?.latestRun?.status === "completed"
-              ? "complete"
-              : state;
+          state === "idle" && thread?.latestRun?.status === "completed" ? "complete" : state;
         const status =
-          phase === "complete"
-            ? gt`Turn done`
-            : phase === "idle" || phase === "settled"
-              ? orchestratorChatStatusLabel({ phase }, messages)
-              : messages(CHAT_STATE_LABELS[phase]);
+          wait !== null
+            ? orchestratorChatStatusLabel(wait, messages)
+            : phase === "complete"
+              ? gt`Turn done`
+              : phase === "idle" || phase === "settled"
+                ? orchestratorChatStatusLabel({ phase }, messages)
+                : messages(CHAT_STATE_LABELS[phase]);
         return (
           <li key={key} className="list-none">
             <ThreadRow
@@ -380,15 +397,21 @@ function OrchestratorAgentRows({
                   className="text-sidebar-muted-foreground text-xs"
                 />
               ) : null}
-              {phase === "working" || phase === "needs-you" ? (
+              {wait !== null ? (
+                <TaskStatusBadge
+                  status={{
+                    label: status,
+                    color: orchestratorChatStatusColor(wait),
+                    running: false,
+                  }}
+                  size="small"
+                />
+              ) : phase === "working" || phase === "needs-you" ? (
                 <TaskStatusBadge
                   status={{
                     label: status,
                     color: phase === "working" ? "working" : "needs-input",
-                    running:
-                      phase === "working" &&
-                      thread?.runtime?.status === "running" &&
-                      !thread.remoteWorking,
+                    running: phase === "working" && thread?.runtime?.status === "running",
                   }}
                   size="small"
                 />

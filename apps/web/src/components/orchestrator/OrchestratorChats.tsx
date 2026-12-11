@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  isChatRunning,
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
@@ -48,6 +49,8 @@ export const CHAT_STATE_LABELS = {
   idle: msg({ context: "agent state" })`Ready to check`,
 } as const satisfies Record<OpenChatState, unknown>;
 
+const WAITING_LABEL = msg({ context: "agent state: on CI, a merge or another agent" })`Waiting`;
+
 const DOT_CLASS_NAME: Record<OpenChatState, string> = {
   "needs-you": "bg-warning",
   failed: "bg-error",
@@ -62,19 +65,34 @@ const COUNT_COLOR = {
   idle: "needs-input",
 } as const;
 
-/** A colored dot. Name the state beside it, or pass `label` for screen readers. */
+/**
+ * A colored dot. Name the state beside it, or pass `label` for screen readers. With `chat`, a chat
+ * in progress that only waits on CI, a merge or another agent shows as waiting, not working.
+ */
 export function ChatStateDot({
   state,
+  chat,
   label = false,
 }: {
   readonly state: OrchestratorAgentState;
+  readonly chat?: EnvironmentThreadShell;
   readonly label?: boolean;
 }) {
   const messages = useMessages();
   if (state === "settled") return null;
+  const waiting = state === "working" && chat !== undefined && !isChatRunning(chat);
   return (
-    <span className={cn("size-1.5 shrink-0 rounded-full", DOT_CLASS_NAME[state])}>
-      {label ? <span className="sr-only">{messages(CHAT_STATE_LABELS[state])}</span> : null}
+    <span
+      className={cn(
+        "size-1.5 shrink-0 rounded-full",
+        waiting ? "bg-muted-foreground/60" : DOT_CLASS_NAME[state],
+      )}
+    >
+      {label ? (
+        <span className="sr-only">
+          {messages(waiting ? WAITING_LABEL : CHAT_STATE_LABELS[state])}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -255,7 +273,7 @@ export function OrchestratorChatPopoverRow({
         })}
       >
         <span className="flex min-w-0 items-center gap-2">
-          <ChatStateDot state={state} label />
+          <ChatStateDot state={state} chat={chat} label />
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-foreground">
             {chat.title}
@@ -365,7 +383,7 @@ export function OrchestratorChatCard({
             });
           })}
         >
-          {state === "needs-you" ? null : <ChatStateDot state={state} label />}
+          {state === "needs-you" ? null : <ChatStateDot state={state} chat={chat} label />}
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <span
             dir="auto"

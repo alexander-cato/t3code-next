@@ -14549,5 +14549,8 @@
   "7cd6f886b6e8a9d1": "Más agentes a la vez",
   "e6c3901a982077ca": "En cola",
   "c868b348e6b2f4b0": "Quitar de la cola",
-  "20fa4654ec3986da": "Agentes a la vez"
+  "20fa4654ec3986da": "Agentes a la vez",
+  "63353298239c0714": [["count"], " en espera"],
+  "80931f81f8cb97f5": ["Esperando #", ["number"]],
+  "3f9f972921a304c0": "Esperando CI"
 }

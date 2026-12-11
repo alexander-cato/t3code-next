@@ -14582,5 +14582,8 @@
   "7cd6f886b6e8a9d1": "Mehr Agenten gleichzeitig",
   "e6c3901a982077ca": "In Warteschlange",
   "c868b348e6b2f4b0": "Aus der Warteschlange entfernen",
-  "20fa4654ec3986da": "Agenten gleichzeitig"
+  "20fa4654ec3986da": "Agenten gleichzeitig",
+  "63353298239c0714": [["count"], " warten"],
+  "80931f81f8cb97f5": ["Wartet auf #", ["number"]],
+  "3f9f972921a304c0": "Wartet auf CI"
 }

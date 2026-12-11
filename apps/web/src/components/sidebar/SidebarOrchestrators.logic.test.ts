@@ -1,20 +1,15 @@
-import {
-  type EnvironmentOrchestrator,
-  type ProjectStanding,
-} from "@t3tools/client-runtime/orchestrator-presentation";
+import type { EnvironmentOrchestrator } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { type OrchestratorProject, orchestratorProjects } from "../../orchestratorProjects";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
-import { makeThreadFixture } from "../../test-fixtures";
 import type { Project } from "../../types";
 import {
   arrangeSidebarOrchestrators,
   ORCHESTRATOR_AGENT_PREVIEW_COUNT,
   ORCHESTRATOR_PROJECT_COUNT,
-  orchestratorRowStatus,
   pickPrimaryOrchestratorRow,
   type OrchestratorRowStatus,
   sidebarOrchestratorThreadKeys,
@@ -229,55 +224,4 @@ it("opens the most urgent orchestrator unless a chat in the group is already ope
 
   expect(pickPrimaryOrchestratorRow(rows, null)?.project.title).toBe("b");
   expect(pickPrimaryOrchestratorRow(rows, "env:o-a")?.project.title).toBe("a");
-});
-
-describe("orchestratorRowStatus", () => {
-  const chats = (counts: Partial<Record<keyof ProjectStanding["chats"], number>>) => ({
-    chats: {
-      "needs-you": Array.from({ length: counts["needs-you"] ?? 0 }, () => makeThreadFixture()),
-      failed: Array.from({ length: counts.failed ?? 0 }, () => makeThreadFixture()),
-      working: Array.from({ length: counts.working ?? 0 }, () => makeThreadFixture()),
-      idle: Array.from({ length: counts.idle ?? 0 }, () => makeThreadFixture()),
-    },
-    lastActiveAt: "2026-12-01T00:00:00.000Z",
-  });
-  const own = (overrides: Parameters<typeof makeThreadFixture>[0], unread = false) => ({
-    shell: makeThreadFixture(overrides),
-    unread,
-  });
-  const finished = {
-    runtime: null,
-    latestRun: {
-      runId: RunId.make("run"),
-      status: "completed" as const,
-      requestedAt: "2026-12-02T00:00:00.000Z",
-      startedAt: "2026-12-02T00:00:00.000Z",
-      completedAt: "2026-12-02T00:00:00.000Z",
-    },
-  } as Parameters<typeof makeThreadFixture>[0];
-
-  it.each([
-    [chats({ "needs-you": 2, failed: 1, working: 3, idle: 4 }), null, ["needs-you", 2]],
-    [chats({ failed: 1, working: 3, idle: 4 }), null, ["failed", 1]],
-    [chats({ working: 3, idle: 4 }), null, ["working", 3]],
-    [chats({ idle: 4 }), null, ["idle", 4]],
-    // The orchestrator itself waits for an answer.
-    [chats({ working: 3 }), own({ hasPendingUserInput: true }), ["needs-you", 1]],
-    [chats({ idle: 1 }), own(finished, true), ["idle", 2]],
-    [chats({ idle: 1 }), own(finished), ["idle", 1]],
-  ] as const)("picks the most pressing state %#", (standing, orchestratorChat, [kind, count]) => {
-    expect(orchestratorRowStatus(standing, orchestratorChat)).toEqual({ kind, count });
-  });
-
-  it("falls back to the latest activity, the orchestrator's included", () => {
-    expect(orchestratorRowStatus(undefined, null)).toBeNull();
-    expect(orchestratorRowStatus(chats({}), null)).toEqual({
-      kind: "quiet",
-      activeAt: "2026-12-01T00:00:00.000Z",
-    });
-    expect(orchestratorRowStatus(chats({}), own(finished))).toEqual({
-      kind: "quiet",
-      activeAt: "2026-12-02T00:00:00.000Z",
-    });
-  });
 });

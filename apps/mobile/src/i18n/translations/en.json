@@ -14303,5 +14303,10 @@
   "7cd6f886b6e8a9d1": "More agents at once",
   "e6c3901a982077ca": "Queued",
   "c868b348e6b2f4b0": "Remove from queue",
-  "20fa4654ec3986da": "Agents at once"
+  "20fa4654ec3986da": "Agents at once",
+  "63353298239c0714": [
+    ["count", "plural", { "one": [["count"], " waiting"], "other": [["count"], " waiting"] }]
+  ],
+  "80931f81f8cb97f5": ["Waiting on #", ["number"]],
+  "3f9f972921a304c0": "Waiting on CI"
 }
