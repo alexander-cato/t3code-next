@@ -128,7 +128,6 @@ of \`main\` for that work, never the tag-pinned diagnosis clone.
 - Label it \`via-triage\`. Use a plain, specific title with no prefix.
 - Show the user the complete final issue text and get an explicit yes before
   posting. Never post without it.
-- Note at the end of the issue which model and agent produced it.
 - If \`gh\` is authenticated to github.com, post through the "Triage report"
   issue template. It applies \`via-triage\` for every reporter, while
   \`gh issue create --label\` drops the label without triage permission. Write
