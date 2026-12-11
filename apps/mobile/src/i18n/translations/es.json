@@ -14536,5 +14536,7 @@
   "d87e7a2bb3c542f4": "Pruebas",
   "5664e5b41918f53b": "En revisión",
   "0fffdb73d513d796": "Publicado",
-  "0a8b3d4c29fb5388": ["Etapa: ", ["name"], ", paso ", ["step"], " de ", ["steps"]]
+  "0a8b3d4c29fb5388": ["Etapa: ", ["name"], ", paso ", ["step"], " de ", ["steps"]],
+  "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
 }
