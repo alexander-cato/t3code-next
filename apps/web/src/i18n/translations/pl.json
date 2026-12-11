@@ -26351,5 +26351,29 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat wymaga Twojej uwagi"],
+        "other": [["count"], " czatów wymaga Twojej uwagi"],
+        "few": [["count"], " czaty wymagają Twojej uwagi"],
+        "many": [["count"], " czatów wymaga Twojej uwagi"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Otwórz prośbę o zatwierdzenie",
+  "ffcfc3d5389fdadb": "Otwórz czat",
+  "820ab9da43259b4a": "Otwórz pytanie",
+  "c14b607e164a5c24": "Otwórz plan",
+  "babcd4b974e6ebd8": "Otwórz pull request",
+  "6c1841338ef69e66": "Wymagane działanie",
+  "cd510d9826cff631": "Pytanie",
+  "915c5e24e0739df5": ["Oczekujące prośby (", ["count"], ")"],
+  "97bd1866883d1e65": "Otwórz prośby",
+  "468b5a742d557f4e": "Otwórz prośbę",
+  "c5e07de7af1e2115": [["action"], " w czacie „", ["chat"], "”"],
+  "78bd2096032c5a2e": "Prośba jest niedostępna"
 }
