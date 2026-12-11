@@ -34,6 +34,7 @@ import {
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
+import { ChatAttachmentId } from "./chatAttachment.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
@@ -507,6 +508,9 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   threadId: ThreadId,
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
+  attachmentOffset: Schema.optional(NonNegativeInt).annotate({
+    description: "With itemId, pass the item's nextAttachmentOffset for more attachments.",
+  }),
   view: Schema.optional(Schema.Literals(["messages", "activity"])),
   afterPosition: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
   beforePosition: Schema.optional(NonNegativeInt),
@@ -581,6 +585,14 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
+const OrchestratorMcpThreadItemAttachment = Schema.Struct({
+  id: ChatAttachmentId,
+  type: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: NonNegativeInt,
+});
+
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
@@ -592,6 +604,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   createdBy: Schema.NullOr(OrchestrationV2Actor),
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
+  attachments: Schema.optional(Schema.Array(OrchestratorMcpThreadItemAttachment)),
+  nextAttachmentOffset: Schema.optional(NonNegativeInt),
   type: Schema.String,
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
