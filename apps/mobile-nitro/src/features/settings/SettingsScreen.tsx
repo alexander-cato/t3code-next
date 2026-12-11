@@ -563,13 +563,8 @@ export function SettingsScreen() {
         background={inSidebar ? theme.drawer : theme.screen}
       >
         {sections.length === 0 ? (
-          <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
-            <Text
-              fontSize={15}
-              color={theme.secondary}
-              numberOfLines={0}
-              layout={{ paddingLeft: 4 }}
-            >
+          <View key="empty" layout={{ paddingLeft: 36, paddingRight: 36, paddingTop: 12 }}>
+            <Text fontSize={15} lineHeight={21} color={theme.secondary} numberOfLines={0}>
               {m(msg`No settings match “${{ query: query.trim() }}”.`)}
             </Text>
           </View>

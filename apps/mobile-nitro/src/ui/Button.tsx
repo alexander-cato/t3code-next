@@ -1,5 +1,6 @@
 import { Text } from "nitro-ui-renderer";
 
+import { ActivityIndicator } from "./ActivityIndicator.tsx";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
@@ -25,12 +26,14 @@ export function Button(props: {
   readonly onPress: () => void;
   readonly tone?: ButtonTone;
   readonly icon?: string;
+  /** Replaces the icon with a spinner and ignores taps. */
+  readonly loading?: boolean;
   readonly disabled?: boolean;
   readonly fullWidth?: boolean;
   readonly compact?: boolean;
 }) {
   const theme = useTheme();
-  const disabled = props.disabled === true;
+  const disabled = props.disabled === true || props.loading === true;
   const colors = toneColors(theme, props.tone ?? "secondary");
   const background = disabled ? theme.subtleStrong : colors.background;
   const foreground = disabled ? theme.muted : colors.foreground;
@@ -44,19 +47,25 @@ export function Button(props: {
         alignItems: "center",
         justifyContent: "center",
         gap: 8,
-        minHeight: props.compact ? 40 : 44,
+        minHeight: 44,
         paddingLeft: props.compact ? 20 : 24,
         paddingRight: props.compact ? 20 : 24,
         alignSelf: props.fullWidth ? "stretch" : "flex-start",
       }}
       style={background === undefined ? {} : { background, cornerRadius: 22 }}
     >
-      {props.icon ? <Icon name={props.icon} size={18} color={foreground} /> : null}
+      {props.loading === true ? (
+        <ActivityIndicator layout={{ width: 18, height: 18 }} />
+      ) : props.icon ? (
+        <Icon name={props.icon} size={18} color={foreground} />
+      ) : null}
       <Text
         fontSize={16}
+        lineHeight={21}
         fontWeight="medium"
         color={foreground}
         textAlign="center"
+        numberOfLines={2}
         layout={{ flexShrink: 1 }}
       >
         {props.label}
