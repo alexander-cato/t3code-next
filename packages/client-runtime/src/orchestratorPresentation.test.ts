@@ -565,7 +565,10 @@ it("tells running work from waits and the user's turn on a project row", () => {
   // Neither child thread is listed, so its parent stands for the run.
   expect(isChatRunning(delegated)).toBe(true);
   expect(isChatRunning({ ...running, blockedOnThreadWait: true })).toBe(false);
-  expect(isChatRunning({ ...running, remoteWorking: true })).toBe(true);
+  expect(isChatRunning({ ...running, blockedOnThreadWait: true, runningSubagentCount: 1 })).toBe(
+    true,
+  );
+  expect(isChatRunning({ ...done, remoteWorking: true })).toBe(false);
   const gated = {
     ...running,
     pullRequests: [

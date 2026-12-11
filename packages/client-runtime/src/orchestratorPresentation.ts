@@ -925,12 +925,11 @@ export function projectStandings(
 }
 
 /**
- * Whether a provider turn runs for the chat now, rather than it waiting on something else. Work it
- * delegated to a linked environment counts: nothing here lists that run.
+ * Whether a provider turn runs for the chat now, rather than it waiting on something else. Its
+ * subagents count, as their threads are never listed; a linked environment lists its own run.
  */
 export function isChatRunning(chat: EnvironmentThreadShell): boolean {
-  if (chat.remoteWorking) return true;
-  if (chat.blockedOnThreadWait === true) return false;
+  if (chat.blockedOnThreadWait === true) return (chat.runningSubagentCount ?? 0) > 0;
   const runtime = chat.runtime?.status;
   if (runtime === "idle") return chat.pendingBackgroundTasks.some(backgroundTaskRuns);
   return (
