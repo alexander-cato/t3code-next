@@ -339,10 +339,9 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
+  const composerInputs = pendingRequests.userInputs.filter((request) => !request.decisionCard);
   const pendingUserInputs =
-    pendingRequests.userInputs.length === 0
-      ? NO_PENDING_USER_INPUTS
-      : derivePendingUserInputs(pendingRequests.userInputs);
+    composerInputs.length === 0 ? NO_PENDING_USER_INPUTS : derivePendingUserInputs(composerInputs);
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingRequestKey = userInputDraftKey(
     environmentId,

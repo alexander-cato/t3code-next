@@ -263,7 +263,7 @@ function ProjectChats({
           {showNeedsYouFilter ? (
             <Toggle variant="pill" size="xs" value="needs-you">
               <span className="tabular-nums">
-                {orchestratorNeedsYouCount(counts.needsYou, messages)}
+                {orchestratorNeedsYouCount(counts.needsYou, messages, chats["needs-you"].length)}
               </span>
             </Toggle>
           ) : null}

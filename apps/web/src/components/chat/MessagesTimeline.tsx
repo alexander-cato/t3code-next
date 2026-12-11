@@ -3,6 +3,7 @@ import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { isExplicitThreadUnread } from "@t3tools/client-runtime/state/thread-visits";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -300,6 +301,7 @@ interface MessagesTimelineProps {
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
+  readWindow?: { readonly since: string | null | undefined; readonly openedAt: number };
   latestRun: TimelineLatestRun | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
@@ -437,6 +439,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   awaitingRequestId = null,
   listRef,
   timelineEntries,
+  readWindow,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -1671,6 +1674,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
           ))
       : null;
+  const readSince = Date.parse(readWindow?.since ?? "");
+  const explicitlyUnreadRun = isExplicitThreadUnread(readWindow?.since, latestRun?.completedAt)
+    ? latestRun?.runId
+    : undefined;
+  const unreadEntry =
+    readWindow &&
+    timelineEntries.find(
+      (entry) =>
+        entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        (entry.message.runId === explicitlyUnreadRun ||
+          (Date.parse(entry.createdAt) > readSince &&
+            Date.parse(entry.createdAt) <= readWindow.openedAt)),
+    );
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
@@ -1686,6 +1703,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
           data-timeline-root="true"
         >
+          {item.id === unreadEntry?.id ? (
+            <div className="mb-2 border-warning/40 border-b pb-1 font-medium text-warning text-xs">
+              <T>New since you last read</T>
+            </div>
+          ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
@@ -1699,6 +1721,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    unreadEntryId: unreadEntry?.id,
   };
   const timelineListFooter = (
     <TimelineListFooter

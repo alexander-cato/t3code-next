@@ -16,6 +16,7 @@ import { memo, useState } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { orchestratorNeedsYouRequestCount } from "@t3tools/client-runtime/orchestrator-presentation";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -399,7 +400,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const needsYouCount = useNeedsYouQueue().length;
+  const needsYouCount = orchestratorNeedsYouRequestCount(useNeedsYouQueue());
   const tooltipSide = isMobile ? "bottom" : "right";
 
   const closeMobileSidebar = () => {

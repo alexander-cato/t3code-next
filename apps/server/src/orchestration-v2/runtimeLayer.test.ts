@@ -76,6 +76,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
+import * as OrchestratorDecisions from "../orchestrators/OrchestratorDecisions.ts";
 import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -2722,6 +2723,114 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             CommandId.make(`recovery-answer-${trigger}-${scope}`),
           )).map((effect) => effect.request.type),
           ["provider-turn.start"],
+        );
+      }),
+  );
+
+  it.effect(
+    "records three non-blocking decisions and keeps answered, dismissed and withdrawn history",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("next-actions");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("next-actions-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("next-actions-project"),
+          title: "Release",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("next-actions-start"),
+          messageId: MessageId.make("next-actions-start"),
+          threadId,
+          text: "Coordinate the release.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const caller = {
+          threadId,
+          providerSessionId: "next-actions",
+          providerInstanceId: modelSelection.instanceId,
+        };
+        const requests = yield* Effect.gen(function* () {
+          const decisions = yield* OrchestratorDecisions.OrchestratorDecisions;
+          const invalidRecommendation = yield* Effect.flip(
+            decisions.update(caller, {
+              action: "ask",
+              key: "review",
+              question: "Open a review?",
+              options: ["Proceed", "Wait"],
+              recommended: "Wait for the check",
+            }),
+          );
+          assert.equal(invalidRecommendation.code, "invalid_request");
+          assert.include(invalidRecommendation.message, "Proceed\nWait");
+          return yield* Effect.forEach(["review", "docs", "pilot"], (key) =>
+            Effect.gen(function* () {
+              const input = {
+                action: "ask",
+                key,
+                question: `Proceed with ${key}?`,
+                options: ["Proceed", "Wait"],
+                recommended: "Wait",
+              } as const;
+              const shown = yield* decisions.update(caller, input);
+              assert.include(shown.message ?? "", "The decision card is already shown");
+              assert.deepEqual(yield* decisions.update(caller, input), shown);
+              return shown.requestId;
+            }),
+          );
+        }).pipe(Effect.provide(OrchestratorDecisions.layer));
+        const pending = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(pending.runs, before.runs);
+        assert.lengthOf(pending.runtimeRequests, 3);
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.pendingDecisionCount, 3);
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("next-actions-answer"),
+          threadId,
+          requestId: requests[0]!,
+          answers: { decision: "Wait" },
+        });
+        yield* orchestrator.dispatch({
+          type: "decision.withdraw",
+          commandId: CommandId.make("next-actions-withdraw"),
+          threadId,
+          requestId: requests[1]!,
+        });
+        assert.equal((yield* orchestrator.getThreadShell(threadId))?.pendingDecisionCount, 1);
+        yield* orchestrator.dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make("next-actions-dismiss"),
+          threadId,
+          requestId: requests[2]!,
+        });
+        const final = yield* orchestrator.getThreadProjection(threadId);
+        assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pendingDecisionCount);
+        assert.equal(
+          final.messages.find((message) => message.id === `async-answer:${requests[0]}`)?.text,
+          "Proceed with review?\nWait",
+        );
+        const items = final.turnItems.filter((item) => item.type === "user_input_request");
+        assert.deepEqual(
+          items.map((item) => [item.status, item.decisionCard?.withdrawn]),
+          [
+            ["completed", undefined],
+            ["cancelled", true],
+            ["cancelled", undefined],
+          ],
         );
       }),
   );

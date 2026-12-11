@@ -55,6 +55,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { OrchestratorStanding } from "./orchestrator/OrchestratorStanding";
+import { NextActions } from "./orchestrator/NextActions";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import {
@@ -470,7 +471,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
-import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
+import { ThreadVisitWatermark, useThreadDocumentViewed } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
@@ -1293,6 +1294,27 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
+  const threadViewed = useThreadDocumentViewed();
+  const [readWindow, setReadWindow] = useState(() => ({
+    threadKey: activeThreadKey,
+    viewed: threadViewed,
+    since: activeThreadShell?.lastVisitedAt,
+    openedAt: Date.parse(activeThreadShell?.updatedAt ?? ""),
+  }));
+  if (
+    readWindow.threadKey !== activeThreadKey ||
+    (threadViewed && !readWindow.viewed) ||
+    (readWindow.since === undefined && activeThreadShell?.lastVisitedAt !== undefined)
+  ) {
+    setReadWindow(() => ({
+      threadKey: activeThreadKey,
+      viewed: threadViewed,
+      since: activeThreadShell?.lastVisitedAt,
+      openedAt: Date.parse(activeThreadShell?.updatedAt ?? ""),
+    }));
+  } else if (readWindow.viewed !== threadViewed) {
+    setReadWindow({ ...readWindow, viewed: threadViewed });
+  }
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -4289,6 +4311,9 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
+            {activeThreadRef && isServerThread ? (
+              <NextActions threadRef={activeThreadRef} previousVisit={readWindow.since} />
+            ) : null}
             {isOrchestratorChat && activeThreadRef && activeProjectRef ? (
               <OrchestratorStanding threadRef={activeThreadRef} projectRef={activeProjectRef} />
             ) : null}
@@ -4317,6 +4342,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  readWindow={readWindow}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

@@ -97,7 +97,7 @@ export function partitionOrchestratorChats(
       const owned = isAgent(chat);
       allCount += 1;
       if (owned) agentsCount += 1;
-      if (state === "needs-you") needsYouCount += 1;
+      if (state === "needs-you") needsYouCount += Math.max(1, chat.pendingDecisionCount ?? 0);
 
       if (filter === "needs-you" && state !== "needs-you") continue;
       if (owned) {
