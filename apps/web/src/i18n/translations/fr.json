@@ -24762,5 +24762,27 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion requiert votre attention"],
+        "other": [["count"], " discussions requièrent votre attention"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Ouvrir la demande d’approbation",
+  "ffcfc3d5389fdadb": "Ouvrir la discussion",
+  "820ab9da43259b4a": "Ouvrir la question",
+  "c14b607e164a5c24": "Ouvrir le plan",
+  "babcd4b974e6ebd8": "Ouvrir la pull request",
+  "6c1841338ef69e66": "Action requise",
+  "cd510d9826cff631": "Question",
+  "915c5e24e0739df5": [["count"], " demandes en attente"],
+  "97bd1866883d1e65": "Ouvrir les demandes",
+  "468b5a742d557f4e": "Ouvrir la demande",
+  "c5e07de7af1e2115": [["action"], " dans « ", ["chat"], " »"],
+  "78bd2096032c5a2e": "Demande indisponible"
 }
