@@ -24299,5 +24299,8 @@
     ]
   ],
   "6dc9750828d5f55c": ["Orquestador · ", ["phase"]],
-  "27e895c119b62bf9": "Actividad del proyecto"
+  "27e895c119b62bf9": "Actividad del proyecto",
+  "c0bfe9fb5b1a6799": "Pulsa Tab para cambiar el destino de la cita. Pulsa F6 para acceder a más acciones. Pulsa Intro para añadirla a un borrador. Usa Mayús+Intro para insertar una nueva línea y Esc para cancelar.",
+  "2c9688a7e941d0c6": "Copiar cita",
+  "232dc0f8100109e8": "Añadir al borrador"
 }

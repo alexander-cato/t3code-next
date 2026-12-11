@@ -24417,5 +24417,8 @@
     ]
   ],
   "6dc9750828d5f55c": ["Orchestrateur · ", ["phase"]],
-  "27e895c119b62bf9": "Activité du projet"
+  "27e895c119b62bf9": "Activité du projet",
+  "c0bfe9fb5b1a6799": "Appuyez sur Tab pour changer la destination de la citation. Appuyez sur F6 pour accéder à d’autres actions. Appuyez sur Entrée pour l’ajouter à un brouillon. Utilisez Maj+Entrée pour insérer un saut de ligne et Échap pour annuler.",
+  "2c9688a7e941d0c6": "Copier la citation",
+  "232dc0f8100109e8": "Ajouter au brouillon"
 }

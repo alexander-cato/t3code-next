@@ -1153,12 +1153,15 @@ function cloneWithListMarkers(range: Range, container: Element): void {
 }
 
 export function chatMarkdownClipboardPayload(
-  selection: Selection,
+  selection: Selection | Range,
 ): MarkdownClipboardPayload | null {
+  const ranges =
+    selection instanceof Range
+      ? [selection]
+      : Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index));
   const texts: string[] = [];
   const htmls: string[] = [];
-  for (let index = 0; index < selection.rangeCount; index += 1) {
-    const range = selection.getRangeAt(index);
+  for (const range of ranges) {
     if (range.collapsed) continue;
     const container = document.createElement("div");
     cloneWithListMarkers(range, container);

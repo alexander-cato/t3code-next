@@ -73,12 +73,15 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  onSelection: () => void;
+  onSelection: (pointerType: string | null, immediate: boolean) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
   const view = document.defaultView!;
   let pointerDown = false;
+  let pointerType: string | null = null;
+  let extendingWithKeyboard = false;
+  let keyboardStart: Range | null = null;
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
@@ -87,6 +90,10 @@ export function observeSelectionActions({
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
+  const currentRange = () => {
+    const selection = document.getSelection();
+    return selection?.rangeCount ? selection.getRangeAt(0) : null;
+  };
 
   const cancelPending = () => {
     if (timer !== null) view.clearTimeout(timer);
@@ -95,7 +102,8 @@ export function observeSelectionActions({
   };
   const cancel = () => {
     cancelPending();
-    pointerDown = gestureActive = false;
+    pointerDown = gestureActive = extendingWithKeyboard = false;
+    keyboardStart = null;
     dismissed = true;
     restorable = false;
   };
@@ -114,7 +122,7 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection();
+        onSelection(pointerType, false);
       });
     }, delay);
   };
@@ -127,7 +135,7 @@ export function observeSelectionActions({
     cancelPending();
     pointerDown = event.button === 0;
     const inside = element.contains(event.target as Node);
-    gestureActive = false;
+    gestureActive = extendingWithKeyboard = false;
     dismissed = true;
     restorable = false;
     if (inside) onDismiss("interaction");
@@ -138,6 +146,7 @@ export function observeSelectionActions({
     const target = event.target as Element | null;
     if (target?.closest("button, [role=button]")) return;
     gestureActive = event.button === 0 && !event.defaultPrevented;
+    pointerType = event.pointerType;
     dismissed = !gestureActive;
   };
   const onPointerUp = (event: PointerEvent) => {
@@ -149,7 +158,12 @@ export function observeSelectionActions({
     pointerDown = false;
     if (!gestureActive) return;
     gestureActive = false;
-    schedule(event.detail >= 2 && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0);
+    if (event.detail >= 2 && !immediateMultiClick) {
+      schedule(SELECTION_MULTI_CLICK_INTERVAL_MS);
+    } else {
+      restorable = true;
+      onSelection(pointerType, true);
+    }
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.currentTarget === document && event.composedPath().includes(element)) return;
@@ -165,16 +179,47 @@ export function observeSelectionActions({
       cancelPending();
       gestureActive = false;
       dismissed = false;
+      if (
+        event.shiftKey &&
+        (event.target === document.body || event.composedPath().includes(element)) &&
+        /^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down))$/.test(event.key)
+      ) {
+        if (!extendingWithKeyboard) keyboardStart = currentRange()?.cloneRange() ?? null;
+        extendingWithKeyboard = true;
+        pointerType = "keyboard";
+      } else if (!extendingWithKeyboard) {
+        pointerType = null;
+      }
     }
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (event.key !== "Shift" || !extendingWithKeyboard || event.shiftKey) return;
+    extendingWithKeyboard = false;
+    const start = keyboardStart;
+    keyboardStart = null;
+    const range = currentRange();
+    if (
+      !range ||
+      range.collapsed ||
+      (start &&
+        range.startContainer === start.startContainer &&
+        range.startOffset === start.startOffset &&
+        range.endContainer === start.endContainer &&
+        range.endOffset === start.endOffset)
+    ) {
+      return;
+    }
+    restorable = true;
+    onSelection("keyboard", true);
   };
   const onFocusIn = (event: FocusEvent) => {
     if (isActionTarget(event.target)) cancel();
-    else if (!pointerDown && getActionElement?.()) dismiss();
+    else if (!pointerDown && (extendingWithKeyboard || getActionElement?.())) dismiss();
   };
   const onScroll = () => {
     cancelPending();
     // Autoscroll during a drag must not cancel that gesture's eventual release.
-    if (!pointerDown) {
+    if (!pointerDown && !extendingWithKeyboard) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
       else dismissed = true;
     }
@@ -188,6 +233,7 @@ export function observeSelectionActions({
   view.addEventListener("pointercancel", dismiss);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("keyup", onKeyUp);
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
@@ -203,7 +249,7 @@ export function observeSelectionActions({
       if (isActionTarget(document.activeElement)) return;
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
-      } else if (!dismissed && timer === null && frame === null) {
+      } else if (!extendingWithKeyboard && !dismissed && timer === null && frame === null) {
         schedule(0);
       }
     },
@@ -216,6 +262,7 @@ export function observeSelectionActions({
       view.removeEventListener("pointercancel", dismiss);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keyup", onKeyUp);
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);
