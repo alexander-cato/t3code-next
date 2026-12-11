@@ -23583,9 +23583,6 @@
   "486adb324c7c5bf8": "Der Orchestrator und seine Agenten lesen und schreiben diese Dateien.",
   "190008a0db0e2963": "Noch keine Dateien. Füge Notizen, Spezifikationen oder Entscheidungen hinzu, die jeder Agent kennen sollte.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "Lauscht",
-  "14efec87000cac9f": ["Änderungen an #", ["number"], ", beobachtet von ", ["agent"]],
-  "db97547877309e2f": ["Änderungen an Pull Request #", ["number"]],
   "07ac404e527bb732": [["title"], " nicht mehr beachten"],
   "e156121ac75b5526": "Entfernen",
   "1cf293229983be54": "Weckt diesen Orchestrator",
@@ -24839,5 +24836,11 @@
         "other": [["count"], " Anfragen warten auf dich"]
       }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Aktive Arbeit",
+  "498919a0542a5d2b": "Ziel",
+  "35b5baf931896f8c": "Aktivitätsdetails einklappen",
+  "957f336e59850b94": "PRs",
+  "c49ed20890ba60a9": "Auslöser",
+  "143ad3f714c79f2e": ["Intervall: ", ["interval"]]
 }
