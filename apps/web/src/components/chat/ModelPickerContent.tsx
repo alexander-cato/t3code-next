@@ -67,6 +67,7 @@ import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import { TooltipProvider } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { Badge } from "../ui/badge";
+import { Toggle } from "../ui/toggle";
 import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
@@ -418,6 +419,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const selectedModelKeySet = new Set(
     selectedModelKeys ?? (activeModelKey ? [activeModelKey] : []),
   );
+  const [compareModels, setCompareModels] = useState(props.selectedModels !== undefined);
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
     (modelOptionsByInstance.get(props.activeInstanceId) ?? []).some((option) =>
@@ -1038,7 +1040,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               handleModelSelect(
                 model.slug,
                 model.instanceId,
-                "shiftKey" in details.event && details.event.shiftKey === true,
+                compareModels || ("shiftKey" in details.event && details.event.shiftKey === true),
               );
             }
           }}
@@ -1257,6 +1259,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
             />
+            {onToggleModel ? (
+              <div className="border-t border-border/70 px-2 py-1.5">
+                <Toggle
+                  size="sm"
+                  pressed={compareModels}
+                  onPressedChange={(pressed) => setCompareModels(pressed)}
+                >
+                  {gt`Select models to compare`}
+                </Toggle>
+              </div>
+            ) : null}
             {props.listFooter}
           </div>
         </Combobox>
