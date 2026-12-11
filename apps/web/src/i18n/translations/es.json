@@ -23521,9 +23521,6 @@
   "486adb324c7c5bf8": "El orquestador y sus agentes leen y escriben estos archivos.",
   "190008a0db0e2963": "Aún no hay archivos. Añade notas, especificaciones o decisiones que todos los agentes deban conocer.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "Escuchando",
-  "14efec87000cac9f": ["Cambios en #", ["number"], ", vigilados por ", ["agent"]],
-  "db97547877309e2f": ["Cambios en la pull request #", ["number"]],
   "07ac404e527bb732": ["Dejar de escuchar ", ["title"]],
   "e156121ac75b5526": "Quitar",
   "1cf293229983be54": "Despierta a este orquestador",
@@ -24773,5 +24770,11 @@
         "other": [["count"], " solicitudes te necesitan"]
       }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Trabajo activo",
+  "498919a0542a5d2b": "Objetivo",
+  "35b5baf931896f8c": "Contraer detalles de la actividad",
+  "957f336e59850b94": "PRs",
+  "c49ed20890ba60a9": "Disparadores",
+  "143ad3f714c79f2e": ["Cada ", ["interval"]]
 }
