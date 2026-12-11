@@ -23886,16 +23886,6 @@
     ["free"],
     " left where CCode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
-  "7806019415edaa60": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread needs you"],
-        "other": [["count"], " threads need you"]
-      }
-    ]
-  ],
   "bda8b13c39d90c0c": "Jump to the next one",
   "08c76d4c09eae370": "Needs you",
   "20b60fe98e8985f4": ["Hide ", ["title"], " agents"],
@@ -24419,5 +24409,24 @@
   ],
   "80931f81f8cb97f5": ["Waiting on #", ["number"]],
   "3f9f972921a304c0": "Waiting on CI",
-  "c937504c427832eb": "Waiting"
+  "c937504c427832eb": "Waiting",
+  "3e1fa8fcca857517": [
+    "Since you last read: ",
+    ["merged"],
+    " merged · ",
+    ["running"],
+    " running · ",
+    ["failed"],
+    " failed"
+  ],
+  "776ecc1d476e0113": "Decision withdrawn",
+  "bb564fe9cd9a68c6": "Decision dismissed",
+  "9306554bf666ffbb": "Decision answered",
+  "5d7ab4378a9dede0": "Decision requested",
+  "b1b2c1e7c1d52f8e": "New since you last read",
+  "5837c2b881a7ea69": "Next actions",
+  "2a19390d9a37dec4": [["option"], " (recommended)"],
+  "1794190073d02474": "Other…",
+  "3c6f974e1c974ded": "Custom answer",
+  "e72fde0355deef79": "Send answer"
 }
