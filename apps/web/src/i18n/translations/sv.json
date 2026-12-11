@@ -24486,5 +24486,27 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chatt behöver dig"],
+        "other": [["count"], " chattar behöver dig"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Öppna begäran om godkännande",
+  "ffcfc3d5389fdadb": "Öppna chatten",
+  "820ab9da43259b4a": "Öppna frågan",
+  "c14b607e164a5c24": "Öppna planen",
+  "babcd4b974e6ebd8": "Öppna pull request",
+  "6c1841338ef69e66": "Åtgärd krävs",
+  "cd510d9826cff631": "Fråga",
+  "915c5e24e0739df5": [["count"], " väntande förfrågningar"],
+  "97bd1866883d1e65": "Öppna förfrågningarna",
+  "468b5a742d557f4e": "Öppna förfrågan",
+  "c5e07de7af1e2115": [["action"], " i ”", ["chat"], "”"],
+  "78bd2096032c5a2e": "Förfrågan är inte tillgänglig"
 }
