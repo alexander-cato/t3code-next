@@ -24689,5 +24689,7 @@
   "1f0e16da2e65523f": "Nome da nova etapa",
   "354f8b7fe810d13d": "Adicione uma etapa, como Revisão de design",
   "6d80e70a6789291e": "ciclo de vida progresso planejamento implementação testes revisão mesclado lançado implantado agentes",
-  "e64b68d558226780": ["Thread, ", ["title"], ", ", ["status"]]
+  "e64b68d558226780": ["Thread, ", ["title"], ", ", ["status"]],
+  "c6bef9b8089a7e6a": "Trocar de conta ao atingir um limite de uso",
+  "c882f6a0d0c2f951": "Continue com outra conta conectada que tenha cota disponível para o mesmo provedor e modelo."
 }
