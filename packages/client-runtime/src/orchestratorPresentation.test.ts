@@ -253,6 +253,10 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
   expect(preview.host).toBe(hostWithChecks);
   expect(preview.remaining).toBe(2);
   expect(label([{ ...running, blockedOnThreadWait: true }])).toBe("Waiting for an agent");
+  expect(
+    orchestratorChatStatus({ ...running, blockedOnThreadWait: true, runningSubagentCount: 1 })
+      .phase,
+  ).toBe("working");
   expect(label([], { ...chat("orchestrator:release"), remoteWorking: true })).toBe(
     "Waiting for an agent",
   );

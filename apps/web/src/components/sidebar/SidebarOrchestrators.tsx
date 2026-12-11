@@ -411,10 +411,7 @@ function OrchestratorAgentRows({
                   status={{
                     label: status,
                     color: phase === "working" ? "working" : "needs-input",
-                    running:
-                      phase === "working" &&
-                      thread?.runtime?.status === "running" &&
-                      !thread.remoteWorking,
+                    running: phase === "working" && thread?.runtime?.status === "running",
                   }}
                   size="small"
                 />

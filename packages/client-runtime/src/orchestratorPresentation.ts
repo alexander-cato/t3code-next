@@ -202,7 +202,9 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   if (runtime === "preparing" || runtime === "queued" || runtime === "starting") {
     return { phase: runtime } as const;
   }
-  if (chat.blockedOnThreadWait === true) return { phase: "agent-wait" } as const;
+  if (chat.blockedOnThreadWait === true && (chat.runningSubagentCount ?? 0) === 0) {
+    return { phase: "agent-wait" } as const;
+  }
   if (runtime === "running") return { phase: "working" } as const;
   // A turn that ended on its own subagent or awaited command still has work running.
   if (runtime === "idle" && chat.pendingBackgroundTasks.some(backgroundTaskRuns)) {
