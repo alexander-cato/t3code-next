@@ -14361,5 +14361,11 @@
   "97bd1866883d1e65": "Öppna förfrågningarna",
   "468b5a742d557f4e": "Öppna förfrågan",
   "9141fbfe76a071ce": "Förfrågan är inte tillgänglig",
-  "ad5d0ff0c5b4309a": "Inget behöver din uppmärksamhet just nu."
+  "ad5d0ff0c5b4309a": "Inget behöver din uppmärksamhet just nu.",
+  "93222917228e794b": "Planering",
+  "dbd1df6ba1f7b7fa": "Bygger",
+  "d87e7a2bb3c542f4": "Testning",
+  "5664e5b41918f53b": "Granskas",
+  "0fffdb73d513d796": "Släppt",
+  "0a8b3d4c29fb5388": ["Fas: ", ["name"], ", steg ", ["step"], " av ", ["steps"]]
 }

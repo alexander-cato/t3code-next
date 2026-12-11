@@ -52,6 +52,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ThreadTaskStageMenu } from "../orchestrator/TaskStage";
 import { ThreadOrchestratorButton } from "../orchestrator/ThreadOrchestratorButton";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -436,6 +437,9 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread && !isOrchestrator ? (
+        <ThreadTaskStageMenu threadRef={activeThreadRef} />
+      ) : null}
       {isServerThread && !isOrchestrator && activeProject && !activeProject.isScratch ? (
         <ThreadOrchestratorButton
           threadRef={activeThreadRef}

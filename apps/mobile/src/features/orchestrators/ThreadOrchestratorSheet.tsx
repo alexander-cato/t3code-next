@@ -2,12 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  chatTaskStage,
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
   orchestratorRequestRowCopy,
+  taskStageCompactLabel,
   type EnvironmentOrchestrator,
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -23,6 +25,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
+import type { TaskStagePosition } from "@t3tools/shared/taskStages";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -62,6 +65,7 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useReturnToThread } from "../threads/thread-inspector-navigation";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
+import { useTaskStagesOf } from "./taskStages";
 import { useOrchestratorOwnershipLabel } from "./OrchestratorOwnership";
 import {
   PROJECT_CHAT_STATE_COPY,
@@ -230,6 +234,9 @@ function ActionRow(props: {
 const chatDescription = (...parts: ReadonlyArray<string | null | undefined>) =>
   parts.filter(Boolean).join(" · ") || undefined;
 
+const stageLabel = (position: TaskStagePosition | null, m: ReturnType<typeof useMessages>) =>
+  position === null ? null : taskStageCompactLabel(position, m);
+
 function Chats(props: {
   readonly orchestrator: EnvironmentOrchestrator;
   readonly state: ProjectChatState | null;
@@ -251,6 +258,7 @@ function Chats(props: {
   const canSet = useCanSetOrchestratorAgent(environmentId);
   const setAgent = useSetOrchestratorAgent();
   const agentIds = new Set(props.orchestrator.agents.map((agent) => agent.threadId));
+  const stagesOf = useTaskStagesOf(environmentId);
   const sections = PROJECT_CHAT_STATES.flatMap((state) => {
     const chats = chatsByState[state];
     return chats.length === 0 || (props.state !== null && props.state !== state)
@@ -297,6 +305,9 @@ function Chats(props: {
           {chats.map((chat) => {
             const ref = { environmentId, threadId: chat.id };
             const isAgent = agentIds.has(chat.id);
+            const taskStage = isAgent
+              ? stageLabel(chatTaskStage(chat, stagesOf(chat.projectId)), m)
+              : null;
             const ownChat = threadId === chat.id;
             const status = orchestratorChatStatus(chat);
             const ownerTitle = ownedThreadTitleByKey.get(threadKey(ref));
@@ -328,6 +339,7 @@ function Chats(props: {
                 chat={chat}
                 ownerTitle={ownerTitle}
                 projectTitle={projectTitle}
+                taskStage={taskStage}
                 action={action}
               />
             ) : (
@@ -337,6 +349,7 @@ function Chats(props: {
                 label={chat.title}
                 ownerTitle={ownerTitle}
                 description={chatDescription(
+                  taskStage,
                   orchestratorChatStatusLabel(status, m),
                   "pr" in status && status.pr ? `#${status.pr.number}` : null,
                   projectTitle,
@@ -407,11 +420,13 @@ function RequestChatRows({
   chat,
   ownerTitle,
   projectTitle,
+  taskStage,
   action,
 }: {
   readonly chat: EnvironmentThreadShell;
   readonly ownerTitle: string | undefined;
   readonly projectTitle: string | undefined;
+  readonly taskStage: string | null;
   readonly action: Parameters<typeof ActionRow>[0]["action"];
 }) {
   const gt = useGT();
@@ -425,7 +440,7 @@ function RequestChatRows({
       <ActionRow
         icon="exclamationmark.circle"
         label={chat.title}
-        description={gt`Request unavailable`}
+        description={chatDescription(taskStage, gt`Request unavailable`)}
         ownerTitle={ownerTitle}
         onPress={undefined}
         action={action}
@@ -440,13 +455,14 @@ function RequestChatRows({
     <View>
       {grouped && (
         <Text textRole="footnote" className="px-4 pt-3 font-t3-medium text-foreground-muted">
-          {chat.title}
+          {chatDescription(chat.title, taskStage)}
         </Text>
       )}
       {requests.map((request, index) => {
         const { source, status, detail, timelineItemId } = request;
         const ref = { environmentId: source.environmentId, threadId: source.id };
         const copy = orchestratorRequestRowCopy(request, m);
+        const sourceIsChat = source.id === chat.id && source.environmentId === chat.environmentId;
         return (
           <ActionRow
             key={threadKey(ref)}
@@ -457,7 +473,12 @@ function RequestChatRows({
             }
             label={source.title}
             ownerTitle={ownerTitle}
-            description={chatDescription(copy.kind, copy.count, projectTitle)}
+            description={chatDescription(
+              sourceIsChat ? taskStage : null,
+              copy.kind,
+              copy.count,
+              projectTitle,
+            )}
             request={{ action: copy.action, detail }}
             onPress={() => {
               void Haptics.selectionAsync();

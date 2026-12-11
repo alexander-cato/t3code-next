@@ -3967,6 +3967,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         DateTime.toEpochMillis(groupedShell.updatedAt),
         DateTime.toEpochMillis(taggedShell.updatedAt),
       );
+      // A stage report is organization too: it reaches the shell without counting as activity.
+      const setStage = (commandId: string, stage: string | null) =>
+        orchestrator.dispatch({
+          type: "thread.stage.set",
+          commandId: CommandId.make(commandId),
+          threadId,
+          stage,
+        });
+      yield* setStage("lifecycle-stage", "building");
+      const stagedShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.equal(stagedShell.stage, "building");
+      assert.equal(
+        DateTime.toEpochMillis(stagedShell.updatedAt),
+        DateTime.toEpochMillis(taggedShell.updatedAt),
+      );
+      const stagedSequence = (yield* orchestrator.getShellSnapshot()).snapshotSequence;
+      yield* setStage("lifecycle-same-stage", "building");
+      assert.equal((yield* orchestrator.getShellSnapshot()).snapshotSequence, stagedSequence);
+      yield* setStage("lifecycle-clear-stage", null);
+      assert.isUndefined(shellOf(yield* orchestrator.getShellSnapshot()).stage);
       // A new thread starts in the group its create names, and ungrouped while the setting is off.
       const createdGroup = (id: string) =>
         orchestrator

@@ -73,6 +73,7 @@ import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+import { TaskStagesSettings } from "./TaskStagesSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -2263,6 +2264,12 @@ export function ThreadsSettingsPanel() {
               }
             />
           ) : null}
+        </SettingsSection>
+      ) : null}
+
+      {hasServerTargets ? (
+        <SettingsSection id="task-stages" title={gt`Task stages`}>
+          <TaskStagesSettings />
         </SettingsSection>
       ) : null}
 

@@ -14,6 +14,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useOrchestratorArrangement } from "../../state/orchestrators";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
+import { ChatTaskStage } from "./TaskStage";
 
 type Activity = ReturnType<typeof orchestratorProjectActivityPreview>["entries"];
 
@@ -25,7 +26,7 @@ export function OrchestratorActivity({
   readonly entries: Activity;
 }) {
   const gt = useGT();
-  const { ownedThreadTitleByKey } = useOrchestratorArrangement();
+  const { ownedThreadTitleByKey, ownerByThreadKey } = useOrchestratorArrangement();
   return (
     <ul aria-label={gt`Project activity`} className="border-border/50 border-t pb-1 pt-0.5">
       {entries.map(({ chat, status }) => {
@@ -35,9 +36,10 @@ export function OrchestratorActivity({
             <ActivityRow
               hostRef={hostRef}
               threadRef={ref}
-              title={chat.title}
+              chat={chat}
               status={status}
               ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
+              isAgent={ownerByThreadKey.has(threadKey(ref))}
             />
           </li>
         );
@@ -49,15 +51,17 @@ export function OrchestratorActivity({
 function ActivityRow({
   hostRef,
   threadRef,
-  title,
+  chat,
   status,
   ownerTitle,
+  isAgent,
 }: {
   readonly hostRef: ScopedThreadRef;
   readonly threadRef: ScopedThreadRef;
-  readonly title: string;
+  readonly chat: Activity[number]["chat"];
   readonly status: Activity[number]["status"];
   readonly ownerTitle: string | null;
+  readonly isAgent: boolean;
 }) {
   const messages = useMessages();
   const navigate = useNavigate();
@@ -80,8 +84,9 @@ function ActivityRow({
     >
       {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
       <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">
-        {title}
+        {chat.title}
       </span>
+      {isAgent ? <ChatTaskStage chat={chat} compact /> : null}
       <span className="max-w-1/2 wrap-anywhere text-end text-muted-foreground">
         {orchestratorChatStatusLabel(status, messages)}
       </span>

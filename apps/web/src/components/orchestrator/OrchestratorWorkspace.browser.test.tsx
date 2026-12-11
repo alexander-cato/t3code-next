@@ -259,6 +259,7 @@ function seedProjectChats() {
     id: ThreadId.make("agent-waiting"),
     projectId,
     title: "Clarify caching strategy",
+    stage: "planning",
     hasPendingUserInput: true,
     branch: "feat/cache-strategy",
   });
@@ -446,7 +447,9 @@ describe("OrchestratorWorkspace", () => {
 
     await expect.element(screen.getByRole("status")).toHaveTextContent("1 chat working");
     await expect.element(screen.getByRole("button", { name: /1 chat needs you/i })).toBeVisible();
-    const worker = screen.getByRole("button", { name: `${idleAgent.title} Working` });
+    const worker = screen.getByRole("button", {
+      name: `${idleAgent.title} Stage: In review, step 5 of 7 Working`,
+    });
     await expect.element(worker).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: /show \d+ more/i }))
@@ -473,7 +476,7 @@ describe("OrchestratorWorkspace", () => {
       <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
     );
     await expect
-      .element(screen.getByRole("button", { name: "Worker 4 Working" }))
+      .element(screen.getByRole("button", { name: /^Worker 4\b/ }))
       .not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
     const { viewByThreadKey, filterByThreadKey } = useOrchestratorPanelStore.getState();
@@ -501,6 +504,7 @@ describe("OrchestratorWorkspace", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /1 chat needs you/i }));
     await expect.element(screen.getByText("Question", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Planning", { exact: true })).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: `Peek ${waitingAgent.title} in right panel` }),
     );

@@ -71,6 +71,10 @@ import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.t
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { OrchestratorAgentsToolkit } from "../../apps/server/src/mcp/toolkits/orchestratorAgents/tools.ts";
+import {
+  agentNote,
+  orchestratorNote,
+} from "../../apps/server/src/orchestrators/orchestratorPrompt.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
@@ -374,6 +378,16 @@ export const McpToolUseCase = Schema.Struct({
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
+    /**
+     * Puts this checkout's orchestrator note ahead of `context`: `orchestrator` for the
+     * orchestrator chat, with `agents` as its roster lines, or `agent` for a chat it launched.
+     */
+    note: Schema.optional(
+      Schema.Struct({
+        kind: Schema.Literals(["orchestrator", "agent"]),
+        agents: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -3380,7 +3394,27 @@ const Flags = Schema.Struct({
 const decodeFlags = Schema.decodeUnknownEffect(Flags);
 const decodeCapture = Schema.decodeUnknownEffect(Schema.fromJsonString(Capture));
 const decodeCodexCapture = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexCapture));
-const decodeCase = Schema.decodeUnknownEffect(Schema.fromJsonString(McpToolUseCase));
+const ORCHESTRATOR_FOLDER = "/home/user/.t3/userdata/orchestrators/acme-app";
+
+/** Expands `setup.note` into `setup.context`, so the case sees the note this checkout sends. */
+export const withT3Note = (testCase: McpToolUseCase): McpToolUseCase => {
+  const { note, context } = testCase.setup;
+  if (note === undefined) return testCase;
+  const text =
+    note.kind === "orchestrator"
+      ? orchestratorNote(ORCHESTRATOR_FOLDER, note.agents ?? [], [])
+      : agentNote(
+          { id: ThreadId.make("thread:orchestrator"), title: "Acme app" },
+          { path: ORCHESTRATOR_FOLDER, writable: true },
+        );
+  return {
+    ...testCase,
+    setup: { ...testCase.setup, context: context ? `${text}\n${context}` : text },
+  };
+};
+
+const decodeCaseJson = Schema.decodeEffect(Schema.fromJsonString(McpToolUseCase));
+const decodeCase = (line: string) => decodeCaseJson(line).pipe(Effect.map(withT3Note));
 const decodeBaselineRow = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({

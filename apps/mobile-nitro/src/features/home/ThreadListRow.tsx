@@ -39,6 +39,7 @@ import {
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+import { taskStageCompactLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
@@ -60,7 +61,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
-import { useOrchestratorOwnedThreadTitle } from "../../state/orchestrators.ts";
+import { useOrchestratorOwnedThreadTitle, useOwnedThreadStage } from "../../state/orchestrators.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -1143,7 +1144,13 @@ function ThreadListRowView(props: ThreadRowData) {
     threadId: thread.id,
   });
   const orchestrator = owner?.trim() || m(msg`Orchestrator`);
-  const ownershipLabel = owner === undefined ? undefined : m(msg`Owned by ${{ orchestrator }}`);
+  const stage = useOwnedThreadStage(thread, owner !== undefined);
+  const ownershipLabel =
+    owner === undefined
+      ? undefined
+      : stage === null
+        ? m(msg`Owned by ${{ orchestrator }}`)
+        : `${m(msg`Owned by ${{ orchestrator }}`)} · ${taskStageCompactLabel(stage, m)}`;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;

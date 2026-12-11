@@ -14530,5 +14530,11 @@
   "97bd1866883d1e65": "Abrir solicitudes",
   "468b5a742d557f4e": "Abrir solicitud",
   "9141fbfe76a071ce": "Solicitud no disponible",
-  "ad5d0ff0c5b4309a": "Ahora mismo nada requiere tu atención."
+  "ad5d0ff0c5b4309a": "Ahora mismo nada requiere tu atención.",
+  "93222917228e794b": "Planificación",
+  "dbd1df6ba1f7b7fa": "Implementación",
+  "d87e7a2bb3c542f4": "Pruebas",
+  "5664e5b41918f53b": "En revisión",
+  "0fffdb73d513d796": "Publicado",
+  "0a8b3d4c29fb5388": ["Etapa: ", ["name"], ", paso ", ["step"], " de ", ["steps"]]
 }

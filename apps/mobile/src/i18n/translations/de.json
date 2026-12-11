@@ -14563,5 +14563,11 @@
   "97bd1866883d1e65": "Anfragen öffnen",
   "468b5a742d557f4e": "Anfrage öffnen",
   "9141fbfe76a071ce": "Anfrage nicht verfügbar",
-  "ad5d0ff0c5b4309a": "Momentan wartet nichts auf deine Entscheidung."
+  "ad5d0ff0c5b4309a": "Momentan wartet nichts auf deine Entscheidung.",
+  "93222917228e794b": "Planung",
+  "dbd1df6ba1f7b7fa": "Umsetzung",
+  "d87e7a2bb3c542f4": "Testen",
+  "5664e5b41918f53b": "In Prüfung",
+  "0fffdb73d513d796": "Veröffentlicht",
+  "0a8b3d4c29fb5388": ["Phase: ", ["name"], ", Schritt ", ["step"], " von ", ["steps"]]
 }

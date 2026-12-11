@@ -10,7 +10,7 @@ import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 import * as Schema from "effect/Schema";
 
-import { gradeSample, McpToolUseCase, pastedText, worldFilePaths } from "./run.ts";
+import { gradeSample, McpToolUseCase, pastedText, withT3Note, worldFilePaths } from "./run.ts";
 
 const { values, positionals } = NodeUtil.parseArgs({
   allowPositionals: true,
@@ -21,7 +21,8 @@ const caseFiles =
   NodeFS.readdirSync(new URL("./cases", import.meta.url))
     .filter((name) => name.endsWith(".ndjson"))
     .map((name) => NodeURL.fileURLToPath(new URL(`./cases/${name}`, import.meta.url)));
-const decodeCase = Schema.decodeUnknownSync(Schema.fromJsonString(McpToolUseCase));
+const decodeCaseJson = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
+const decodeCase = (line: string) => withT3Note(decodeCaseJson(line));
 const lines = (file: string) =>
   NodeFS.readFileSync(file, "utf8")
     .split("\n")

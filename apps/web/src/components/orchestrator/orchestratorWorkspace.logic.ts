@@ -1,4 +1,7 @@
-import type { ProjectStanding } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  ownThreadPullRequests,
+  type ProjectStanding,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import type {
@@ -21,16 +24,16 @@ export interface ChatPullRequestPill {
 export function chatPullRequestPill(
   chat: Pick<
     EnvironmentThreadShell,
-    "projectId" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
+    "projectId" | "pullRequests" | "branch" | "linkedPullRequest" | "branchPullRequest"
   >,
   selected?: ThreadPullRequestLink,
 ): ChatPullRequestPill | null {
+  const own = { ...chat, pullRequests: ownThreadPullRequests(chat) };
   const target = threadPullRequestPanelTarget(
-    selected === undefined ? chat : { projectId: chat.projectId, pullRequests: [selected] },
+    selected === undefined ? own : { projectId: chat.projectId, pullRequests: [selected] },
   );
   if (target === null) return null;
-  const snapshot = (selected ?? resolveThreadCurrentPullRequestLink(chat.pullRequests ?? []))
-    ?.snapshot;
+  const snapshot = (selected ?? resolveThreadCurrentPullRequestLink(own.pullRequests))?.snapshot;
   return {
     number: target.number,
     state: snapshot?.state ?? null,

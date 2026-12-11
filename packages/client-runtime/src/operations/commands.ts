@@ -27,6 +27,7 @@ import {
   type RunId,
   type RuntimeMode,
   type RuntimeRequestId,
+  type TaskStageKey,
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
@@ -176,6 +177,11 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
+}
+
+export interface SetThreadStageInput extends ThreadCommandInput {
+  /** Null clears the report, so the stage follows its facts again. */
+  readonly stage: TaskStageKey | null;
 }
 
 export interface SetThreadGroupInput extends ThreadCommandInput {
@@ -875,6 +881,17 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
     threadId: input.threadId,
     group: input.group,
     ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
+  });
+});
+
+export const setThreadStage = Effect.fn("EnvironmentCommands.setThreadStage")(function* (
+  input: SetThreadStageInput,
+) {
+  return yield* dispatch({
+    type: "thread.stage.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    stage: input.stage,
   });
 });
 
