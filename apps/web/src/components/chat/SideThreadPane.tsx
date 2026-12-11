@@ -464,7 +464,7 @@ export default function SideThreadPane(props: {
         </p>
       ) : (renderState === "loading" || renderState === "failed") &&
         thread === null ? null : poppedOut ? (
-        <PoppedOutThreadState threadRef={threadRef} />
+        <PoppedOutThreadState threadRef={threadRef} panelHost={props.parentPanel.hostRef} />
       ) : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>

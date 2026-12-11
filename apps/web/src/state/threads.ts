@@ -1,4 +1,4 @@
-import { createOrchestratorRequestReasonAtom } from "@t3tools/client-runtime/orchestrator-presentation";
+import { createOrchestratorRequestRowsAtom } from "@t3tools/client-runtime/orchestrator-presentation";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -58,7 +58,8 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
-export const orchestratorRequestReasonAtom = createOrchestratorRequestReasonAtom({
+export const orchestratorRequestRowsAtom = createOrchestratorRequestRowsAtom({
+  quietThreadAtom: environmentThreadDetails.quietThreadAtom,
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

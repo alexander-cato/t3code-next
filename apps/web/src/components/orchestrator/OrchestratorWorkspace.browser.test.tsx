@@ -1,6 +1,10 @@
 import "~/index.css";
 
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import {
   arrangeOrchestrators,
   type EnvironmentOrchestrator,
@@ -17,6 +21,7 @@ import {
   ProjectId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -30,7 +35,10 @@ import {
 } from "../../rightPanelStore";
 import { ToastProvider } from "../ui/toast";
 import { makeThreadFixture } from "../../test-fixtures";
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
+import { useThreadPopoutStore } from "../../threadPopoutStore";
+import { PoppedOutThreadState } from "../ThreadPopoutHost";
+import { useRequestTimelineJump } from "../chat/requestTimelineJump";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
@@ -74,6 +82,7 @@ const mockState = vi.hoisted(() => ({
   settleThreadMock: vi.fn(),
   openOrchestratorMock: vi.fn(),
   owner: null as EnvironmentOrchestrator | null,
+  planItemId: null as TurnItemId | null,
 }));
 
 vi.mock("../ChatMarkdown", () => ({
@@ -120,6 +129,28 @@ vi.mock("../../state/entities", () => ({
   useProjects: () => [],
   useQuietThreadShell: () => mockState.quietShell,
 }));
+
+vi.mock("../../state/threads", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/threads")>();
+  return {
+    ...actual,
+    orchestratorRequestRowsAtom: (chat: EnvironmentThreadShell) => {
+      const itemId = mockState.planItemId;
+      return itemId === null
+        ? actual.orchestratorRequestRowsAtom(chat)
+        : Atom.make([
+            {
+              source: chat,
+              status: { phase: "plan" as const },
+              detail: undefined,
+              userOnly: false,
+              requestCount: 1,
+              timelineItemId: itemId,
+            },
+          ]);
+    },
+  };
+});
 
 function subscribeToMockQueries(listener: () => void) {
   mockState.queryListeners.add(listener);
@@ -311,6 +342,76 @@ function seedProjectChats() {
 }
 
 describe("OrchestratorWorkspace", () => {
+  it.each([false, true])(
+    "reveals a plan in its desktop window (via panel: %s)",
+    async (viaPanel) => {
+      setup();
+      const { waitingAgent } = seedProjectChats();
+      const threadRef = scopeThreadRef(environmentId, waitingAgent.id);
+      const itemId = TurnItemId.make("waiting-plan");
+      mockState.planItemId = itemId;
+      const revealThreadPopout = vi.fn().mockResolvedValue(undefined);
+      using _bridge = stubGlobal("desktopBridge", { revealThreadPopout });
+      useThreadPopoutStore.setState({
+        popouts: [
+          {
+            key: scopedThreadKey(threadRef),
+            name: "plan-window",
+            threadRef,
+            window,
+            chat: document.createElement("div"),
+            popups: document.createElement("div"),
+            stopMirroringStyles: () => {},
+          },
+        ],
+      });
+      try {
+        await using screen = await render(
+          <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
+        );
+        await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
+        const action = screen.getByRole("button", { name: `Open plan in ${waitingAgent.title}` });
+        if (viaPanel) {
+          await act(() => {
+            action
+              .element()
+              .dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true, metaKey: true }),
+              );
+          });
+          expect(revealThreadPopout).not.toHaveBeenCalled();
+          expect(useRequestTimelineJump.getState().pending).toMatchObject({
+            itemId,
+            destinationKey: scopedThreadKey(orchestratorRef),
+          });
+          expect(
+            selectActiveRightPanelSurface(
+              useRightPanelStore.getState().byThreadKey,
+              orchestratorRef,
+            ),
+          ).toMatchObject({ kind: "thread", threadId: waitingAgent.id });
+          await screen.rerender(
+            <PoppedOutThreadState threadRef={threadRef} panelHost={orchestratorRef} />,
+          );
+          await userEvent.click(screen.getByRole("button", { name: "Show window" }));
+        } else {
+          await userEvent.click(action);
+        }
+        expect(revealThreadPopout).toHaveBeenCalledWith("plan-window");
+        expect(useRequestTimelineJump.getState().pending).toMatchObject({
+          threadKey: scopedThreadKey(threadRef),
+          itemId,
+          destinationKey: "popout",
+        });
+        expect(screen.router?.state.location.pathname).toBe("/");
+      } finally {
+        mockState.planItemId = null;
+        useThreadPopoutStore.setState({ popouts: [] });
+        useRequestTimelineJump.setState({ pending: null });
+      }
+    },
+  );
+
   it("links to active chats beside requests and opens overflow without replacing the Hub toggle", async () => {
     setup();
     const { idleAgent } = seedProjectChats();
@@ -344,7 +445,7 @@ describe("OrchestratorWorkspace", () => {
     );
 
     await expect.element(screen.getByRole("status")).toHaveTextContent("1 chat working");
-    await expect.element(screen.getByRole("button", { name: /1 needs you/i })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /1 chat needs you/i })).toBeVisible();
     const worker = screen.getByRole("button", { name: `${idleAgent.title} Working` });
     await expect.element(worker).toBeVisible();
     await expect
@@ -398,8 +499,8 @@ describe("OrchestratorWorkspace", () => {
       selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, orchestratorRef),
     ).toBeNull();
 
-    await userEvent.click(screen.getByRole("button", { name: /1 needs you/i }));
-    await expect.element(screen.getByText("Input needed")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /1 chat needs you/i }));
+    await expect.element(screen.getByText("Question", { exact: true })).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: `Peek ${waitingAgent.title} in right panel` }),
     );
@@ -419,14 +520,10 @@ describe("OrchestratorWorkspace", () => {
 
     await expect.element(screen.getByText("Orchestrator agents")).toBeVisible();
     await expect.element(screen.getByText("Other project chats")).toBeVisible();
-    await expect.element(screen.getByText("Input needed")).toBeVisible();
+    await expect.element(screen.getByText("Question", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("#108")).toBeVisible();
     await expect
-      .element(
-        screen
-          .getByRole("button", { name: /Owned by Server orchestrator/ })
-          .getByText(waitingAgent.title),
-      )
+      .element(screen.getByRole("button", { name: `Open question in ${waitingAgent.title}` }))
       .toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: /Agents/i }));
@@ -434,7 +531,7 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(screen.getByText(idleAgent.title)).toBeVisible();
     await expect.element(screen.getByText(otherProjectChat.title)).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Needs you 1" }));
+    await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
     await expect.element(screen.getByText(waitingAgent.title)).toBeVisible();
     await expect.element(screen.getByText(idleAgent.title)).not.toBeInTheDocument();
 
@@ -548,7 +645,7 @@ describe("OrchestratorWorkspace", () => {
     await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
     await expect.element(editor).toHaveValue("Keep this draft");
 
-    await userEvent.click(screen.getByRole("button", { name: "1 needs you" }));
+    await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
     await userEvent.click(screen.getByRole("button", { name: "All chats" }));
     await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
 

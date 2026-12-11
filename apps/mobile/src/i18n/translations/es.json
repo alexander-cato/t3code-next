@@ -14033,7 +14033,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
     ]
   ],
   "ed38905fcb789a13": [
@@ -14505,5 +14508,27 @@
   ],
   "5a315a28d1c6ea9b": ["Cambios en ", ["offered"], "."],
   "aed47c56586f2114": "No se publicaron notas para esta versión.",
-  "b3aa98796f9ba1e5": "No se pudieron cargar las notas de la versión desde este equipo."
+  "b3aa98796f9ba1e5": "No se pudieron cargar las notas de la versión desde este equipo.",
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat te necesita"],
+        "other": [["count"], " chats te necesitan"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Abrir aprobación",
+  "ffcfc3d5389fdadb": "Abrir chat",
+  "820ab9da43259b4a": "Abrir pregunta",
+  "c14b607e164a5c24": "Abrir plan",
+  "babcd4b974e6ebd8": "Abrir pull request",
+  "6c1841338ef69e66": "Acción requerida",
+  "cd510d9826cff631": "Pregunta",
+  "915c5e24e0739df5": [["count"], " solicitudes pendientes"],
+  "97bd1866883d1e65": "Abrir solicitudes",
+  "468b5a742d557f4e": "Abrir solicitud",
+  "9141fbfe76a071ce": "Solicitud no disponible",
+  "ad5d0ff0c5b4309a": "Ahora mismo nada requiere tu atención."
 }

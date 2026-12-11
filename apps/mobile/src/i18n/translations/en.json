@@ -13815,7 +13815,14 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
@@ -14255,5 +14262,27 @@
   "80c5289f372ab3bd": ["Every release after ", ["installed"], " through ", ["offered"], "."],
   "5a315a28d1c6ea9b": ["Changes in ", ["offered"], "."],
   "aed47c56586f2114": "No notes were published for this release.",
-  "b3aa98796f9ba1e5": "Release notes could not be loaded from this machine."
+  "b3aa98796f9ba1e5": "Release notes could not be loaded from this machine.",
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Open approval",
+  "ffcfc3d5389fdadb": "Open chat",
+  "820ab9da43259b4a": "Open question",
+  "c14b607e164a5c24": "Open plan",
+  "babcd4b974e6ebd8": "Open pull request",
+  "6c1841338ef69e66": "Action required",
+  "cd510d9826cff631": "Question",
+  "915c5e24e0739df5": [["count"], " pending requests"],
+  "97bd1866883d1e65": "Open requests",
+  "468b5a742d557f4e": "Open request",
+  "9141fbfe76a071ce": "Request unavailable",
+  "ad5d0ff0c5b4309a": "Nothing needs you right now."
 }

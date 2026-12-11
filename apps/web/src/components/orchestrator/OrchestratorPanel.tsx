@@ -4,6 +4,7 @@ import {
   orchestratorChatStatus,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
+  orchestratorNeedsYouCount,
   orchestratorHubHost,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -155,6 +156,7 @@ function ProjectChats({
   };
 
   if (
+    filter !== "needs-you" &&
     !hasAgents &&
     OPEN_CHAT_STATES.every((state) => chats[state].length === 0) &&
     !host?.latestRun
@@ -256,9 +258,9 @@ function ProjectChats({
           </Toggle>
           {showNeedsYouFilter ? (
             <Toggle variant="pill" size="xs" value="needs-you">
-              <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
-              <span>{messages(CHAT_STATE_LABELS["needs-you"])}</span>
-              <span className="text-muted-foreground text-xs tabular-nums">{counts.needsYou}</span>
+              <span className="tabular-nums">
+                {orchestratorNeedsYouCount(counts.needsYou, messages)}
+              </span>
             </Toggle>
           ) : null}
         </ToggleGroup>
@@ -266,11 +268,11 @@ function ProjectChats({
 
       {attention.length > 0 ? (
         <section className="grid gap-1" aria-label={messages(CHAT_STATE_LABELS["needs-you"])}>
-          <h3 className="flex h-6 items-center gap-1.5 px-1 font-medium text-warning-foreground text-xs">
-            <ChatStateDot state="needs-you" />
-            <span>{messages(CHAT_STATE_LABELS["needs-you"])}</span>
-            <span className="font-normal tabular-nums">{attention.length}</span>
-          </h3>
+          {filter === "needs-you" ? null : (
+            <h3 className="px-1 font-medium text-warning-foreground text-xs">
+              {messages(CHAT_STATE_LABELS["needs-you"])}
+            </h3>
+          )}
           <ul className="grid gap-1">{attention.map(renderChat)}</ul>
         </section>
       ) : null}

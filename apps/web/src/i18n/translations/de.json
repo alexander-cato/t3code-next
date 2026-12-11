@@ -24714,5 +24714,27 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Chat braucht dich"],
+        "other": [["count"], " Chats brauchen dich"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Genehmigung öffnen",
+  "ffcfc3d5389fdadb": "Chat öffnen",
+  "820ab9da43259b4a": "Frage öffnen",
+  "c14b607e164a5c24": "Plan öffnen",
+  "babcd4b974e6ebd8": "Pull Request öffnen",
+  "6c1841338ef69e66": "Aktion erforderlich",
+  "cd510d9826cff631": "Frage",
+  "915c5e24e0739df5": [["count"], " ausstehende Anfragen"],
+  "97bd1866883d1e65": "Anfragen öffnen",
+  "468b5a742d557f4e": "Anfrage öffnen",
+  "c5e07de7af1e2115": [["action"], " im Chat „", ["chat"], "“"],
+  "78bd2096032c5a2e": "Anfrage nicht verfügbar"
 }

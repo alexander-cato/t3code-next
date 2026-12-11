@@ -24314,5 +24314,27 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat needs you"],
+        "other": [["count"], " chats need you"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Open approval",
+  "ffcfc3d5389fdadb": "Open chat",
+  "820ab9da43259b4a": "Open question",
+  "c14b607e164a5c24": "Open plan",
+  "babcd4b974e6ebd8": "Open pull request",
+  "6c1841338ef69e66": "Action required",
+  "cd510d9826cff631": "Question",
+  "915c5e24e0739df5": [["count"], " pending requests"],
+  "97bd1866883d1e65": "Open requests",
+  "468b5a742d557f4e": "Open request",
+  "c5e07de7af1e2115": [["action"], " in ", ["chat"]],
+  "78bd2096032c5a2e": "Request unavailable"
 }

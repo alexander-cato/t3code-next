@@ -14017,7 +14017,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
     ]
   ],
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
@@ -14473,5 +14476,27 @@
   "80c5289f372ab3bd": ["Todas as versões depois da ", ["installed"], " até a ", ["offered"], "."],
   "5a315a28d1c6ea9b": ["Mudanças na ", ["offered"], "."],
   "aed47c56586f2114": "Nenhuma nota foi publicada para esta versão.",
-  "b3aa98796f9ba1e5": "Não foi possível carregar as notas da versão desta máquina."
+  "b3aa98796f9ba1e5": "Não foi possível carregar as notas da versão desta máquina.",
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversa precisa de você"],
+        "other": [["count"], " conversas precisam de você"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Abrir pedido de aprovação",
+  "ffcfc3d5389fdadb": "Abrir conversa",
+  "820ab9da43259b4a": "Abrir pergunta",
+  "c14b607e164a5c24": "Abrir plano",
+  "babcd4b974e6ebd8": "Abrir pull request",
+  "6c1841338ef69e66": "Ação necessária",
+  "cd510d9826cff631": "Pergunta",
+  "915c5e24e0739df5": [["count"], " solicitações pendentes"],
+  "97bd1866883d1e65": "Abrir solicitações",
+  "468b5a742d557f4e": "Abrir solicitação",
+  "9141fbfe76a071ce": "Solicitação indisponível",
+  "ad5d0ff0c5b4309a": "Nada precisa da sua atenção agora."
 }

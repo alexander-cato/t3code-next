@@ -6,6 +6,8 @@ import {
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
+  orchestratorNeedsYouCount,
+  orchestratorRequestRowCopy,
   type EnvironmentOrchestrator,
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -54,9 +56,11 @@ import {
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { orchestratorRequestReasonAtom, threadEnvironment } from "../../state/threads";
+import { orchestratorRequestRowsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
+import { useReturnToThread } from "../threads/thread-inspector-navigation";
+import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
 import { useOrchestratorOwnershipLabel } from "./OrchestratorOwnership";
 import {
@@ -150,15 +154,17 @@ function ActionRow(props: {
   readonly description?: string;
   readonly ownerTitle?: string | undefined;
   readonly meta?: ReactNode;
+  readonly request?: { readonly action: string; readonly detail: string | undefined };
   readonly onPress: (() => void) | undefined;
   readonly action: {
     readonly title: string;
+    readonly chatTitle?: string;
     readonly destructive?: boolean;
     readonly run: () => void;
   } | null;
 }) {
   const gt = useGT();
-  const { action } = props;
+  const { action, request } = props;
   const ownershipLabel = useOrchestratorOwnershipLabel(props.ownerTitle ?? null);
   const description = chatDescription(ownershipLabel, props.description);
   return (
@@ -167,8 +173,10 @@ function ActionRow(props: {
         <RowPressable
           accessibilityRole="button"
           accessibilityLabel={
-            props.meta === undefined
-              ? [props.label, description].filter(Boolean).join(", ")
+            request || props.meta === undefined
+              ? [request?.action, props.label, description, request?.detail]
+                  .filter(Boolean)
+                  .join(", ")
               : undefined
           }
           disabled={props.onPress === undefined}
@@ -178,7 +186,18 @@ function ActionRow(props: {
             icon={props.icon}
             label={props.label}
             description={description}
-            meta={props.meta}
+            meta={
+              request ? (
+                <>
+                  <ChatReason detail={request.detail} />
+                  <Text textRole="footnote" className="font-t3-medium text-accent-foreground">
+                    {request.action}
+                  </Text>
+                </>
+              ) : (
+                props.meta
+              )
+            }
           />
         </RowPressable>
       </View>
@@ -197,7 +216,7 @@ function ActionRow(props: {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt`Actions for ${{ title: props.label }}`}
+            accessibilityLabel={gt`Actions for ${{ title: action.chatTitle ?? props.label }}`}
             className="size-14 items-center justify-center active:opacity-60"
           >
             <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon" />
@@ -248,7 +267,11 @@ function Chats(props: {
         </Note>
       ) : (
         <Note>
-          <T>No chats in this state now.</T>
+          {props.state === "needs-you" ? (
+            <T>Nothing needs you right now.</T>
+          ) : (
+            <T>No chats in this state now.</T>
+          )}
         </Note>
       )}
       {props.state === null &&
@@ -264,9 +287,11 @@ function Chats(props: {
           title={
             state === "working"
               ? gt`In progress`
-              : state === "idle"
-                ? gt`Other open chats`
-                : m(PROJECT_CHAT_STATE_COPY[state].label)
+              : state === "needs-you"
+                ? orchestratorNeedsYouCount(chats.length, m)
+                : state === "idle"
+                  ? gt`Other open chats`
+                  : m(PROJECT_CHAT_STATE_COPY[state].label)
           }
         >
           {chats.map((chat) => {
@@ -274,6 +299,14 @@ function Chats(props: {
             const isAgent = agentIds.has(chat.id);
             const ownChat = threadId === chat.id;
             const status = orchestratorChatStatus(chat);
+            const ownerTitle = ownedThreadTitleByKey.get(threadKey(ref));
+            const projectTitle =
+              chat.projectId === projectId
+                ? undefined
+                : projects.find(
+                    (project) =>
+                      project.environmentId === environmentId && project.id === chat.projectId,
+                  )?.title;
             const action =
               !canSet || ownChat
                 ? null
@@ -289,29 +322,28 @@ function Chats(props: {
                         run: () => void setAgent.add(ref, projectId),
                       }
                     : null;
-            return (
+            return state === "needs-you" ? (
+              <RequestChatRows
+                key={chat.id}
+                chat={chat}
+                ownerTitle={ownerTitle}
+                projectTitle={projectTitle}
+                action={action}
+              />
+            ) : (
               <ActionRow
                 key={chat.id}
                 icon={PROJECT_CHAT_STATE_COPY[state].icon}
                 label={chat.title}
-                ownerTitle={ownedThreadTitleByKey.get(threadKey(ref))}
+                ownerTitle={ownerTitle}
                 description={chatDescription(
                   orchestratorChatStatusLabel(status, m),
                   "pr" in status && status.pr ? `#${status.pr.number}` : null,
-                  chat.projectId === projectId
-                    ? null
-                    : projects.find(
-                        (project) =>
-                          project.environmentId === environmentId && project.id === chat.projectId,
-                      )?.title,
+                  projectTitle,
                 )}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  if (
-                    "pr" in status &&
-                    status.pr &&
-                    (ownChat || (state === "needs-you" && status.phase === "ci-approval"))
-                  ) {
+                  if ("pr" in status && status.pr && ownChat) {
                     void openPullRequest(status.pr.url, {
                       environmentId,
                       projectId: chat.projectId,
@@ -325,13 +357,7 @@ function Chats(props: {
                   // Replaces this sheet, so Back returns to the page under it.
                   navigation.dispatch(StackActions.replace("Thread", ref));
                 }}
-                meta={
-                  status.phase === "approval" || status.phase === "question" ? (
-                    <PendingChatReason chat={chat} />
-                  ) : (
-                    <ChatReason detail={orchestratorChatStatusDetail(status)} />
-                  )
-                }
+                meta={<ChatReason detail={orchestratorChatStatusDetail(status)} />}
                 action={action}
               />
             );
@@ -377,8 +403,81 @@ function Chats(props: {
   );
 }
 
-function PendingChatReason({ chat }: { readonly chat: EnvironmentThreadShell }) {
-  return <ChatReason detail={useAtomValue(orchestratorRequestReasonAtom(chat))} />;
+function RequestChatRows({
+  chat,
+  ownerTitle,
+  projectTitle,
+  action,
+}: {
+  readonly chat: EnvironmentThreadShell;
+  readonly ownerTitle: string | undefined;
+  readonly projectTitle: string | undefined;
+  readonly action: Parameters<typeof ActionRow>[0]["action"];
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const returnToThread = useReturnToThread();
+  const openPullRequest = useNavigateToPullRequest({ replace: true });
+  const requests = useAtomValue(orchestratorRequestRowsAtom(chat));
+
+  if (requests.length === 0) {
+    return (
+      <ActionRow
+        icon="exclamationmark.circle"
+        label={chat.title}
+        description={gt`Request unavailable`}
+        ownerTitle={ownerTitle}
+        onPress={undefined}
+        action={action}
+      />
+    );
+  }
+
+  const grouped = requests.every(
+    ({ source }) => source.id !== chat.id || source.environmentId !== chat.environmentId,
+  );
+  return (
+    <View>
+      {grouped && (
+        <Text textRole="footnote" className="px-4 pt-3 font-t3-medium text-foreground-muted">
+          {chat.title}
+        </Text>
+      )}
+      {requests.map((request, index) => {
+        const { source, status, detail, timelineItemId } = request;
+        const ref = { environmentId: source.environmentId, threadId: source.id };
+        const copy = orchestratorRequestRowCopy(request, m);
+        return (
+          <ActionRow
+            key={threadKey(ref)}
+            icon={
+              status.phase === "question" && !request.userOnly
+                ? "questionmark.bubble"
+                : "exclamationmark.circle"
+            }
+            label={source.title}
+            ownerTitle={ownerTitle}
+            description={chatDescription(copy.kind, copy.count, projectTitle)}
+            request={{ action: copy.action, detail }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              if (status.phase === "ci-approval") {
+                void openPullRequest(status.pr.url, {
+                  environmentId: source.environmentId,
+                  projectId: source.projectId,
+                });
+              } else {
+                if (timelineItemId !== null)
+                  requestThreadMessageJump(threadKey(ref), timelineItemId);
+                returnToThread(ref);
+              }
+            }}
+            action={index === 0 && action !== null ? { ...action, chatTitle: chat.title } : null}
+          />
+        );
+      })}
+    </View>
+  );
 }
 
 function ChatReason({ detail }: { readonly detail: string | undefined }) {

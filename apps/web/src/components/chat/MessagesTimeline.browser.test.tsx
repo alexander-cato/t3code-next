@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -773,6 +774,46 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("reveals a requested plan when it arrives in a destination timeline", async () => {
+    const props = baseProps();
+    const itemId = TurnItemId.make("requested-plan");
+    const planText = "Review the release checklist";
+    const [plan] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("proposed_plan", {
+          id: itemId,
+          planId: PlanId.make("release-plan"),
+          markdown: planText,
+          streaming: false,
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    const tail = Array.from({ length: 40 }, (_, index) =>
+      message(`Reply ${index}\n\n${"Transcript text. ".repeat(80)}`, {}, `reply-${index}`),
+    );
+    const jump = {
+      threadKey: props.routeThreadKey,
+      destinationKey: null,
+      itemId,
+      expiresAt: Number.POSITIVE_INFINITY,
+    };
+    const timeline = (entries: Entry[]) => (
+      <MessagesTimeline {...props} timelineEntries={entries} requestTimelineJump={jump} />
+    );
+    await using screen = await renderElement(timeline(tail));
+    await expect.element(screen.getByText(/Reply 39/)).toBeVisible();
+    expect(plan).toBeDefined();
+    await screen.rerender(timeline([plan!, ...tail]));
+    await vi.waitFor(() => {
+      const viewport = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+      const card = screen.getByText(planText, { exact: true }).element().getBoundingClientRect();
+      expect(card.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(card.bottom).toBeLessThanOrEqual(viewport.bottom);
+    });
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");

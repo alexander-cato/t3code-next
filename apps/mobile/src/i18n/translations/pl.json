@@ -15607,5 +15607,29 @@
   "80c5289f372ab3bd": ["Wszystkie wydania po ", ["installed"], " aż do ", ["offered"], "."],
   "5a315a28d1c6ea9b": ["Zmiany w ", ["offered"], "."],
   "aed47c56586f2114": "Dla tego wydania nie opublikowano informacji.",
-  "b3aa98796f9ba1e5": "Nie udało się wczytać informacji o wydaniu z tego komputera."
+  "b3aa98796f9ba1e5": "Nie udało się wczytać informacji o wydaniu z tego komputera.",
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " czat wymaga Twojej uwagi"],
+        "other": [["count"], " czatów wymaga Twojej uwagi"],
+        "few": [["count"], " czaty wymagają Twojej uwagi"],
+        "many": [["count"], " czatów wymaga Twojej uwagi"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Otwórz prośbę o zatwierdzenie",
+  "ffcfc3d5389fdadb": "Otwórz czat",
+  "820ab9da43259b4a": "Otwórz pytanie",
+  "c14b607e164a5c24": "Otwórz plan",
+  "babcd4b974e6ebd8": "Otwórz pull request",
+  "6c1841338ef69e66": "Wymagane działanie",
+  "cd510d9826cff631": "Pytanie",
+  "915c5e24e0739df5": ["Oczekujące prośby (", ["count"], ")"],
+  "97bd1866883d1e65": "Otwórz prośby",
+  "468b5a742d557f4e": "Otwórz prośbę",
+  "9141fbfe76a071ce": "Prośba jest niedostępna",
+  "ad5d0ff0c5b4309a": "Obecnie nic nie wymaga Twojej uwagi."
 }

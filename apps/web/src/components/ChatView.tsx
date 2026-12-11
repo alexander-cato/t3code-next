@@ -362,6 +362,7 @@ import {
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
+import { requestTimelineDestinationKey, useRequestTimelineJump } from "./chat/requestTimelineJump";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
@@ -610,6 +611,15 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const ownerWindow = useOwnerWindow();
+  const requestDestinationKey = requestTimelineDestinationKey(
+    ownerWindow === window ? (parentPanel?.hostRef ?? null) : "popout",
+  );
+  const requestTimelineJump = useRequestTimelineJump(({ pending }) =>
+    pending?.threadKey === routeThreadKey && pending.destinationKey === requestDestinationKey
+      ? pending
+      : null,
+  );
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -2013,7 +2023,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
-  const ownerDocument = useOwnerWindow().document;
+  const ownerDocument = ownerWindow.document;
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
@@ -4245,6 +4255,7 @@ export default function ChatView(props: ChatViewProps) {
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
+                  requestTimelineJump={requestTimelineJump}
                   citationHistory={citationHistory}
                   {...(pendingUserInputs.length === 0
                     ? { onCiteAssistantText: citeAssistantTextStable }

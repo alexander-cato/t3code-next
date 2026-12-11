@@ -158,6 +158,7 @@ import {
   type TimelineListOpening,
   type TimelineViewport,
 } from "./timelineViewport";
+import { finishRequestTimelineJump, type RequestTimelineJump } from "./requestTimelineJump";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import {
@@ -264,6 +265,7 @@ interface MessagesTimelineProps {
   canOperateThread?: boolean;
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
   citationRequest?: AssistantCitationRequest | null;
+  requestTimelineJump?: RequestTimelineJump | null;
   citationHistory?: CitedHistory;
   /** Side and new chats a selection can go to besides the composer. */
   onNewChatWithAssistantText?: ((citation: AssistantCitation) => void) | undefined;
@@ -409,6 +411,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   canOperateThread = false,
   onRespondToApproval,
   citationRequest = null,
+  requestTimelineJump = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
   onAskAssistantTextInSideChat,
@@ -692,8 +695,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
               entry.id === citationRequest.citation.messageId),
         )
       : undefined;
-  if (citationRequest && citedEntry) {
-    const citedRunId = (
+  const [requestExpandedFor, setRequestExpandedFor] = useState<RequestTimelineJump | null>(null);
+  const requestedEntry =
+    requestTimelineJump !== null && requestExpandedFor !== requestTimelineJump
+      ? timelineEntries.find((entry) => entry.id === requestTimelineJump.itemId)
+      : undefined;
+  const entryToExpand = requestedEntry ?? citedEntry;
+  if (entryToExpand) {
+    const runToExpand = (
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
@@ -704,14 +713,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
         toolCallVisibility,
         revealedMessageId,
       })
-    ).get(citedEntry.id);
-    setCitationExpandedFor(citationRequest.key);
-    if (citedRunId) {
+    ).get(entryToExpand.id);
+    if (requestedEntry) setRequestExpandedFor(requestTimelineJump);
+    else if (citationRequest) setCitationExpandedFor(citationRequest.key);
+    if (runToExpand) {
       setExpandedRunIds((previous) =>
-        previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
+        previous.has(runToExpand) ? previous : new Set(previous).add(runToExpand),
       );
     }
-    const citedAttempt = citedEntry.attempt;
+    const citedAttempt = entryToExpand.attempt;
     if (citedAttempt?.status === "superseded") {
       setExpandedAttemptIds((previous) =>
         previous.has(citedAttempt.id) ? previous : new Set(previous).add(citedAttempt.id),
@@ -852,6 +862,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
   const viewportRef = useRef<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
+  const requestJumpIndex =
+    requestTimelineJump === null
+      ? -1
+      : rows.findIndex((row) => row.id === requestTimelineJump.itemId);
+  const requestWillScroll = requestJumpIndex >= 0;
   const restoreReady = restoringThreadPosition && rows.length > 0;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
@@ -869,7 +884,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       listIdentityKey,
       listOpenedOn,
       rememberedPosition,
-      citationPending: citationRequest !== null,
+      citationPending: citationRequest !== null || requestWillScroll,
       releaseForFind: findOpenAtOpening,
       onPositioned: setPositionedThreadKey,
     });
@@ -880,6 +895,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listOpenedOn,
     listRef,
     rememberedPosition,
+    requestWillScroll,
     restoreReady,
     viewportRef,
   ]);
@@ -906,6 +922,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onManualNavigation: navigateTimeline,
   });
   const [findListReady, setFindListReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the virtual list once the request's destination row is mounted
+  useEffect(() => {
+    if (requestTimelineJump === null) return;
+    if (requestTimelineJump.expiresAt <= Date.now()) {
+      finishRequestTimelineJump(requestTimelineJump);
+      return;
+    }
+    const list = listRef.current;
+    if (!findListReady || !list || requestJumpIndex < 0) return;
+    viewportRef.current?.navigate({ releasesFollow: true });
+    let active = true;
+    void list
+      .scrollToIndex({ index: requestJumpIndex, viewPosition: 0, animated: false })
+      .then(() => {
+        if (active) finishRequestTimelineJump(requestTimelineJump);
+      });
+    return () => {
+      active = false;
+    };
+  }, [findListReady, listRef, requestJumpIndex, requestTimelineJump]);
   const handleListLoad = () => {
     onCitationListLoad();
     setFindListReady(true);

@@ -24645,5 +24645,27 @@
       "i": 1,
       "v": "v"
     }
-  ]
+  ],
+  "d35f9286c551d466": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversa precisa de você"],
+        "other": [["count"], " conversas precisam de você"]
+      }
+    ]
+  ],
+  "a97a2bca7216d622": "Abrir pedido de aprovação",
+  "ffcfc3d5389fdadb": "Abrir conversa",
+  "820ab9da43259b4a": "Abrir pergunta",
+  "c14b607e164a5c24": "Abrir plano",
+  "babcd4b974e6ebd8": "Abrir pull request",
+  "6c1841338ef69e66": "Ação necessária",
+  "cd510d9826cff631": "Pergunta",
+  "915c5e24e0739df5": [["count"], " solicitações pendentes"],
+  "97bd1866883d1e65": "Abrir solicitações",
+  "468b5a742d557f4e": "Abrir solicitação",
+  "c5e07de7af1e2115": [["action"], " em “", ["chat"], "”"],
+  "78bd2096032c5a2e": "Solicitação indisponível"
 }
