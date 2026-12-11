@@ -24877,5 +24877,15 @@
   "754d86e69b0674a2": "Marquer comme non lu à partir d’ici",
   "6d92b479022389de": "Aller au premier message non lu",
   "8b5fa8bd90596479": ["Réveil à ", ["time"]],
-  "cb4d9814141cfc5c": ["Réveil le ", ["date"]]
+  "cb4d9814141cfc5c": ["Réveil le ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande vous attend"],
+        "other": [["count"], " demandes vous attendent"]
+      }
+    ]
+  ]
 }
