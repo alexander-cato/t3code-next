@@ -4,9 +4,13 @@ import {
   type HostPressure,
   severeHostPressureKinds,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { hideHostPressure, shownHostPressureKinds } from "./hostPressureDismissals.ts";
+import {
+  hideHostPressure,
+  hostPressureDismissalClock,
+  shownHostPressureKinds,
+} from "./hostPressureDismissals.ts";
 
 const studio = EnvironmentId.make("studio");
 const HOUR = 60 * 60 * 1000;
@@ -18,18 +22,34 @@ const machine = (overrides: Partial<HostPressure>) => {
 describe("host pressure dismissals", () => {
   it("hides until the problem clears, then shows its return", () => {
     const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
+    expect(shownHostPressureKinds([], overloaded, 5_000)).toEqual(["cpu"]);
     const hidden = hideHostPressure([], [overloaded], "untilClear", 5_000);
     expect(shownHostPressureKinds(hidden, overloaded, 5_000 + 48 * HOUR)).toEqual([]);
 
-    const returned = machine({ cpu: "severe", severeSince: { cpu: 90_000 } });
-    expect(shownHostPressureKinds(hidden, returned, 100_000)).toEqual(["cpu"]);
+    const switched = machine({ io: "severe", severeSince: { io: 1_000 } });
+    expect(shownHostPressureKinds(hidden, switched, 10_000)).toEqual([]);
+
+    const returned = machine({ io: "severe", severeSince: { io: 90_000 } });
+    expect(shownHostPressureKinds(hidden, returned, 100_000)).toEqual(["io"]);
   });
 
-  it("shows a timed hide again once its time passes", () => {
+  it.each(["hour", "tomorrow"] as const)("honors a %s hide across overload episodes", (choice) => {
     const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
-    const hidden = hideHostPressure([], [overloaded], "hour", 5_000);
-    expect(shownHostPressureKinds(hidden, overloaded, 5_000 + HOUR - 1)).toEqual([]);
-    expect(shownHostPressureKinds(hidden, overloaded, 5_000 + HOUR)).toEqual(["cpu"]);
+    const now = Date.parse("2026-06-01T13:08:37");
+    const until = choice === "hour" ? now + HOUR : Date.parse("2026-06-02T09:00:00");
+    vi.useFakeTimers({ now });
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    const hidden = hideHostPressure([], [overloaded], choice, now);
+    const switched = machine({ io: "severe", severeSince: { io: 11_000 } });
+    const clock = hostPressureDismissalClock(hidden);
+    const wake = vi.fn();
+    using _subscription = { [Symbol.dispose]: clock.subscribe(wake) };
+    vi.advanceTimersByTime(until - now - 1);
+    expect(shownHostPressureKinds(hidden, switched, clock.getSnapshot())).toEqual([]);
+    expect(wake).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(wake).toHaveBeenCalledTimes(1);
+    expect(shownHostPressureKinds(hidden, switched, clock.getSnapshot())).toEqual(["io"]);
   });
 
   it("keeps showing a different problem on the same machine", () => {

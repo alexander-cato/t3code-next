@@ -48,8 +48,8 @@ export const HostPressureKind = Schema.Literals(HOST_PRESSURE_KINDS);
 export type HostPressureKind = typeof HostPressureKind.Type;
 
 /**
- * When each severe kind became severe, in server epoch milliseconds. A new time means a new
- * episode, so a client's "hide until it clears" ends when the problem does.
+ * Episode start in server epoch milliseconds, present for each currently severe kind.
+ * CPU and I/O share an overload episode, which can span brief dips below severe.
  */
 export const HostPressureSevereSince = Schema.Struct({
   memory: Schema.optionalKey(NonNegativeInt),
