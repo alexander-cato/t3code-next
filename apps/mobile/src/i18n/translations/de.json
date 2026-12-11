@@ -14573,5 +14573,14 @@
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
   "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
   "c6bef9b8089a7e6a": "Konto bei Nutzungslimits wechseln",
-  "c882f6a0d0c2f951": "Mit einem anderen angemeldeten Konto für denselben Anbieter und dasselbe Modell fortfahren, wenn dort Kontingent verfügbar ist."
+  "c882f6a0d0c2f951": "Mit einem anderen angemeldeten Konto für denselben Anbieter und dasselbe Modell fortfahren, wenn dort Kontingent verfügbar ist.",
+  "da9f94b14e21abcb": [["count"], " in Warteschlange"],
+  "ee88edfdacd4d685": "Die Anzahl gleichzeitiger Agenten konnte nicht geändert werden",
+  "af0b3cf1f81334a3": "Warteschlange",
+  "1ffb5125e45db351": "Jeder startet, sobald ein laufender Agent fertig ist.",
+  "24dde0cb92577358": "Weniger Agenten gleichzeitig",
+  "7cd6f886b6e8a9d1": "Mehr Agenten gleichzeitig",
+  "e6c3901a982077ca": "In Warteschlange",
+  "c868b348e6b2f4b0": "Aus der Warteschlange entfernen",
+  "20fa4654ec3986da": "Agenten gleichzeitig"
 }

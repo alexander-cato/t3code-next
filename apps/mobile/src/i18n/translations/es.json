@@ -14540,5 +14540,14 @@
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
   "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
   "c6bef9b8089a7e6a": "Cambiar de cuenta al alcanzar un límite de uso",
-  "c882f6a0d0c2f951": "Continúa con otra cuenta que tenga una sesión iniciada y cuota disponible para el mismo proveedor y modelo."
+  "c882f6a0d0c2f951": "Continúa con otra cuenta que tenga una sesión iniciada y cuota disponible para el mismo proveedor y modelo.",
+  "da9f94b14e21abcb": [["count"], " en cola"],
+  "ee88edfdacd4d685": "No se pudo cambiar cuántos agentes trabajan a la vez",
+  "af0b3cf1f81334a3": "Cola",
+  "1ffb5125e45db351": "Cada uno empieza cuando termina un agente en curso.",
+  "24dde0cb92577358": "Menos agentes a la vez",
+  "7cd6f886b6e8a9d1": "Más agentes a la vez",
+  "e6c3901a982077ca": "En cola",
+  "c868b348e6b2f4b0": "Quitar de la cola",
+  "20fa4654ec3986da": "Agentes a la vez"
 }
