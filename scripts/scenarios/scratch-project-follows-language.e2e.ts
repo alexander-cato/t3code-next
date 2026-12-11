@@ -4,7 +4,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "The project folder for threads without a project follows the app language",
+  "The project picker labels scratch threads in the app language",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("scenario-scratch");
@@ -50,7 +50,7 @@ test(
               )
                 continue;
               for (const value of message.values) {
-                if (value.type === "snapshot") {
+                if (value.type === "snapshot" || value.type === "compactSnapshot") {
                   value.config.scratchWorkspaceRoot = scratchWorkspaceRoot;
                   changed = true;
                 }
@@ -66,25 +66,22 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     }, project);
 
-    await t3.open("/settings/labs");
-    await screen.getByLabel("Boring sidebar (group by project)", { exact: true }).tap();
-    await screen.getByLabel("Two-line folder rows", { exact: true }).waitFor();
+    await t3.open(thread);
+    await screen.getByRole("combobox", "Projects", { exact: true }).tap();
+    await screen.getByRole("option", /^No project/).tap();
+    await expect(screen.getByRole("combobox", "Projects: No project")).toBeVisible();
 
     await t3.open("/settings/general");
-    const openFolder = screen.getByTestId("sidebar-project-folder");
-    await expect(openFolder).toContainText("No project", { timeout: 60_000 });
     await screen.getByLabel("Language", { exact: true }).tap();
     await screen.getByText("日本語", { exact: true }).tap();
     await screen.getByLabel("言語", { exact: true }).waitFor();
-    // Settings leaves the sidebar mounted. Keep this failure through the capture after reopening.
-    await expect.soft(openFolder).toContainText("プロジェクトなし");
+    // The sidebar stays mounted when the language changes.
+    await expect(
+      browser.locator('button[role="combobox"][aria-label*="プロジェクトなし"]'),
+    ).toBeVisible();
 
     await t3.open(thread);
-    const folder = screen.getByTestId("sidebar-project-folder");
-    await folder.getByText(/^(?:No project|プロジェクトなし)$/, { exact: true }).waitFor({
-      timeout: 60_000,
-    });
-    await app.screenshot("scratch-folder-in-japanese");
-    await expect(folder).toContainText("プロジェクトなし");
+    await expect(screen.getByRole("combobox", /プロジェクトなし/)).toBeVisible();
+    await app.screenshot("scratch-project-in-japanese");
   },
 );

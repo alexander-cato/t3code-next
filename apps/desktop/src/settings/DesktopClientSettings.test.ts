@@ -58,8 +58,6 @@ const clientSettings: ClientSettings = {
   },
   sidebarProjectSortOrder: "manual",
   sidebarThreadSortOrder: "created_at",
-  boringSidebarEnabled: false,
-  boringSidebarMultilineRows: false,
   threadDetailsUsageEnabled: false,
   threadDetailsItems: {},
   threadDetailsOrder: [],
@@ -171,6 +169,9 @@ describe("DesktopClientSettings", () => {
           environment.clientSettingsPath,
           `{
             "settings": {
+              "boringSidebarEnabled": true,
+              "boringSidebarMultilineRows": false,
+              "sidebarWorkingShelfEnabled": false,
               "timestampFormat": "12-hour"
             }
           }\n`,
@@ -180,6 +181,7 @@ describe("DesktopClientSettings", () => {
         assert.isTrue(Option.isSome(persisted));
         if (Option.isSome(persisted)) {
           assert.equal(persisted.value.timestampFormat, "12-hour");
+          assert.isFalse(persisted.value.sidebarWorkingShelfEnabled);
         }
       }),
     ),

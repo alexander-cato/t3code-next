@@ -62,11 +62,7 @@ import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-lis
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useThreadListSearchMatches } from "../threads/useThreadListSearchMatches";
-import {
-  useThreadListProjectFolders,
-  useThreadListV2,
-  useThreadListV2SnoozePresets,
-} from "../threads/useThreadListV2";
+import { useThreadListV2, useThreadListV2SnoozePresets } from "../threads/useThreadListV2";
 import { OrchestratorSectionRow } from "../orchestrators/OrchestratorListRows";
 import { isOrchestratorSectionItem } from "../orchestrators/orchestratorSectionItems";
 import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
@@ -83,7 +79,6 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
-  renderThreadListV2ProjectFolderRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -188,7 +183,6 @@ interface HomeScreenProps {
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
-  readonly onNewThreadInProject: (project: EnvironmentProject) => void;
 }
 
 const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
@@ -483,27 +477,10 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
-    boringSidebarEnabled,
-    collapsedProjectFolderKeys,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
-    toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
-  const {
-    projectFolders,
-    scopeByKey: folderScopeByKey,
-    preferredProjectKey: preferredFolderProjectKey,
-    toggleShowAll: toggleProjectFolderShowAll,
-    resolveNewThreadProject,
-  } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled,
-    projectScopes,
-    threads: props.threads,
-    filterScope: v2ScopedProjectGroup,
-    collapsedKeys: collapsedProjectFolderKeys,
-    selectedThreadKey,
-  });
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -550,7 +527,6 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
-    projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -558,7 +534,7 @@ export function HomeScreen(props: HomeScreenProps) {
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
-  const { onSelectThread, onNewThreadInProject } = props;
+  const { onSelectThread } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
@@ -604,11 +580,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
-    threadListV2Layout.settledCount > 0 ||
-    (boringSidebarEnabled &&
-      (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
-        v2ScopedProjectGroup !== null ||
-        (threadListV2Layout.projectFolders?.length ?? 0) > 0));
+    threadListV2Layout.settledCount > 0;
   const listPaddingBottom = Math.max(
     noticeClearance,
     Platform.OS === "ios"
@@ -704,21 +676,6 @@ export function HomeScreen(props: HomeScreenProps) {
           activationKey={item.key}
         />
       );
-    }
-    if (item.type === "v2-project-folder" || item.type === "v2-project-folder-more") {
-      return renderThreadListV2ProjectFolderRow({
-        item,
-        scopeByKey: folderScopeByKey,
-        resolveNewThreadProject: (scope) =>
-          resolveNewThreadProject(
-            scope,
-            (id) => rowPermissionsByEnvironmentId.get(id)?.canOperateThread ?? false,
-          ),
-        onNewThreadInProject,
-        onToggle: toggleProjectFolder,
-        onToggleShowAll: toggleProjectFolderShowAll,
-        pane: sidebarSurface ? "sidebar" : "screen",
-      });
     }
     if (item.type === "v2-working-shelf") {
       return (
@@ -876,8 +833,6 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKey,
     selectionMode,
     selectedThreadKeys,
-    preferredFolderProjectKey,
-    folderScopeByKey,
     threadSearchMatchByKey,
     rowLayout,
   };

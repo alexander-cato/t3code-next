@@ -140,18 +140,6 @@ const SIDEBAR_SLIM_CONTAINER_LAYOUT = {
   paddingLeft: 10.5,
   paddingRight: 10.5,
 };
-const FOLDER_ROW_LAYOUT = {
-  ...SLIM_CONTAINER_LAYOUT,
-  minHeight: 38,
-  paddingTop: 6,
-  paddingBottom: 6,
-  paddingLeft: 48,
-} as const;
-const SIDEBAR_FOLDER_ROW_LAYOUT = {
-  ...FOLDER_ROW_LAYOUT,
-  paddingLeft: 38.5,
-  paddingRight: 10.5,
-} as const;
 const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
@@ -1463,13 +1451,7 @@ function ThreadListRowView(props: ThreadRowData) {
       ? rowStyles.sidebarSelectedTone
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
-  const inFolder = variant === "folder";
-  const folderCard = inFolder
-    ? threadCardStatus(thread, item.item.wokeAt, context.selected, context.syncing)
-    : null;
-  const syncDimmed =
-    context.syncing === true &&
-    (folderCard?.syncDimmed ?? resolveThreadListV2RowStatus(thread) === "ready");
+  const syncDimmed = context.syncing === true && resolveThreadListV2RowStatus(thread) === "ready";
   const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
@@ -1525,19 +1507,11 @@ function ThreadListRowView(props: ThreadRowData) {
       </>
     ) : (
       <View
-        layout={
-          inFolder
-            ? sidebarPane
-              ? SIDEBAR_FOLDER_ROW_LAYOUT
-              : FOLDER_ROW_LAYOUT
-            : sidebarPane
-              ? SIDEBAR_SLIM_CONTAINER_LAYOUT
-              : SLIM_CONTAINER_LAYOUT
-        }
+        layout={sidebarPane ? SIDEBAR_SLIM_CONTAINER_LAYOUT : SLIM_CONTAINER_LAYOUT}
         style={syncStyle}
       >
         {selectionCheckbox}
-        {inFolder || project === null ? null : (
+        {project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
             projectTitle={projectTitle}
@@ -1555,11 +1529,11 @@ function ThreadListRowView(props: ThreadRowData) {
           <Text
             fontSize={16}
             lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
-            color={tone.status ?? (inFolder ? tone.foreground : tone.muted)}
+            fontWeight="regular"
+            color={tone.status ?? tone.muted}
             numberOfLines={1}
             iosRenderer="core-text"
-            style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
             {thread.title}
           </Text>
@@ -1592,17 +1566,7 @@ function ThreadListRowView(props: ThreadRowData) {
         {item.hasQueuedMessages ? (
           <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />
         ) : null}
-        {folderCard !== null ? (
-          renderStatusControl({
-            card: folderCard,
-            environmentId: thread.environmentId,
-            timeLabel: item.timeLabel,
-            tone,
-            theme,
-            m,
-            onAcknowledgeWoke: live.onAcknowledgeWoke,
-          })
-        ) : snoozedRow && item.snoozeWakeLabelText !== undefined ? (
+        {snoozedRow && item.snoozeWakeLabelText !== undefined ? (
           <View layout={SLIM_WAKE_LAYOUT}>
             <Icon
               name="alarm"
