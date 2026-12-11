@@ -1,10 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  sortInboxThreadsByReturn,
-  sortWorkingThreadsBySend,
-} from "@t3tools/client-runtime/state/thread-inbox";
+import { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   getThreadListV2OrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -211,7 +208,6 @@ export function ThreadArrangementSheet() {
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const dropBusy = useAtomValue(threadDropBusyAtom);
   const workingShelfEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.workingShelfEnabled);
-  const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
@@ -232,19 +228,17 @@ export function ThreadArrangementSheet() {
     );
     return {
       pinned,
-      active: boringSidebarEnabled
-        ? sortWorkingThreadsBySend(active)
-        : workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
-          : active,
+      active: workingShelfEnabled
+        ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
+        : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
-  }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  }, [threads, configs, now, pendingOrder, workingShelfEnabled]);
 
   const visibleSettled = sections.settled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length;
-  const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
+  const activeAutoSorted = workingShelfEnabled;
 
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") => {

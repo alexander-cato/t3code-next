@@ -121,16 +121,13 @@ function project(id: string): Project {
 
 describe("sidebar header new thread", () => {
   it.each([
-    { mode: "normal", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 1, shift: false, picker: false },
-  ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
+    { count: 2, shift: false, picker: true },
+    { count: 1, shift: false, picker: false },
+  ] as const)("$count projects, shift=$shift: picker=$picker", async (scenario) => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
-    });
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     const projects = [project("active"), project("idle")].slice(0, scenario.count);
     const currentProjectRef = {
       environmentId: projects[0]!.environmentId,
@@ -1253,7 +1250,7 @@ describe("sidebar thread card layout", () => {
 });
 
 describe("sidebar project orchestrator integration", () => {
-  it("hides inactive projects above threads in default mode and pins active orchestrators inside project folders", async () => {
+  it("hides inactive projects above threads and exposes their orchestrators from the picker", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -1300,8 +1297,8 @@ describe("sidebar project orchestrator integration", () => {
       routeThreadRef: scopeThreadRef(alpha.environmentId, alphaThread.id),
     });
 
-    // Default mode with zero active orchestrators: no standalone Orchestrators/Projects dump.
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    // With zero active orchestrators, neither section has rows.
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     vi.mocked(useOrchestratorArrangement).mockReturnValue({
       orchestrators: [],
       ownerByThreadKey: new Map(),
@@ -1330,40 +1327,6 @@ describe("sidebar project orchestrator integration", () => {
         });
       expect(show.mock.calls[0]?.[2]).toBe("keyboard");
     }
-
-    // Folder mode with an active orchestrator on alpha: folder header action + pinned Orchestrator row.
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
-    vi.mocked(useOrchestratorArrangement).mockReturnValue({
-      orchestrators: [
-        {
-          environmentId: alpha.environmentId,
-          threadId: orchestratorThreadId,
-          projectId: alpha.id,
-          title: "alpha orchestrator",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          agents: [],
-          olderAgentCount: 0,
-          contextUpdatedAt: null,
-        },
-      ],
-      ownerByThreadKey: new Map(),
-      ownedThreadTitleByKey: new Map(),
-      nestedThreadKeys: new Set([`${alpha.environmentId}:${orchestratorThreadId}`]),
-    });
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await expect
-      .element(screen.getByRole("button", { name: "Open alpha orchestrator", exact: true }))
-      .toBeInTheDocument();
-    const pinnedOrchestrator = screen.getByTestId("sidebar-folder-orchestrator");
-    await expect.element(pinnedOrchestrator).toBeInTheDocument();
-    await pinnedOrchestrator.getByRole("button", { name: "Orchestrator" }).click();
-    expect(screen.router?.state.location.pathname).toContain(
-      encodeURIComponent(orchestratorThreadId),
-    );
   });
 });
 

@@ -162,10 +162,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         const { activeThread, activeDraftThread } = readThreadContext();
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,
-          // The folder sidebar's header button always opens the picker.
-          scopedProjectGroups: settings.boringSidebarEnabled
-            ? []
-            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+          scopedProjectGroups: pickableProjectGroups(groups).filter((group) =>
+            scopeKeys.includes(group.projectKey),
+          ),
           viewed: activeThread ?? activeDraftThread,
         });
         if (scopedProjectRef) {

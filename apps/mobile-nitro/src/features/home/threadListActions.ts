@@ -776,7 +776,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     return settled;
   }
   const prefs = readPreferences();
-  if (section === "active" && (prefs.boringSidebarEnabled || prefs.workingShelfEnabled)) {
+  if (section === "active" && prefs.workingShelfEnabled) {
     if (!configLoaded(thread)) return false;
     const lifecycle = threadDropLifecycle(thread, "active", new Date().toISOString());
     if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;

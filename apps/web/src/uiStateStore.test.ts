@@ -14,7 +14,6 @@ import {
 
 function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
-    projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
@@ -64,23 +63,17 @@ describe("uiStateStore pure functions", () => {
 
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
-    const parsed = parsePersistedState({
-      projectExpandedById: {
-        logical: false,
-        invalid: "no" as unknown as boolean,
-      },
+    const saved = {
+      projectExpandedById: { logical: false },
       projectOrder: ["physical-b", "", "physical-a", "physical-b"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
         invalid: "not-a-date",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
-    });
+    };
 
-    expect(parsed).toEqual({
-      projectExpandedById: {
-        logical: false,
-      },
+    expect(parsePersistedState(saved)).toEqual({
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
@@ -127,9 +120,6 @@ describe("uiStateStore persistence", () => {
 
   it("persists raw UI preferences including thread visit markers", () => {
     const state = makeUiState({
-      projectExpandedById: {
-        logical: false,
-      },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
@@ -143,9 +133,6 @@ describe("uiStateStore persistence", () => {
       localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
     ) as PersistedUiState;
     expect(persisted).toEqual({
-      projectExpandedById: {
-        logical: false,
-      },
       projectOrder: ["physical-b", "physical-a"],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",

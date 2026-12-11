@@ -10,7 +10,7 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { ContextMenuSource, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon, NetworkIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
@@ -58,7 +58,7 @@ const ACTIVE_ROW_CLASS_NAME =
 const MORE_ROW_CLASS_NAME =
   "flex h-8 w-full cursor-pointer items-center rounded-md text-left text-sm text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** Orchestrator rows and lookup maps shared by default mode, project folders, and the project picker. */
+/** Orchestrator rows and lookup maps shared by the sidebar and the project picker. */
 export function useSidebarOrchestrators(input: {
   readonly projectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -107,11 +107,6 @@ export function useSidebarOrchestrators(input: {
             }
           : null,
       );
-    },
-    isUnread: (ref) => {
-      const key = scopedThreadKey(ref);
-      const shell = threadByKey.get(key);
-      return shell !== undefined && hasUnread(key, shell);
     },
     scopedProjectKeys: input.scopedProjectKeys,
     pinnedThreadKeys: input.pinnedThreadKeys,
@@ -210,92 +205,6 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
         </ul>
       )}
     </section>
-  );
-}
-
-/**
- * Pinned Orchestrator row (plus its expandable active agent chats) rendered directly at the
- * top of an expanded project folder in folder sidebar mode.
- */
-export function SidebarFolderOrchestratorRows({
-  row,
-  folderRowId,
-  folderCollapsed,
-  showEnvironmentLabel = false,
-  ...props
-}: Omit<SidebarOrchestratorsSharedProps, "onProjectContextMenu"> & {
-  readonly row: SidebarOrchestratorRow & { readonly threadRef: ScopedThreadRef };
-  readonly folderRowId: string;
-  readonly folderCollapsed: boolean;
-  readonly showEnvironmentLabel?: boolean;
-}) {
-  const gt = useGT();
-  const { agents, listedAgents, expanded, status, threadRef } = row;
-  const { title } = row.project;
-  const hiddenCount = agents.length - listedAgents.length;
-  const rowId = `folder-orchestrator:${row.key}`;
-  const canToggleAgents = !folderCollapsed && agents.length > 0;
-  return (
-    <>
-      <li className="relative list-none" data-testid="sidebar-folder-orchestrator">
-        <ThreadRow
-          rowId={rowId}
-          parentId={folderRowId}
-          threadKey={scopedThreadKey(threadRef)}
-          openThreadKey={props.openThreadKey}
-          revealRef={props.revealRef}
-          className={cn(
-            "h-8 gap-2 px-(--sidebar-row-content-inset) ps-3.5",
-            canToggleAgents && "pe-9 sm:pe-8",
-          )}
-          onOpen={() => props.onNavigate(threadRef)}
-          onContextMenu={(position, source) =>
-            props.onThreadContextMenu(threadRef, position, source)
-          }
-        >
-          <NetworkIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span className="min-w-0 truncate font-medium text-compact">{gt`Orchestrator`}</span>
-            {showEnvironmentLabel && row.project.environmentLabel ? (
-              <span className="min-w-0 shrink-[2] truncate text-sidebar-muted-foreground text-xs">
-                {row.project.environmentLabel}
-              </span>
-            ) : null}
-          </span>
-          <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
-            {status === null ? null : status.kind === "quiet" ? (
-              <RelativeTime at={status.activeAt} />
-            ) : (
-              <ChatStateCount state={status.kind} count={status.count} />
-            )}
-          </span>
-        </ThreadRow>
-        {canToggleAgents ? (
-          <span className="absolute inset-y-0 end-1 flex items-center">
-            <Button
-              data-sidebar-action-for={rowId}
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-expanded={expanded}
-              aria-label={expanded ? gt`Hide ${{ title }} agents` : gt`Show ${{ title }} agents`}
-              onClick={() => props.section.toggleAgents(row.key)}
-            >
-              <ChevronDownIcon
-                aria-hidden
-                className={cn("size-3 transition-transform", !expanded && "-rotate-90")}
-              />
-            </Button>
-          </span>
-        ) : null}
-      </li>
-      <OrchestratorAgentRows
-        row={row}
-        parentRowId={rowId}
-        indentClassName="ps-11"
-        hiddenCount={hiddenCount}
-        {...props}
-      />
-    </>
   );
 }
 

@@ -91,7 +91,6 @@ describe("decodePreferences", () => {
         },
       ],
       workingShelfEnabled: false,
-      boringSidebarEnabled: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
@@ -105,7 +104,6 @@ describe("decodePreferences", () => {
       },
       connectionTracesEnabled: false,
       threadListWorkingShelfExpanded: true,
-      threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
       threadListSnoozedShelfExpanded: true,
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],
@@ -125,6 +123,15 @@ describe("decodePreferences", () => {
       usageLimitsShowUsed: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
+    expect(
+      decodePreferences(
+        JSON.stringify({
+          ...preferences,
+          boringSidebarEnabled: true,
+          threadListCollapsedProjectFolders: ["repo:github.com/t3/code"],
+        }),
+      ),
+    ).toEqual(preferences);
   });
 });
 
