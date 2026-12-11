@@ -25,6 +25,7 @@ import {
   type ThemeHalves,
   type ThemePreferenceMode,
 } from "../themePalette";
+import { subscribeToThemePlugins } from "../themePlugins";
 
 type Theme = ThemePreference;
 type ThemeSnapshot = {
@@ -471,9 +472,13 @@ function subscribe(listener: () => void): () => void {
     const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
     mq?.addEventListener("change", handleSystemAppearanceChange);
     window.addEventListener("storage", handleStorageChange);
+    const unsubscribePlugins = subscribeToThemePlugins(() =>
+      refreshTheme({ preservePreview: true }),
+    );
     removeWindowListeners = () => {
       mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
+      unsubscribePlugins();
     };
   }
 

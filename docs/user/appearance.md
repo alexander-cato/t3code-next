@@ -99,3 +99,30 @@ Place a JPEG, PNG, or WebP file (up to 16 MB) next to a published theme file wit
 ```
 
 Delete the image file to remove it.
+
+## Theme plugins
+
+On web and desktop, open **Settings → Appearance → Plugin catalog** to install a bundled theme
+plugin or import a plugin JSON file. Enabled plugins appear in Settings and the theme picker.
+Disable a plugin to hide its theme and fall back to your other appearance choices. Enable it again
+to restore access, or choose **Remove** to uninstall it. Installations are saved in the current
+browser or desktop profile, including when you connect to a remote environment.
+
+A version 1 plugin file contains a palette. Each color value is a six-digit hex color.
+Unspecified roles use the defaults for that appearance. For a dual-mode theme, add a
+`variants` object with a palette keyed by the opposite appearance.
+
+```json
+{
+  "version": 1,
+  "kind": "theme",
+  "id": "evening-blue",
+  "name": "Evening Blue",
+  "description": "A blue-black canvas with a pale blue accent.",
+  "appearance": "dark",
+  "colors": {
+    "canvas": "#131d30",
+    "accent": "#a9bfff"
+  }
+}
+```

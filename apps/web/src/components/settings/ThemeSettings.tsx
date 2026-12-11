@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
+import { usePluginThemes } from "../../hooks/usePluginThemes";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import {
@@ -41,6 +42,7 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
+import { ThemePluginCatalog } from "./ThemePluginCatalog";
 import { useSearchableSetting } from "./settingsSearch";
 import { useThemeEditorStore } from "./themeEditorStore";
 import {
@@ -566,6 +568,7 @@ export function ThemeLibrary({
   const gt = useGT();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
+  const pluginThemes = usePluginThemes();
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
     theme: ThemeDefinition;
     collectionThemes: ReadonlyArray<ThemeDefinition>;
@@ -811,31 +814,31 @@ export function ThemeLibrary({
           />
         );
       })}
-      {environmentThemes
+      {[...environmentThemes, ...pluginThemes]
         .filter(
           // Saved themes win id resolution; show only their card to avoid duplicate keys.
-          (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
+          (libraryTheme) => !customThemes.some((theme) => theme.id === libraryTheme.id),
         )
-        .map((environmentTheme) => (
+        .map((libraryTheme) => (
           <ThemeLibraryCard
-            activeModes={pickedModesFor(environmentTheme.id)}
+            activeModes={pickedModesFor(libraryTheme.id)}
             isActive={false}
-            key={environmentTheme.id}
+            key={libraryTheme.id}
             onDuplicate={() =>
               openThemeEditor({
                 editingThemeId: null,
-                seedThemeId: environmentTheme.id,
-                seedName: gt`${{ label: environmentTheme.label }} copy`,
+                seedThemeId: libraryTheme.id,
+                seedName: gt`${{ label: libraryTheme.label }} copy`,
                 initialAppearance,
               })
             }
             onUse={() => {
-              const half = singleAppearanceOf(environmentTheme);
-              if (half === null) persistTheme(environmentTheme.id);
-              else assignHalf(half, environmentTheme.id);
+              const half = singleAppearanceOf(libraryTheme);
+              if (half === null) persistTheme(libraryTheme.id);
+              else assignHalf(half, libraryTheme.id);
             }}
-            onUseMode={handlePairPick(environmentTheme.id)}
-            theme={getThemeCardDefinition(environmentTheme)}
+            onUseMode={handlePairPick(libraryTheme.id)}
+            theme={getThemeCardDefinition(libraryTheme)}
           />
         ))}
       {customThemeCollections.map(([collectionId, themes]) => (
@@ -898,6 +901,7 @@ export function ThemeLibrary({
             <PaintbrushIcon />
             <T>Create theme</T>
           </Button>
+          <ThemePluginCatalog />
           <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
             <PlusIcon />
             <T>Add theme</T>

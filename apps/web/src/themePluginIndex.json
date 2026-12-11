@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "version": 1,
+      "kind": "theme",
+      "id": "paper-and-ink",
+      "name": "Paper & Ink",
+      "description": "Warm paper tones in light mode and blue-black ink in dark mode.",
+      "appearance": "light",
+      "colors": {
+        "canvas": "#f7f2e8",
+        "surface": "#fffaf0",
+        "surfaceRaised": "#faf4e9",
+        "sidebar": "#ede5d7",
+        "accent": "#704424",
+        "accentSurface": "#ecdecb",
+        "messageSurface": "#eee2d1",
+        "messageAction": "#704424"
+      },
+      "variants": {
+        "dark": {
+          "canvas": "#151923",
+          "surface": "#1c2130",
+          "surfaceRaised": "#1b202c",
+          "sidebar": "#121621",
+          "accent": "#a9bbec",
+          "accentForeground": "#151923",
+          "messageActionForeground": "#151923",
+          "accentSurface": "#313d5e",
+          "messageSurface": "#242c41",
+          "messageAction": "#a9bbec"
+        }
+      }
+    },
+    {
+      "version": 1,
+      "kind": "theme",
+      "id": "lichen",
+      "name": "Lichen",
+      "description": "Deep moss greens with a bright chartreuse accent.",
+      "appearance": "dark",
+      "colors": {
+        "canvas": "#131b15",
+        "surface": "#1b261f",
+        "surfaceRaised": "#17221b",
+        "sidebar": "#101914",
+        "accent": "#bed780",
+        "accentForeground": "#131b15",
+        "messageActionForeground": "#131b15",
+        "accentSurface": "#2a3b26",
+        "messageSurface": "#263325",
+        "messageAction": "#bed780"
+      }
+    }
+  ]
+}
