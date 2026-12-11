@@ -1000,37 +1000,76 @@ it.effect("re-import leaves an import thread that has runs at its stored message
         (message) => message.text,
       ),
     ).toEqual(["Fix it", "Fixed"]);
-
-    // A turn run here, then a transcript window that no longer reaches back to "Fixed".
-    const turn = [
-      { role: "user" as const, text: "Continue here", createdAt: timestamp },
-      { role: "assistant" as const, text: "Continued here", createdAt: timestamp },
-    ];
-    yield* sink.write({
-      events: turn.flatMap((message, index) =>
-        ImportedHistory.importedMessageEvents({
-          prefix: "turn",
-          threadId,
-          index: index + 2,
-          message,
-        }),
-      ),
-    });
-    const windowed = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
-    windowed.source.size = 300;
-    windowed.source.mtimeMs = 4;
-    windowed.thread.messages.splice(1, 1, ...turn);
-
-    expect(yield* (yield* makeImporter([windowed])).run).toEqual({
-      importedCount: 0,
-      skippedCount: 0,
-    });
-    expect(
-      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
-        (message) => message.text,
-      ),
-    ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "re-import counts nothing missing when a continued thread still holds its transcript",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const first = candidate(CODEX_MODEL_SELECTION, "continued-in-t3");
+      const threadId = importId(first);
+      yield* (yield* makeImporter([first])).run;
+      const { thread } = yield* projections.getThreadRecords(threadId, []);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:run`),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: RunId.make(`${threadId}:run`),
+              threadId,
+              ordinal: 1,
+              providerInstanceId: thread.providerInstanceId,
+              modelSelection: thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make(`${threadId}:prompt`),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status: "queued",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+      // A turn run here, then a transcript window that no longer reaches back to "Fixed".
+      const turn = [
+        { role: "user" as const, text: "Continue here", createdAt: timestamp },
+        { role: "assistant" as const, text: "Continued here", createdAt: timestamp },
+      ];
+      yield* sink.write({
+        events: turn.flatMap((message, index) =>
+          ImportedHistory.importedMessageEvents({
+            prefix: "turn",
+            threadId,
+            index: index + 2,
+            message,
+          }),
+        ),
+      });
+      const windowed = candidate(CODEX_MODEL_SELECTION, first.source.providerSessionId);
+      windowed.source.size = 300;
+      windowed.source.mtimeMs = 4;
+      windowed.thread.messages.splice(1, 1, ...turn);
+
+      expect(yield* (yield* makeImporter([windowed])).run).toMatchObject({
+        importedCount: 0,
+        skippedCount: 0,
+      });
+      expect(
+        (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
+          (message) => message.text,
+        ),
+      ).toEqual(["Fix it", "Fixed", "Continue here", "Continued here"]);
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect(
