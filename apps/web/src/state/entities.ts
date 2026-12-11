@@ -209,6 +209,18 @@ export function useThreadLastVisitedAt(ref: ScopedThreadRef | null): DateTime.Ut
   );
 }
 
+const EMPTY_THREAD_READ_FIELD = Atom.make(undefined);
+
+export function useThreadReadPosition(ref: ScopedThreadRef | null) {
+  const position = useAtomValue(
+    ref === null ? EMPTY_THREAD_READ_FIELD : environmentThreadDetails.readPositionAtom(ref),
+  );
+  const resetId = useAtomValue(
+    ref === null ? EMPTY_THREAD_READ_FIELD : environmentThreadDetails.readResetIdAtom(ref),
+  );
+  return { position, resetId };
+}
+
 /** The detail's live `updatedAt`, which the thread structure leaves out. */
 export function useThreadUpdatedAt(ref: ScopedThreadRef | null): DateTime.Utc | null {
   return useAtomValue(

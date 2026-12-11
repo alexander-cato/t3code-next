@@ -67,7 +67,7 @@ export type ThreadStructureVisibleTurnItem = Omit<
  */
 export type ThreadStructureThread = Omit<
   OrchestrationV2ThreadProjection["thread"],
-  "updatedAt" | "lastVisitedAt" | "opens"
+  "updatedAt" | "lastVisitedAt" | "readPosition" | "readResetId" | "opens"
 >;
 
 export type ThreadStructure = Omit<
