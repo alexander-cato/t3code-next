@@ -70,10 +70,22 @@ export function scheduleLabel(
     );
   }
   if (schedule.type === "interval") {
+    const hours = schedule.everyMs / 3_600_000;
+    if (Number.isInteger(hours)) {
+      const interval = new Intl.NumberFormat(locale, {
+        style: "unit",
+        unit: "hour",
+        unitDisplay: "long",
+      }).format(hours);
+      return resolve(msg`Every ${{ interval }}`);
+    }
     const minutes = schedule.everyMs / 60_000;
-    return Number.isInteger(minutes)
-      ? resolve(msg`Every ${{ minutes }} min`)
-      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
+    if (Number.isInteger(minutes)) return resolve(msg`Every ${{ minutes }} min`);
+    const seconds = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: 3,
+      useGrouping: false,
+    }).format(schedule.everyMs / 1_000);
+    return resolve(msg`Every ${{ seconds }} sec`);
   }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)

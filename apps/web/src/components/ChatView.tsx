@@ -55,6 +55,7 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { OrchestratorStanding } from "./orchestrator/OrchestratorStanding";
+import { OrchestratorComposerActivity } from "./orchestrator/OrchestratorComposerActivity";
 import { NextActions } from "./orchestrator/NextActions";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
@@ -361,6 +362,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { ThreadComposerActivity } from "./chat/ThreadComposerActivity";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -3911,7 +3913,9 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const hasComposerActivity = isServerThread && activeThreadRef !== null && !isDraftHeroState;
+  const timelineGoal = hasComposerActivity ? null : goalNow;
+  const hasThreadNow = attentionNow !== null || workNow !== null || timelineGoal !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3957,7 +3961,12 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow
+          key={routeThreadKey}
+          attention={attentionNow}
+          work={workNow}
+          goal={timelineGoal}
+        />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -4526,6 +4535,23 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {hasComposerActivity ? (
+                      isOrchestratorChat && activeProjectRef ? (
+                        <OrchestratorComposerActivity
+                          key={routeThreadKey}
+                          threadRef={activeThreadRef}
+                          projectRef={activeProjectRef}
+                          goal={goalNow}
+                        />
+                      ) : (
+                        <ThreadComposerActivity
+                          key={routeThreadKey}
+                          threadRef={activeThreadRef}
+                          pullRequests={visiblePullRequests}
+                          goal={goalNow}
+                        />
+                      )
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
