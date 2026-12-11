@@ -10,6 +10,8 @@ import {
   type HostPressureHide,
   HostPressureDismissals,
   hideHostPressure,
+  hostPressureDismissalClock,
+  hostPressureNoticeKind,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -25,10 +27,9 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useState, useSyncExternalStore } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
 import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
@@ -57,8 +58,8 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const pressures = useAtomValue(environmentHostPressureAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
-  // A timed hide ends on the minute it is due.
-  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const clock = hostPressureDismissalClock(dismissals);
+  const now = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
   const strained = [...configs].flatMap(([environmentId, config]): ReadonlyArray<Strained> => {
     const pressure = pressures.get(environmentId);
     // A disconnected machine's last sample is stale, not a current warning.
@@ -72,13 +73,18 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const only = strained.length === 1 ? strained[0]! : null;
-  if (strained.length === 0) return null;
+  if (strained.length === 0) {
+    if (open) setOpen(false);
+    return null;
+  }
   // One notice however many machines are strained, so the sidebar never fills with warnings.
   const pillTitle =
     only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   // The click time, not the minute tick, so an hour is a full hour.
-  const hide = (choice: HostPressureHide) =>
+  const hide = (choice: HostPressureHide) => {
+    close();
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
+  };
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -156,14 +162,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   );
 });
 
-/** Overload covers both CPU and storage stalls, which share one title. */
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
+  index === 0 ||
+  hostPressureNoticeKind(kinds[index]!) !== hostPressureNoticeKind(kinds[index - 1]!);
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  const groups = new Set(strained.map((entry) => hostPressureNoticeKind(entry.kinds[0]!)));
   if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":

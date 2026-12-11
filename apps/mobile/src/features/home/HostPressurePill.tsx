@@ -9,6 +9,8 @@ import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
+  hostPressureDismissalClock,
+  hostPressureNoticeKind,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
@@ -25,13 +27,12 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
-import { useNowMinuteMs } from "../../lib/clock";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -67,12 +68,13 @@ export function HostPressurePill(props: {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const now = useNowMinuteMs();
   const [expanded, setExpanded] = useState(false);
   // Until preferences load it is unknown what was hidden, so nothing shows rather than flashing.
   const dismissals = AsyncResult.isSuccess(preferences)
     ? (preferences.value.hostPressureDismissals ?? [])
     : null;
+  const clock = hostPressureDismissalClock(dismissals ?? []);
+  const now = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
   const strained =
     dismissals === null
       ? []
@@ -94,7 +96,10 @@ export function HostPressurePill(props: {
               ]
             : [];
         });
-  if (strained.length === 0) return null;
+  if (strained.length === 0) {
+    if (expanded) setExpanded(false);
+    return null;
+  }
   const only = strained.length === 1 ? strained[0]! : null;
   const title =
     only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
@@ -114,12 +119,18 @@ export function HostPressurePill(props: {
   };
   return (
     <Toast
-      // A swipe leaves the toast parked off screen until the hide saves; other warnings start afresh.
-      key={strained.map((entry) => `${entry.environmentId}:${entry.kinds.join()}`).join(" ")}
+      // Cause changes keep the swipe alive; a different warning can replace it.
+      key={strained
+        .map(
+          (entry) =>
+            `${entry.environmentId}:${[...new Set(entry.kinds.map(hostPressureNoticeKind))].join()}`,
+        )
+        .join(" ")}
       message={title}
       tone="warning"
       singleLine
       dismissMode="swipe"
+      dismissOnSwipeEnd
       onDismiss={() => hide(canHideUntilClear ? "untilClear" : "hour")}
       expanded={expanded}
       onExpandedChange={setExpanded}
@@ -193,14 +204,13 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
-/** Overload covers both CPU and storage stalls, which share one title. */
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
+  index === 0 ||
+  hostPressureNoticeKind(kinds[index]!) !== hostPressureNoticeKind(kinds[index - 1]!);
 
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  const groups = new Set(strained.map((entry) => hostPressureNoticeKind(entry.kinds[0]!)));
   if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":

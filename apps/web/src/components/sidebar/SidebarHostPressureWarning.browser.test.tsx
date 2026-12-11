@@ -1,10 +1,13 @@
 import { CALM_HOST_PRESSURE, EnvironmentId, type HostPressure, ThreadId } from "@t3tools/contracts";
+import { createContext, use } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 
+const FixtureSample = createContext(0);
 type Machine = { readonly environment: { readonly label: string }; hostPressure: HostPressure };
 const state = vi.hoisted(() => ({
   configs: new Map<string, Machine>(),
@@ -37,13 +40,16 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   };
 });
 vi.mock("../../state/entities", () => ({
-  useServerConfigs: () => state.configs,
+  useServerConfigs: () => {
+    use(FixtureSample);
+    return state.configs;
+  },
   useThreadShell: () => null,
 }));
 vi.mock("../chat/ThreadDetailsMachineLoad", () => ({ ThreadDetailsMachineLoad: () => null }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  Link: () => <a href="/settings/diagnostics">link</a>,
+  Link: () => <a href="/settings/diagnostics">View diagnostics</a>,
 }));
 vi.mock("../chat/useForceStopThread", () => ({
   useForceStopThread: () => ({
@@ -113,26 +119,45 @@ describe("SidebarHostPressureWarning", () => {
     });
   });
 
-  it("stays hidden until the problem clears, then shows its return", async () => {
-    using _dismissals = { [Symbol.dispose]: () => localStorage.clear() };
-    setup({ cups: { cpu: "severe", severeSince: { cpu: 1_000 } } });
-    await using screen = await render(<SidebarHostPressureWarning />);
-    await act(() =>
-      screen.container.querySelector<HTMLButtonElement>("[data-host-pressure]")!.click(),
+  it("keeps a dismissed overload quiet on reconnect and shows new warnings collapsed", async () => {
+    using _dismissals = {
+      [Symbol.dispose]: () => localStorage.removeItem("t3code:host-pressure-dismissals"),
+    };
+    const machine = "Fixture Mac";
+    const view = (sample: number, key = "sidebar") => (
+      <FixtureSample value={sample}>
+        <SidebarHostPressureWarning key={key} />
+      </FixtureSample>
     );
-    const untilClear = await vi.waitFor(() => {
-      const button = [...document.querySelectorAll("button")].find(
-        (candidate) => candidate.textContent === "Until it clears",
-      );
-      expect(button).toBeDefined();
-      return button!;
-    });
-    await act(() => untilClear.click());
-    expect(screen.container.textContent).toBe("");
+    setup({ [machine]: { cpu: "severe", severeSince: { cpu: 1_000 } } });
+    await using screen = await render(view(0));
+    const warning = screen.getByRole("button", { name: /Fixture Mac is overloaded/ });
+    await warning.click();
+    const untilClear = page.getByRole("button", { name: "Until it clears" });
+    await expect.element(untilClear).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "View diagnostics" })).toBeVisible();
+    await untilClear.click();
+    await expect.element(warning).not.toBeInTheDocument();
 
-    setup({ cups: { cpu: "severe", severeSince: { cpu: 90_000 } } });
-    // The mocked configs are not reactive, so remount to read the new episode.
-    await screen.rerender(<SidebarHostPressureWarning key="returned" />);
-    expect(screen.container.textContent).toBe("cups is overloaded · codex 2 cores");
+    setup({ [machine]: { cpu: "severe", severeSince: { cpu: 1_000 } } }, [machine]);
+    await screen.rerender(view(1));
+    setup({ [machine]: { io: "severe", severeSince: { io: 1_000 } } });
+    await screen.rerender(view(2));
+    await expect.element(warning).not.toBeInTheDocument();
+    await screen.rerender(view(2, "reload"));
+    await expect.element(warning).not.toBeInTheDocument();
+
+    setup({ [machine]: { io: "severe", disk: "severe", severeSince: { io: 1_000, disk: 6_000 } } });
+    await screen.rerender(view(3, "reload"));
+    const disk = screen.getByRole("button", { name: /Fixture Mac is almost out of disk space/ });
+    await expect.element(disk).toHaveAttribute("aria-expanded", "false");
+    await disk.click();
+    await expect.element(page.getByRole("link", { name: "View diagnostics" })).toBeVisible();
+
+    setup({ [machine]: {} });
+    await screen.rerender(view(4, "reload"));
+    setup({ [machine]: { cpu: "severe", severeSince: { cpu: 90_000 } } });
+    await screen.rerender(view(5, "reload"));
+    await expect.element(warning).toHaveAttribute("aria-expanded", "false");
   });
 });

@@ -286,6 +286,7 @@ export function nextPressureLevels(
 const PRESSURE_INTERVAL = "5 seconds";
 // Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
 const EPISODE_GAP_MS = 30_000;
+const OVERLOAD_RECOVERY_MS = 30_000;
 const MAX_UNREAD_PRESSURE_SAMPLES = 6;
 const HEAVIEST_AGENT_COUNT = 3;
 const CPU_SAMPLE_MAX_AGE_MS = 30_000;
@@ -653,6 +654,10 @@ const make = Effect.fn("makeHostResources")(function* () {
   const config = yield* Config.ServerConfig;
   const levels = yield* Ref.make(CALM);
   const severeSince = yield* Ref.make<HostPressureSevereSince>({});
+  const overloadEpisode = yield* Ref.make<{
+    readonly since: number;
+    readonly belowSevereSince: number | null;
+  } | null>(null);
   const lastSampledAt = yield* Ref.make<number | null>(null);
   const unreadSamples = yield* Ref.make({ memory: 0, cpu: 0, io: 0, disk: 0 });
   const lastHostCpu = yield* Ref.make<CpuReading | null>(null);
@@ -1099,13 +1104,27 @@ const make = Effect.fn("makeHostResources")(function* () {
     const now = yield* Clock.currentTimeMillis;
     const sampledBefore = yield* Ref.getAndSet(lastSampledAt, now);
     const unwatched = sampledBefore === null || now - sampledBefore > EPISODE_GAP_MS;
+    // CPU and I/O share one overload notice. Let brief dips in severity change the readings
+    // without ending its episode.
+    const overload = yield* Ref.updateAndGet(overloadEpisode, (previous) => {
+      const ongoing =
+        !unwatched &&
+        previous !== null &&
+        (previous.belowSevereSince === null ||
+          now - previous.belowSevereSince < OVERLOAD_RECOVERY_MS)
+          ? previous
+          : null;
+      return next.cpu === "severe" || next.io === "severe"
+        ? { since: ongoing?.since ?? now, belowSevereSince: null }
+        : ongoing && { since: ongoing.since, belowSevereSince: ongoing.belowSevereSince ?? now };
+    });
     const since = yield* Ref.updateAndGet(severeSince, (previous) =>
       Object.fromEntries(
-        HOST_PRESSURE_KINDS.flatMap((kind) =>
-          next[kind] === "severe"
-            ? [[kind, (unwatched ? undefined : previous[kind]) ?? now] as const]
-            : [],
-        ),
+        HOST_PRESSURE_KINDS.flatMap((kind) => {
+          if (next[kind] !== "severe") return [];
+          const start = kind === "cpu" || kind === "io" ? overload?.since : previous[kind];
+          return [[kind, (unwatched ? undefined : start) ?? now] as const];
+        }),
       ),
     );
 
