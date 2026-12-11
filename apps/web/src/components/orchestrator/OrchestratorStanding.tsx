@@ -4,6 +4,7 @@ import {
   type ProjectStanding,
   orchestratorHubChatCount,
   orchestratorHubChats,
+  orchestratorNeedsYouCount,
   orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityOverflowLabel,
@@ -21,7 +22,13 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { ActivityIcon, ChevronUpIcon, NetworkIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CircleAlertIcon,
+  NetworkIcon,
+} from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -104,7 +111,6 @@ export function OrchestratorStanding({
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "project-pull-requests",
   );
   const totalOpenCount = OPEN_CHAT_STATES.reduce((sum, state) => sum + chats[state].length, 0);
-  const needsYouCount = chats["needs-you"].length;
   const toggleLabel = collapsed ? gt`Show summary` : gt`Hide summary`;
   const hubLabel = isHubOpen ? gt`Close orchestrator hub` : gt`Open orchestrator hub`;
 
@@ -192,9 +198,6 @@ export function OrchestratorStanding({
               </span>
               {totalOpenCount > 0 ? (
                 <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
-              ) : null}
-              {needsYouCount > 0 && !isHubOpen ? (
-                <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
               ) : null}
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
@@ -337,6 +340,11 @@ function ChatCount({
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const { ownedThreadTitleByKey } = useOrchestratorArrangement();
+  const needsYou = state === "needs-you";
+  const showAll = () => {
+    setOpen(false);
+    openAllChats(threadRef);
+  };
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -348,42 +356,51 @@ function ChatCount({
           />
         }
       >
-        {state === "working" ? <ActivityIcon aria-hidden /> : <ChatStateDot state={state} />}
+        {needsYou ? (
+          <CircleAlertIcon aria-hidden />
+        ) : state === "working" ? (
+          <ActivityIcon aria-hidden />
+        ) : (
+          <ChatStateDot state={state} />
+        )}
         {state === "working" ? (
           <span className="min-w-0 wrap-anywhere tabular-nums">{activity}</span>
         ) : state === "idle" ? (
           <span className="tabular-nums">
             {orchestratorHubChatCount(state, chats.length, messages)}
           </span>
+        ) : needsYou ? (
+          <span className="tabular-nums">{orchestratorNeedsYouCount(chats.length, messages)}</span>
         ) : (
           <ChatStateCount state={state} count={chats.length} />
         )}
+        {needsYou && <ChevronDownIcon aria-hidden />}
       </PopoverTrigger>
-      <PopoverPopup align="start" width="md" padding="compact">
-        <div className="flex items-center justify-between gap-2 pb-1.5">
-          <span className="flex items-center gap-1.5 font-medium text-xs text-muted-foreground">
-            <ChatStateDot state={state} />
-            <span>
-              {state === "working"
-                ? gt`In progress`
-                : state === "idle"
-                  ? gt`Other open chats`
-                  : messages(CHAT_STATE_LABELS[state])}
+      <PopoverPopup
+        align="start"
+        width="md"
+        padding="compact"
+        aria-label={needsYou ? messages(CHAT_STATE_LABELS[state]) : undefined}
+      >
+        {needsYou ? null : (
+          <div className="flex items-center justify-between gap-2 pb-1.5">
+            <span className="flex items-center gap-1.5 font-medium text-xs text-muted-foreground">
+              <ChatStateDot state={state} />
+              <span>
+                {state === "working"
+                  ? gt`In progress`
+                  : state === "idle"
+                    ? gt`Other open chats`
+                    : messages(CHAT_STATE_LABELS[state])}
+              </span>
+              <span className="tabular-nums">{chats.length}</span>
             </span>
-            <span className="tabular-nums">{chats.length}</span>
-          </span>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => {
-              setOpen(false);
-              openAllChats(threadRef);
-            }}
-          >
-            <T>All chats</T>
-          </Button>
-        </div>
-        <ul className="-mx-1 max-h-72 space-y-0.5 overflow-y-auto">
+            <Button size="xs" variant="ghost" onClick={showAll}>
+              <T>All chats</T>
+            </Button>
+          </div>
+        )}
+        <ul className={cn("-mx-1 space-y-0.5 overflow-y-auto", needsYou ? "max-h-96" : "max-h-72")}>
           {chats.map((chat) => {
             const key = threadKey(scopeThreadRef(threadRef.environmentId, chat.id));
             return (
@@ -399,6 +416,13 @@ function ChatCount({
             );
           })}
         </ul>
+        {needsYou && (
+          <div className="flex justify-end pt-1.5">
+            <Button size="xs" variant="ghost" onClick={showAll}>
+              <T>All chats</T>
+            </Button>
+          </div>
+        )}
       </PopoverPopup>
     </Popover>
   );
