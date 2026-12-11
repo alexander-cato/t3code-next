@@ -24290,16 +24290,6 @@
     ["free"],
     " frei, wo CCode seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
-  "7806019415edaa60": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread braucht dich"],
-        "other": [["count"], " Threads brauchen dich"]
-      }
-    ]
-  ],
   "bda8b13c39d90c0c": "Zum nächsten springen",
   "08c76d4c09eae370": "Braucht dich",
   "20b60fe98e8985f4": ["Agenten von ", ["title"], " ausblenden"],
@@ -24817,5 +24807,24 @@
   "63353298239c0714": [["count"], " warten"],
   "80931f81f8cb97f5": ["Wartet auf #", ["number"]],
   "3f9f972921a304c0": "Wartet auf CI",
-  "c937504c427832eb": "Wartet"
+  "c937504c427832eb": "Wartet",
+  "3e1fa8fcca857517": [
+    "Seit dem letzten Lesen: ",
+    ["merged"],
+    " zusammengeführt · ",
+    ["running"],
+    " in Arbeit · ",
+    ["failed"],
+    " fehlgeschlagen"
+  ],
+  "776ecc1d476e0113": "Entscheidung zurückgezogen",
+  "bb564fe9cd9a68c6": "Entscheidung verworfen",
+  "9306554bf666ffbb": "Entscheidung beantwortet",
+  "5d7ab4378a9dede0": "Entscheidung angefragt",
+  "b1b2c1e7c1d52f8e": "Neu seit dem letzten Lesen",
+  "5837c2b881a7ea69": "Nächste Schritte",
+  "2a19390d9a37dec4": [["option"], " (empfohlen)"],
+  "1794190073d02474": "Sonstiges…",
+  "3c6f974e1c974ded": "Eigene Antwort",
+  "e72fde0355deef79": "Antwort senden"
 }
