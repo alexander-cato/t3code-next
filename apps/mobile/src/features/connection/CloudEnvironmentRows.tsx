@@ -105,7 +105,9 @@ function CloudEnvironmentRowsContent(
     <View collapsable={false} className={cn("gap-3", showHeader && "mt-5")}>
       {showHeader ? (
         <View className="px-1">
-          <Text className="text-sm font-t3-bold uppercase text-foreground-muted">T3 Connect</Text>
+          <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground-muted">
+            T3 Connect
+          </Text>
         </View>
       ) : null}
 
@@ -159,7 +161,7 @@ function CloudEnvironmentRowsContent(
         </View>
       ) : controller.relayDiscovery.error ? null : (
         <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
-          <Text className="text-sm leading-normal text-foreground-muted">
+          <Text className="text-center text-sm leading-normal text-foreground-muted">
             <T>No additional linked cloud environments.</T>
           </Text>
         </View>
@@ -172,7 +174,9 @@ function CloudEnvironmentRowsContent(
           <Text className="text-base font-t3-bold text-foreground">
             {gt`Could not load ${{ product: "T3 Connect" }} environments`}
           </Text>
-          <Text className="text-sm text-foreground-muted">{controller.relayDiscovery.error}</Text>
+          <Text numberOfLines={4} className="text-sm leading-normal text-foreground-muted">
+            {controller.relayDiscovery.error}
+          </Text>
           {controller.relayDiscovery.errorTraceId ? (
             <CopyTraceIdButton traceId={controller.relayDiscovery.errorTraceId} />
           ) : null}
@@ -439,7 +443,10 @@ function CloudEnvironmentRowShell(props: {
           {...(errorCanExpand
             ? { accessibilityRole: "button" as const, onPress: props.onToggleError }
             : {})}
-          className="min-w-0 flex-row items-start gap-1"
+          className={cn(
+            "min-w-0 flex-row gap-1",
+            errorCanExpand ? "min-h-[44px] items-center" : "items-start",
+          )}
         >
           <Text
             className={cn("min-w-0 flex-1 text-xs", statusClassName)}
@@ -465,7 +472,6 @@ function CloudEnvironmentRowShell(props: {
               tintColorClassName={"accent-chevron"}
               type="monochrome"
               style={{
-                marginTop: 3,
                 transform: [{ rotate: isErrorExpanded ? "180deg" : "0deg" }],
               }}
             />
@@ -482,7 +488,7 @@ function CloudEnvironmentRowShell(props: {
           }
           accessibilityState={{ selected: props.pinned === true }}
           onPress={props.onTogglePinned}
-          className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65"
+          className="min-h-[44px] min-w-[44px] items-center justify-center rounded-xl active:opacity-65"
         >
           <SymbolView
             name="pin"

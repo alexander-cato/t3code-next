@@ -409,8 +409,9 @@ function ThreadListV2Section(props: {
       className={cn("mb-1.5 mt-4 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
     >
       <Text
+        numberOfLines={1}
         className={cn(
-          "text-xs font-t3-medium",
+          "min-w-0 shrink text-xs font-t3-medium",
           sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
         )}
       >
@@ -496,7 +497,7 @@ function ThreadListV2ShelfHeader(
         disabled: props.disabled,
         expanded: props.expanded,
       }}
-      className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
+      className={cn("min-h-[44px] flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
       disabled={props.disabled}
       onPress={props.onToggle}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -572,7 +573,7 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       }
       disabled={props.state === "loading"}
       onPress={props.onPress}
-      className={cn("min-h-9 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
+      className={cn("min-h-[44px] flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <SymbolView
@@ -584,6 +585,7 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
         type="monochrome"
       />
       <Text
+        numberOfLines={2}
         className={cn(
           "min-w-0 flex-1 text-sm",
           sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
@@ -740,7 +742,10 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           {pendingTask.title}
         </Text>
         {isDraft ? (
-          <View className="flex-row items-center gap-1" style={{ minHeight: titleLineHeight }}>
+          <View
+            className="shrink-0 flex-row items-center gap-1"
+            style={{ minHeight: titleLineHeight }}
+          >
             <SymbolView
               name="square.and.pencil"
               size={13}
@@ -753,6 +758,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               weight="semibold"
             />
             <Text
+              numberOfLines={1}
               className={cn(
                 "text-xs font-t3-bold",
                 selected
@@ -768,6 +774,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
       {!isDraft ? (
         <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
           <Text
+            numberOfLines={1}
             className={cn(
               "text-xs",
               selected
@@ -2098,7 +2105,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
-            <View className="flex-row items-center gap-1">
+            <View className="max-w-[46%] shrink flex-row items-center gap-1">
               <SymbolView
                 name="alarm"
                 size={12}
@@ -2110,8 +2117,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 type="monochrome"
               />
               <Text
+                numberOfLines={1}
                 className={cn(
-                  "font-mono text-sm tabular-nums",
+                  "shrink font-mono text-sm tabular-nums",
                   selected
                     ? selectedThreadRowColors.mutedForegroundClassName
                     : "text-adaptive-sky-600-400",
@@ -2122,8 +2130,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </View>
           ) : (
             <Text
+              numberOfLines={1}
               className={cn(
-                "font-mono text-sm tabular-nums",
+                "max-w-[46%] shrink font-mono text-sm tabular-nums",
                 selected
                   ? selectedThreadRowColors.mutedForegroundClassName
                   : rowAppearance.tertiaryForegroundClassName,
@@ -2388,7 +2397,7 @@ export function threadRowItemNode(
       const badge = (
         <>
           <SymbolView name="git.issue" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>
+          <Text className={cn("shrink font-mono text-xs", tone.text)} numberOfLines={1}>
             {content.issues.length === 1
               ? content.issues[0].displayKey.replace(/^#/, "")
               : `+${content.issues.length}`}
@@ -2435,7 +2444,8 @@ export function threadRowItemNode(
           />
           <Text
             accessibilityLabel={pr.accessibilityLabel}
-            className={cn("font-mono text-xs", pr.textClassName)}
+            className={cn("shrink font-mono text-xs", pr.textClassName)}
+            numberOfLines={1}
           >
             {pr.label}
           </Text>
@@ -2499,7 +2509,12 @@ export function threadRowItemNode(
       ) : null;
     case "time":
       return content.timeLabel ? (
-        <Text className={cn("text-xs tabular-nums", tone.time)}>{content.timeLabel}</Text>
+        <Text
+          className={cn("max-w-[140px] shrink text-xs tabular-nums", tone.time)}
+          numberOfLines={1}
+        >
+          {content.timeLabel}
+        </Text>
       ) : null;
     case "spacer":
       return <View className="flex-1" />;
@@ -2581,12 +2596,13 @@ export function ThreadRowLines(props: {
       const grows =
         token.id === "spacer" ||
         (token.id === "title" && !tokens.some((other) => other.id === "spacer"));
+      const canShrink = isTextItem(token) || token.id === "issues" || token.id === "pullRequest";
       return (
         <View
           key={token.key}
           className={cn(
             token.id === "title" ? "min-w-12" : "min-w-0",
-            grows ? "flex-1" : isTextItem(token) ? "shrink" : "shrink-0",
+            grows ? "flex-1" : canShrink ? "shrink" : "shrink-0",
           )}
         >
           {node}

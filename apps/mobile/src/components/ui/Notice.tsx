@@ -56,7 +56,7 @@ export function Notice(props: {
           accessibilityRole="button"
           accessibilityLabel={props.dismissLabel ?? gt`Dismiss message`}
           onPress={props.onDismiss}
-          hitSlop={10}
+          hitSlop={12}
           className="min-h-6 min-w-6 items-center justify-center active:opacity-60"
         >
           <SymbolView
