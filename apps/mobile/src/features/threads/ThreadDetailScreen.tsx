@@ -231,6 +231,7 @@ import {
   type FloatingWorkingStatus,
 } from "./floating-working-status";
 import { ThreadGoalSheet } from "./ThreadGoalSheet";
+import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
@@ -482,6 +483,7 @@ function ThreadDetailBody(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const openPullRequest = useNavigateToPullRequest();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs();
@@ -885,6 +887,18 @@ function ThreadDetailBody(
       key: "background",
       icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
       label: pendingBackgroundWork.title,
+      pullRequests: pendingBackgroundWork.items.flatMap((item) => {
+        const pullRequest = item.pullRequest;
+        return pullRequest
+          ? [
+              {
+                taskId: item.taskId,
+                label: pullRequest.label,
+                onOpen: () => void openPullRequest(pullRequest.url, props.selectedThread),
+              },
+            ]
+          : [];
+      }),
       accessibilityLabel: `${pendingBackgroundWork.title}: ${compactBackgroundWorkLabels(
         pendingBackgroundWork.items,
         messages,

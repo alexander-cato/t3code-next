@@ -470,9 +470,8 @@ function changeLines(
   }
 }
 
-const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
+const SUMMARY: Record<Exclude<PullRequestWatchChange["kind"], "checks-passed">, string> = {
   "checks-failed": "checks failed",
-  "checks-passed": "checks passed",
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",
@@ -574,7 +573,14 @@ export function pullRequestWatchMessage(input: {
       change.kind === "needs-rebase" ||
       change.kind === "merge-queue-removed",
   );
-  const summary = changes.map((change) => SUMMARY[change.kind]);
+  // Required checks passing and the rest settling later are separate wakes on one head.
+  const summary = changes.map((change) =>
+    change.kind !== "checks-passed"
+      ? SUMMARY[change.kind]
+      : change.required
+        ? "required checks passed"
+        : "all checks passed",
+  );
   if (exhausted) summary.push("stopped watching");
   return {
     text,

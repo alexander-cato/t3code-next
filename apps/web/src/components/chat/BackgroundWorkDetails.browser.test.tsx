@@ -101,6 +101,43 @@ it("offers to open a subagent running in a linked environment", async () => {
     .toBeVisible();
 });
 
+it("opens each watched pull request from the status line and Details", async () => {
+  const repositories = ["example/one", "example/two"];
+  await using screen = await render(
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread"),
+        tasks: repositories.map((repository) => ({
+          taskId: `pull-request-watch:github.com/${repository}#42`,
+          kind: "monitor",
+          description: "Watching pull request #42",
+          pullRequest: { number: 42, url: `https://github.com/${repository}/pull/42` },
+          awaited: true,
+        })),
+        turnItems: [],
+        stopDisabled: false,
+        stopping: false,
+        onStop: async () => undefined,
+        onOpenThread: () => undefined,
+      })}
+    />,
+  );
+  for (const repository of repositories) {
+    await expect
+      .element(screen.getByRole("link", { name: `github.com/${repository}#42` }))
+      .toHaveAttribute("href", `https://github.com/${repository}/pull/42`);
+  }
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  for (const repository of repositories) {
+    await expect
+      .element(page.getByRole("dialog").getByRole("link", { name: `github.com/${repository}#42` }))
+      .toHaveAttribute("href", `https://github.com/${repository}/pull/42`);
+  }
+});
+
 it("offers Details for a task the line already shows only when the line is cut off", async () => {
   const view = (width: number) => (
     <div style={{ width }}>

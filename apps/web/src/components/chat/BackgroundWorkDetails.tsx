@@ -8,12 +8,14 @@ import {
 } from "@t3tools/contracts";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { PendingBackgroundWorkItem } from "@t3tools/client-runtime/state/thread-execution";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 
+import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -56,11 +58,34 @@ function RemoteSubagentOpenButton(props: {
   );
 }
 
+export function BackgroundWorkPullRequestLink(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly pullRequest: NonNullable<PendingBackgroundWorkItem["pullRequest"]>;
+  readonly onOpened?: () => void;
+}) {
+  const open = useOpenPrLink(props.threadRef);
+  const { url, label } = props.pullRequest;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="text-foreground underline underline-offset-2"
+      onClick={(event) => {
+        if (open(event, url)) props.onOpened?.();
+      }}
+    >
+      {label}
+    </a>
+  );
+}
+
 export function BackgroundWorkDetails(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly items: ReadonlyArray<PendingBackgroundWorkItem>;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -107,7 +132,9 @@ export function BackgroundWorkDetails(props: {
     const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
     const remoteChild =
       task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
+    const pullRequest = props.items.find((item) => item.taskId === task.taskId)?.pullRequest;
     const addsToLine =
+      !!pullRequest ||
       (describedApart && description !== props.lineLabel) ||
       (!!command && command.trim() !== props.lineLabel) ||
       !!childThreadId ||
@@ -121,6 +148,7 @@ export function BackgroundWorkDetails(props: {
       childThreadId,
       remoteChild,
       addsToLine,
+      pullRequest,
     };
   });
   const [only] = sections.length === 1 ? sections : [];
@@ -166,10 +194,29 @@ export function BackgroundWorkDetails(props: {
         <DialogPanel>
           <div className="space-y-5">
             {sections.map(
-              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
+              ({
+                task,
+                item,
+                command,
+                title,
+                outputItemId,
+                childThreadId,
+                remoteChild,
+                pullRequest,
+              }) => (
                 <section key={task.taskId} className="space-y-2 text-sm">
                   <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-medium">{title}</h3>
+                    <h3 className="font-medium">
+                      {pullRequest ? (
+                        <BackgroundWorkPullRequestLink
+                          threadRef={parentRef}
+                          pullRequest={pullRequest}
+                          onOpened={() => setOpen(false)}
+                        />
+                      ) : (
+                        title
+                      )}
+                    </h3>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {backgroundWorkHoldsCompletion([task])
                         ? gt({ context: "status of background work" })`Waiting`

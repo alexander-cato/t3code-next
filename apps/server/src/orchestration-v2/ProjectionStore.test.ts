@@ -11496,6 +11496,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
           description: "Watching pull request #7",
           kind: "monitor",
+          pullRequest: { number: 7, url: "https://github.com/pingdotgg/t3code/pull/7" },
           awaited: true,
         },
       ]);

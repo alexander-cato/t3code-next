@@ -6,6 +6,7 @@ import type {
   ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   sideThreadOpenIntentOf,
@@ -37,7 +38,7 @@ import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
-import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
+import { BackgroundWorkDetails, BackgroundWorkPullRequestLink } from "./BackgroundWorkDetails";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -250,6 +251,7 @@ export function backgroundWorkNowItem(
   const { onOpenThread } = input;
   const presentation = presentPendingBackgroundWork(input.tasks, resolve);
   if (presentation === null) return null;
+  const threadRef = scopeThreadRef(input.environmentId, input.threadId);
   const rows = presentation.items.map((task) => {
     const itemKey =
       input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
@@ -263,7 +265,9 @@ export function backgroundWorkNowItem(
       taskId: task.taskId,
       kind: task.kind,
       label:
-        item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
+        task.pullRequest !== undefined ? (
+          <BackgroundWorkPullRequestLink threadRef={threadRef} pullRequest={task.pullRequest} />
+        ) : item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
             {task.label}
           </span>
@@ -287,7 +291,10 @@ export function backgroundWorkNowItem(
     id: `background-work:${input.threadId}`,
     icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
     title:
-      only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
+      only &&
+      only.task.pullRequest === undefined &&
+      typeof only.label !== "string" &&
+      only.task.label !== only.task.kind ? (
         <>
           {presentation.waiting ? (
             <T>
@@ -303,13 +310,20 @@ export function backgroundWorkNowItem(
         presentation.title
       ),
     description: only ? (
-      only.activity
-    ) : newest ? (
+      only.task.pullRequest ? (
+        only.label
+      ) : (
+        only.activity
+      )
+    ) : newest && !rows.some((row) => row.task.pullRequest) ? (
       <>
         {newest.label}: {newest.activity}
       </>
     ) : (
-      compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
+      (rows.some((row) => row.task.pullRequest)
+        ? rows
+        : compactBackgroundWorkLabels(rows, resolve)
+      ).map((row, index) => (
         <Fragment key={row.taskId}>
           {index > 0 ? ", " : null}
           {row.label}
@@ -331,6 +345,7 @@ export function backgroundWorkNowItem(
           environmentId={input.environmentId}
           threadId={input.threadId}
           tasks={input.tasks}
+          items={presentation.items}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
           lineLabel={only?.task.label}

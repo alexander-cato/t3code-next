@@ -2,7 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   isOrchestratorThreadId,
+  MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
@@ -12,6 +14,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +27,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../config.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorCommandRejectedError,
+  WORKSPACE_PREPARATION_INPUT,
+} from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -88,6 +94,9 @@ const setup = Effect.gen(function* () {
   const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-orchestrators-" });
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const replies = new Map<string, string>();
+  const activatedAt = new Map<string, DateTime.Utc>();
+  const preparedAt = new Map<string, DateTime.Utc>();
+  const runs = new Map<string, Pick<OrchestrationV2Run, "requestedAt" | "startedAt">>();
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const reports = yield* Queue.unbounded<Report>();
   /** The engine answers a refused command id the same way ever after. */
@@ -120,18 +129,93 @@ const setup = Effect.gen(function* () {
           getThreadRecords: (id, _records, options) =>
             Effect.sync(() => ({
               ...idleThreadProjection(liveThreadShell(id)),
-              turnItems: (options?.turnItemRunIds ?? []).flatMap((runId) => {
-                const text = runId === null ? undefined : replies.get(runId);
-                return text === undefined
+              runs: (options?.runIds ?? []).flatMap((runId) => {
+                const shell = shells.get(id);
+                const run =
+                  runs.get(runId) ??
+                  (shell?.activeRunId === runId
+                    ? { requestedAt: at(0), startedAt: shell.latestRunStartedAt ?? null }
+                    : undefined);
+                return run === undefined
                   ? []
-                  : [
-                      {
-                        type: "assistant_message",
-                        text,
-                        status: "completed",
-                        updatedAt: at(0),
-                      } as OrchestrationV2TurnItem,
-                    ];
+                  : [{ ...run, id: runId, status: shell?.status } as OrchestrationV2Run];
+              }),
+              turnItems: (options?.turnItemRunIds ?? []).flatMap((runId) => {
+                if (runId === null) return [];
+                const types = options?.turnItemTypes;
+                const activation = activatedAt.get(runId);
+                const preparation = preparedAt.get(runId);
+                const starterType = preparation === undefined ? "notification" : "user_message";
+                const reply = replies.get(runId);
+                const itemBase = {
+                  threadId: id,
+                  runId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  status: "completed",
+                  title: null,
+                } as const;
+                const items: OrchestrationV2TurnItem[] = [];
+                if (activation !== undefined && (types?.includes(starterType) ?? true)) {
+                  const starter = {
+                    ...itemBase,
+                    id: TurnItemId.make(`${runId}:starter`),
+                    ordinal: 0,
+                    startedAt: activation,
+                    completedAt: activation,
+                    updatedAt: activation,
+                  };
+                  items.push(
+                    starterType === "notification"
+                      ? {
+                          ...starter,
+                          type: "notification",
+                          source: { kind: "system" },
+                          outcome: "updated",
+                          summary: "Wake the worker",
+                        }
+                      : {
+                          ...starter,
+                          type: "user_message",
+                          createdBy: "user",
+                          creationSource: "web",
+                          messageId: MessageId.make(`${runId}:user`),
+                          inputIntent: "turn_start",
+                          text: "Start work",
+                          attachments: [],
+                        },
+                  );
+                }
+                if (preparation !== undefined && (types?.includes("command_execution") ?? true)) {
+                  items.push({
+                    ...itemBase,
+                    id: TurnItemId.make(`${runId}:preparation`),
+                    ordinal: 1,
+                    type: "command_execution",
+                    input: WORKSPACE_PREPARATION_INPUT,
+                    startedAt: activation ?? null,
+                    completedAt: preparation,
+                    updatedAt: preparation,
+                  });
+                }
+                if (reply !== undefined && (types?.includes("assistant_message") ?? true)) {
+                  items.push({
+                    ...itemBase,
+                    id: TurnItemId.make(`${runId}:reply`),
+                    ordinal: 2,
+                    type: "assistant_message",
+                    messageId: MessageId.make(`${runId}:assistant`),
+                    text: reply,
+                    streaming: false,
+                    startedAt: at(0),
+                    completedAt: at(0),
+                    updatedAt: at(0),
+                  });
+                }
+                return items;
               }),
             })),
           dispatch: (command) =>
@@ -200,7 +284,7 @@ const setup = Effect.gen(function* () {
       ),
     ),
   );
-  return { layer, put, change, replies, reports, refuse, stateDir };
+  return { layer, put, change, replies, activatedAt, preparedAt, runs, reports, refuse, stateDir };
 });
 
 const launched = (threadId: ThreadId) =>
@@ -339,7 +423,7 @@ it.effect(
   "asks for help with a question or a silent agent, but not one only the user can answer",
   () =>
     Effect.gen(function* () {
-      const { layer, put, change, reports } = yield* setup;
+      const { layer, put, change, replies, reports } = yield* setup;
       yield* Effect.gen(function* () {
         const request = (id: string, userOnly: boolean, kind = "user_input") =>
           ({
@@ -392,6 +476,7 @@ it.effect(
         expect(nextQuestion.notification?.summary).toBe(question.notification?.summary);
         expect(nextQuestion.notification?.sourceQuestion?.requestId).toBe("which-again");
 
+        replies.set("run:1", "Looking into it.");
         yield* change(ann, working("run:1"));
         yield* TestClock.adjust("25 minutes");
         expect((yield* Queue.take(reports)).text).toContain("no activity for 20 minutes");
@@ -403,6 +488,63 @@ it.effect(
         yield* TestClock.adjust("5 minutes");
         yield* change(ann, finished("run:2"));
         expect((yield* Queue.take(reports)).text).toContain("finished its turn.");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each(["queue promotion", "provider start", "workspace ready"] as const)(
+  "a run counts quiet from %s",
+  (clockStart) =>
+    Effect.gen(function* () {
+      const { layer, put, change, activatedAt, preparedAt, runs, reports } = yield* setup;
+      yield* Effect.gen(function* () {
+        put(ann, working("run:1"));
+        yield* launched(ann);
+        yield* change(ann, finished("run:1"));
+        expect((yield* Queue.take(reports)).text).toContain("finished its turn.");
+
+        yield* TestClock.adjust("30 minutes");
+        activatedAt.set("run:2", clockStart === "workspace ready" ? at(0) : at(30));
+        if (clockStart === "workspace ready") preparedAt.set("run:2", at(30));
+        runs.set("run:2", { requestedAt: at(0), startedAt: null });
+        const starting = working("run:2", {
+          status: "starting",
+          activityRunStartedAt: at(0),
+          latestRunRequestedAt: at(0),
+          latestRunStartedAt: null,
+        });
+        yield* change(ann, starting);
+        yield* TestClock.adjust("1 minute");
+        const wake =
+          clockStart === "provider start"
+            ? { ...starting, status: "running" as const, latestRunStartedAt: at(31) }
+            : starting;
+        if (clockStart === "provider start") {
+          runs.set("run:2", { requestedAt: at(0), startedAt: at(31) });
+          yield* change(ann, wake);
+        }
+        yield* TestClock.adjust("14 minutes");
+        yield* change(ann, {
+          ...wake,
+          status: "waiting",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("which"),
+            kind: "user_input",
+          } as unknown as NonNullable<OrchestrationV2ThreadShell["pendingRuntimeRequest"]>,
+        });
+        expect((yield* Queue.take(reports)).text).toContain("requestId which");
+
+        yield* change(ann, wake);
+        yield* TestClock.adjust("5 minutes");
+        if (clockStart === "provider start") {
+          expect(yield* Queue.size(reports)).toBe(0);
+          yield* TestClock.adjust("1 minute");
+        }
+        expect((yield* Queue.take(reports)).text).toContain(
+          clockStart === "provider start"
+            ? "has shown no activity since its turn started 20 minutes ago."
+            : "has been waiting for its turn to start for 20 minutes.",
+        );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(layerPlatform)),
 );

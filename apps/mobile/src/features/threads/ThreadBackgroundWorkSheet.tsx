@@ -19,6 +19,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -35,6 +36,7 @@ type BackgroundWorkTarget = { readonly environmentId: EnvironmentId; readonly th
 export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<BackgroundWorkTarget>) {
   const navigation = useNavigation();
   const openLinkedRead = useOpenLinkedThreadRead();
+  const openPullRequest = useOpenPullRequest({ replace: true });
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
@@ -97,6 +99,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
               item={item}
               openTarget={openTarget}
               onOpen={openThread}
+              onOpenPullRequest={openPullRequest}
             />
           );
         })
@@ -114,6 +117,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
   readonly openTarget: SubagentThreadTarget | null;
+  readonly onOpenPullRequest: (url: string) => Promise<boolean>;
   readonly onOpen: (child: SubagentThreadTarget, title: string) => void;
 }) {
   const { item, openTarget } = props;
@@ -130,7 +134,15 @@ function BackgroundWorkRow(props: {
         type="monochrome"
       />
       <View className="min-w-0 flex-1">
-        <Text className="font-t3-medium text-sm text-foreground">{item.label}</Text>
+        <Text
+          className={
+            item.pullRequest
+              ? "font-t3-medium text-sm text-foreground underline"
+              : "font-t3-medium text-sm text-foreground"
+          }
+        >
+          {item.pullRequest?.label ?? item.label}
+        </Text>
         <Text className="text-xs text-foreground-muted">{m(KIND_LABELS[item.kind])}</Text>
       </View>
       {openTarget === null ? null : (
@@ -138,6 +150,19 @@ function BackgroundWorkRow(props: {
       )}
     </View>
   );
+  const pullRequest = item.pullRequest;
+  if (pullRequest) {
+    return (
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={pullRequest.label}
+        onPress={() => void props.onOpenPullRequest(pullRequest.url)}
+        className="active:opacity-70"
+      >
+        {row}
+      </Pressable>
+    );
+  }
   return openTarget === null ? (
     <View accessible>{row}</View>
   ) : (

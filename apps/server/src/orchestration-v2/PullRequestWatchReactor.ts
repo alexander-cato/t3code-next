@@ -202,6 +202,7 @@ function planRead(
     detail:
       activity ||
       checksDue ||
+      last.fingerprint !== group.fingerprint ||
       last.status !== fingerprint.status ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,

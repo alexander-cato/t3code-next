@@ -537,7 +537,12 @@ export const make = Effect.gen(function* () {
     if (open.length > 0) {
       const quiet = open.every((entry) => {
         const updatedAt = entry.link.snapshot?.updatedAt;
-        return updatedAt != null && nowMs - Date.parse(updatedAt) >= QUIET_AFTER_MS;
+        return (
+          entry.link.snapshot?.checksState !== "pending" &&
+          entry.link.watch?.checksPending !== true &&
+          updatedAt != null &&
+          nowMs - Date.parse(updatedAt) >= QUIET_AFTER_MS
+        );
       });
       return !quiet || sinceLastMs >= QUIET_SYNC_INTERVAL_MS;
     }

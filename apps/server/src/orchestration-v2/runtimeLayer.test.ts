@@ -4978,10 +4978,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         genericFailure = false;
         passed = true;
         yield* sweep;
-        assert.deepEqual(yield* summaries, ["#8: checks passed"]);
+        assert.deepEqual(yield* summaries, ["#8: required checks passed"]);
         yield* TestClock.adjust("10 minutes");
         yield* sweep;
-        assert.deepEqual(yield* summaries, ["#8: checks passed"]);
+        assert.deepEqual(yield* summaries, ["#8: required checks passed"]);
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make(`pr-watch-unreadable-stop-${reason}-${activityFails}`),
@@ -5595,19 +5595,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
+      assert.deepEqual(yield* summaries, ["#12: required checks passed"]);
 
       yield* watch(false, "stop");
       yield* watch(true, "again");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
+      assert.deepEqual(yield* summaries, ["#12: required checks passed"]);
 
       headSha = "cccccccccc";
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed", "#12: checks passed"]);
+      assert.deepEqual(yield* summaries, [
+        "#12: required checks passed",
+        "#12: required checks passed",
+      ]);
       yield* watch(false, "end");
     }),
   );
@@ -5802,6 +5805,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 required: name === "lint",
               })),
             })),
+          watchFingerprint: () =>
+            Effect.succeed({ status: "steady", remarks: "", coversDetail: true }),
+          invalidate: () => Effect.void,
           activity: () =>
             Effect.succeed({
               comments: [],
@@ -5856,18 +5862,39 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         approval ? [runUrl] : ["test"],
       );
       remainingStatus = "success";
+      const syncedAt = DateTime.formatIso(yield* DateTime.now);
+      // The summary can see CI finish even when the watch fingerprint stays unchanged.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make(`pr-watch-owed-${initialStatus}-passing`),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 12,
+        snapshot: {
+          state: "open",
+          title: "Watch owed",
+          isDraft: false,
+          headBranch: "feature",
+          baseBranch: "main",
+          updatedAt: syncedAt,
+          syncedAt,
+          checksState: "passing",
+        },
+        stack: null,
+      });
+      yield* restarted.sweep;
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, [`#12: ${approval ? "required" : "all"} checks passed`]);
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
-      yield* TestClock.adjust("10 minutes");
-      yield* restarted.sweep;
-      yield* worker.drain();
-      assert.deepEqual(yield* summaries, ["#12: checks passed"]);
-      assert.deepEqual(
-        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.owedChecks,
-        [],
-      );
+      assert.deepEqual(yield* summaries, [`#12: ${approval ? "required" : "all"} checks passed`]);
+      const refreshedWatch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]
+        ?.watch;
+      assert.deepEqual(refreshedWatch?.owedChecks, []);
+      assert.equal(refreshedWatch?.checksPending, false);
+      assert.equal(refreshedWatch?.pendingCheckCount, undefined);
       yield* watch(false, "end");
     }),
   );
@@ -6214,7 +6241,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* worker.drain();
         const woken = yield* wakes;
         assert.lengthOf(woken, 1);
-        assert.equal(woken[0]!.notification?.summary, "#16: checks passed");
+        assert.equal(woken[0]!.notification?.summary, "#16: required checks passed");
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
