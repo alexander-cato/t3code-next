@@ -26098,6 +26098,46 @@
   "4c4641da89267638": "Polecenie jest niedostępne w tym żądaniu.",
   "fa68a93a0f8057bd": "Cel jest niedostępny w tym żądaniu.",
   "c36ec93c4265afa5": "Pełny tekst",
+  "6a731b79ee6ea71e": "Zgłoś zaplanowane uruchomienie",
+  "c03957f6fdc2c568": "Zaktualizuj pamięć zaplanowanego zadania",
+  "370bc10ace66d9c5": "Według harmonogramu",
+  "d9269353a0a9437c": "Uruchom teraz",
+  "bcb20c6328e0c894": "Webhook",
+  "2505138925cf7f7a": "Nie udało się wyczyścić pamięci",
+  "88d41ff87197b99d": "Nieprawidłowe reguły zatrzymania",
+  "0cf09cd3c3561082": "Zatrzymaj, gdy",
+  "fd57ce952a2aa416": "opcjonalnie",
+  "ebefd39fe053ee5c": "Wdrożenie zostało zakończone",
+  "ccc8bcafa5a08c36": "Zatrzymaj po",
+  "3c17a1d8e5df49a6": "uruchomieniach, opcjonalnie",
+  "cc84de5aae856d4e": "Bez limitu",
+  "52aa52a7c13bef59": "Wyłącz po",
+  "f2e7a4f3bdfa7fb6": "nieudanych uruchomieniach z rzędu, opcjonalnie",
+  "4fbd3406ce57b057": "Historia uruchomień",
+  "03365fe380dea4f3": [
+    "Historia uruchomień · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "15bd1df35dbfa3e5": "Ostatnie uruchomienia tego zadania i to, co zgłosił jego agent.",
+  "42efc9e2e6d00413": "Wyczyść pamięć",
+  "be34fd580b388bc6": "Wczytywanie uruchomień…",
+  "914dadf434f6db5a": "Brak uruchomień.",
+  "13eabdcaa80c5bc8": "Powiadomiono",
+  "9fc9deac7a8b3cd0": "Bez powiadomienia",
+  "388fe758a85bcd98": "Agent każdego uruchomienia sprawdza ten warunek i wyłącza zadanie, gdy zostanie spełniony. Agenci mogą też zostawiać notatki dla następnego uruchomienia; znajdziesz je w historii uruchomień.",
+  "72aa1214bb4ee4bf": [
+    "Limit uruchomień musi być liczbą całkowitą od 1 do ",
+    ["max"],
+    ", albo pozostać pusty."
+  ],
+  "cf110ea7145c9d88": [
+    "Limit niepowodzeń musi być liczbą całkowitą od 1 do ",
+    ["max"],
+    ", albo pozostać pusty."
+  ],
   "79ebf44dd5ccdc02": "Wymaga Twojego działania",
   "d7384fe73b0435f6": "Wiadomość od gościa",
   "ee540a7b06dc9a0b": "Wymagana akceptacja CI",
