@@ -70,7 +70,11 @@ import {
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
-import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
+import {
+  useViewabilityAmount,
+  type LegendListRef,
+  type OnViewableItemsChanged,
+} from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
@@ -231,7 +235,16 @@ import {
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { isExplicitThreadUnread } from "@t3tools/client-runtime/state/thread-visits";
+import {
+  createMessageReadReporter,
+  isExplicitThreadUnread,
+  isUnreadHistoryMissing,
+  isUnreadMessage,
+  messageReadTarget,
+  unreadGapBefore,
+  type MessageReadTarget,
+  type MessageReadWindow,
+} from "@t3tools/client-runtime/state/thread-visits";
 import { Toast } from "../../components/ui/Toast";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
@@ -450,7 +463,8 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
-  readonly readWindow?: { readonly since: string | null | undefined; readonly openedAt: number };
+  readonly readWindow?: MessageReadWindow;
+  readonly canMarkMessageUnread?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -1321,6 +1335,7 @@ function MessageAttachmentUnknown(props: { readonly name: string }) {
 
 // LegendList only computes hook visibility when the list has a viewability config.
 const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
+const THREAD_READ_VIEWABILITY_CONFIG = { id: "read-receipt", viewAreaCoveragePercentThreshold: 20 };
 
 // The composer and overlays beside the feed keep UIKit from finding it on its own, so
 // register it with the screen controller. Header minimization observes this scroll view.
@@ -3344,25 +3359,6 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
   return null;
 }
 
-function findUnreadReply(
-  rows: ReadonlyArray<GroupedThreadFeedRow>,
-  readWindow: ThreadFeedProps["readWindow"],
-  latestRun: ThreadFeedProps["latestRun"],
-) {
-  if (readWindow?.since == null) return undefined;
-  const since = Date.parse(readWindow.since);
-  const unreadRunId = isExplicitThreadUnread(readWindow.since, latestRun?.completedAt)
-    ? latestRun?.runId
-    : undefined;
-  return rows.find(
-    (row) =>
-      row.type === "message" &&
-      row.message.role === "assistant" &&
-      (row.message.runId === unreadRunId ||
-        (Date.parse(row.createdAt) > since && Date.parse(row.createdAt) <= readWindow.openedAt)),
-  );
-}
-
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const gt = useGT();
   const locale = useLocale();
@@ -4184,9 +4180,25 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
+  const explicitReadAnchor = props.readWindow?.position?.before
+    ? props.readWindow.position
+    : undefined;
+  const readBoundary = explicitReadAnchor
+    ? props.feed.find(
+        (entry) =>
+          entry.type === "message" &&
+          entry.message.projectedItem?.item.id === explicitReadAnchor.itemId,
+      )
+    : undefined;
+  const readBoundaryMessageId = readBoundary?.type === "message" ? readBoundary.message.id : null;
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
-      useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
+      useThreadFeedPresentation(
+        props,
+        expandedTurnIds,
+        expandedWorkGroups,
+        readBoundaryMessageId ?? revealedMessageId,
+      ),
       { zen: props.toolCallVisibility === "zen" },
       m,
     ),
@@ -4195,10 +4207,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
+  const revealTarget = jumpReady ? jumpToMessageId : readBoundaryMessageId;
   const jumpRunId =
-    jumpReady &&
-    !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
-      ? messageFoldRunId(props.feed, jumpToMessageId, presentedFeed)
+    revealTarget !== null &&
+    !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, revealTarget))
+      ? messageFoldRunId(props.feed, revealTarget, presentedFeed)
       : null;
   if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
     setInteractionState((current) => ({
@@ -4240,9 +4253,174 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const historyLoading = props.historyControls?.loading ?? false;
-  const unreadEntry = findUnreadReply(groupedFeed, props.readWindow, props.latestRun);
+  const visit = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const markUnread = useAtomCommand(threadEnvironment.markUnread);
+  const [reader] = useState(() =>
+    createMessageReadReporter(async (target, resetId) => {
+      const result = await visit({
+        environmentId: props.environmentId,
+        input: {
+          threadId: props.threadId,
+          visitedAt: target.at,
+          read: { itemId: target.itemId, ...(resetId === undefined ? {} : { resetId }) },
+        },
+      });
+      return result._tag === "Success";
+    }),
+  );
+  const readWindow = props.readWindow;
+  const unreadRunId =
+    readWindow?.position === undefined &&
+    isExplicitThreadUnread(readWindow?.since, props.latestRun?.completedAt)
+      ? props.latestRun?.runId
+      : undefined;
+  const targets = new Map(
+    groupedFeed.flatMap((row) => {
+      const target =
+        row.type === "message"
+          ? messageReadTarget(row.message.projectedItem, row.createdAt)
+          : undefined;
+      return target === undefined ? [] : [[row.id, target] as const];
+    }),
+  );
+  const unreadRows = groupedFeed.filter((row) => {
+    const target = targets.get(row.id);
+    return (
+      target !== undefined &&
+      readWindow !== undefined &&
+      ((unreadRunId !== undefined && row.type === "message" && row.message.runId === unreadRunId) ||
+        isUnreadMessage(target, readWindow.position, readWindow.since))
+    );
+  });
+  const unreadIds = new Set(unreadRows.map((row) => row.id));
+  const unreadEntry = unreadRows[0];
+  const oldestLocal = targets.values().next().value;
+  const readAnchor = readWindow?.position;
+  const gapBeforeUnread = unreadGapBefore(
+    props.historyControls?.gaps,
+    readAnchor?.ordinal,
+    unreadEntry ? targets.get(unreadEntry.id) : undefined,
+  );
+  const readAnchorMissing =
+    readWindow !== undefined &&
+    isUnreadHistoryMissing(props.historyControls?.hasMoreHistory === true, readWindow, oldestLocal);
+  const [pendingUnreadJump, setPendingUnreadJump] = useState(false);
+  const [firstUnreadVisible, setFirstUnreadVisible] = useState<string | null>(null);
+  const viewedRows = useRef<ReadonlySet<string>>(new Set());
+  const [engagedResetId, setEngagedResetId] = useState(readWindow?.resetId);
+  const resetBlocked = engagedResetId !== readWindow?.resetId;
+  const readAnchorId = readAnchor?.itemId;
+  const readCompletionRunId = props.latestRun?.runId;
+  const readCompletedAt = props.latestRun?.completedAt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cease viewport sampling when the thread loses focus
+  useEffect(() => {
+    if (!readWindow?.enabled) {
+      reader.pause();
+      reader.flush();
+    }
+  }, [reader, readWindow?.enabled]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard a queued read when the screen loses focus or an unread command rewinds it
+  useEffect(() => () => reader.finish(), [reader]);
+  const sampleReadVisibility = () => {
+    const visible = viewedRows.current;
+    const state = listRef.current?.getState();
+    const rowTopVisible = (row: GroupedThreadFeedRow) => {
+      if (state === undefined || !visible.has(row.id)) return false;
+      const position = state.positionByKey(row.id);
+      if (position === undefined) return false;
+      const top = headerSizeRef.current + position - state.scroll;
+      return (
+        Number.isFinite(top) &&
+        top >= anchorTopInset + topOverlayHeight - 1 &&
+        top < state.scrollLength
+      );
+    };
+    const firstVisible = unreadEntry !== undefined && rowTopVisible(unreadEntry);
+    setFirstUnreadVisible(firstVisible ? unreadEntry.id : null);
+    let target: MessageReadTarget | undefined;
+    if (readWindow?.enabled && !settling && !props.syncing && !readAnchorMissing && !resetBlocked) {
+      const earned = reader.earnedOrdinal(readWindow.resetId) ?? -Infinity;
+      for (const row of unreadRows) {
+        if ((targets.get(row.id)?.ordinal ?? Infinity) <= earned) continue;
+        if (
+          unreadGapBefore(
+            props.historyControls?.gaps,
+            Math.max(readAnchor?.ordinal ?? -Infinity, earned),
+            targets.get(row.id),
+          )
+        )
+          break;
+        if (!rowTopVisible(row) || (row.type === "message" && row.message.streaming)) break;
+        target = targets.get(row.id);
+      }
+      if (target === undefined && readAnchorId !== undefined && readCompletedAt != null) {
+        const last = groupedFeed.find((row) => {
+          const point = targets.get(row.id);
+          if (point === undefined || row.type !== "message") return false;
+          return point.itemId === readAnchorId && row.message.runId === readCompletionRunId;
+        });
+        if (last !== undefined && visible.has(last.id)) {
+          const point = targets.get(last.id);
+          if (point !== undefined) target = { ...point, completedAt: readCompletedAt };
+        }
+      }
+    }
+    reader.observe(target, readWindow?.resetId);
+  };
+  const onReadViewability: OnViewableItemsChanged<GroupedThreadFeedRow> = ({ viewableItems }) => {
+    viewedRows.current = new Set(viewableItems.map((token) => token.key));
+    sampleReadVisibility();
+  };
+  const resampleReadVisibility = useEffectEvent(sampleReadVisibility);
+  const firstUnreadId = unreadEntry?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- check the measured rows again when focus or the server position changes without moving the list
+  useEffect(() => {
+    const frame = requestAnimationFrame(resampleReadVisibility);
+    return () => cancelAnimationFrame(frame);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the observer can stay still while the visible read boundary changes
+    firstUnreadId,
+    readWindow?.enabled,
+    readWindow?.resetId,
+    resetBlocked,
+    readCompletedAt,
+    settling,
+    props.syncing,
+  ]);
+  const jumpToUnread = () => {
+    if (readAnchorMissing) {
+      setPendingUnreadJump(true);
+      if (readAnchor === undefined) props.historyControls?.onLoadEarlier();
+      else props.historyControls?.onLoadThrough(readAnchor.itemId);
+      return;
+    }
+    if (gapBeforeUnread !== undefined) {
+      setPendingUnreadJump(true);
+      void props.historyControls?.onLoadGap(gapBeforeUnread.seamItemId);
+      return;
+    }
+    if (unreadEntry === undefined) return;
+    setEngagedResetId(readWindow?.resetId);
+    void listRef.current?.scrollToIndex({
+      index: groupedFeed.indexOf(unreadEntry),
+      viewPosition: 0,
+      viewOffset: topOverlayHeight,
+      animated: false,
+    });
+  };
+  const landUnreadJump = useEffectEvent(() => {
+    setPendingUnreadJump(false);
+    jumpToUnread();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lands a jump after its bounded history page has rendered
+  useEffect(() => {
+    if (!pendingUnreadJump || readAnchorMissing || gapBeforeUnread !== undefined) return;
+    const frame = requestAnimationFrame(landUnreadJump);
+    return () => cancelAnimationFrame(frame);
+  }, [pendingUnreadJump, readAnchorMissing, gapBeforeUnread]);
   const listExtraData = {
     unreadEntryId: unreadEntry?.id,
+    readPosition: readWindow?.position,
     appearance: listAppearanceData,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
@@ -4924,9 +5102,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
           {gapControls(info.item.id)}
           {unreadEntry?.id === info.item.id ? (
-            <Text className="mx-4 mb-2 border-warning border-b pb-1 font-t3-medium text-warning text-xs">
+            <Text className="mx-4 mb-2 border-border border-b pb-1 font-t3-medium text-foreground-secondary text-xs">
               {gt`New since you last read`}
             </Text>
+          ) : null}
+          {unreadIds.has(info.item.id) ? (
+            <View
+              className="absolute top-0 bottom-0 left-1 w-0.5 bg-foreground opacity-20"
+              pointerEvents="none"
+            />
           ) : null}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
@@ -5011,6 +5195,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : props.preparingWorktree && info.index === setupAnchorIndex ? (
             <WorktreePreparingHeader />
           ) : null}
+          {props.canMarkMessageUnread && targets.has(info.item.id) ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Mark unread from here`}
+              className="mr-3 h-8 w-8 self-end items-center justify-center"
+              onPress={() => {
+                const target = targets.get(info.item.id);
+                if (target === undefined) return;
+                reader.reset();
+                void markUnread({
+                  environmentId: props.environmentId,
+                  input: { threadId: props.threadId, fromItemId: target.itemId },
+                });
+              }}
+            >
+              <SymbolView name="envelope.badge" size={16} tintColor={iconSubtleColor} />
+            </Pressable>
+          ) : null}
         </ThreadMediaVisibility>
       </MessageImageGalleryScope>
     </DisclosureRow>
@@ -5066,6 +5268,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             extraData={listExtraData}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
+            viewabilityConfigCallbackPairs={[
+              {
+                viewabilityConfig: THREAD_READ_VIEWABILITY_CONFIG,
+                onViewableItemsChanged: onReadViewability,
+              },
+            ]}
             keyExtractor={(entry) => entry.id}
             getItemType={(entry) => {
               // Same container as the live fold that replaces it.
@@ -5123,8 +5331,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }
             }}
             onItemSizeChanged={handleItemSizeChanged}
-            onScroll={handleScroll}
+            onScroll={(event) => {
+              handleScroll(event);
+              if (unreadEntry !== undefined) sampleReadVisibility();
+            }}
             onScrollBeginDrag={(event) => {
+              if (resetBlocked) setEngagedResetId(readWindow?.resetId);
               isDraggingRef.current = true;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
@@ -5194,6 +5406,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
           />
+          {readAnchorMissing ||
+          gapBeforeUnread !== undefined ||
+          (unreadEntry !== undefined && (resetBlocked || firstUnreadVisible !== unreadEntry.id)) ? (
+            <View
+              pointerEvents="box-none"
+              className="absolute inset-x-0 items-end pr-3"
+              style={{ top: anchorTopInset + topOverlayHeight + 8 }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                className="rounded-full border border-border bg-screen px-3 py-2"
+                onPress={jumpToUnread}
+                disabled={historyLoading}
+              >
+                <Text className="text-foreground text-xs">{gt`Jump to first unread`}</Text>
+              </Pressable>
+            </View>
+          ) : null}
         </View>
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&

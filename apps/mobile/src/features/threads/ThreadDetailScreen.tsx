@@ -18,7 +18,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import {
+  createThreadVisitTracker,
+  readPositionSince,
+} from "@t3tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
@@ -448,6 +451,7 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  openOnly: true,
 });
 
 // Past the composer's 180 ms height animation.
@@ -486,16 +490,17 @@ function ThreadDetailBody(
   const isFocused = useIsFocused();
   const appIsActive = useAppActive();
   const viewed = isFocused && appIsActive;
+  const { readPosition, readResetId } = props.selectedThread.source;
   const [readWindow, setReadWindow] = useState(() => ({
     viewed,
-    since: props.selectedThread.lastVisitedAt,
-    openedAt: Date.parse(props.selectedThread.updatedAt),
+    since: readPositionSince(readPosition, props.selectedThread.lastVisitedAt),
+    resetId: readResetId,
   }));
-  if (viewed && !readWindow.viewed) {
+  if ((viewed && !readWindow.viewed) || readWindow.resetId !== readResetId) {
     setReadWindow({
       viewed,
-      since: props.selectedThread.lastVisitedAt,
-      openedAt: Date.parse(props.selectedThread.updatedAt),
+      since: readPositionSince(readPosition, props.selectedThread.lastVisitedAt),
+      resetId: readResetId,
     });
   } else if (viewed !== readWindow.viewed) {
     setReadWindow({ ...readWindow, viewed });
@@ -1804,7 +1809,13 @@ function ThreadDetailBody(
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
-                    readWindow={readWindow}
+                    readWindow={{
+                      since: props.selectedThread.lastVisitedAt,
+                      position: readPosition,
+                      resetId: readResetId,
+                      enabled: viewed && showContent && !props.draftMode,
+                    }}
+                    canMarkMessageUnread={props.canOperateThread}
                     toolCallVisibility={toolCallVisibility}
                     windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                     environmentId={props.environmentId}
