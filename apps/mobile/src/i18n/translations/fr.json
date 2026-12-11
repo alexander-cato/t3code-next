@@ -14610,5 +14610,7 @@
   "776ecc1d476e0113": "Décision retirée",
   "bb564fe9cd9a68c6": "Décision ignorée",
   "9306554bf666ffbb": "Décision répondue",
-  "5d7ab4378a9dede0": "Décision demandée"
+  "5d7ab4378a9dede0": "Décision demandée",
+  "e39e1641c0526f25": "Marquer comme non lu à partir d’ici",
+  "dc086eb67c39ec63": "Aller au premier message non lu"
 }
