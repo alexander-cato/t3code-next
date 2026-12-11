@@ -3,9 +3,11 @@ import {
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
+  orchestratorRequestRowCopy,
   type OrchestratorAgentState,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -15,11 +17,14 @@ import { CheckIcon, GitBranchIcon, MinusIcon, PanelRightOpenIcon, PlusIcon } fro
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { openSideThread } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
-import { orchestratorRequestReasonAtom } from "../../state/threads";
+import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import { orchestratorRequestRowsAtom } from "../../state/threads";
+import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTime } from "../../timestampFormat";
+import { jumpToRequestItem } from "../chat/requestTimelineJump";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 import type { OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
@@ -190,6 +195,34 @@ export function OrchestratorChatPopoverRow({
   };
   const ownChat = chat.id === hostRef.threadId;
 
+  if (state === "needs-you") {
+    return (
+      <div className="relative mx-1 grid min-w-0 gap-2 rounded-lg border border-border/60 bg-background/40 p-2.5">
+        <div className={cn("flex min-w-0 items-center gap-1.5", !ownChat && "pe-7")}>
+          {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
+          <RequestChatTitle title={chat.title} />
+        </div>
+        <OrchestratorRequestDetails hostRef={hostRef} chat={chat} onOpen={onOpen} />
+        {ownChat ? null : (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                className="absolute end-1.5 top-1.5"
+                onClick={peek}
+                aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
+              />
+            }
+            label={<T>Peek in right panel</T>}
+          >
+            <PanelRightOpenIcon aria-hidden />
+          </SharedTooltipTrigger>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="group/popover-row flex items-center gap-1 rounded-md pr-1 hover:bg-accent/50">
       <button
@@ -321,9 +354,15 @@ export function OrchestratorChatCard({
             });
           })}
         >
-          <ChatStateDot state={state} label />
+          {state === "needs-you" ? null : <ChatStateDot state={state} label />}
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
-          <span dir="auto" className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
+          <span
+            dir="auto"
+            className={cn(
+              "min-w-0 flex-1 font-medium text-foreground text-sm",
+              state === "needs-you" ? "wrap-anywhere" : "truncate",
+            )}
+          >
             {chat.title}
           </span>
         </button>
@@ -406,42 +445,162 @@ export function OrchestratorChatCard({
         ) : null}
       </div>
 
-      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 ps-3.5">
-        <Badge
-          size="sm"
-          variant={state === "needs-you" ? "warning" : state === "failed" ? "error" : "secondary"}
-        >
-          {orchestratorChatStatusLabel(status, messages)}
-        </Badge>
-        {otherProjectTitle !== undefined ? (
-          <Badge size="sm" variant="secondary">
-            <span className="max-w-28 truncate">{otherProjectTitle}</span>
-          </Badge>
-        ) : null}
-        {chat.branch !== null ? (
-          <SharedTooltipTrigger
-            render={
-              <span className="inline-flex max-w-52 items-center gap-1 rounded-sm border border-border/50 px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground" />
-            }
-            label={chat.branch}
-          >
-            <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-            <span className="truncate">{chat.branch}</span>
-          </SharedTooltipTrigger>
-        ) : null}
-        {pr !== null ? <ChatPullRequestChip hostRef={hostRef} pr={pr} /> : null}
-      </div>
-      {status.phase === "approval" || status.phase === "question" ? (
-        <PendingChatReason chat={chat} />
+      {state === "needs-you" ? (
+        <div className="mt-2 grid min-w-0 gap-1.5">
+          {otherProjectTitle && (
+            <p className="wrap-anywhere text-muted-foreground text-xs">{otherProjectTitle}</p>
+          )}
+          <OrchestratorRequestDetails hostRef={hostRef} chat={chat} />
+        </div>
       ) : (
-        <ChatReason detail={orchestratorChatStatusDetail(status)} />
+        <>
+          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 ps-3.5">
+            <Badge size="sm" variant={state === "failed" ? "error" : "secondary"}>
+              {orchestratorChatStatusLabel(status, messages)}
+            </Badge>
+            {otherProjectTitle !== undefined ? (
+              <Badge size="sm" variant="secondary">
+                <span className="max-w-28 truncate">{otherProjectTitle}</span>
+              </Badge>
+            ) : null}
+            {chat.branch !== null ? (
+              <SharedTooltipTrigger
+                render={
+                  <span className="inline-flex max-w-52 items-center gap-1 rounded-sm border border-border/50 px-1.5 py-0.5 font-mono text-2xs leading-none text-muted-foreground" />
+                }
+                label={chat.branch}
+              >
+                <GitBranchIcon aria-hidden className="size-3 shrink-0" />
+                <span className="truncate">{chat.branch}</span>
+              </SharedTooltipTrigger>
+            ) : null}
+            {pr !== null ? <ChatPullRequestChip hostRef={hostRef} pr={pr} /> : null}
+          </div>
+          <ChatReason detail={orchestratorChatStatusDetail(status)} />
+        </>
       )}
     </div>
   );
 }
 
-function PendingChatReason({ chat }: { readonly chat: EnvironmentThreadShell }) {
-  return <ChatReason detail={useAtomValue(orchestratorRequestReasonAtom(chat))} />;
+function RequestChatTitle({ title }: { readonly title: string }) {
+  return (
+    <span dir="auto" className="min-w-0 flex-1 wrap-anywhere font-medium text-foreground text-sm">
+      {title}
+    </span>
+  );
+}
+
+function OrchestratorRequestDetails({
+  hostRef,
+  chat,
+  onOpen,
+}: {
+  readonly hostRef: ScopedThreadRef;
+  readonly chat: EnvironmentThreadShell;
+  readonly onOpen?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const router = useRouter();
+  const trigger = useSideThreadTrigger();
+  const requests = useAtomValue(orchestratorRequestRowsAtom(chat));
+
+  if (requests.length === 0) {
+    return (
+      <p className="text-muted-foreground text-xs">
+        <T>Request unavailable</T>
+      </p>
+    );
+  }
+
+  return (
+    <ul className="grid min-w-0 divide-y divide-border/60">
+      {requests.map((request) => {
+        const { source, status, detail, timelineItemId } = request;
+        const ref = scopeThreadRef(source.environmentId, source.id);
+        const inEnvironment = hostRef.environmentId === ref.environmentId;
+        const ownChat = inEnvironment && hostRef.threadId === ref.threadId;
+        const sourceIsChild = source.environmentId !== chat.environmentId || source.id !== chat.id;
+        const { action, kind, count } = orchestratorRequestRowCopy(request, messages);
+        const pullRequest =
+          status.phase === "ci-approval" ? chatPullRequestPill(source, status.pr) : null;
+        const openPullRequest = () => {
+          if (pullRequest === null) return;
+          onOpen?.();
+          useRightPanelStore.getState().openPullRequest(hostRef, pullRequest.target);
+        };
+        return (
+          <li key={threadKey(ref)} className="grid min-w-0 gap-1.5 py-2 first:pt-0 last:pb-0">
+            {sourceIsChild && (
+              <p dir="auto" className="wrap-anywhere font-medium text-xs">
+                {source.title}
+              </p>
+            )}
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+              <span className="font-medium text-warning-foreground">{kind}</span>
+              {count && <span className="text-muted-foreground">{count}</span>}
+            </div>
+            {detail && (
+              <p dir="auto" className="wrap-anywhere text-muted-foreground text-xs">
+                {detail}
+              </p>
+            )}
+            <Button
+              size="sm-multiline"
+              variant="outline"
+              className="max-w-full justify-self-start"
+              aria-label={gt`${{ action }} in ${{ chat: source.title }}`}
+              {...(pullRequest !== null
+                ? { onClick: openPullRequest }
+                : trigger(
+                    (intent) => {
+                      onOpen?.();
+                      let requestDestination: ScopedThreadRef | "popout" | null = null;
+                      const navigate = (target: ScopedThreadRef) => {
+                        if (revealThreadPopout(target)) {
+                          requestDestination = "popout";
+                          return;
+                        }
+                        void router.navigate({
+                          to: "/$environmentId/$threadId",
+                          params: buildThreadRouteParams(target),
+                        });
+                      };
+                      if (ownChat) {
+                        useRightPanelStore.getState().close(hostRef);
+                        if (revealThreadPopout(ref)) requestDestination = "popout";
+                      } else if (sourceIsChild) {
+                        if (
+                          openSideThread({
+                            threadRef: ref,
+                            panelRef: hostRef,
+                            intent,
+                            navigate,
+                          }) === "panel"
+                        ) {
+                          requestDestination = rightPanelHostRef(hostRef);
+                        }
+                      } else if (inEnvironment && (intent === "alternate" || intent === "panel")) {
+                        useRightPanelStore.getState().openThread(hostRef, ref.threadId);
+                        requestDestination = rightPanelHostRef(hostRef);
+                      } else {
+                        navigate(ref);
+                      }
+                      if (timelineItemId !== null) {
+                        jumpToRequestItem(ref, timelineItemId, requestDestination);
+                      }
+                    },
+                    { panel: inEnvironment && !ownChat },
+                  ))}
+            >
+              <span className="min-w-0 wrap-anywhere">{action}</span>
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function ChatReason({ detail }: { readonly detail: string | undefined }) {
