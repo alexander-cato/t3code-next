@@ -187,6 +187,60 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       ["1.0.1", ["localize needs-you request actions"]],
     ]);
   });
+  it("keeps distinct PRs after an unlinked entry and stops a rejected PR returning", () => {
+    const notes = normalizeDesktopUpdateReleaseNotes(
+      [
+        { version: "1.0.1", note: "- restore focus" },
+        {
+          version: "1.0.2",
+          note: [
+            "- restore focus by @dev in https://github.com/example/repo/pull/100",
+            "- restore focus by @dev in https://github.com/example/repo/pull/101",
+          ].join("\n"),
+        },
+        {
+          version: "1.0.3",
+          note: "- revised restore focus by @dev in https://github.com/example/repo/pull/100",
+        },
+      ],
+      "1.0.0",
+      "1.0.3",
+      "latest",
+    );
+    expect(notes.map(({ version, items }) => [version, items])).toEqual([
+      ["1.0.2", ["restore focus", "restore focus"]],
+      ["1.0.1", ["restore focus"]],
+    ]);
+  });
+  it("keeps non-PR attribution words and preserves reverts", () => {
+    const notes = normalizeDesktopUpdateReleaseNotes(
+      [
+        {
+          version: "1.0.1",
+          changes: [
+            { text: "restore commands owned by @ops in staging", sha: "a".repeat(40) },
+            { text: "restore commands owned by @ops in production", sha: "b".repeat(40) },
+            { text: "feat: enable automatic updates", sha: "c".repeat(40) },
+            { text: "revert: enable automatic updates", sha: "d".repeat(40) },
+            {
+              text: "fix(web): tune link underlines by @dependabot[bot] in https://github.com/example/repo/pull/7",
+              sha: "e".repeat(40),
+            },
+          ],
+        },
+      ],
+      "1.0.0",
+      "1.0.1",
+      "latest",
+    );
+    expect(notes[0]?.items).toEqual([
+      "tune link underlines",
+      "Revert enable automatic updates",
+      "enable automatic updates",
+      "restore commands owned by @ops in production",
+      "restore commands owned by @ops in staging",
+    ]);
+  });
   it("uses the release entry's attributed PR before a PR linked in its title", () => {
     const notes = normalizeDesktopUpdateReleaseNotes(
       [

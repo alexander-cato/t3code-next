@@ -76,9 +76,13 @@ function decodeHtmlEntities(input: string): string {
   );
 }
 
+const ATTRIBUTION_TAIL = /\s+by\s+@[-\w[\]]+\s+in\s+(?:https?:\/\/\S+\/pull\/\d+\S*|#\d+)[.!]?$/i;
+const CONVENTIONAL_PREFIX = /^(?:feat|fix|perf)(?:\([^)]*\))?!?:\s*/i;
+const REVERT_PREFIX = /^revert(?:\([^)]*\))?!?:\s*/i;
+
 function linkedPullRequest(text: string): string | undefined {
   const pullUrl = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/i;
-  const attribution = text.split(/\sby\s+(?:<a\b[^>]*>)?@[-\w]+(?:<\/a>)?\s+in\s+/i).at(-1);
+  const attribution = text.split(/\sby\s+(?:<a\b[^>]*>)?@[-\w[\]]+(?:<\/a>)?\s+in\s+/i).at(-1);
   const link = pullUrl.exec(attribution ?? "") ?? pullUrl.exec(text);
   return link ? `pr:${link[1]?.toLowerCase()}#${link[2]}` : undefined;
 }
@@ -199,9 +203,10 @@ function changeKey(item: string): string {
     item
       .replace(/\*\*/g, "")
       .replace(/^(?:CCode|T3 Code \(Upstream\)):\s*/i, "")
-      .replace(/\s+by @[-\w]+ in \S+$/i, "")
+      .replace(ATTRIBUTION_TAIL, "")
       .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
-      .replace(/^(?:feat|fix|perf|revert)(?:\([^)]+\))?!?:\s*/i, "")
+      .replace(REVERT_PREFIX, "Revert ")
+      .replace(CONVENTIONAL_PREFIX, "")
       .replace(/[.!]$/, ""),
   );
 }
@@ -209,15 +214,16 @@ function changeKey(item: string): string {
 // Compare-sourced entries carry raw commit subjects; authored notes carry curated bullets.
 function displayChangeText(item: string): string {
   return item
-    .replace(/\s+by @[-\w]+ in \S+[.!]?$/i, "")
+    .replace(ATTRIBUTION_TAIL, "")
     .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
-    .replace(/^(?:feat|fix|perf|revert)(?:\([^)]+\))?!?:\s*/i, "");
+    .replace(REVERT_PREFIX, "Revert ")
+    .replace(CONVENTIONAL_PREFIX, "");
 }
 
 function changeIdentity(change: NoteLine, repository: string | undefined): string | undefined {
   const link = change.pullRequest ?? linkedPullRequest(change.text);
   if (link !== undefined) return link;
-  const number = /(?:\(#(\d+)\)|\sby\s+@[-\w]+ in #(\d+))[.!]?$/.exec(change.text);
+  const number = /(?:\(#(\d+)\)|\sby\s+@[-\w[\]]+ in #(\d+))[.!]?$/.exec(change.text);
   const pullRequest = number?.[1] ?? number?.[2];
   if (pullRequest !== undefined) return `pr:${repository?.toLowerCase() ?? ""}#${pullRequest}`;
   return change.sha ? `commit:${change.sha}` : undefined;
@@ -306,23 +312,34 @@ export function normalizeDesktopUpdateReleaseNotes(
       return { entry, note, keyed };
     });
 
-  const seenIdentities = new Set<string>();
-  const claimedTitles = new Map<string, boolean>();
-  // Attribute an overlapping change to the first release in which it appeared. Distinct pull
-  // requests can legitimately share a title, but a repeated commit subject is one change.
+  // Titles resolve to pull-request identities across the whole range. A commit or unlinked
+  // entry adopts the title's single PR identity when unambiguous; distinct PRs sharing a
+  // title stay separate, while repeated commit subjects collapse to the first appearance.
+  const identitiesByTitle = new Map<string, Set<string>>();
+  for (const { keyed } of parsed) {
+    for (const { title, identity } of keyed) {
+      if (!identity?.startsWith("pr:")) continue;
+      const identities = identitiesByTitle.get(title) ?? new Set<string>();
+      identities.add(identity);
+      identitiesByTitle.set(title, identities);
+    }
+  }
+
+  const seen = new Set<string>();
+  // Attribute an overlapping change to the first release in which it appeared.
   return parsed
     .flatMap(({ entry, note, keyed }) => {
       const items = keyed.flatMap(({ title, identity, text }) => {
-        if (identity !== undefined && seenIdentities.has(identity)) return [];
-        const claimedByPullRequest = claimedTitles.get(title);
-        if (
-          claimedByPullRequest !== undefined &&
-          !(claimedByPullRequest && identity?.startsWith("pr:"))
-        )
-          return [];
-        if (identity !== undefined) seenIdentities.add(identity);
-        claimedTitles.set(title, identity?.startsWith("pr:") === true);
-        return [displayChangeText(text)];
+        const titleIdentities = identitiesByTitle.get(title);
+        const key = identity?.startsWith("pr:")
+          ? identity
+          : titleIdentities?.size === 1
+            ? [...titleIdentities][0]!
+            : `title:${title}`;
+        const duplicate = seen.has(key) || (identity !== undefined && seen.has(identity));
+        seen.add(key);
+        if (identity !== undefined) seen.add(identity);
+        return duplicate ? [] : [displayChangeText(text)];
       });
       if (items.length === 0 && !note.intro) return [];
       const releasedAt =

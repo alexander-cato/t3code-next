@@ -16,8 +16,10 @@ function parseRepository(repository) {
   return { owner: parts[0], repo: parts[1] };
 }
 
-const ATTRIBUTION_TAIL = /\s+by\s+@[-\w]+\s+in\s+\S+\s*$/i;
-const CONVENTIONAL_PREFIX = /^(?:feat|fix|perf|revert)(?:\([^)]*\))?!?:\s*/i;
+const ATTRIBUTION_TAIL =
+  /\s+by\s+@[-\w[\]]+\s+in\s+(?:https?:\/\/\S+\/pull\/\d+\S*|#\d+)\s*[.!]?$/i;
+const CONVENTIONAL_PREFIX = /^(?:feat|fix|perf)(?:\([^)]*\))?!?:\s*/i;
+const REVERT_PREFIX = /^revert(?:\([^)]*\))?!?:\s*/i;
 
 function cleanHighlight(text) {
   return text
@@ -27,9 +29,10 @@ function cleanHighlight(text) {
 }
 
 // Upstream bullets arrive as "<subject> by @author in <PR url>"; show the change, not the credit.
+// Strip the attribution first so a "(#N)" PR suffix is still trailing when cleaned.
 function humanizeUpstreamHighlight(text) {
-  const cleaned = cleanHighlight(text)
-    .replace(ATTRIBUTION_TAIL, "")
+  const cleaned = cleanHighlight(text.replace(ATTRIBUTION_TAIL, ""))
+    .replace(REVERT_PREFIX, "Revert ")
     .replace(CONVENTIONAL_PREFIX, "");
   return cleaned.startsWith("**") || cleaned === ""
     ? cleaned
@@ -64,7 +67,14 @@ function commitHighlights(commit) {
   )
     return [];
   const text = cleanHighlight(conventional[3]);
-  return text ? [{ text: text[0].toUpperCase() + text.slice(1), curated: false }] : [];
+  if (!text) return [];
+  const description = text[0].toUpperCase() + text.slice(1);
+  return [
+    {
+      text: /^revert$/i.test(conventional[1]) ? `Revert ${text}` : description,
+      curated: false,
+    },
+  ];
 }
 
 function upstreamHighlights(body) {
@@ -97,8 +107,10 @@ function uniqueHighlights(items) {
   return items.filter((text) => {
     const key = text
       .replace(ATTRIBUTION_TAIL, "")
-      .replace(/[*_`]/g, "")
+      .replace(/\s*\(#\d+\)\s*$/, "")
+      .replace(REVERT_PREFIX, "revert ")
       .replace(CONVENTIONAL_PREFIX, "")
+      .replace(/[*_`]/g, "")
       .replace(/[.!]$/, "")
       .toLowerCase();
     if (seen.has(key)) return false;
