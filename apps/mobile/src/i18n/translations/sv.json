@@ -14371,5 +14371,14 @@
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
   "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
   "c6bef9b8089a7e6a": "Byt konto när en användningsgräns nås",
-  "c882f6a0d0c2f951": "Fortsätt med ett annat inloggat konto som har tillgänglig kvot för samma leverantör och modell."
+  "c882f6a0d0c2f951": "Fortsätt med ett annat inloggat konto som har tillgänglig kvot för samma leverantör och modell.",
+  "da9f94b14e21abcb": [["count"], " i kö"],
+  "ee88edfdacd4d685": "Kunde inte ändra hur många agenter som arbetar samtidigt",
+  "af0b3cf1f81334a3": "Kö",
+  "1ffb5125e45db351": "Var och en startar när en arbetande agent blir klar.",
+  "24dde0cb92577358": "Färre agenter samtidigt",
+  "7cd6f886b6e8a9d1": "Fler agenter samtidigt",
+  "e6c3901a982077ca": "I kö",
+  "c868b348e6b2f4b0": "Ta bort från kön",
+  "20fa4654ec3986da": "Agenter samtidigt"
 }
