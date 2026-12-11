@@ -24518,6 +24518,46 @@
   "4c4641da89267638": "La commande est indisponible dans cette demande.",
   "fa68a93a0f8057bd": "La cible est indisponible dans cette demande.",
   "c36ec93c4265afa5": "Texte intégral",
+  "6a731b79ee6ea71e": "Signaler une exécution planifiée",
+  "c03957f6fdc2c568": "Mettre à jour la mémoire d'une tâche planifiée",
+  "370bc10ace66d9c5": "Selon la planification",
+  "d9269353a0a9437c": "Exécuter maintenant",
+  "bcb20c6328e0c894": "Webhook",
+  "2505138925cf7f7a": "Impossible d'effacer la mémoire",
+  "88d41ff87197b99d": "Règles d'arrêt non valides",
+  "0cf09cd3c3561082": "Arrêter quand",
+  "fd57ce952a2aa416": "facultatif",
+  "ebefd39fe053ee5c": "Le déploiement est terminé",
+  "ccc8bcafa5a08c36": "Arrêter après",
+  "3c17a1d8e5df49a6": "exécutions, facultatif",
+  "cc84de5aae856d4e": "Aucune limite",
+  "52aa52a7c13bef59": "Désactiver après",
+  "f2e7a4f3bdfa7fb6": "échecs consécutifs, facultatif",
+  "4fbd3406ce57b057": "Historique des exécutions",
+  "03365fe380dea4f3": [
+    "Historique des exécutions · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "15bd1df35dbfa3e5": "Les dernières exécutions de cette tâche et ce que son agent a signalé.",
+  "42efc9e2e6d00413": "Effacer la mémoire",
+  "be34fd580b388bc6": "Chargement des exécutions…",
+  "914dadf434f6db5a": "Aucune exécution pour l'instant.",
+  "13eabdcaa80c5bc8": "Notifié",
+  "9fc9deac7a8b3cd0": "Silencieux",
+  "388fe758a85bcd98": "L'agent de chaque exécution vérifie cette condition et désactive la tâche dès qu'elle est remplie. Les agents peuvent aussi laisser des notes pour l'exécution suivante ; consultez-les dans l'historique des exécutions.",
+  "72aa1214bb4ee4bf": [
+    "La limite d'exécutions doit être un nombre entier de 1 à ",
+    ["max"],
+    ", ou rester vide."
+  ],
+  "cf110ea7145c9d88": [
+    "La limite d'échecs doit être un nombre entier de 1 à ",
+    ["max"],
+    ", ou rester vide."
+  ],
   "79ebf44dd5ccdc02": "En attente de votre intervention",
   "d7384fe73b0435f6": "Message d’un invité",
   "ee540a7b06dc9a0b": "Approbation CI requise",
