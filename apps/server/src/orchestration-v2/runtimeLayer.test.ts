@@ -12178,6 +12178,107 @@ it.layer(layerSharedApplicationDataPlaneTest)("visited projection", (it) => {
     }),
   );
 
+  it.effect(
+    "syncs exact message reads, keeping a cross-device rewind ahead of stale receipts",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-layer-message-read-point");
+        const first = TurnItemId.make(`${threadId}:first`);
+        const second = TurnItemId.make(`${threadId}:second`);
+        const at = DateTime.makeUnsafe("2026-07-24T10:00:00.000Z");
+        const visitedAt = DateTime.formatIso(at);
+        const resetId = CommandId.make(`${threadId}:reset`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Read point",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* (yield* EventSink.EventSinkV2).write({
+          commandId: CommandId.make(`${threadId}:seed`),
+          events: [first, second].map((id, index) => ({
+            id: EventId.make(`${id}:event`),
+            type: "turn-item.updated" as const,
+            threadId,
+            occurredAt: at,
+            payload: {
+              id,
+              type: "assistant_message" as const,
+              threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: index + 1,
+              status: "completed" as const,
+              title: null,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+              messageId: MessageId.make(`${id}:message`),
+              text: id,
+              streaming: false,
+            },
+          })),
+        });
+        const visit = (
+          label: string,
+          details: Pick<
+            Extract<import("@t3tools/contracts").OrchestrationV2Command, { type: "thread.visit" }>,
+            "opened" | "openOnly" | "read"
+          >,
+        ) =>
+          orchestrator.dispatch({
+            type: "thread.visit",
+            commandId: CommandId.make(`${threadId}:${label}`),
+            threadId,
+            visitedAt,
+            ...details,
+          });
+        yield* visit("open", { opened: true, openOnly: true });
+        assert.isNull((yield* orchestrator.getThreadShell(threadId))!.lastVisitedAt);
+        yield* visit("read-first", { read: { itemId: first } });
+        assert.deepEqual((yield* orchestrator.getThreadShell(threadId))!.readPosition, {
+          itemId: first,
+          ordinal: 1,
+          at: visitedAt,
+        });
+        yield* visit("read-second", { read: { itemId: second } });
+        yield* visit("out-of-order", { read: { itemId: first } });
+        assert.equal((yield* orchestrator.getThreadShell(threadId))!.readPosition?.itemId, second);
+        yield* orchestrator.dispatch({
+          type: "thread.mark-unread",
+          commandId: resetId,
+          threadId,
+          fromItemId: first,
+        });
+        yield* visit("stale-device", { read: { itemId: second } });
+        const rewound = yield* orchestrator.getThreadShell(threadId);
+        assert.equal(rewound!.readResetId, resetId);
+        assert.deepEqual(rewound!.readPosition, {
+          itemId: first,
+          ordinal: 1,
+          at: visitedAt,
+          before: true,
+        });
+        yield* visit("read-after-reset", { read: { itemId: first, resetId } });
+        const synced = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(synced.thread.readPosition, { itemId: first, ordinal: 1, at: visitedAt });
+        assert.equal(synced.thread.readResetId, resetId);
+      }),
+  );
+
   it.effect("marks unread before the user's last turn when an automatic compaction followed", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -12282,7 +12383,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("visited projection", (it) => {
         visitedAt: DateTime.formatIso(turnCompletedAt),
       });
       const revisited = yield* orchestrator.getThreadShell(threadId);
-      assert.deepEqual(revisited!.lastVisitedAt, turnCompletedAt);
+      assert.deepEqual(revisited!.lastVisitedAt, projection.thread.lastVisitedAt);
     }),
   );
 });

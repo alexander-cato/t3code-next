@@ -239,6 +239,7 @@ export function useCommandPaletteThreadItems(input: {
           threadId: thread.id,
           visitedAt: thread.updatedAt,
           opened: true,
+          openOnly: true,
           searchQuery: pickedQuery(threadSearchQuery),
         },
       });
