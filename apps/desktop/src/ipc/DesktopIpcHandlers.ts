@@ -52,6 +52,7 @@ import {
   getAppBranding,
   isCustomFrontend,
   restoreBundledFrontend,
+  chooseCustomFrontend,
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
   getLocalEnvironmentBearerToken,
@@ -69,6 +70,8 @@ import {
   pasteAsText,
   probeRemoteEditors,
   revealWindow,
+  allowThreadPopout,
+  revealThreadPopout,
   pickFolder,
   toLocalBackendPath,
   pickProjectFavicon,
@@ -121,6 +124,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getAppBranding);
   yield* ipc.handleSync(isCustomFrontend);
   yield* ipc.handle(restoreBundledFrontend);
+  yield* ipc.handle(chooseCustomFrontend);
   yield* ipc.handle(getDatabaseMigrationProgress);
   yield* installRelayTelemetryEnabled();
   yield* ipc.handleSync(getSystemLocale);
@@ -198,6 +202,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(revealWindow);
+  yield* ipc.handle(allowThreadPopout);
+  yield* ipc.handle(revealThreadPopout);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

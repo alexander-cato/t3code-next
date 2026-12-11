@@ -5,6 +5,7 @@ import {
   type SecretReference,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 import { T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
@@ -54,7 +55,7 @@ export function AddUsageLimitSourceDialog({
   const preset = nativeProvider ? NATIVE_QUOTA_PROVIDERS[nativeProvider] : undefined;
   const trimmedUrl = preset?.url ?? url.trim();
   const http = kind === "http";
-  const endpoint = URL.parse(trimmedUrl);
+  const endpoint = parseUrl(trimmedUrl);
   const canSave =
     keyValid &&
     (!preset || managementKey !== "") &&

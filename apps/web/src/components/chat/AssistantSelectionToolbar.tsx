@@ -22,10 +22,12 @@ import {
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
 } from "~/lib/selectionActions";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
 import { chatMarkdownClipboardPayload, type MarkdownClipboardPayload } from "~/markdown-clipboard";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { Button } from "../ui/button";
+import { usePortalContainer } from "../ui/portal-container";
 import { Textarea } from "../ui/textarea";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
@@ -87,6 +89,8 @@ function VisibleAssistantSelectionToolbar({
   const backgroundThread = use(BackgroundThreadContext);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const gt = useGT();
+  const view = useOwnerWindow();
+  const portalContainer = usePortalContainer();
   const mac = isMacPlatform(navigator.platform);
   const selection =
     capturedSelection?.sourceAnchor.viewport === viewport ? capturedSelection : null;
@@ -129,7 +133,7 @@ function VisibleAssistantSelectionToolbar({
     const { source, range } = editedSelection.sourceAnchor;
     if (!source.isConnected) return;
     source.focus({ preventScroll: true });
-    const nativeSelection = window.getSelection();
+    const nativeSelection = view.getSelection();
     nativeSelection?.removeAllRanges();
     nativeSelection?.addRange(range);
   };
@@ -155,7 +159,7 @@ function VisibleAssistantSelectionToolbar({
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
@@ -177,7 +181,7 @@ function VisibleAssistantSelectionToolbar({
       setSelection(null);
     };
     const update = (pointerType: string | null, immediate: boolean) => {
-      const nativeSelection = window.getSelection();
+      const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
       if (!nativeSelection || !captured || !messageId) {
@@ -192,14 +196,14 @@ function VisibleAssistantSelectionToolbar({
       }
       // A selection can cross blocks with different clipping ancestors.
       const common = captured.range.commonAncestorContainer;
-      const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
+      const walker = view.document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
       let node = common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
       let visible = false;
       for (; node && !visible; node = walker.nextNode()) {
         if (!captured.range.intersectsNode(node)) continue;
         if (node.parentElement && getComputedStyle(node.parentElement).userSelect === "none")
           continue;
-        const fragment = document.createRange();
+        const fragment = view.document.createRange();
         fragment.selectNodeContents(node);
         if (node === captured.range.startContainer) {
           fragment.setStart(node, captured.range.startOffset);
@@ -294,15 +298,15 @@ function VisibleAssistantSelectionToolbar({
       action.focus({ preventScroll: true });
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
-    if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
-    document.addEventListener("selectionchange", actions.selectionChanged);
+    if (!backgroundThread) view.document.addEventListener("keydown", focusActions, true);
+    view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      document.removeEventListener("keydown", focusActions, true);
-      document.removeEventListener("selectionchange", actions.selectionChanged);
+      view.document.removeEventListener("keydown", focusActions, true);
+      view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [backgroundThread, threadRef, viewport]);
+  }, [backgroundThread, threadRef, view, viewport]);
 
   const copyQuote = () => {
     const payload = clipboardPayload.current;
@@ -387,7 +391,7 @@ function VisibleAssistantSelectionToolbar({
 
   if (!selection) return null;
   const clearNativeSelection = () => {
-    const current = window.getSelection();
+    const current = view.getSelection();
     if (current?.anchorNode && selection.sourceAnchor.source.contains(current.anchorNode)) {
       current.removeAllRanges();
     }
@@ -504,6 +508,6 @@ function VisibleAssistantSelectionToolbar({
         </div>
       ) : null}
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

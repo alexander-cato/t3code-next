@@ -67,6 +67,7 @@ import * as DesktopInstallationData from "./DesktopInstallationData.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
+import * as DesktopClockFormat from "./DesktopClockFormat.ts";
 import * as DesktopPrimaryPaste from "./DesktopPrimaryPaste.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "../ssh/DesktopSshPasswordPrompts.ts";
@@ -253,6 +254,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           }),
           Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
+          Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
           Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
           Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
@@ -370,14 +372,14 @@ it.effect.each([false, true])(
       if (serviceOwnsHome) {
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const release = vi
-              .spyOn(DesktopHomeOwner, "awaitHomeOwnershipRelease")
+            const available = vi
+              .spyOn(DesktopHomeOwner, "awaitHomeAvailable")
               .mockReturnValue(Effect.succeed(false));
             const owner = vi
               .spyOn(DesktopHomeOwner, "readLiveHomeOwner")
               .mockReturnValue(Effect.succeedSome({ pid: 1, port: 3773, serviceManaged: true }));
             return () => {
-              release.mockRestore();
+              available.mockRestore();
               owner.mockRestore();
             };
           }),

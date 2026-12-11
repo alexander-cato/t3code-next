@@ -108,5 +108,10 @@ export const RelayDatabase = Effect.gen(function* () {
     caching: { disabled: true },
     originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 80 : 40,
   });
-  return { hyperdrive, databaseName: database.name, databaseBranchName: branch?.name ?? "main" };
+  return {
+    hyperdrive,
+    planetscale: { database, branch },
+    databaseName: database.name,
+    databaseBranchName: branch?.name ?? "main",
+  };
 });

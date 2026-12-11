@@ -216,9 +216,7 @@ export function PendingApprovalCard(props: {
         </View>
       ) : detail ? (
         <>
-          <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={12}>
-            {detailText(detail.parts)}
-          </Text>
+          <ApprovalTextScroll text={detailText(detail.parts)} />
           {detail.hiddenLength > 0 ? (
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
@@ -226,9 +224,7 @@ export function PendingApprovalCard(props: {
                   msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.` })} The text ends with:`,
                 )}
               </Text>
-              <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={12}>
-                {detailText(detail.tail)}
-              </Text>
+              <ApprovalTextScroll text={detailText(detail.tail)} />
             </>
           ) : null}
         </>
@@ -342,6 +338,23 @@ function ProviderApprovalDetail({
         content
       )}
     </View>
+  );
+}
+
+function ApprovalTextScroll(props: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <ScrollView
+      contentInsetAdjustmentBehavior="never"
+      isNestedScrollingEnabled
+      layout={{ flex: undefined, maxHeight: 160 }}
+    >
+      <ScrollViewContent>
+        <Text fontSize={14} lineHeight={20} color={theme.secondary}>
+          {props.text}
+        </Text>
+      </ScrollViewContent>
+    </ScrollView>
   );
 }
 
