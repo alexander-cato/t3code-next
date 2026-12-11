@@ -25190,9 +25190,6 @@
   "486adb324c7c5bf8": "Orkiestrator i jego agenci czytają i zapisują te pliki.",
   "190008a0db0e2963": "Brak plików. Dodaj notatki, specyfikacje lub decyzje, które powinien znać każdy agent.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "Nasłuchuje",
-  "14efec87000cac9f": ["Zmiany w #", ["number"], ", obserwowane przez ", ["agent"]],
-  "db97547877309e2f": ["Zmiany w pull requeście #", ["number"]],
   "07ac404e527bb732": ["Przestań nasłuchiwać ", ["title"]],
   "e156121ac75b5526": "Usuń",
   "1cf293229983be54": "Budzi tego orkiestratora",
@@ -26478,5 +26475,11 @@
         "other": [["count"], " prośby czeka na Ciebie"]
       }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Aktywne prace",
+  "498919a0542a5d2b": "Cel",
+  "35b5baf931896f8c": "Zwiń szczegóły aktywności",
+  "957f336e59850b94": "PR-y",
+  "c49ed20890ba60a9": "Wyzwalacze",
+  "143ad3f714c79f2e": ["Odstęp: ", ["interval"]]
 }
