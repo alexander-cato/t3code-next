@@ -12,7 +12,7 @@ To enable usage events, set `T3CODE_TELEMETRY_HOST` and `T3CODE_TELEMETRY_KEY` i
 - **Server / CLI**: Set `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` before starting (`DO_NOT_TRACK=1` takes precedence). A server started with `DO_NOT_TRACK=1` also saves the Settings switch as off, so removing the variable later does not turn sharing back on. CI environments (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`) disable telemetry by default unless `T3CODE_TELEMETRY_ENABLED=true`.
 - **Desktop app**: Export `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` in your shell profile (macOS/Linux) or user environment variables (Windows) and restart.
 - **Managed policy**: Administrators can set `"telemetry": false` in [managed policy](./managed-policy.md#other-capabilities) for servers and desktop apps.
-- **Mobile app**: Toggle **Send crash reports** and **Send connection traces** separately in **Settings → About T3 Code → Diagnostics**.
+- **Mobile app**: Toggle **Send crash reports** and **Send connection traces** separately in **Settings → About CCode → Diagnostics**.
 
 ## Relay connection diagnostics
 
@@ -22,11 +22,11 @@ Mobile crash reporting requires `T3CODE_MOBILE_OBSERVE_URL` at build time. Confi
 
 ## Agent feedback
 
-Optional tool for agents to report T3 Code bugs or missing capabilities. Configure in **Settings → Labs → Agent feedback**:
+Optional tool for agents to report CCode bugs or missing capabilities. Configure in **Settings → Labs → Agent feedback**:
 
 - **Off** (default): Feedback tools and `t3 feedback` are disabled.
 - **When I ask**: Agents submit a report only when you ask, shown as an interactive approval card before anything leaves your machine.
-- **Automatic**: Also sends minimal automated reports (problem kind + tool/command name only—no text or conversation) when an agent hits a T3 tool failure; enables `t3 feedback` CLI reporting (up to 10/hour).
+- **Automatic**: Also sends minimal automated reports (problem kind + tool/command name only—no text or conversation) when an agent hits a CCode tool failure; enables `t3 feedback` CLI reporting (up to 10/hour).
 
 Approval cards show exact payloads (expected/actual/workaround, turn outline with no text, and optional **Include the conversation** up to 16 KB). File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. Inspect local reports with `t3 feedback list [--json]`.
 

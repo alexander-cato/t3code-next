@@ -1,6 +1,6 @@
 {
-  "eb7a98801da6a8d7": "Este T3 home não está disponível",
-  "64e0499bb84f2dbc": "Digite a URL raiz de um servidor de desenvolvimento do T3 Code ativo neste dispositivo, na sua rede local ou na sua tailnet.",
+  "8bbe6290e13ea349": "Este CCode home não está disponível",
+  "7ea4a17da91205b4": "Digite a URL raiz de um servidor de desenvolvimento do CCode ativo neste dispositivo, na sua rede local ou na sua tailnet.",
   "be9c862bf6362cf6": "Digite o caminho completo de uma pasta de compilação com index.html.",
   "2fcf62b16083c240": "Não foi possível salvar a preferência da interface",
   "e65bbe9fcd576a10": "OK",
@@ -130,7 +130,7 @@
   "212f81a832f97856": "Trazer tudo para a frente",
   "b6cdad5a66a21f36": "Ajuda",
   "cfbdf75fdb0c8102": "Interface personalizada",
-  "a2177e063575e325": "O T3 Code carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
+  "6bba0506bf74943a": "O CCode carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
   "8186594f19285dea": "URL do servidor de desenvolvimento ou pasta de compilação",
   "d0e24bc088b596e9": "Procurar…",
   "823f1de841139edb": "Use apenas código em que você confia.",
@@ -171,25 +171,25 @@
   ],
   "c85e252e021c7054": "O CCode vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
   "58f579a04335a3bb": "Usando o backend do Windows para que o CCode possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
-  "bd3991531cf2ed7b": "Outro servidor do CCode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o T3 home do serviço em cada comando. Depois, reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "582abc76e7c8c3c9": [
-    "O serviço em segundo plano do CCode está usando este T3 home (PID ",
+  "17b4102eb17e9937": "Outro servidor do CCode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o CCode home do serviço em cada comando. Depois, reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
+  "05ef1129972ca2dc": [
+    "O serviço em segundo plano do CCode está usando este CCode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
     ", versão ",
     ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este CCode home, e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "6cfae90927066f3d": [
-    "O serviço em segundo plano do CCode está usando este T3 home (PID ",
+  "6ad52a026506a439": [
+    "O serviço em segundo plano do CCode está usando este CCode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este T3 home, e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este CCode home, e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "f0eeb069218a07e6": [
-    "Outro servidor do CCode (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+  "faba19e06f35f2e3": [
+    "Outro servidor do CCode (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este CCode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
@@ -197,8 +197,8 @@
     ["version"],
     "). Se um app do CCode em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
-  "5fe6dd67db6818cd": [
-    "Outro servidor do CCode (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este T3 home (PID ",
+  "1fb0476668aef3e6": [
+    "Outro servidor do CCode (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este CCode home (PID ",
     ["pid"],
     ", porta ",
     ["port"],
