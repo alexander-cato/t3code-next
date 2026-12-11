@@ -14506,5 +14506,7 @@
   "0fffdb73d513d796": "Lançado",
   "0a8b3d4c29fb5388": ["Etapa: ", ["name"], ", passo ", ["step"], " de ", ["steps"]],
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
-  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
+  "c6bef9b8089a7e6a": "Trocar de conta ao atingir um limite de uso",
+  "c882f6a0d0c2f951": "Continue com outra conta conectada que tenha cota disponível para o mesmo provedor e modelo."
 }
