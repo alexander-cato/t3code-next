@@ -332,6 +332,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Only the stop rules a call names, so an omitted one keeps what is stored. */
+function stopRules(
+  input: Pick<ScheduledTaskUpsertInput, "stopWhen" | "maxRuns" | "maxConsecutiveFailures">,
+): Pick<ScheduledTaskUpsertInput, "stopWhen" | "maxRuns" | "maxConsecutiveFailures"> {
+  return {
+    ...(input.stopWhen === undefined ? {} : { stopWhen: input.stopWhen }),
+    ...(input.maxRuns === undefined ? {} : { maxRuns: input.maxRuns }),
+    ...(input.maxConsecutiveFailures === undefined
+      ? {}
+      : { maxConsecutiveFailures: input.maxConsecutiveFailures }),
+  };
+}
+
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
   return {
     scheduledTaskId: task.id,
@@ -2716,6 +2729,7 @@ const make = Effect.gen(function* () {
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
+        ...stopRules(input),
       };
       // A replayed key rewrites the task it created, which its user may since have raised or
       // rebound: that is an edit of the task as it now stands.
@@ -2833,6 +2847,7 @@ const make = Effect.gen(function* () {
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
+          ...stopRules(input),
         };
         const { task } = yield* scheduledTasks
           .upsert(upsertInput)

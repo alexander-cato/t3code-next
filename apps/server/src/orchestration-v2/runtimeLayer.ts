@@ -70,6 +70,7 @@ import * as OrchestratorBriefs from "../orchestrators/OrchestratorBriefs.ts";
 import * as OrchestratorService from "../orchestrators/OrchestratorService.ts";
 import * as OrchestratorStore from "../orchestrators/OrchestratorStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ScheduledTaskTurnNote from "../scheduledTasks/ScheduledTaskTurnNote.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -200,6 +201,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorStoreProvided,
+      ScheduledTaskTurnNote.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,

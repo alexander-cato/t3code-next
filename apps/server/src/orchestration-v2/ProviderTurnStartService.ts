@@ -46,6 +46,7 @@ import {
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
+import { ScheduledTaskTurnNote } from "../scheduledTasks/ScheduledTaskTurnNote.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -451,6 +452,7 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const orchestrators = yield* Effect.serviceOption(OrchestratorStore);
+    const scheduledTaskNotes = yield* Effect.serviceOption(ScheduledTaskTurnNote);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -1513,12 +1515,17 @@ export const layer: Layer.Layer<
           : Option.isSome(orchestrators)
             ? yield* orchestrators.value.turnNote(projection.thread.id)
             : undefined;
-      const messageText =
-        orchestratorNote === undefined
-          ? sentText
-          : `${sentText}
-
-${orchestratorNote}`;
+      const scheduledTaskNote =
+        slashCommand ||
+        goalCommand ||
+        isProviderCommand(providerMessage) ||
+        providerMessage.scheduledTaskId === undefined ||
+        Option.isNone(scheduledTaskNotes)
+          ? undefined
+          : yield* scheduledTaskNotes.value.turnNote(providerMessage.id);
+      const messageText = [sentText, orchestratorNote, scheduledTaskNote]
+        .filter((part) => part !== undefined)
+        .join("\n\n");
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
