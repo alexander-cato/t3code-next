@@ -1101,17 +1101,13 @@ function projectWakeLabel(wakeAt: string, m: M): string {
     return m(
       msg({
         context: "a project waits for its orchestrator's scheduled wake today, at a time",
-      })`Wakes at ${{
+      })`Wakes ${{
         time: wakeTimeFormat.format(at),
       }}`,
     );
   }
-  wakeDateFormat ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  // A narrow project row has room for the day only.
+  wakeDateFormat ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   return m(
     msg({
       context: "a project waits for its orchestrator's scheduled wake on a later day",
@@ -1121,7 +1117,7 @@ function projectWakeLabel(wakeAt: string, m: M): string {
   );
 }
 
-/** "Waiting on CI", "Waiting on #3", "Wakes at 14:30", or "2 waiting". */
+/** "Waiting on CI", "Waiting on #3", "Wakes 14:30", or "2 waiting". */
 export function projectWaitingLabel(
   status: Extract<ProjectRowStatus, { kind: "waiting" }>,
   m: M,

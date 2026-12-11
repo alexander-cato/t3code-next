@@ -799,7 +799,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
   expect(label("ci")).toBe("Waiting on CI");
   expect(label("other", 2)).toBe("2 waiting");
   vi.setSystemTime(wakeAt);
-  expect(label({ wakeAt })).toMatch(/^Wakes at \S/);
-  expect(label({ wakeAt: "2026-12-04T12:00:00.000Z" })).toMatch(/^Wakes (?!at )\S/);
+  expect(label({ wakeAt })).toMatch(/^Wakes \d/);
+  expect(label({ wakeAt: "2026-12-04T12:00:00.000Z" })).toMatch(/^Wakes [^:]+$/);
   vi.useRealTimers();
 });
