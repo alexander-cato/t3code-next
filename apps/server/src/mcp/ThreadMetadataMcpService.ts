@@ -13,7 +13,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveTaskStages } from "@t3tools/shared/taskStages";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -64,8 +67,18 @@ function metadataCommand(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly update: ThreadMetadataMcpUpdateInput;
-}): Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> {
+}): Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.metadata.update" | "thread.stage.set" }
+> {
   switch (input.update.action) {
+    case "set_stage":
+      return {
+        type: "thread.stage.set",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        stage: input.update.stage!,
+      };
     case "rename":
       return {
         type: "thread.metadata.update",
@@ -89,7 +102,7 @@ function resultFromThread(input: {
   readonly sequence: number;
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
+    "id" | "title" | "stage" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
   >;
 }): ThreadMetadataMcpUpdateResult {
   return {
@@ -98,6 +111,7 @@ function resultFromThread(input: {
     commandId: input.commandId,
     sequence: input.sequence,
     title: input.thread.title,
+    stage: input.thread.stage ?? null,
     titleRegeneration:
       input.thread.titleRegeneration === undefined || input.thread.titleRegeneration === null
         ? null
@@ -113,6 +127,7 @@ function resultFromThread(input: {
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
 
   const update = Effect.fn("ThreadMetadataMcpService.update")(function* (
     scope: McpInvocationScope,
@@ -150,6 +165,20 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    if (input.action === "set_stage") {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+      );
+      const stages = resolveTaskStages(
+        resolveProjectSettings(settings, shell.projectId).settings.taskStages,
+      );
+      if (!stages.some((stage) => stage.key === input.stage)) {
+        return yield* failure(
+          "invalid_request",
+          `This project has no stage "${input.stage}". Its stages: ${stages.map((stage) => stage.key).join(", ")}.`,
+        );
+      }
+    }
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({
@@ -175,11 +204,14 @@ const make = Effect.gen(function* () {
         ),
       );
     const metadataEvent = dispatched.storedEvents.find(
-      (stored) => stored.event.type === "thread.metadata-updated",
+      (stored) =>
+        stored.event.type === "thread.metadata-updated" ||
+        stored.event.type === "thread.tags-updated",
     );
-    // Retries may find stored events compacted away; answer from the projection.
+    // Retries, and a stage the thread already has, store no event; answer from the projection.
     const thread =
-      metadataEvent?.event.type === "thread.metadata-updated"
+      metadataEvent?.event.type === "thread.metadata-updated" ||
+      metadataEvent?.event.type === "thread.tags-updated"
         ? metadataEvent.event.payload
         : yield* threadManagement
             .getThreadShell(threadId)
@@ -204,5 +236,7 @@ const make = Effect.gen(function* () {
 export const layer: Layer.Layer<
   ThreadMetadataMcpService,
   never,
-  SecureRandom.SecureRandom | ThreadManagementService.ThreadManagementService
+  | SecureRandom.SecureRandom
+  | ThreadManagementService.ThreadManagementService
+  | ServerSettings.ServerSettingsService
 > = Layer.effect(ThreadMetadataMcpService, make);

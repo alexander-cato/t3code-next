@@ -24,6 +24,7 @@ import {
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityPreview,
   orchestratorsFromThreads,
+  ownThreadPullRequests,
   projectStandingKey,
   projectStandings,
 } from "./orchestratorPresentation.ts";
@@ -149,6 +150,7 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
       id: ThreadId.make(name),
       latestRunId: RunId.make(name),
       status: "completed",
+      branch: "release",
     }),
     ...patch,
   });
@@ -440,4 +442,45 @@ it("counts a project's own chats, and agents for the project whose orchestrator 
   expect(standing?.chats.idle.map(({ id }) => id)).toEqual(["mine", "agent"]);
   expect(standing?.chats["needs-you"]).toEqual([]);
   expect(standing?.lastActiveAt).toBe("2026-12-09T00:00:00.000Z");
+});
+
+it("reports a chat's own pull request, not one it only watches", () => {
+  const link = (number: number, source: ThreadPullRequestLink["source"], headBranch: string) =>
+    ({
+      host: "github.com",
+      repository: "acme/app",
+      number,
+      url: `https://github.com/acme/app/pull/${number}`,
+      source,
+      linkedAt: `2026-12-08T14:3${number % 10}:00.000Z`,
+      stack: null,
+      snapshot: {
+        state: "open",
+        title: `PR ${number}`,
+        headBranch,
+        baseBranch: "main",
+        isDraft: false,
+        updatedAt: "2026-12-08T14:30:00.000Z",
+        syncedAt: "2026-12-08T14:30:00.000Z",
+        mergeability: headBranch === "sidebar" ? "conflicting" : "mergeable",
+      },
+    }) as const satisfies ThreadPullRequestLink;
+  const chat = (branch: string | null, pullRequests: ThreadPullRequestLink[]) => ({
+    ...presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id: ThreadId.make(`on-${branch}`),
+      latestRunId: RunId.make(`on-${branch}`),
+      status: "completed",
+      branch,
+    }),
+    pullRequests,
+  });
+  // It opened its own pull request, then linked the conflicting one ahead of it to watch it.
+  const owner = chat("prs", [link(142, "created", "prs"), link(143, "agent", "sidebar")]);
+  expect(ownThreadPullRequests(owner).map(({ number }) => number)).toEqual([142]);
+  expect(orchestratorChatStatus(owner)).not.toMatchObject({ phase: "conflicts" });
+  const watchedLink = link(143, "agent", "sidebar");
+  const watcher = chat("land", [watchedLink, { ...watchedLink, number: 144, snapshot: null }]);
+  expect(ownThreadPullRequests(watcher)).toEqual([]);
+  expect(orchestratorChatStatus(watcher)).not.toHaveProperty("pr");
 });

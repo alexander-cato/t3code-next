@@ -1054,6 +1054,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
   },
   {
+    id: "task-stages",
+    title: msg("Task stages"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [
+      msg("lifecycle progress planning building testing review merged released deployed agents"),
+    ],
+  },
+  {
     id: "app-version",
     title: msg("Version"),
     to: "/settings/about",

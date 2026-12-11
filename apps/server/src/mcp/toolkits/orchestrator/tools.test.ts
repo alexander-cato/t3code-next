@@ -10,6 +10,10 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
   );
   expect(Exit.isFailure(decode({ action: "rename" }))).toBe(true);
   expect(Exit.isFailure(decode({ action: "regenerate_title", title: "New" }))).toBe(true);
+  expect(Exit.isFailure(decode({ action: "set_stage" }))).toBe(true);
+  expect(Exit.isFailure(decode({ action: "rename", title: "New", stage: "building" }))).toBe(true);
+  expect(Exit.isFailure(decode({ action: "set_stage", stage: "Building!" }))).toBe(true);
+  expect(Exit.isSuccess(decode({ action: "set_stage", stage: "building" }))).toBe(true);
   expect(Exit.isSuccess(decode({ action: "rename", title: "New", environmentId: undefined }))).toBe(
     true,
   );

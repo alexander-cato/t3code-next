@@ -17,6 +17,7 @@ import {
   modelRequests,
   pastedText,
   PRICES,
+  withT3Note,
   worldFilePaths,
 } from "./run.ts";
 
@@ -32,7 +33,8 @@ const { values, positionals } = NodeUtil.parseArgs({
     },
   },
 });
-const decodeCase = Schema.decodeUnknownSync(Schema.fromJsonString(McpToolUseCase));
+const decodeCaseJson = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
+const decodeCase = (line: string) => withT3Note(decodeCaseJson(line));
 const cases = new Map(
   NodeFS.readFileSync(values.cases, "utf8")
     .split("\n")

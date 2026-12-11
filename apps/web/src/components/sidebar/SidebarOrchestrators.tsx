@@ -31,6 +31,7 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { CHAT_STATE_LABELS, ChatStateCount, RelativeTime } from "../orchestrator/OrchestratorChats";
 import { useOrchestratorPanelStore } from "../orchestrator/orchestratorPanelStore";
+import { ChatTaskStage } from "../orchestrator/TaskStage";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
 import { Button } from "../ui/button";
@@ -371,6 +372,13 @@ function OrchestratorAgentRows({
               <span dir="auto" className="min-w-0 flex-1 truncate text-compact">
                 {thread?.title ?? agent.title}
               </span>
+              {thread ? (
+                <ChatTaskStage
+                  chat={thread}
+                  compact
+                  className="text-sidebar-muted-foreground text-xs"
+                />
+              ) : null}
               <span className="shrink-0 text-sidebar-muted-foreground text-xs">{status}</span>
             </ThreadRow>
           </li>

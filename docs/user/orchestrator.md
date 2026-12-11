@@ -20,6 +20,16 @@ Agents are ordinary chats. You can open one, message it or stop it, and the orch
 
 To have it follow a chat you started, choose **Add to orchestrator** in that chat's menu. **Remove from orchestrator** undoes it.
 
+## Task stages
+
+Each agent shows how far its task has come, such as **Building 3/7**, beside its current activity. The stages are Queued, Planning, Building, Testing, In review, Done and Released. Done reads **Merged** once the agent's pull request merges.
+
+Agents report Planning, Building and Testing as they work. Opening a pull request moves a task to In review, and merging it moves the task to Merged. No report can move a task below that. Released is never set for you: an agent sets it when asked, or you can set it yourself.
+
+To correct a stage on web or desktop, open the agent's chat and choose a stage from the menu in its header. **Use automatic stage** clears the correction.
+
+**Settings → Threads → Task stages** renames or hides stages, or adds your own between them. Choose a project at the top of Settings to change them for that project only. For example, you can hide Released in a project that never ships to production.
+
 ## Shared context
 
 The orchestrator and its agents share a folder of notes, kept on the project's environment and outside your repository:

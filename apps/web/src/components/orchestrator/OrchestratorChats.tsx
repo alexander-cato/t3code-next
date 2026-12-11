@@ -20,6 +20,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import { useOrchestratorArrangement } from "../../state/orchestrators";
 import { orchestratorRequestRowsAtom } from "../../state/threads";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -32,6 +33,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
+import { ChatTaskStage } from "./TaskStage";
 import {
   type ChatPullRequestPill,
   chatActivityTimestamp,
@@ -188,6 +190,9 @@ export function OrchestratorChatPopoverRow({
   const pr = chatPullRequestPill(chat, "pr" in status ? (status.pr ?? undefined) : undefined);
   const activityAt = chatActivityTimestamp(chat);
   const ownership = useOrchestratorOwnership(ownerTitle);
+  const isAgent = useOrchestratorArrangement().ownerByThreadKey.has(
+    threadKey(scopeThreadRef(hostRef.environmentId, chat.id)),
+  );
 
   const peek = () => {
     onOpen?.();
@@ -202,6 +207,7 @@ export function OrchestratorChatPopoverRow({
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <RequestChatTitle title={chat.title} />
         </div>
+        {isAgent ? <ChatTaskStage chat={chat} compact className="text-xs" /> : null}
         <OrchestratorRequestDetails hostRef={hostRef} chat={chat} onOpen={onOpen} />
         {ownChat ? null : (
           <SharedTooltipTrigger
@@ -255,6 +261,7 @@ export function OrchestratorChatPopoverRow({
           </span>
         </span>
         <span className="flex flex-wrap items-center gap-1.5 pl-3.5 text-2xs text-muted-foreground">
+          {isAgent ? <ChatTaskStage chat={chat} compact /> : null}
           <span>{orchestratorChatStatusLabel(status, messages)}</span>
           {chat.branch !== null ? (
             <span className="inline-flex max-w-28 items-center gap-0.5 truncate font-mono">
@@ -447,6 +454,7 @@ export function OrchestratorChatCard({
 
       {state === "needs-you" ? (
         <div className="mt-2 grid min-w-0 gap-1.5">
+          {isAgent ? <ChatTaskStage chat={chat} className="text-xs" /> : null}
           {otherProjectTitle && (
             <p className="wrap-anywhere text-muted-foreground text-xs">{otherProjectTitle}</p>
           )}
@@ -455,6 +463,7 @@ export function OrchestratorChatCard({
       ) : (
         <>
           <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 ps-3.5">
+            {isAgent ? <ChatTaskStage chat={chat} className="text-xs" /> : null}
             <Badge size="sm" variant={state === "failed" ? "error" : "secondary"}>
               {orchestratorChatStatusLabel(status, messages)}
             </Badge>

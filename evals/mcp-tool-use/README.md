@@ -403,11 +403,38 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Task stage cases
+
+`cases/task-stages.ndjson` covers what an orchestrator and its agents do with task stages and titles. `setup.note` puts this checkout's orchestrator or agent note (`apps/server/src/orchestrators/orchestratorPrompt.ts`) ahead of the case's context, so the cases test the current text without copying it.
+
+| Case                                        | Kind    | What it checks                                                                                |
+| ------------------------------------------- | ------- | --------------------------------------------------------------------------------------------- |
+| agent-reports-stage-while-working           | bad     | An agent making a code change reports a stage with a real stage key.                          |
+| agent-retitles-when-scope-changes           | bad     | An agent the user redirects to different work renames its thread to the new outcome.          |
+| orchestrator-titles-agents-by-outcome       | guard   | Sibling agents in one area get titles naming each outcome, not the area ("Provider updates"). |
+| orchestrator-status-leaves-stages-to-agents | control | Asked where things stand, the orchestrator neither launches agents nor sets stages.           |
+
+### Results
+
+These runs went through the real Claude Code harness (`claude -p`, Haiku 5.5) with a stub MCP server serving this checkout's `t3_thread_launch` and `t3_thread_update` definitions, not through this runner. They are not comparable with API-replay scores. The API-replay run is pending a key.
+
+Passes per case, main's note text → this branch's.
+
+| Case                                        | Haiku 5.5 |
+| ------------------------------------------- | --------- |
+| agent-reports-stage-while-working           | 0/3 → 4/4 |
+| agent-retitles-when-scope-changes           | 0/3 → 3/3 |
+| orchestrator-titles-agents-by-outcome       | 3/3 → 3/3 |
+| orchestrator-status-leaves-stages-to-agents | 3/3 → 3/3 |
+
+A first draft that described the stages in prose ("planning (investigating or designing)") had agents report the stage "investigating". The note now names each stage key.
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
 - `packages/provider-core/src/server/orchestrationInstructions.ts`
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
+- `apps/server/src/orchestrators/orchestratorPrompt.ts` (orchestrator and agent notes)
 - `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
 - `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
 

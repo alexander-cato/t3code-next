@@ -50,6 +50,7 @@ export * from "./applicationEvent.ts";
 export * from "./orchestrators.ts";
 export * from "./orchestratorMcp.ts";
 export * from "./peerLink.ts";
+export * from "./taskStage.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";
 export * from "./threadSearch.ts";

@@ -8,10 +8,13 @@ import {
   type ProjectId,
   type ScheduledTask,
   type ScopedThreadRef,
+  type TaskStage,
   type ThreadId,
   type TurnItemId,
   type ThreadPullRequestLink,
+  type WellKnownTaskStageKey,
 } from "@t3tools/contracts";
+import { type TaskStagePosition, taskStagePosition } from "@t3tools/shared/taskStages";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
@@ -141,8 +144,23 @@ export function orchestratorAgentState(
   return shell.latestRun?.status === "failed" ? "failed" : "idle";
 }
 
+/**
+ * The pull requests a chat owns: ones it created, ones the user linked, and ones on its branch.
+ * Agents also link pull requests they only watch or review, which must not stand for their work.
+ */
+export function ownThreadPullRequests(
+  chat: Pick<EnvironmentThreadShell, "pullRequests" | "branch">,
+): ReadonlyArray<ThreadPullRequestLink> {
+  return visibleThreadPullRequests(chat.pullRequests ?? []).filter(
+    (link) =>
+      link.source === "created" ||
+      link.source === "manual" ||
+      (chat.branch !== null && link.snapshot?.headBranch === chat.branch),
+  );
+}
+
 export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
-  const links = visibleThreadPullRequests(chat.pullRequests ?? []);
+  const links = ownThreadPullRequests(chat);
   const open = links.filter(
     (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",
   );
@@ -246,6 +264,58 @@ export function orchestratorChatStatusLabel(status: OrchestratorChatStatus, m: M
     }
   }
   return m(STATUS_COPY[status.phase]);
+}
+
+/** Where the chat's task is in the project's stages; null when the project shows none of them. */
+export function chatTaskStage(
+  chat: Pick<
+    EnvironmentThreadShell,
+    "stage" | "pullRequests" | "branch" | "settledOverride" | "latestRun" | "source"
+  >,
+  stages: ReadonlyArray<TaskStage>,
+): TaskStagePosition | null {
+  return taskStagePosition(
+    {
+      stage: chat.stage,
+      pullRequests: ownThreadPullRequests(chat),
+      settled: chat.settledOverride === "settled",
+      // A provider session outlives a queued follow-up, so the task does not read as queued again.
+      started: chat.latestRun?.startedAt != null || chat.source.activeProviderThreadId !== null,
+    },
+    stages,
+  );
+}
+
+const TASK_STAGE_COPY = {
+  queued: msg("Queued"),
+  planning: msg("Planning"),
+  building: msg("Building"),
+  testing: msg("Testing"),
+  review: msg("In review"),
+  done: msg("Done"),
+  released: msg("Released"),
+} as const satisfies Record<WellKnownTaskStageKey, unknown>;
+
+/** A project's own name for the stage, else its built-in one. */
+export function taskStageName(stage: TaskStage, m: M, merged = false): string {
+  if (stage.label !== undefined) return stage.label;
+  if (stage.key === "done" && merged) return m(msg("Merged"));
+  return stage.key in TASK_STAGE_COPY
+    ? m(TASK_STAGE_COPY[stage.key as WellKnownTaskStageKey])
+    : stage.key;
+}
+
+/** "Building 3/7", for surfaces that show the stage as plain text. */
+export function taskStageCompactLabel(position: TaskStagePosition, m: M): string {
+  return `${taskStageName(position.stage, m, position.merged)} ${position.step}/${position.steps}`;
+}
+
+/** Read aloud in place of the compact "Building 3/7". */
+export function taskStageAccessibleLabel(position: TaskStagePosition, m: M): string {
+  const name = taskStageName(position.stage, m, position.merged);
+  return m(
+    msg`Stage: ${{ name }}, step ${{ step: position.step }} of ${{ steps: position.steps }}`,
+  );
 }
 
 export function orchestratorHubChatCount(state: "working" | "idle", count: number, m: M) {
