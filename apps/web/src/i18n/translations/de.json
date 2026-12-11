@@ -24470,6 +24470,46 @@
   "4c4641da89267638": "Diese Anfrage enthält keinen Befehl.",
   "fa68a93a0f8057bd": "Diese Anfrage enthält kein Ziel.",
   "c36ec93c4265afa5": "Vollständiger Text",
+  "6a731b79ee6ea71e": "Geplanten Lauf melden",
+  "c03957f6fdc2c568": "Gedächtnis einer geplanten Aufgabe aktualisieren",
+  "370bc10ace66d9c5": "Nach Zeitplan",
+  "d9269353a0a9437c": "Jetzt ausführen",
+  "bcb20c6328e0c894": "Webhook",
+  "2505138925cf7f7a": "Gedächtnis konnte nicht geleert werden",
+  "88d41ff87197b99d": "Ungültige Stoppregeln",
+  "0cf09cd3c3561082": "Stoppen, wenn",
+  "fd57ce952a2aa416": "optional",
+  "ebefd39fe053ee5c": "Das Deployment ist abgeschlossen",
+  "ccc8bcafa5a08c36": "Stoppen nach",
+  "3c17a1d8e5df49a6": "Läufen, optional",
+  "cc84de5aae856d4e": "Kein Limit",
+  "52aa52a7c13bef59": "Ausschalten nach",
+  "f2e7a4f3bdfa7fb6": "Fehlläufen in Folge, optional",
+  "4fbd3406ce57b057": "Laufverlauf",
+  "03365fe380dea4f3": [
+    "Laufverlauf · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "15bd1df35dbfa3e5": "Die letzten Läufe dieser Aufgabe und was ihr Agent gemeldet hat.",
+  "42efc9e2e6d00413": "Gedächtnis leeren",
+  "be34fd580b388bc6": "Läufe werden geladen…",
+  "914dadf434f6db5a": "Noch keine Läufe.",
+  "13eabdcaa80c5bc8": "Benachrichtigt",
+  "9fc9deac7a8b3cd0": "Still",
+  "388fe758a85bcd98": "Der Agent jedes Laufs prüft dies und schaltet die Aufgabe aus, sobald es zutrifft. Agenten können auch Notizen für den nächsten Lauf hinterlassen; du findest sie im Laufverlauf.",
+  "72aa1214bb4ee4bf": [
+    "Das Limit für Läufe muss eine ganze Zahl von 1 bis ",
+    ["max"],
+    ", oder leer sein."
+  ],
+  "cf110ea7145c9d88": [
+    "Das Fehlerlimit muss eine ganze Zahl von 1 bis ",
+    ["max"],
+    ", oder leer sein."
+  ],
   "79ebf44dd5ccdc02": "Wartet auf deine Aktion",
   "d7384fe73b0435f6": "Gastnachricht",
   "ee540a7b06dc9a0b": "CI-Genehmigung erforderlich",
