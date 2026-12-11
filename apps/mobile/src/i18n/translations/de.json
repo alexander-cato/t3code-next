@@ -14608,5 +14608,15 @@
   "e39e1641c0526f25": "Ab hier als ungelesen markieren",
   "dc086eb67c39ec63": "Zur ersten ungelesenen Nachricht springen",
   "8b5fa8bd90596479": ["Wacht um ", ["time"], " auf"],
-  "cb4d9814141cfc5c": ["Wacht am ", ["date"], " auf"]
+  "cb4d9814141cfc5c": ["Wacht am ", ["date"], " auf"],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anfrage wartet auf dich"],
+        "other": [["count"], " Anfragen warten auf dich"]
+      }
+    ]
+  ]
 }
