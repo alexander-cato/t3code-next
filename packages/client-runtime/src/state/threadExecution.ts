@@ -800,11 +800,19 @@ export function presentRunStop(
   };
 }
 
+function backgroundWorkPullRequest(task: OrchestrationV2PendingBackgroundTask) {
+  const pullRequest = task.kind === "monitor" ? task.pullRequest : undefined;
+  return pullRequest && /^https?:\/\//i.test(pullRequest.url) ? pullRequest : undefined;
+}
+
 export interface PendingBackgroundWorkItem {
   readonly taskId: string;
   readonly kind: BackgroundWorkKind;
   readonly label: string;
   readonly childThreadId: ThreadId | undefined;
+  readonly pullRequest?: NonNullable<ReturnType<typeof backgroundWorkPullRequest>> & {
+    readonly label: string;
+  };
 }
 
 export interface PendingBackgroundWorkPresentation {
@@ -876,6 +884,16 @@ export function presentPendingBackgroundWork(
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
+  const pullRequestCounts = new Map<number, number>();
+  for (const task of tasks) {
+    const pullRequest = backgroundWorkPullRequest(task);
+    if (pullRequest) {
+      pullRequestCounts.set(
+        pullRequest.number,
+        (pullRequestCounts.get(pullRequest.number) ?? 0) + 1,
+      );
+    }
+  }
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
       const description = task.description?.trim();
@@ -887,9 +905,19 @@ export function presentPendingBackgroundWork(
             : task.kind === "command" || task.kind === "monitor"
               ? commandDisplayText(description)
               : description;
+      const pullRequest = backgroundWorkPullRequest(task);
       return {
         taskId: task.taskId,
         kind: task.kind,
+        ...(pullRequest && {
+          pullRequest: {
+            ...pullRequest,
+            label:
+              pullRequestCounts.get(pullRequest.number) === 1
+                ? `#${pullRequest.number}`
+                : task.taskId.slice(task.taskId.indexOf(":") + 1),
+          },
+        }),
         label:
           label === undefined || label.length === 0
             ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
@@ -905,7 +933,7 @@ export function presentPendingBackgroundWork(
   const [only] = items;
   if (items.length === 1 && only !== undefined) {
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
-    const named = only.label !== noun;
+    const named = only.pullRequest === undefined && only.label !== noun;
     const title = named
       ? waiting
         ? resolve(msg`Waiting · ${{ label: only.label }}`)

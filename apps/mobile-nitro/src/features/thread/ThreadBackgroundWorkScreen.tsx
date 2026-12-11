@@ -14,9 +14,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
@@ -25,6 +26,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { openThreadPullRequest } from "./git/threadGit.ts";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
@@ -48,13 +50,30 @@ function usePendingBackgroundWork(threadRef: ScopedThreadRef, resolve: MessageRe
   return { tasks: tasks ?? [], presentation: presentPendingBackgroundWork(tasks ?? [], resolve) };
 }
 
+function useOpenBackgroundPullRequest(threadRef: ScopedThreadRef, replace = false) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  return (url: string) => {
+    const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef));
+    if (!thread?.projectId) openUrl(url);
+    else
+      openThreadPullRequest(
+        navigation,
+        { environmentId: threadRef.environmentId, projectId: thread.projectId },
+        url,
+        { replace },
+      );
+  };
+}
+
 function BackgroundWorkRow(props: {
   readonly item: PendingBackgroundWorkItem;
   readonly onOpen: (item: PendingBackgroundWorkItem) => void;
+  readonly onOpenPullRequest: (url: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { item } = props;
+  const pullRequest = item.pullRequest;
   const row = (
     <View
       layout={{
@@ -67,21 +86,29 @@ function BackgroundWorkRow(props: {
     >
       <Icon name={KIND_ICONS[item.kind]} size={15} color={theme.muted} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {item.label}
+        <Text
+          fontSize={14}
+          fontWeight="medium"
+          color={pullRequest ? theme.primary : theme.foreground}
+        >
+          {pullRequest?.label ?? item.label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
           {m(KIND_LABELS[item.kind])}
         </Text>
       </View>
-      {item.childThreadId === undefined ? null : (
+      {pullRequest ? (
+        <Icon name="arrow.up.right" size={12} color={theme.primary} />
+      ) : item.childThreadId === undefined ? null : (
         <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
       )}
     </View>
   );
   return (
     <View>
-      {item.childThreadId === undefined ? (
+      {pullRequest ? (
+        <Pressable onPress={() => props.onOpenPullRequest(pullRequest.url)}>{row}</Pressable>
+      ) : item.childThreadId === undefined ? (
         row
       ) : (
         <Pressable onPress={() => props.onOpen(item)}>{row}</Pressable>
@@ -102,6 +129,7 @@ export function ThreadBackgroundWorkScreen() {
     threadId: params.threadId,
   }));
   const { presentation } = usePendingBackgroundWork(threadRef, m);
+  const openPullRequest = useOpenBackgroundPullRequest(threadRef, true);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage paddingHorizontal={20} paddingBottom={24}>
@@ -120,6 +148,7 @@ export function ThreadBackgroundWorkScreen() {
             <BackgroundWorkRow
               key={item.taskId}
               item={item}
+              onOpenPullRequest={openPullRequest}
               onOpen={(opened) => {
                 if (opened.childThreadId === undefined) return;
                 navigation.replace("Thread", {
@@ -149,6 +178,7 @@ export function BackgroundWorkLine(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { tasks, presentation } = usePendingBackgroundWork(props.threadRef, m);
+  const openPullRequest = useOpenBackgroundPullRequest(props.threadRef);
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
@@ -161,6 +191,9 @@ export function BackgroundWorkLine(props: {
     return () => clearTimeout(timer);
   }, [accepted]);
   if (presentation === null) return null;
+  const pullRequests = presentation.items.flatMap((item) =>
+    item.pullRequest ? [{ taskId: item.taskId, ...item.pullRequest }] : [],
+  );
   const pending =
     stop !== null && (!stop.accepted || tasks.some((task) => stop.taskIds.includes(task.taskId)));
 
@@ -223,6 +256,28 @@ export function BackgroundWorkLine(props: {
           {presentation.title}
         </Text>
       </Pressable>
+      {pullRequests.length > 0 ? (
+        <ScrollView layout={{ flex: 0, flexDirection: "row", maxWidth: "35%", height: 44 }}>
+          <ScrollViewContent layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {pullRequests.map(({ taskId, label, url }) => (
+              <Pressable
+                key={taskId}
+                onPress={() => openPullRequest(url)}
+                layout={{
+                  minHeight: 44,
+                  minWidth: 44,
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}
+              >
+                <Text fontSize={13} fontWeight="medium" color={theme.primary}>
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollViewContent>
+        </ScrollView>
+      ) : null}
       <Pressable
         onPress={() => void runStop()}
         layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}

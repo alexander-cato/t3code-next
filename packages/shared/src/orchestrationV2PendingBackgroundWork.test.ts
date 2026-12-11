@@ -358,18 +358,21 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
+          pullRequest: { number: 1, url: "https://github.com/acme/app/pull/1" },
           awaited: true,
         },
         {
           taskId: "pull-request-watch:github.com/acme/app#4",
           description: "Watching pull request #4",
           kind: "monitor",
+          pullRequest: { number: 4, url: "https://github.com/acme/app/pull/4" },
           awaited: true,
         },
         {
           taskId: "pull-request-watch:github.com/acme/app#5",
           description: "Watching pull request #5",
           kind: "monitor",
+          pullRequest: { number: 5, url: "https://github.com/acme/app/pull/5" },
           awaited: true,
         },
       ]);
@@ -403,6 +406,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
+          pullRequest: { number: 1, url: "https://github.com/acme/app/pull/1" },
           awaited: true,
         },
       ]);
@@ -421,6 +425,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
+          pullRequest: { number: 1, url: "https://github.com/acme/app/pull/1" },
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(false);

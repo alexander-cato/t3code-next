@@ -584,6 +584,28 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("keeps refreshing CI on an old pull request while checks are pending", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const link = makeLink(42, { checksState: "pending" });
+      const checksState = yield* Ref.make<"pending" | "passing">("pending");
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([makeThread("one", { pullRequests: [link] })]),
+        summary: (input) =>
+          Ref.get(checksState).pipe(
+            Effect.map((state) => makeSummary(input, { checksState: state })),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* Ref.set(checksState, "passing");
+        yield* sweepAgain(fixture, reactor);
+        const commands = yield* Ref.get(fixture.syncCommands);
+        assert.strictEqual(commands.at(-1)?.snapshot.checksState, "passing");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("stops asking the host once a pull request is merged", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

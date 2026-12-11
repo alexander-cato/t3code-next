@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { Pressable, ScrollView, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { ShimmeringWorkContent } from "./thread-work-log";
@@ -55,6 +55,11 @@ export interface ThreadStatusLineModel {
   readonly icon: AppSymbolName;
   readonly label: string;
   readonly accessibilityLabel?: string;
+  readonly pullRequests?: ReadonlyArray<{
+    readonly taskId: string;
+    readonly label: string;
+    readonly onOpen: () => void;
+  }>;
   /** Tapping the label opens the state's detail. */
   readonly onOpen?: () => void;
   readonly action: {
@@ -101,6 +106,25 @@ export function ThreadStatusLine(props: {
           {body}
         </View>
       )}
+      {line.pullRequests && line.pullRequests.length > 0 ? (
+        <ScrollView
+          horizontal
+          className="max-w-[35%] grow-0"
+          contentContainerClassName="items-center gap-2"
+          showsHorizontalScrollIndicator={false}
+        >
+          {line.pullRequests.map(({ taskId, label, onOpen }) => (
+            <Pressable
+              key={taskId}
+              accessibilityRole="link"
+              onPress={onOpen}
+              className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-70"
+            >
+              <Text className="font-t3-medium text-xs text-foreground underline">{label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
       <Text className="text-xs text-foreground-muted">·</Text>
       <Pressable
         accessibilityRole="button"

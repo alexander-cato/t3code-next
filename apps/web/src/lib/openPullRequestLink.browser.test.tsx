@@ -2,6 +2,7 @@ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contract
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 
@@ -36,6 +37,7 @@ vi.mock("../state/server", async (original) => {
 });
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { BackgroundWorkPullRequestLink } from "../components/chat/BackgroundWorkDetails";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -135,5 +137,29 @@ it("opens a thread's pull request beside it when its project is a folder with no
     isOpen: true,
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
+  expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it("opens a watched PR in the thread panel from the keyboard", async () => {
+  setup();
+  const onOpened = vi.fn();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <BackgroundWorkPullRequestLink
+        threadRef={threadRef}
+        pullRequest={{ number: 86, label: "#86", url: pullRequestUrl }}
+        onOpened={onOpened}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  const link = screen.getByRole("link", { name: "#86" });
+  await userEvent.keyboard("{Tab}");
+  await expect.element(link).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+    isOpen: true,
+    surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
+  });
+  expect(onOpened).toHaveBeenCalledOnce();
   expect(state.openLink).not.toHaveBeenCalled();
 });

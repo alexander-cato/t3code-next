@@ -440,6 +440,7 @@ export function openThreadPullRequest(
   navigation: Navigation,
   target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
   url: string,
+  options?: { readonly replace?: boolean },
 ) {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const link = resolveChangeRequestLinkTarget({
@@ -455,14 +456,16 @@ export function openThreadPullRequest(
     openUrl(url);
     return;
   }
-  navigation.push("PullRequest", {
+  const params = {
     environmentId: target.environmentId,
     projectId: link.project.id,
     repository: link.repository,
     number: link.number,
     title: `#${link.number}`,
     ...(link.host === undefined ? {} : { host: link.host }),
-  });
+  };
+  if (options?.replace) navigation.replace("PullRequest", params);
+  else navigation.push("PullRequest", params);
 }
 
 export function openExistingPullRequest(

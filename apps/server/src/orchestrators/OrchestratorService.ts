@@ -41,6 +41,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { WORKSPACE_PREPARATION_INPUT } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -286,35 +287,72 @@ const make = Effect.gen(function* () {
         dueAt: 0,
       } satisfies News;
     }
-    const startedAt = shell.activityRunStartedAt ?? shell.latestRunStartedAt ?? null;
+    const activeRunId = shell.activeRunId;
+    const latestRunAt = shell.latestRunStartedAt ?? shell.latestRunRequestedAt ?? null;
     if (
-      shell.activeRunId === null ||
-      shell.activityRunStatus === "preparing" ||
+      activeRunId === null ||
       shell.blockedOnThreadWait === true ||
       (shell.pendingBackgroundTasks?.length ?? 0) > 0 ||
-      startedAt === null ||
-      now - DateTime.toEpochMillis(startedAt) < QUIET_AFTER
+      (activeRunId === runId &&
+        latestRunAt !== null &&
+        now - DateTime.toEpochMillis(latestRunAt) < QUIET_AFTER)
     ) {
       return null;
     }
-    const { turnItems } = yield* threads.getThreadRecords(shell.id, ["turnItems"], {
-      turnItemRunIds: [shell.activeRunId],
-      turnItemTypes: [...workerToolTypes, "assistant_message", "reasoning"],
+    const { runs, turnItems } = yield* threads.getThreadRecords(shell.id, ["runs", "turnItems"], {
+      runIds: [activeRunId],
+      turnItemRunIds: [activeRunId],
+      turnItemTypes: [...workerToolTypes, "assistant_message", "reasoning", "proposed_plan"],
     });
-    const toolRunning = turnItems.some(
+    const run = runs.find((candidate) => candidate.id === activeRunId);
+    if (run === undefined || run.status === "preparing" || !ThreadManagement.isActiveRun(run))
+      return null;
+    if (run.startedAt === null) {
+      // Queue promotion stamps the starter. A prepared workspace can release it later.
+      const {
+        runs: [startingRun],
+        turnItems: starters,
+      } = yield* threads.getThreadRecords(shell.id, ["runs", "turnItems"], {
+        runIds: [activeRunId],
+        turnItemRunIds: [activeRunId],
+        turnItemTypes: ["user_message", "notification", "command_execution"],
+      });
+      if (startingRun?.status !== "starting" || startingRun.startedAt !== null) return null;
+      const preparation = starters.find(
+        (item) => item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT,
+      );
+      const starter = starters.find(
+        (item) => item.type === "user_message" || item.type === "notification",
+      );
+      const activatedAt = preparation === undefined ? starter?.startedAt : preparation.completedAt;
+      if (activatedAt == null || now - DateTime.toEpochMillis(activatedAt) < QUIET_AFTER)
+        return null;
+      return {
+        key: `quiet:${activeRunId}`,
+        text: "has been waiting for its turn to start for 20 minutes. Check its thread.",
+        outcome: "updated",
+        dueAt: 0,
+      } satisfies News;
+    }
+    const providerItems = turnItems.filter(
+      (item) => item.type !== "command_execution" || item.input !== WORKSPACE_PREPARATION_INPUT,
+    );
+    const toolRunning = providerItems.some(
       (item) =>
-        item.type !== "assistant_message" &&
-        item.type !== "reasoning" &&
+        workerToolTypes.some((type) => type === item.type) &&
         ["pending", "running", "waiting"].includes(item.status),
     );
-    const activeAt = turnItems.reduce(
+    const activeAt = providerItems.reduce(
       (latest, item) => Math.max(latest, DateTime.toEpochMillis(item.updatedAt)),
-      DateTime.toEpochMillis(startedAt),
+      DateTime.toEpochMillis(run.startedAt),
     );
     if (toolRunning || now - activeAt < QUIET_AFTER) return null;
     return {
-      key: `quiet:${shell.activeRunId}`,
-      text: "has shown no activity for 20 minutes. Check its thread, then nudge it or stop it.",
+      key: `quiet:${activeRunId}`,
+      text:
+        providerItems.length === 0
+          ? "has shown no activity since its turn started 20 minutes ago. Check its thread, then restart it or stop it."
+          : "has shown no activity for 20 minutes. Check its thread, then nudge it or stop it.",
       outcome: "updated",
       dueAt: 0,
     } satisfies News;
