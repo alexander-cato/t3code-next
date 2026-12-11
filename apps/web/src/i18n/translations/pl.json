@@ -26204,5 +26204,54 @@
   "21c096e50efc3fe4": "W tym projekcie nie skonfigurowano repozytorium dla pull requestów.",
   "181a346ebbedf4a6": "Nie udało się wczytać dalszej części listy. Spróbuj ponownie.",
   "605daa590068c38d": ["Dodaj ", ["pullRequest"], " do czatu"],
-  "955a3b682fa6a334": "Wróć do pull requestów"
+  "955a3b682fa6a334": "Wróć do pull requestów",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " starsze wydanie na stronie dostawcy"],
+        "few": [["count"], " starsze wydania na stronie dostawcy"],
+        "many": [["count"], " starszych wydań na stronie dostawcy"],
+        "other": [["count"], " starszych wydań na stronie dostawcy"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Wszystkie wydania na stronie dostawcy",
+  "aed47c56586f2114": "Dla tego wydania nie opublikowano informacji.",
+  "49fc9f6e5c45abea": "Ten dostawca nie publikuje informacji o wydaniu, które T3 Code może tu pokazać.",
+  "5709a84aed704f96": "GitHub ogranicza żądania z tego komputera. Spróbuj ponownie za kilka minut.",
+  "33f241b3d3e49767": "Nie udało się pobrać informacji o wydaniu. Sprawdź połączenie i spróbuj ponownie.",
+  "f5633064cdca15d0": [
+    "Co nowego w ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Wszystkie wydania po ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aż do ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Zmiany w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Zmiany w oferowanej aktualizacji.",
+  "b3aa98796f9ba1e5": "Nie udało się wczytać informacji o wydaniu z tego komputera.",
+  "00f100cab165a2df": "Co nowego",
+  "484fd94731ac5c9f": ["Co nowego w ", ["provider"]]
 }

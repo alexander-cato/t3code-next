@@ -24501,5 +24501,52 @@
   "21c096e50efc3fe4": "Este projeto não tem um repositório configurado para pull requests.",
   "181a346ebbedf4a6": "Não foi possível avançar na lista. Tente novamente.",
   "605daa590068c38d": ["Adicionar ", ["pullRequest"], " ao chat"],
-  "955a3b682fa6a334": "Voltar aos pull requests"
+  "955a3b682fa6a334": "Voltar aos pull requests",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " versão anterior no site do fornecedor"],
+        "other": [["count"], " versões anteriores no site do fornecedor"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Todas as versões no site do fornecedor",
+  "aed47c56586f2114": "Nenhuma nota foi publicada para esta versão.",
+  "49fc9f6e5c45abea": "Este provedor não publica notas da versão que o T3 Code possa mostrar aqui.",
+  "5709a84aed704f96": "O GitHub está limitando as solicitações desta máquina. Tente novamente em alguns minutos.",
+  "33f241b3d3e49767": "Não foi possível acessar as notas da versão. Verifique a conexão e tente novamente.",
+  "f5633064cdca15d0": [
+    "Novidades do ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Todas as versões depois da ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " até a ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Mudanças na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Mudanças na atualização oferecida.",
+  "b3aa98796f9ba1e5": "Não foi possível carregar as notas da versão desta máquina.",
+  "00f100cab165a2df": "Novidades",
+  "484fd94731ac5c9f": ["Novidades do ", ["provider"]]
 }
