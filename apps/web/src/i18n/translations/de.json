@@ -24570,5 +24570,52 @@
   "21c096e50efc3fe4": "Für dieses Projekt ist kein Repository für Pull Requests konfiguriert.",
   "181a346ebbedf4a6": "Die Liste konnte nicht fortgesetzt werden. Versuche es erneut.",
   "605daa590068c38d": ["", ["pullRequest"], " zum Chat hinzufügen"],
-  "955a3b682fa6a334": "Zurück zu den Pull Requests"
+  "955a3b682fa6a334": "Zurück zu den Pull Requests",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " älteres Release auf der Website des Anbieters"],
+        "other": [["count"], " ältere Releases auf der Website des Anbieters"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Alle Releases auf der Website des Anbieters",
+  "aed47c56586f2114": "Für dieses Release wurden keine Hinweise veröffentlicht.",
+  "49fc9f6e5c45abea": "Dieser Anbieter veröffentlicht keine Versionshinweise, die T3 Code hier anzeigen kann.",
+  "5709a84aed704f96": "GitHub begrenzt Anfragen von diesem Rechner. Versuche es in ein paar Minuten erneut.",
+  "33f241b3d3e49767": "Die Versionshinweise sind nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",
+  "f5633064cdca15d0": [
+    "Neuigkeiten in ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Alle Releases nach ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bis einschließlich ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Änderungen in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Änderungen im angebotenen Update.",
+  "b3aa98796f9ba1e5": "Die Versionshinweise konnten von diesem Rechner nicht geladen werden.",
+  "00f100cab165a2df": "Neuigkeiten",
+  "484fd94731ac5c9f": ["Neuigkeiten in ", ["provider"]]
 }
