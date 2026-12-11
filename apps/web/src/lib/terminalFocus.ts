@@ -136,8 +136,6 @@ export function restoreFocusOnThreadEnter(
     navigationRequestThreadKey === threadKey ||
     (lastEnteredThreadByRoot.get(content.root) === threadKey &&
       pendingFocus?.threadKey === threadKey);
-  const entryTargetFocused =
-    content.root.ownerDocument.activeElement?.getAttribute("data-thread-entry-focus") === threadKey;
   if (!requestedByHandler) pendingFocus = null;
   lastEnteredThreadByRoot.set(content.root, threadKey);
   navigationRequestThreadKey = null;
@@ -193,7 +191,7 @@ export function restoreFocusOnThreadEnter(
   content.root.ownerDocument.addEventListener("focusin", onFocusIn);
   content.root.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
   content.root.ownerDocument.addEventListener("keydown", onKeyDown, true);
-  if (!requestedByHandler && !entryTargetFocused) {
+  if (!requestedByHandler) {
     const drawer = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,

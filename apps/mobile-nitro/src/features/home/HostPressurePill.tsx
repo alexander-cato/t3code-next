@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { minuteTick } from "@t3tools/client-runtime/clock";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
   hideHostPressure,
+  hostPressureDismissalClock,
+  hostPressureNoticeKind,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -59,15 +60,6 @@ type Strained = {
 
 const NO_THREAD = Atom.make(null);
 
-function useNowMinuteMs(): number {
-  const minute = useSyncExternalStore(
-    minuteTick.subscribe,
-    minuteTick.getSnapshot,
-    minuteTick.getSnapshot,
-  );
-  return Date.parse(`${minute}:00Z`);
-}
-
 /** Collapsed pill height (42pt minHeight + 2pt border) + 12pt bottom offset + 8pt breathing room. */
 const HOST_PRESSURE_COLLAPSED_CLEARANCE = 64;
 
@@ -86,7 +78,8 @@ export function HostPressurePill(props: {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const loaded = useAtomValue(preferencesLoadedAtom);
   const dismissals = useAtomValue(preferencesAtom, (prefs) => prefs.hostPressureDismissals);
-  const now = useNowMinuteMs();
+  const clock = hostPressureDismissalClock(dismissals);
+  const now = useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
   const [expanded, setExpanded] = useState(false);
 
   const strained: Strained[] = [];
@@ -118,7 +111,10 @@ export function HostPressurePill(props: {
     onClearanceChange?.(clearance);
   }, [clearance, onClearanceChange]);
 
-  if (!visible) return null;
+  if (!visible) {
+    if (expanded) setExpanded(false);
+    return null;
+  }
 
   const only = strained.length === 1 ? strained[0]! : null;
   const title =
@@ -256,13 +252,13 @@ function HideOption(props: { readonly label: string; readonly onPress: () => voi
   );
 }
 
-const titleGroup = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
 const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number) =>
-  index === 0 || titleGroup(kinds[index]!) !== titleGroup(kinds[index - 1]!);
+  index === 0 ||
+  hostPressureNoticeKind(kinds[index]!) !== hostPressureNoticeKind(kinds[index - 1]!);
 
 function machinesTitle(resolve: MessageResolver, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
-  const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
+  const groups = new Set(strained.map((entry) => hostPressureNoticeKind(entry.kinds[0]!)));
   if (groups.size > 1) return resolve(msg`${{ count }} machines need attention`);
   switch ([...groups][0]!) {
     case "memory":

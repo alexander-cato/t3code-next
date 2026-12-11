@@ -46,9 +46,9 @@ export interface SidebarOrchestratorRow extends OrchestratorProject {
   readonly status: OrchestratorRowStatus | null;
   /** True when the orchestrator or an unsettled agent has an unseen completion. */
   readonly hasUnread: boolean;
+  readonly hasOpenAgents: boolean;
   readonly expanded: boolean;
-  readonly hasSettledAgents: boolean;
-  /** Every agent still in play. */
+  /** Open attached chats eligible for a row under this orchestrator. */
   readonly agents: ReadonlyArray<OrchestratorAgent>;
   readonly listedAgents: ReadonlyArray<OrchestratorAgent>;
 }
@@ -140,6 +140,8 @@ export function arrangeSidebarOrchestrators(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** By `threadKey`: threads the tag filter hides, and snoozed ones, which have their own shelf. */
   readonly hiddenThreadKeys: ReadonlySet<string>;
+  /** By `scopedThreadKey`: chats already in the Pinned section. */
+  readonly pinnedThreadKeys: ReadonlySet<string>;
   readonly expandedKeys: ReadonlyArray<string>;
   readonly showAll: boolean;
   readonly openThreadKey: string | null;
@@ -157,26 +159,29 @@ export function arrangeSidebarOrchestrators(input: {
   const allRows = input.projects.map((project): SidebarOrchestratorRow => {
     const { environmentId } = project.ref;
     const agentRef = (agent: OrchestratorAgent) => scopeThreadRef(environmentId, agent.threadId);
-    const snapshot = project.orchestrator?.agents ?? [];
-    const agents = snapshot.filter(
+    const openAgents = (project.orchestrator?.agents ?? []).filter(
       (agent) => !agent.settled && !input.hiddenThreadKeys.has(threadKey(agentRef(agent))),
+    );
+    const agents = openAgents.filter(
+      (agent) =>
+        agent.addedBy !== "orchestrator" &&
+        !input.pinnedThreadKeys.has(scopedThreadKey(agentRef(agent))),
     );
     const expanded = input.expandedKeys.includes(project.key);
     const threadRef =
       project.orchestrator && scopeThreadRef(environmentId, project.orchestrator.threadId);
     const hasUnread =
       (threadRef !== null && input.isUnread?.(threadRef) === true) ||
-      agents.some((agent) => input.isUnread?.(agentRef(agent)) === true);
+      openAgents.some((agent) => input.isUnread?.(agentRef(agent)) === true);
     return {
       ...project,
       threadRef,
       status: input.statusOf(project),
       hasUnread,
+      hasOpenAgents: openAgents.length > 0,
       expanded,
-      hasSettledAgents:
-        (project.orchestrator?.olderAgentCount ?? 0) > 0 || snapshot.some((agent) => agent.settled),
       agents,
-      // The open agent stays listed, however far down or folded away it is.
+      // The open attached chat stays listed, however far down or folded away it is.
       listedAgents: agents.filter(
         (agent, index) =>
           (expanded && index < ORCHESTRATOR_AGENT_PREVIEW_COUNT) || isOpen(agentRef(agent)),
@@ -189,7 +194,7 @@ export function arrangeSidebarOrchestrators(input: {
   const active = scoped.filter(
     (row) =>
       row.orchestrator !== null ||
-      row.agents.length > 0 ||
+      row.hasOpenAgents ||
       isOrchestratorRowOpen(row, input.openThreadKey) ||
       (input.scopedProjectKeys !== null && input.scopedProjectKeys.has(row.key)),
   );

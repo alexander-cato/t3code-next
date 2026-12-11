@@ -85,6 +85,7 @@ const arrange = (
     statusOf: () => null,
     scopedProjectKeys: null,
     hiddenThreadKeys: new Set(),
+    pinnedThreadKeys: new Set(),
     expandedKeys: [],
     showAll: false,
     openThreadKey: null,
@@ -194,6 +195,33 @@ describe("arrangeSidebarOrchestrators", () => {
         hiddenThreadKeys: new Set([threadKey({ environmentId, threadId: ThreadId.make("a0") })]),
       }).rows[0]?.agents,
     ).toHaveLength(agentIds.length - 1);
+  });
+
+  it("keeps attached chats in the tree once and preserves the project status of hidden workers", () => {
+    const owner = orchestrator("app", ["working", "attached", "pinned"]);
+    const projects = list(
+      [project("app")],
+      [
+        {
+          ...owner,
+          agents: owner.agents.map((agent) =>
+            agent.threadId === "working" ? { ...agent, addedBy: "orchestrator" } : agent,
+          ),
+        },
+      ],
+    );
+    const { rows } = arrange(projects, {
+      expandedKeys: ["env:app"],
+      openThreadKey: "env:working",
+      pinnedThreadKeys: new Set(["env:pinned", "laptop:attached"]),
+      isUnread: (ref) => ref.threadId === "working",
+    });
+
+    expect(sidebarOrchestratorThreadKeys(rows)).toEqual(["env:o-app", "env:attached"]);
+    expect(rows[0]).toMatchObject({ hasUnread: true, hasOpenAgents: true });
+    expect(
+      sidebarOrchestratorThreadKeys(folderVisibleOrchestratorRows(rows, true, "env:working")),
+    ).toEqual(["env:o-app"]);
   });
 });
 

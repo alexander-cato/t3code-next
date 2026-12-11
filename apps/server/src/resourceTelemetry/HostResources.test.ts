@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
+import type { HostPressure } from "@t3tools/contracts";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -651,15 +652,33 @@ describe("HostResources pressure on Linux", () => {
     }).pipe(Effect.provide(pressured({}))),
   );
 
-  it.effect("stamps when each severe episode began, so a new one is told apart", () =>
+  it.effect("keeps an overload episode through brief recovery and changes in cause", () =>
     Effect.gen(function* () {
       setup(0.98);
-      const starts: Array<number | undefined> = [];
-      for (let sample = 0; sample < 4; sample++) {
+      const samples: Array<HostPressure> = [];
+      for (let sample = 0; sample < 12; sample++) {
         yield* TestClock.adjust("5 seconds");
-        starts.push((yield* readPressure).severeSince?.cpu);
+        samples.push(yield* readPressure);
       }
-      expect(starts).toEqual([5_200, 5_200, undefined, 20_800]);
+      expect(samples.at(0)).toMatchObject({
+        cpu: "severe",
+        io: "none",
+        severeSince: { cpu: 5_200 },
+      });
+      expect(samples.at(2)).toMatchObject({ cpu: "none", io: "none" });
+      expect(samples.at(2)?.severeSince).toEqual({});
+      expect(samples.at(3)).toMatchObject({
+        cpu: "none",
+        io: "severe",
+        severeSince: { io: 5_200 },
+      });
+      expect(samples.at(4)).toMatchObject({
+        cpu: "severe",
+        io: "none",
+        severeSince: { cpu: 5_200 },
+      });
+      expect(samples.at(-1)).toMatchObject({ cpu: "severe", io: "none" });
+      expect(samples.at(-1)?.severeSince?.cpu).toBeGreaterThan(5_200);
     }).pipe(
       Effect.provide(
         pressured({
@@ -667,7 +686,18 @@ describe("HostResources pressure on Linux", () => {
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
             "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+            ...Array.from(
+              { length: 6 },
+              () => "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+            ),
+            "some avg10=90.00 avg60=75.00\nfull avg10=0.00 avg60=0.00\n",
+          ],
+          "/proc/pressure/io": [
+            ...Array.from({ length: 3 }, () => "full avg10=0.00 avg60=0.00\n"),
+            "full avg10=70.00 avg60=70.00\n",
+            "full avg10=0.00 avg60=0.00\n",
           ],
         }),
       ),

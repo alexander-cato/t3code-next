@@ -6,7 +6,9 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-/** One machine's warning of one kind, hidden on this device. */
+import { type ClockStore, deadlineStore } from "./clock.ts";
+
+/** A cause of a machine's warning, hidden on this device. */
 export const HostPressureDismissal = Schema.Struct({
   environmentId: Schema.String,
   kind: HostPressureKind,
@@ -31,27 +33,51 @@ const HOUR_MS = 60 * 60 * 1000;
 
 const episodeOf = (pressure: HostPressure, kind: HostPressureKind) =>
   pressure.severeSince?.[kind] ?? null;
+export const hostPressureNoticeKind = (kind: HostPressureKind) => (kind === "io" ? "cpu" : kind);
+
+/** Advances through elapsed dismissal deadlines, with no ticks between them. */
+export function hostPressureDismissalClock(dismissals: HostPressureDismissals): ClockStore<number> {
+  const deadlines = new Map<number, ReturnType<typeof deadlineStore>>();
+  for (const { until } of dismissals) {
+    if (until !== null && !deadlines.has(until)) deadlines.set(until, deadlineStore(until));
+  }
+  return {
+    getSnapshot: () => {
+      let elapsed = 0;
+      for (const [until, store] of deadlines) {
+        if (until > elapsed && store.getSnapshot()) elapsed = until;
+      }
+      return elapsed;
+    },
+    subscribe: (listener) => {
+      const subscriptions = Array.from(deadlines.values(), (store) => store.subscribe(listener));
+      return () => {
+        for (const unsubscribe of subscriptions) unsubscribe();
+      };
+    },
+  };
+}
 
 /**
- * Severe kinds not hidden. A timed hide lasts until its time; "until it clears" covers one
- * episode, so the problem returning, or a gap nobody watched, shows it again.
+ * The CPU and I/O causes share one overload notice. A timed hide covers the notice until its
+ * deadline, and "until it clears" covers the server's current episode.
  */
 export function shownHostPressureKinds(
   dismissals: HostPressureDismissals,
   target: HostPressureTarget,
   now: number,
 ): ReadonlyArray<HostPressureKind> {
-  return severeHostPressureKinds(target.pressure).filter(
-    (kind) =>
-      !dismissals.some(
-        (dismissal) =>
-          dismissal.environmentId === target.environmentId &&
-          dismissal.kind === kind &&
-          (dismissal.until === null
-            ? dismissal.since === episodeOf(target.pressure, kind)
-            : now < dismissal.until),
-      ),
-  );
+  return severeHostPressureKinds(target.pressure).filter((kind) => {
+    const since = episodeOf(target.pressure, kind);
+    return !dismissals.some(
+      (dismissal) =>
+        dismissal.environmentId === target.environmentId &&
+        hostPressureNoticeKind(dismissal.kind) === hostPressureNoticeKind(kind) &&
+        (dismissal.until === null
+          ? since !== null && dismissal.since === since
+          : now < dismissal.until),
+    );
+  });
 }
 
 /** Without episode times the end of a problem is unknowable, so only timed hides are offered. */
