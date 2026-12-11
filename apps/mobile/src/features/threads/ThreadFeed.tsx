@@ -231,6 +231,7 @@ import {
 } from "../../native/SelectableMarkdownText";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { isExplicitThreadUnread } from "@t3tools/client-runtime/state/thread-visits";
 import { Toast } from "../../components/ui/Toast";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
@@ -449,6 +450,7 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
+  readonly readWindow?: { readonly since: string | null | undefined; readonly openedAt: number };
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -3342,6 +3344,25 @@ function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: st
   return null;
 }
 
+function findUnreadReply(
+  rows: ReadonlyArray<GroupedThreadFeedRow>,
+  readWindow: ThreadFeedProps["readWindow"],
+  latestRun: ThreadFeedProps["latestRun"],
+) {
+  if (readWindow?.since == null) return undefined;
+  const since = Date.parse(readWindow.since);
+  const unreadRunId = isExplicitThreadUnread(readWindow.since, latestRun?.completedAt)
+    ? latestRun?.runId
+    : undefined;
+  return rows.find(
+    (row) =>
+      row.type === "message" &&
+      row.message.role === "assistant" &&
+      (row.message.runId === unreadRunId ||
+        (Date.parse(row.createdAt) > since && Date.parse(row.createdAt) <= readWindow.openedAt)),
+  );
+}
+
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const gt = useGT();
   const locale = useLocale();
@@ -4219,7 +4240,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
   const historyLoading = props.historyControls?.loading ?? false;
+  const unreadEntry = findUnreadReply(groupedFeed, props.readWindow, props.latestRun);
   const listExtraData = {
+    unreadEntryId: unreadEntry?.id,
     appearance: listAppearanceData,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
@@ -4900,6 +4923,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       >
         <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
           {gapControls(info.item.id)}
+          {unreadEntry?.id === info.item.id ? (
+            <Text className="mx-4 mb-2 border-warning border-b pb-1 font-t3-medium text-warning text-xs">
+              {gt`New since you last read`}
+            </Text>
+          ) : null}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
           info.item.message.projectedItem.item.freshContext ? (

@@ -5,6 +5,7 @@ import {
   orchestratorHubChatCount,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
+  orchestratorNeedsYouRequestCount,
   orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityOverflowLabel,
@@ -130,7 +131,8 @@ export function OrchestratorPanel(props: {
     room - props.keyboardHeight < MIN_HEIGHT_FOR_BRIEF;
   const showActivity = preview !== null && preview.entries.length > 0 && !keyboardHidesActivity;
   const openChats = PROJECT_CHAT_STATES.flatMap((state) => {
-    const count = chats[state].length;
+    const count =
+      state === "needs-you" ? orchestratorNeedsYouRequestCount(chats[state]) : chats[state].length;
     if (count === 0) return [];
     const label =
       state === "working"
@@ -140,7 +142,7 @@ export function OrchestratorPanel(props: {
             : orchestratorProjectActivityHostLabel(preview.host, messages)
           : activity
         : state === "needs-you"
-          ? orchestratorNeedsYouCount(count, messages)
+          ? orchestratorNeedsYouCount(count, messages, chats[state].length)
           : state === "idle"
             ? orchestratorHubChatCount(state, count, messages)
             : PROJECT_CHAT_STATE_COPY[state].count(count);
