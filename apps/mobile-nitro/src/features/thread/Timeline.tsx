@@ -247,15 +247,34 @@ function summarySymbol(kind: ToolGroupSummaryKind): string {
 
 const COPY_FEEDBACK_MS = 1200;
 
+// The glyph stays 28 or 30 pt. The pressable is 44 pt, and the margins keep the row's spacing.
 const COPY_LAYOUT_28 = {
-  width: 28,
-  height: 28,
+  width: 44,
+  height: 44,
+  marginTop: -8,
+  marginBottom: -8,
+  marginLeft: -8,
+  marginRight: -8,
   alignItems: "center",
   justifyContent: "center",
 } as const;
 const COPY_LAYOUT_30 = {
-  width: 30,
-  height: 30,
+  width: 44,
+  height: 44,
+  marginTop: -7,
+  marginBottom: -7,
+  marginLeft: -7,
+  marginRight: -7,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
+const THREAD_READ_LINK_LAYOUT = {
+  width: 44,
+  height: 44,
+  marginTop: -8,
+  marginBottom: -8,
+  marginLeft: -8,
+  marginRight: -8,
   alignItems: "center",
   justifyContent: "center",
 } as const;
@@ -518,7 +537,9 @@ const UserMessage = memo(function UserMessage(props: {
                     layout={{
                       flexDirection: "row",
                       alignItems: "center",
+                      flexShrink: 1,
                       gap: 4,
+                      maxWidth: "100%",
                       paddingLeft: 8,
                       paddingRight: 8,
                       paddingTop: 4,
@@ -535,7 +556,9 @@ const UserMessage = memo(function UserMessage(props: {
                       fontWeight="medium"
                       color={theme.userBubbleForeground}
                       numberOfLines={1}
+                      ellipsizeMode="tail"
                       iosRenderer="label"
+                      layout={{ flexShrink: 1 }}
                     >
                       {assistantCitationLabel(match.citation)}
                     </Text>
@@ -571,7 +594,12 @@ const UserMessage = memo(function UserMessage(props: {
             {markdown !== null ? (
               <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
             ) : text.length > 0 ? (
-              <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+              <Text
+                fontSize={16}
+                lineHeight={22}
+                color={theme.userBubbleForeground}
+                numberOfLines={0}
+              >
                 {shown}
               </Text>
             ) : null}
@@ -772,7 +800,14 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       }}
     >
       <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1} iosRenderer="label">
+      <Text
+        fontSize={14}
+        color={theme.working}
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        iosRenderer="label"
+        layout={FLEX_ONE}
+      >
         {label}
       </Text>
     </View>
@@ -982,21 +1017,34 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
     <Pressable
       onPress={() => {}}
       onLongPress={() => copyWorkRow({ row: props.row, fetchedItem: null, isRead: false })}
-      layout={{ paddingTop: 4, paddingBottom: 4, gap: 2 }}
+      layout={{ paddingTop: 8, paddingBottom: 8, gap: 4 }}
     >
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <View layout={{ width: 20 }}>
+      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
+        <View layout={{ width: 20, height: 20, alignItems: "center", justifyContent: "center" }}>
           <Icon name="exclamationmark.circle" size={14} color={color} />
         </View>
-        <Text fontSize={14} fontWeight="medium" color={color} layout={{ flex: 1 }}>
+        <Text
+          fontSize={14}
+          lineHeight={20}
+          fontWeight="medium"
+          color={color}
+          numberOfLines={0}
+          layout={{ flex: 1 }}
+        >
           {label}
         </Text>
-        <Text fontSize={12} color={theme.muted}>
+        <Text fontSize={12} lineHeight={20} color={theme.muted} numberOfLines={1}>
           {shortDateTimeFormat().format(new Date(props.row.createdAt))}
         </Text>
       </View>
       {warning ? null : (
-        <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 26 }}>
+        <Text
+          fontSize={14}
+          lineHeight={20}
+          color={theme.foreground}
+          numberOfLines={0}
+          layout={{ marginLeft: 26 }}
+        >
           {item.failure.message}
         </Text>
       )}
@@ -1047,7 +1095,7 @@ function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   return (
     <Pressable
       onPress={() => openLink(hostedThreadLink(props.target))}
-      layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+      layout={THREAD_READ_LINK_LAYOUT}
     >
       <Icon name="arrow.up.right" size={12} color={theme.iconSubtle} />
     </Pressable>
@@ -1167,13 +1215,14 @@ const WorkRow = memo(function WorkRow(props: {
         {label}
       </Text>
       {copied ? (
-        <Text fontSize={10} fontWeight="medium" color={theme.done}>
+        <Text fontSize={10} fontWeight="medium" color={theme.done} numberOfLines={1}>
           {m(msg("Copied"))}
         </Text>
       ) : mcpSignIn !== null ? (
         <Text
           fontSize={14}
           fontWeight="medium"
+          numberOfLines={1}
           color={
             mcpSignIn.signedIn ? theme.done : mcpSignIn.turnedOff ? theme.muted : theme.primary
           }
@@ -1712,21 +1761,35 @@ export function LoadEarlier(props: {
   const m = useMessages();
   const { loadEarlier } = useActions();
   return (
-    <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
+    <View
+      layout={{
+        alignItems: "center",
+        gap: 8,
+        paddingTop: 8,
+        paddingBottom: 12,
+        paddingLeft: 16,
+        paddingRight: 16,
+      }}
+    >
       {props.hasMore ? (
-        <View>
-          <Button
-            label={
-              props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
-            }
-            icon="chevron.up"
-            disabled={props.loading}
-            onPress={() => loadEarlier(props.seamItemId)}
-          />
-        </View>
+        <Button
+          label={
+            props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
+          }
+          icon="chevron.up"
+          loading={props.loading}
+          disabled={props.loading}
+          onPress={() => loadEarlier(props.seamItemId)}
+        />
       ) : null}
       {props.error === null ? null : (
-        <Text fontSize={12} color={theme.iconSubtle} textAlign="center">
+        <Text
+          fontSize={12}
+          lineHeight={16}
+          color={theme.iconSubtle}
+          textAlign="center"
+          numberOfLines={0}
+        >
           {props.error}
         </Text>
       )}

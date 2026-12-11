@@ -326,7 +326,13 @@ export function renderThreadRowToken(
       const badge = (
         <View layout={INLINE_ROW_LAYOUT}>
           <Icon name={pr.icon} size={12} color={pr.color} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={pr.color} style={dimStyle}>
+          <Text
+            fontSize={13}
+            lineHeight={METADATA_LINE_HEIGHT}
+            color={pr.color}
+            numberOfLines={1}
+            style={dimStyle}
+          >
             {pr.label}
           </Text>
         </View>

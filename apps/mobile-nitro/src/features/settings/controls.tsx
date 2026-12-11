@@ -36,9 +36,10 @@ export function Note(props: { readonly children: string; readonly tone?: "danger
   return (
     <Text
       fontSize={14}
+      lineHeight={20}
       color={props.tone === "danger" ? theme.danger : theme.secondary}
       numberOfLines={0}
-      layout={{ paddingLeft: 4, paddingRight: 4 }}
+      layout={{ paddingLeft: 20, paddingRight: 20 }}
     >
       {props.children}
     </Text>
@@ -68,13 +69,14 @@ function RowBody(props: {
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
           fontSize={17}
+          lineHeight={22}
           color={props.disabled === true ? theme.tertiary : theme.foreground}
           numberOfLines={0}
         >
           {props.title}
         </Text>
         {props.description === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text fontSize={14} lineHeight={19} color={theme.secondary} numberOfLines={0}>
             {props.description}
           </Text>
         )}
@@ -161,10 +163,21 @@ export function Switch(props: {
 }) {
   const disabled = props.disabled === true;
   const glyph = <SwitchGlyph on={props.value} disabled={disabled} />;
+  // The drawn switch is 28–31 pt. The extra box is the 44 pt target; the margins keep the row's height.
+  const hit = {
+    minWidth: 44,
+    height: 44,
+    marginTop: -8,
+    marginBottom: -8,
+    justifyContent: "center" as const,
+    alignItems: "center" as const,
+  };
   return disabled ? (
-    glyph
+    <View layout={hit}>{glyph}</View>
   ) : (
-    <Pressable onPress={() => props.onChange(!props.value)}>{glyph}</Pressable>
+    <Pressable onPress={() => props.onChange(!props.value)} layout={hit}>
+      {glyph}
+    </Pressable>
   );
 }
 
@@ -219,17 +232,31 @@ export function ConfirmRow(props: {
       }}
     >
       <Icon name={props.icon} size={22} color={tint} />
-      <Text fontSize={17} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
+      <Text fontSize={17} lineHeight={22} color={tint} numberOfLines={0} layout={{ flex: 1 }}>
         {armed ? props.confirmTitle : props.title}
       </Text>
       {armed ? (
-        <Pressable onPress={() => setArmed(false)}>
+        <Pressable
+          onPress={() => setArmed(false)}
+          layout={{
+            minHeight: 44,
+            justifyContent: "center",
+            paddingLeft: 8,
+            paddingRight: 4,
+          }}
+        >
           <Text fontSize={15} color={theme.secondary}>
             {m(msg("Cancel"))}
           </Text>
         </Pressable>
       ) : props.detail === undefined ? null : (
-        <Text fontSize={15} color={theme.secondary}>
+        <Text
+          fontSize={15}
+          color={theme.secondary}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={{ flexShrink: 1, maxWidth: "40%" }}
+        >
           {props.detail}
         </Text>
       )}
