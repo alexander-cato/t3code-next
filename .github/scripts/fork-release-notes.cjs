@@ -16,11 +16,24 @@ function parseRepository(repository) {
   return { owner: parts[0], repo: parts[1] };
 }
 
+const ATTRIBUTION_TAIL = /\s+by\s+@[-\w]+\s+in\s+\S+\s*$/i;
+const CONVENTIONAL_PREFIX = /^(?:feat|fix|perf|revert)(?:\([^)]*\))?!?:\s*/i;
+
 function cleanHighlight(text) {
   return text
     .trim()
     .replace(/\s*\(#\d+\)\s*$/, "")
     .replace(/\s+/g, " ");
+}
+
+// Upstream bullets arrive as "<subject> by @author in <PR url>"; show the change, not the credit.
+function humanizeUpstreamHighlight(text) {
+  const cleaned = cleanHighlight(text)
+    .replace(ATTRIBUTION_TAIL, "")
+    .replace(CONVENTIONAL_PREFIX, "");
+  return cleaned.startsWith("**") || cleaned === ""
+    ? cleaned
+    : cleaned[0].toUpperCase() + cleaned.slice(1);
 }
 
 function commitHighlights(commit) {
@@ -60,16 +73,18 @@ function upstreamHighlights(body) {
     /<details\b|^#{1,6}\s+(?:full changelog|what'?s changed|new contributors)\b|^\*\*full changelog\b/im,
     1,
   )[0];
-  const highlights = [];
+  const raw = [];
   for (const line of top.split(/\r?\n/)) {
     const bullet = /^[-*]\s+(.+)/.exec(line.trim());
     if (bullet) {
-      const text = cleanHighlight(bullet[1]);
-      if (text && !/^full changelog\b/i.test(text)) highlights.push(text);
-    } else if (/^\s{2,}\S/.test(line) && highlights.length > 0) {
-      highlights[highlights.length - 1] += ` ${line.trim()}`;
+      raw.push(bullet[1]);
+    } else if (/^\s{2,}\S/.test(line) && raw.length > 0) {
+      raw[raw.length - 1] += ` ${line.trim()}`;
     }
   }
+  const highlights = raw
+    .map(humanizeUpstreamHighlight)
+    .filter((text) => text && !/^full changelog\b/i.test(text));
   if (highlights.length === 0) {
     const count = /^\*\*\d+ (?:bug fixes?|performance improvements?)[^\n]*\*\*\.?$/im.exec(top);
     if (count) highlights.push(count[0]);
@@ -80,7 +95,12 @@ function upstreamHighlights(body) {
 function uniqueHighlights(items) {
   const seen = new Set();
   return items.filter((text) => {
-    const key = text.replace(/[*_`]/g, "").replace(/[.!]$/, "").toLowerCase();
+    const key = text
+      .replace(ATTRIBUTION_TAIL, "")
+      .replace(/[*_`]/g, "")
+      .replace(CONVENTIONAL_PREFIX, "")
+      .replace(/[.!]$/, "")
+      .toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

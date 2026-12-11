@@ -206,6 +206,14 @@ function changeKey(item: string): string {
   );
 }
 
+// Compare-sourced entries carry raw commit subjects; authored notes carry curated bullets.
+function displayChangeText(item: string): string {
+  return item
+    .replace(/\s+by @[-\w]+ in \S+[.!]?$/i, "")
+    .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
+    .replace(/^(?:feat|fix|perf|revert)(?:\([^)]+\))?!?:\s*/i, "");
+}
+
 function changeIdentity(change: NoteLine, repository: string | undefined): string | undefined {
   const link = change.pullRequest ?? linkedPullRequest(change.text);
   if (link !== undefined) return link;
@@ -285,36 +293,36 @@ export function normalizeDesktopUpdateReleaseNotes(
     }
   }
 
-  const knownByTitle = new Map<string, string | null>();
   const parsed = [...byVersion.values()]
     .sort((a, b) => compareSemverVersions(a.version, b.version))
     .map((entry) => {
       const { changes: authoredChanges, ...note } = extractReleaseNoteItems(entry.note);
       const changes = entry.changes?.toReversed() ?? authoredChanges;
-      const keyed = changes.map((change) => {
-        const title = changeKey(change.text);
-        const identity = changeIdentity(change, repository);
-        if (identity !== undefined) {
-          const previous = knownByTitle.get(title);
-          knownByTitle.set(
-            title,
-            previous === undefined || previous === identity ? identity : null,
-          );
-        }
-        return { title, identity, text: change.text };
-      });
+      const keyed = changes.map((change) => ({
+        title: changeKey(change.text),
+        identity: changeIdentity(change, repository),
+        text: change.text,
+      }));
       return { entry, note, keyed };
     });
 
-  const seen = new Set<string>();
-  // Attribute an overlapping change to the first release in which it appeared.
+  const seenIdentities = new Set<string>();
+  const claimedTitles = new Map<string, boolean>();
+  // Attribute an overlapping change to the first release in which it appeared. Distinct pull
+  // requests can legitimately share a title, but a repeated commit subject is one change.
   return parsed
     .flatMap(({ entry, note, keyed }) => {
       const items = keyed.flatMap(({ title, identity, text }) => {
-        const key = identity ?? knownByTitle.get(title) ?? `title:${title}`;
-        if (seen.has(key)) return [];
-        seen.add(key);
-        return [text.replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")];
+        if (identity !== undefined && seenIdentities.has(identity)) return [];
+        const claimedByPullRequest = claimedTitles.get(title);
+        if (
+          claimedByPullRequest !== undefined &&
+          !(claimedByPullRequest && identity?.startsWith("pr:"))
+        )
+          return [];
+        if (identity !== undefined) seenIdentities.add(identity);
+        claimedTitles.set(title, identity?.startsWith("pr:") === true);
+        return [displayChangeText(text)];
       });
       if (items.length === 0 && !note.intro) return [];
       const releasedAt =

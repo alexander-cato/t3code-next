@@ -30,16 +30,16 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         version: "0.0.36-nightly.20260828.1213",
         releasedAt: "2026-08-28",
         items: [
-          "fix(opencode): handle child approvals, stops, and model catalogs by @human in #8480",
-          "fix(web): keep long task drawers usable on small screens by @human in #8313",
-          "fix: eighth change",
-          "fix: seventh change",
-          "fix: sixth change",
-          "fix: fifth change",
-          "fix: fourth change",
-          "fix: third change",
-          "fix: second change",
-          "feat: first change",
+          "handle child approvals, stops, and model catalogs",
+          "keep long task drawers usable on small screens",
+          "eighth change",
+          "seventh change",
+          "sixth change",
+          "fifth change",
+          "fourth change",
+          "third change",
+          "second change",
+          "first change",
         ],
         totalItems: 10,
       },
@@ -152,8 +152,39 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "example/repo",
     );
     expect(notes.map(({ version, items }) => [version, items])).toEqual([
-      ["1.0.2", ["fix: restore pane focus PR"]],
-      ["1.0.1", ["fix: restore pane focus PR"]],
+      ["1.0.2", ["restore pane focus PR"]],
+      ["1.0.1", ["restore pane focus PR"]],
+    ]);
+  });
+  it("collapses compare-sourced commits that repeat the same change", () => {
+    const commits = (subjects: ReadonlyArray<[string, string]>) =>
+      subjects.map(([sha, subject]) => ({ text: subject, sha }));
+    const notes = normalizeDesktopUpdateReleaseNotes(
+      [
+        {
+          version: "1.0.1",
+          changes: commits(
+            Array.from({ length: 13 }, (_, index) => [
+              `${index}`.padStart(40, "a"),
+              "fix(orchestrator): localize needs-you request actions",
+            ]),
+          ),
+        },
+        {
+          version: "1.0.2",
+          changes: commits([
+            ["b".repeat(40), "fix(orchestrator): localize needs-you request actions"],
+            ["c".repeat(40), "feat(web): add a template gallery"],
+          ]),
+        },
+      ],
+      "1.0.0",
+      "1.0.2",
+      "latest",
+    );
+    expect(notes.map(({ version, items }) => [version, items])).toEqual([
+      ["1.0.2", ["add a template gallery"]],
+      ["1.0.1", ["localize needs-you request actions"]],
     ]);
   });
   it("uses the release entry's attributed PR before a PR linked in its title", () => {
