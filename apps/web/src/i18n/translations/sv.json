@@ -13736,7 +13736,6 @@
   "9118979e7d982335": "Redo för granskning",
   "68be0490e24fc785": "Godkänn att arbetsflöden körs",
   "981704551d2ae102": "Bekräfta godkännande?",
-  "cfed8e1691896c65": "Tillbaka till trådens pull requests",
   "a1eaadb274d99e6f": [
     "Öppna ",
     [
@@ -24332,5 +24331,13 @@
   "27e895c119b62bf9": "Projektaktivitet",
   "c0bfe9fb5b1a6799": "Tryck på Tab för att välja vart citatet ska läggas till. Tryck på F6 för fler åtgärder. Tryck på Enter för att lägga till det i ett utkast. Använd Skift+Enter för en ny rad och Esc för att avbryta.",
   "2c9688a7e941d0c6": "Kopiera citat",
-  "232dc0f8100109e8": "Lägg till i utkast"
+  "232dc0f8100109e8": "Lägg till i utkast",
+  "8ed925e35d24797d": "Projektets pull requests",
+  "8eb94ba079b2d259": "Anslut till projektets miljö för att bläddra bland pull requests.",
+  "11f3d374ee9376e9": "Du har inte behörighet att visa projektets pull requests.",
+  "aa194afb15d36c64": "Status för pull request",
+  "21c096e50efc3fe4": "Projektet saknar ett konfigurerat repo för pull requests.",
+  "181a346ebbedf4a6": "Kunde inte läsa vidare i listan. Försök igen.",
+  "605daa590068c38d": ["Lägg till ", ["pullRequest"], " i chatten"],
+  "955a3b682fa6a334": "Tillbaka till pull requests"
 }
