@@ -24618,5 +24618,52 @@
   "21c096e50efc3fe4": "Aucun dépôt n’est configuré pour les demandes de fusion de ce projet.",
   "181a346ebbedf4a6": "Impossible de poursuivre la liste. Réessayez.",
   "605daa590068c38d": ["Ajouter ", ["pullRequest"], " à la conversation"],
-  "955a3b682fa6a334": "Revenir aux demandes de fusion"
+  "955a3b682fa6a334": "Revenir aux demandes de fusion",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " version antérieure sur le site de l’éditeur"],
+        "other": [["count"], " versions antérieures sur le site de l’éditeur"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Toutes les versions sur le site de l’éditeur",
+  "aed47c56586f2114": "Aucune note n’a été publiée pour cette version.",
+  "49fc9f6e5c45abea": "Ce fournisseur ne publie pas de notes de version que T3 Code peut afficher ici.",
+  "5709a84aed704f96": "GitHub limite les requêtes de cette machine. Réessayez dans quelques minutes.",
+  "33f241b3d3e49767": "Impossible d’accéder aux notes de version. Vérifiez la connexion et réessayez.",
+  "f5633064cdca15d0": [
+    "Nouveautés de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3305fc968f91d399": [
+    "Toutes les versions après ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jusqu’à ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "e4d10489ec22063c": [
+    "Modifications dans ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "4ab0677a63bebe07": "Modifications de la mise à jour proposée.",
+  "b3aa98796f9ba1e5": "Impossible de charger les notes de version depuis cette machine.",
+  "00f100cab165a2df": "Nouveautés",
+  "484fd94731ac5c9f": ["Nouveautés de ", ["provider"]]
 }
