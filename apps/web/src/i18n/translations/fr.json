@@ -23627,9 +23627,6 @@
   "486adb324c7c5bf8": "L’orchestrateur et ses agents lisent et modifient ces fichiers.",
   "190008a0db0e2963": "Aucun fichier pour l’instant. Ajoutez des notes, des specs ou des décisions que chaque agent doit connaître.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "À l’écoute",
-  "14efec87000cac9f": ["Modifications de #", ["number"], ", suivies par ", ["agent"]],
-  "db97547877309e2f": ["Modifications de la pull request #", ["number"]],
   "07ac404e527bb732": ["Ne plus écouter ", ["title"]],
   "e156121ac75b5526": "Supprimer",
   "1cf293229983be54": "Réveille cet orchestrateur",
@@ -24887,5 +24884,11 @@
         "other": [["count"], " demandes vous attendent"]
       }
     ]
-  ]
+  ],
+  "6a3cc10368d86ce0": "Travail en cours",
+  "498919a0542a5d2b": "Objectif",
+  "35b5baf931896f8c": "Réduire les détails de l’activité",
+  "957f336e59850b94": "PR",
+  "c49ed20890ba60a9": "Déclencheurs",
+  "143ad3f714c79f2e": ["Intervalle de ", ["interval"]]
 }
