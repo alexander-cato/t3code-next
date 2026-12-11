@@ -15676,5 +15676,17 @@
   "e39e1641c0526f25": "Oznacz jako nieprzeczytane od tego miejsca",
   "dc086eb67c39ec63": "Przejdź do pierwszej nieprzeczytanej wiadomości",
   "8b5fa8bd90596479": ["Budzi się o ", ["time"]],
-  "cb4d9814141cfc5c": ["Budzi się ", ["date"]]
+  "cb4d9814141cfc5c": ["Budzi się ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " prośba czeka na Ciebie"],
+        "few": [["count"], " prośby czekają na Ciebie"],
+        "many": [["count"], " próśb czeka na Ciebie"],
+        "other": [["count"], " prośby czeka na Ciebie"]
+      }
+    ]
+  ]
 }
