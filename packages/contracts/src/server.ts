@@ -266,6 +266,47 @@ export const ServerProviderUpdateState = Schema.Struct({
 });
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
+export const ServerProviderReleaseNotesInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+});
+export type ServerProviderReleaseNotesInput = typeof ServerProviderReleaseNotesInput.Type;
+
+export const ServerProviderReleaseNote = Schema.Struct({
+  version: TrimmedNonEmptyString,
+  releasedAt: Schema.NullOr(IsoDateTime),
+  /** Plain text from the vendor; clients render it as text, never as markup. */
+  items: Schema.Array(Schema.String),
+  /** Changes the release lists; more than `items` when the server trimmed them. */
+  totalItems: Schema.Int,
+  url: TrimmedNonEmptyString,
+});
+export type ServerProviderReleaseNote = typeof ServerProviderReleaseNote.Type;
+
+/**
+ * `partial` lists what the source had but could not cover every release after the installed
+ * version. `unsupported` means the vendor publishes no notes the server can read.
+ */
+export const ServerProviderReleaseNotesStatus = Schema.Literals([
+  "complete",
+  "partial",
+  "unsupported",
+  "unavailable",
+  "rate-limited",
+]);
+export type ServerProviderReleaseNotesStatus = typeof ServerProviderReleaseNotesStatus.Type;
+
+export const ServerProviderReleaseNotes = Schema.Struct({
+  status: ServerProviderReleaseNotesStatus,
+  installedVersion: Schema.NullOr(TrimmedNonEmptyString),
+  offeredVersion: Schema.NullOr(TrimmedNonEmptyString),
+  /** Newest first: every release after the installed version through the offered one. */
+  releases: Schema.Array(ServerProviderReleaseNote),
+  /** Releases in the range left out to keep the reply small. */
+  omittedReleaseCount: Schema.Int,
+  historyUrl: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ServerProviderReleaseNotes = typeof ServerProviderReleaseNotes.Type;
+
 export const ServerProvider = Schema.Struct({
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
