@@ -24221,16 +24221,6 @@
     ["free"],
     " donde CCode guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites."
   ],
-  "7806019415edaa60": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hilo te necesita"],
-        "other": [["count"], " hilos te necesitan"]
-      }
-    ]
-  ],
   "bda8b13c39d90c0c": "Ir al siguiente",
   "08c76d4c09eae370": "Te necesitan",
   "20b60fe98e8985f4": ["Ocultar agentes de ", ["title"]],
@@ -24751,5 +24741,24 @@
   "63353298239c0714": [["count"], " en espera"],
   "80931f81f8cb97f5": ["Esperando #", ["number"]],
   "3f9f972921a304c0": "Esperando CI",
-  "c937504c427832eb": "En espera"
+  "c937504c427832eb": "En espera",
+  "3e1fa8fcca857517": [
+    "Desde tu última lectura: ",
+    ["merged"],
+    " fusionadas · ",
+    ["running"],
+    " en curso · ",
+    ["failed"],
+    " fallidas"
+  ],
+  "776ecc1d476e0113": "Decisión retirada",
+  "bb564fe9cd9a68c6": "Decisión descartada",
+  "9306554bf666ffbb": "Decisión respondida",
+  "5d7ab4378a9dede0": "Decisión solicitada",
+  "b1b2c1e7c1d52f8e": "Nuevo desde tu última lectura",
+  "5837c2b881a7ea69": "Próximas acciones",
+  "2a19390d9a37dec4": [["option"], " (recomendada)"],
+  "1794190073d02474": "Otra opción…",
+  "3c6f974e1c974ded": "Respuesta personalizada",
+  "e72fde0355deef79": "Enviar respuesta"
 }

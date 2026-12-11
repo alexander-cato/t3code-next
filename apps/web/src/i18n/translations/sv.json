@@ -24056,16 +24056,6 @@
     ["free"],
     " kvar där CCode sparar sina data och worktrees. Agenterna misslyckas när det är fullt. Ta bort worktrees du inte längre behöver."
   ],
-  "7806019415edaa60": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd behöver dig"],
-        "other": [["count"], " trådar behöver dig"]
-      }
-    ]
-  ],
   "bda8b13c39d90c0c": "Hoppa till nästa",
   "08c76d4c09eae370": "Behöver dig",
   "20b60fe98e8985f4": ["Dölj agenter för ", ["title"]],
@@ -24589,5 +24579,24 @@
   "63353298239c0714": [["count"], " väntar"],
   "80931f81f8cb97f5": ["Väntar på #", ["number"]],
   "3f9f972921a304c0": "Väntar på CI",
-  "c937504c427832eb": "Väntar"
+  "c937504c427832eb": "Väntar",
+  "3e1fa8fcca857517": [
+    "Sedan du läste senast: ",
+    ["merged"],
+    " sammanslagna · ",
+    ["running"],
+    " pågår · ",
+    ["failed"],
+    " misslyckade"
+  ],
+  "776ecc1d476e0113": "Beslut återkallat",
+  "bb564fe9cd9a68c6": "Beslut avfärdat",
+  "9306554bf666ffbb": "Beslut besvarat",
+  "5d7ab4378a9dede0": "Beslut efterfrågat",
+  "b1b2c1e7c1d52f8e": "Nytt sedan du läste senast",
+  "5837c2b881a7ea69": "Nästa åtgärder",
+  "2a19390d9a37dec4": [["option"], " (rekommenderas)"],
+  "1794190073d02474": "Annat…",
+  "3c6f974e1c974ded": "Eget svar",
+  "e72fde0355deef79": "Skicka svar"
 }

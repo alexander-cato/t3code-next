@@ -14383,5 +14383,24 @@
   "20fa4654ec3986da": "Agenter samtidigt",
   "63353298239c0714": [["count"], " väntar"],
   "80931f81f8cb97f5": ["Väntar på #", ["number"]],
-  "3f9f972921a304c0": "Väntar på CI"
+  "3f9f972921a304c0": "Väntar på CI",
+  "5837c2b881a7ea69": "Nästa åtgärder",
+  "2a19390d9a37dec4": [["option"], " (rekommenderas)"],
+  "1794190073d02474": "Annat…",
+  "3c6f974e1c974ded": "Eget svar",
+  "e72fde0355deef79": "Skicka svar",
+  "ba4268e3d2a7a9ad": "Nytt sedan du läste senast",
+  "3e1fa8fcca857517": [
+    "Sedan du läste senast: ",
+    ["merged"],
+    " sammanslagna · ",
+    ["running"],
+    " pågår · ",
+    ["failed"],
+    " misslyckade"
+  ],
+  "776ecc1d476e0113": "Beslut återkallat",
+  "bb564fe9cd9a68c6": "Beslut avfärdat",
+  "9306554bf666ffbb": "Beslut besvarat",
+  "5d7ab4378a9dede0": "Beslut efterfrågat"
 }

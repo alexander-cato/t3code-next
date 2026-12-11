@@ -5,6 +5,7 @@ import {
   orchestratorHubChatCount,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
+  orchestratorNeedsYouRequestCount,
   orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityOverflowLabel,
@@ -370,7 +371,13 @@ function ChatCount({
             {orchestratorHubChatCount(state, chats.length, messages)}
           </span>
         ) : needsYou ? (
-          <span className="tabular-nums">{orchestratorNeedsYouCount(chats.length, messages)}</span>
+          <span className="tabular-nums">
+            {orchestratorNeedsYouCount(
+              orchestratorNeedsYouRequestCount(chats),
+              messages,
+              chats.length,
+            )}
+          </span>
         ) : (
           <ChatStateCount state={state} count={chats.length} />
         )}

@@ -34,6 +34,10 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
+  createThreadVisitTracker,
+  isExplicitThreadUnread,
+} from "@t3tools/client-runtime/state/thread-visits";
+import {
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
@@ -69,6 +73,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -101,9 +106,8 @@ import {
   projectAtomOrNone,
   threadEnvironment,
   unconfirmedEnvironmentAtom,
-  visitThread,
 } from "../../state/threads.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -138,6 +142,7 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { NextActions } from "./NextActions.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
@@ -225,6 +230,17 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
 
+const threadVisitTracker = createThreadVisitTracker({
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+  visit: threadEnvironment.visit,
+});
+
+function ThreadReadReceipt({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  useAtomMount(threadVisitTracker(threadRef));
+  return null;
+}
+
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
   <TimelineEntry row={item.data} />
 );
@@ -234,6 +250,7 @@ const sameEntryRow = (
   right: { readonly data: TimelineRow },
 ) =>
   left.data.entry === right.data.entry &&
+  left.data.startsUnread === right.data.startsUnread &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
@@ -372,12 +389,29 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const viewed = focused && foreground && inspectorPreview === undefined;
   useAtomMount(threadStreamHaptics(threadRef));
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const [readWindow, setReadWindow] = useState(() => ({
+    viewed,
+    since: shell?.lastVisitedAt,
+    openedAt: Date.parse(shell?.updatedAt ?? ""),
+  }));
+  if (
+    shell &&
+    ((viewed && !readWindow.viewed) ||
+      (readWindow.since === undefined && shell.lastVisitedAt !== undefined))
+  ) {
+    setReadWindow({ viewed, since: shell.lastVisitedAt, openedAt: Date.parse(shell.updatedAt) });
+  } else if (viewed !== readWindow.viewed) {
+    setReadWindow({ ...readWindow, viewed });
+  }
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
@@ -390,7 +424,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
-  const userInput = requests?.userInputs[0] ?? null;
+  const userInput = requests?.userInputs.find((request) => !request.decisionCard) ?? null;
   const runControls = useThreadRunControls(threadRef);
   const [feedCache] = useState(createThreadFeedCache);
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
@@ -483,11 +517,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   useEffect(() => {
-    void visitThread(threadRef);
     return () => {
       workRowCopyRef.current?.cancel();
     };
-  }, [threadRef]);
+  }, []);
 
   useEffect(() => {
     if (projectId === null) return;
@@ -1198,6 +1231,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : null,
     );
 
+    const readSince = Date.parse(readWindow.since ?? "");
+    const explicitlyUnreadRun = isExplicitThreadUnread(readWindow.since, latestRun?.completedAt)
+      ? latestRun?.runId
+      : undefined;
+    const unreadEntry = Number.isNaN(readSince)
+      ? undefined
+      : presented.find(
+          (entry) =>
+            entry.type === "message" &&
+            entry.message.role === "assistant" &&
+            (entry.message.runId === explicitlyUnreadRun ||
+              (Date.parse(entry.createdAt) > readSince &&
+                Date.parse(entry.createdAt) <= readWindow.openedAt)),
+        );
     const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
       const message = entry.type === "message" ? entry.message : null;
       const showAssistantMeta =
@@ -1223,6 +1270,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
+          startsUnread: entry.id === unreadEntry?.id,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1348,6 +1396,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     pendingGuestMessages,
     preparingWorktree,
     projection,
+    readWindow,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
@@ -1448,6 +1497,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
       <TimelineContext.Provider value={actions}>
+        {viewed ? <ThreadReadReceipt threadRef={threadRef} /> : null}
         {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
         {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
         <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -1620,6 +1670,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
                   <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+                  <NextActions
+                    threadRef={threadRef}
+                    decisions={requests?.userInputs.filter((request) => request.decisionCard) ?? []}
+                    shell={shell}
+                    previousVisit={readWindow.since}
+                    canOperate={canOperate}
+                  />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
                   <ThreadStatusPills
                     threadRef={threadRef}

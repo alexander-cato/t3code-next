@@ -258,6 +258,7 @@ import { OrchestratorPanel, showsOrchestratorPanel } from "../orchestrators/Orch
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { NextActions } from "./NextActions";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
@@ -482,6 +483,23 @@ function ThreadDetailBody(
   },
 ) {
   const gt = useGT();
+  const isFocused = useIsFocused();
+  const appIsActive = useAppActive();
+  const viewed = isFocused && appIsActive;
+  const [readWindow, setReadWindow] = useState(() => ({
+    viewed,
+    since: props.selectedThread.lastVisitedAt,
+    openedAt: Date.parse(props.selectedThread.updatedAt),
+  }));
+  if (viewed && !readWindow.viewed) {
+    setReadWindow({
+      viewed,
+      since: props.selectedThread.lastVisitedAt,
+      openedAt: Date.parse(props.selectedThread.updatedAt),
+    });
+  } else if (viewed !== readWindow.viewed) {
+    setReadWindow({ ...readWindow, viewed });
+  }
   const messages = useMessages();
   const openPullRequest = useNavigateToPullRequest();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
@@ -1450,7 +1468,7 @@ function ThreadDetailBody(
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
-      showContent && !props.draftMode
+      showContent && viewed && !props.draftMode
         ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
         : null,
     ),
@@ -1786,6 +1804,7 @@ function ThreadDetailBody(
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
+                    readWindow={readWindow}
                     toolCallVisibility={toolCallVisibility}
                     windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                     environmentId={props.environmentId}
@@ -2114,6 +2133,15 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}
                     />
+                    {props.selectedThreadDetailRef === null ? null : (
+                      <NextActions
+                        threadRef={props.selectedThreadDetailRef}
+                        shell={props.selectedThread}
+                        previousVisit={readWindow.since}
+                        canOperate={props.canOperateThread}
+                        onInputFocusChange={handleOwnedInputFocusChange}
+                      />
+                    )}
                     {props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"

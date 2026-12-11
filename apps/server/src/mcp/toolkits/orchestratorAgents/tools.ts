@@ -1,5 +1,7 @@
 import {
   OrchestratorAgentLimit,
+  OrchestratorDecisionInput,
+  OrchestratorDecisionResult,
   OrchestratorList,
   OrchestratorMcpFailure,
   ThreadId,
@@ -9,6 +11,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
+import { OrchestratorDecisions } from "../../../orchestrators/OrchestratorDecisions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const OrchestratorTool = Tool.make("t3_orchestrator", {
@@ -37,4 +40,20 @@ const OrchestratorTool = Tool.make("t3_orchestrator", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const OrchestratorAgentsToolkit = Toolkit.make(OrchestratorTool);
+const DecisionTool = Tool.make("t3_decision", {
+  description:
+    "Ask for a decision in your own chat and keep working. Give a stable key, one question, short options, one recommended option, and links to the affected chats or pull requests. The user's answer arrives as a new user message. Reuse the key when retrying. Withdraw an obsolete decision by requestId. If a provider question already exists, link to it instead of asking again.",
+  parameters: OrchestratorDecisionInput,
+  success: OrchestratorDecisionResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    OrchestratorDecisions,
+    ThreadManagement.ThreadManagementService,
+    McpInvocationContext.McpInvocationContext,
+  ],
+})
+  .annotate(Tool.Title, "Ask or withdraw a decision")
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const OrchestratorAgentsToolkit = Toolkit.make(OrchestratorTool, DecisionTool);

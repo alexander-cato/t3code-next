@@ -13,6 +13,17 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
 export const VISIT_RETRY_THROTTLE_MS = 10_000;
 
+export function isExplicitThreadUnread(
+  lastVisitedAt: string | null | undefined,
+  completedAt: string | null | undefined,
+) {
+  return (
+    completedAt != null &&
+    lastVisitedAt != null &&
+    Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
+  );
+}
+
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
 );
@@ -109,15 +120,8 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
 
       // A lost-ack open followed by a mark-unread looks like another device's open of an
       // older shell; only the server's rewind to 1ms before the latest completion tells them apart.
-      const markedUnread = (currentShell: VisitedShell | null) => {
-        const completedAt = currentShell?.latestRun?.completedAt;
-        const lastVisitedAt = currentShell?.lastVisitedAt;
-        return (
-          completedAt != null &&
-          lastVisitedAt != null &&
-          Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
-        );
-      };
+      const markedUnread = (currentShell: VisitedShell | null) =>
+        isExplicitThreadUnread(currentShell?.lastVisitedAt, currentShell?.latestRun?.completedAt);
 
       const openConfirmedByShell = (
         currentShell: VisitedShell | null,

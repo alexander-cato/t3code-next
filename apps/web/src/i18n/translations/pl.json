@@ -25911,18 +25911,6 @@
     ["free"],
     " tam, gdzie CCode trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
-  "7806019415edaa60": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wątek Cię potrzebuje"],
-        "few": [["count"], " wątki Cię potrzebują"],
-        "many": [["count"], " wątków Cię potrzebuje"],
-        "other": [["count"], " wątku Cię potrzebuje"]
-      }
-    ]
-  ],
   "bda8b13c39d90c0c": "Przejdź do następnego",
   "08c76d4c09eae370": "Potrzebuje Ciebie",
   "20b60fe98e8985f4": ["Ukryj agentów ", ["title"]],
@@ -26456,5 +26444,24 @@
   "63353298239c0714": ["Oczekujące: ", ["count"]],
   "80931f81f8cb97f5": ["Czeka na #", ["number"]],
   "3f9f972921a304c0": "Czeka na CI",
-  "c937504c427832eb": "Czeka"
+  "c937504c427832eb": "Czeka",
+  "3e1fa8fcca857517": [
+    "Od ostatniego odczytu: ",
+    ["merged"],
+    " scalono · ",
+    ["running"],
+    " w toku · ",
+    ["failed"],
+    " niepowodzeń"
+  ],
+  "776ecc1d476e0113": "Wycofano prośbę o decyzję",
+  "bb564fe9cd9a68c6": "Pominięto decyzję",
+  "9306554bf666ffbb": "Udzielono odpowiedzi",
+  "5d7ab4378a9dede0": "Oczekuje na decyzję",
+  "b1b2c1e7c1d52f8e": "Nowe od ostatniego odczytu",
+  "5837c2b881a7ea69": "Następne działania",
+  "2a19390d9a37dec4": [["option"], " (zalecane)"],
+  "1794190073d02474": "Inna opcja…",
+  "3c6f974e1c974ded": "Własna odpowiedź",
+  "e72fde0355deef79": "Wyślij odpowiedź"
 }

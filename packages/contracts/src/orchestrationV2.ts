@@ -1571,6 +1571,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   resolvedAt: Schema.NullOr(Schema.DateTimeUtc),
   decision: Schema.optional(ProviderApprovalDecision),
+  orchestratorDecision: Schema.optional(Schema.Literal(true)),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
 });
@@ -1746,6 +1747,44 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   required: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
+
+const DecisionLink = Schema.Struct({
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  url: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(2048),
+    Schema.isPattern(/^(?:https?:\/\/|t3-thread:\/\/)\S+$/),
+  ),
+});
+const DecisionCard = Schema.Struct({
+  recommended: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  links: Schema.optional(Schema.Array(DecisionLink).check(Schema.isMaxLength(6))),
+  withdrawn: Schema.optional(Schema.Literal(true)),
+});
+
+export const OrchestratorDecisionInput = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("ask"),
+    key: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+    question: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+    options: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(100))).check(
+      Schema.isMinLength(2),
+      Schema.isMaxLength(5),
+    ),
+    recommended: DecisionCard.fields.recommended,
+    links: DecisionCard.fields.links,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("withdraw"),
+    requestId: RuntimeRequestId,
+  }),
+]);
+export type OrchestratorDecisionInput = typeof OrchestratorDecisionInput.Type;
+
+export const OrchestratorDecisionResult = Schema.Struct({
+  requestId: RuntimeRequestId,
+  message: Schema.optional(TrimmedNonEmptyString),
+});
+export type OrchestratorDecisionResult = typeof OrchestratorDecisionResult.Type;
 
 const OrchestrationV2PlanArtifactBaseFields = {
   id: PlanId,
@@ -2221,6 +2260,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     questions: Schema.Array(OrchestrationV2UserInputQuestion),
     questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
     responseMode: Schema.optional(Schema.Literal("message")),
+    decisionCard: Schema.optional(DecisionCard),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2680,7 +2720,8 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   /** False for async questions the run keeps working past. Absent from older servers. */
   blocking: Schema.optional(Schema.Boolean),
-  /** Secret and link cards: only the user can answer them, never a coordinating agent. */
+  orchestratorDecision: Schema.optional(Schema.Literal(true)),
+  /** Requests that a coordinating agent routes to the user. */
   userOnly: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
@@ -2741,6 +2782,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   delegatedWorkerAttention: Schema.optional(DelegatedWorkerAttention),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
+  pendingDecisionCount: Schema.optional(NonNegativeInt),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummary),
@@ -2843,6 +2885,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
     OrchestrationV2ThreadShell.fields.pendingRuntimeRequest,
   ),
   pendingGuestMessageCount: OrchestrationV2ThreadShell.fields.pendingGuestMessageCount,
+  pendingDecisionCount: OrchestrationV2ThreadShell.fields.pendingDecisionCount,
   latestVisibleMessage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestVisibleMessage),
   latestUserMessageAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestUserMessageAt),
   latestUserAuthoredMessageAt: OrchestrationV2ThreadShell.fields.latestUserAuthoredMessageAt,
@@ -3318,6 +3361,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     questions: Schema.Array(OrchestrationV2UserInputQuestion),
     questionAnswer: Schema.optional(UserInputAttachmentAnswerPayload),
     responseMode: Schema.optional(Schema.Literal("message")),
+    decisionCard: Schema.optional(DecisionCard),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3562,6 +3606,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
+  pendingDecisionCount: Schema.optional(NonNegativeInt),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   latestUserAuthoredMessageAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
@@ -4358,6 +4403,20 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("decision.ask"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    requestId: RuntimeRequestId,
+    input: OrchestratorDecisionInput.members[0],
+  }),
+  Schema.Struct({
+    type: Schema.Literal("decision.withdraw"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+  }),
   Schema.Struct({
     type: Schema.Literal("delegated-worker.attention"),
     commandId: CommandId,

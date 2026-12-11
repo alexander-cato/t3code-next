@@ -14308,5 +14308,24 @@
     ["count", "plural", { "one": [["count"], " waiting"], "other": [["count"], " waiting"] }]
   ],
   "80931f81f8cb97f5": ["Waiting on #", ["number"]],
-  "3f9f972921a304c0": "Waiting on CI"
+  "3f9f972921a304c0": "Waiting on CI",
+  "5837c2b881a7ea69": "Next actions",
+  "2a19390d9a37dec4": [["option"], " (recommended)"],
+  "1794190073d02474": "Other…",
+  "3c6f974e1c974ded": "Custom answer",
+  "e72fde0355deef79": "Send answer",
+  "ba4268e3d2a7a9ad": "New since you last read",
+  "3e1fa8fcca857517": [
+    "Since you last read: ",
+    ["merged"],
+    " merged · ",
+    ["running"],
+    " running · ",
+    ["failed"],
+    " failed"
+  ],
+  "776ecc1d476e0113": "Decision withdrawn",
+  "bb564fe9cd9a68c6": "Decision dismissed",
+  "9306554bf666ffbb": "Decision answered",
+  "5d7ab4378a9dede0": "Decision requested"
 }

@@ -19,7 +19,7 @@ const environmentIdsAtom = Atom.make((get) =>
   ),
 );
 
-const orchestrators = createOrchestratorEnvironmentAtoms(connectionAtomRuntime, {
+export const orchestrators = createOrchestratorEnvironmentAtoms(connectionAtomRuntime, {
   environmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,

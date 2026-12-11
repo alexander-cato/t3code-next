@@ -8,6 +8,7 @@ import {
   orchestratorChatStatusLabel,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
+  orchestratorNeedsYouRequestCount,
   orchestratorRequestRowCopy,
   taskStageCompactLabel,
   type EnvironmentOrchestrator,
@@ -298,7 +299,11 @@ function Chats(props: {
             state === "working"
               ? gt`In progress`
               : state === "needs-you"
-                ? orchestratorNeedsYouCount(chats.length, m)
+                ? orchestratorNeedsYouCount(
+                    orchestratorNeedsYouRequestCount(chats),
+                    m,
+                    chats.length,
+                  )
                 : state === "idle"
                   ? gt`Other open chats`
                   : m(PROJECT_CHAT_STATE_COPY[state].label)
