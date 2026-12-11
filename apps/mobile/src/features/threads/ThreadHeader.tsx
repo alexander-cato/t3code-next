@@ -38,6 +38,8 @@ export function ThreadHeader(props: {
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
   readonly orchestrator?: OrchestratorHeaderControls;
+  readonly hasSubagents?: boolean;
+  readonly onOpenAgentsInspector?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -51,21 +53,28 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = [
-    ...(props.orchestrator?.action ? [props.orchestrator.action] : []),
-    ...(props.hasThreadCwd
-      ? [
-          {
-            accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
-            icon: "folder",
-            selected: filesVisible,
-            disabled: !props.gitControls.canOpenFiles,
-            separateBackground: false,
-            onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-          } satisfies AppBarAction,
-        ]
-      : []),
-  ];
+  const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
+  const actions: AppBarAction[] = [];
+  if (props.orchestrator?.action) actions.push(props.orchestrator.action);
+  if (props.hasSubagents && props.onOpenAgentsInspector) {
+    actions.push({
+      accessibilityLabel: gt`Agents`,
+      icon: "person.2",
+      selected: agentsVisible,
+      separateBackground: false,
+      onPress: agentsVisible ? toggleAuxiliaryPane : props.onOpenAgentsInspector,
+    });
+  }
+  if (props.hasThreadCwd) {
+    actions.push({
+      accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
+      icon: "folder",
+      selected: filesVisible,
+      disabled: !props.gitControls.canOpenFiles,
+      separateBackground: false,
+      onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+    });
+  }
   const devicesMenu = props.gitControls.devicesMenu
     ? threadDevicesAppBarMenu(props.gitControls.devicesMenu, m)
     : null;

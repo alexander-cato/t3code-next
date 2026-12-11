@@ -92,6 +92,7 @@ function Harness() {
     rightPanelMaximized: false,
     supportsPullRequests: false,
     pullRequestsSurfaceAvailable: false,
+    subagentsSurfaceAvailable: false,
     gitCwd: null,
     activeProjectCwd: null,
     onDiffPanelOpen: undefined,

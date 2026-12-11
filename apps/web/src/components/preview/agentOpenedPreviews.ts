@@ -65,6 +65,7 @@ export function revealServerTabs(
     );
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
+      dockFloatingPreviewInPanel(threadRef);
     } else if (!surface || !panel?.isOpen) {
       usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(session.tabId));
     }
@@ -112,10 +113,11 @@ export function followPreviewSessions(
   if (panelOpenerTabId) setActivePreviewTab(threadRef, panelOpenerTabId);
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
-  if (source?.kind !== "browser" || state.sessions[source.tabId]) return;
-  const openerTabId = openerTabIds.get(source.tabId);
+  const moving = source?.kind === "browser" && !state.sessions[source.tabId];
+  const openerTabId = moving ? openerTabIds.get(source.tabId) : undefined;
   if (openerTabId) miniPlayer.open(threadRef, browserMiniPlayerSource(openerTabId));
-  else miniPlayer.close(threadRef);
+  else if (moving) miniPlayer.close(threadRef);
+  dockFloatingPreviewInPanel(threadRef);
 }
 
 /**
@@ -174,6 +176,29 @@ const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
  */
 const deviceSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
 
+const userDeviceOpenKey = (
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  target: { readonly hostId: string; readonly deviceId: string },
+) => `${environmentId}\u0000${threadId}\u0000${target.hostId}\u0000${target.deviceId}`;
+
+/** Device opens the Device picker started; the picker reveals these itself, if still open. */
+const userDeviceOpens = new Map<string, number>();
+
+export function trackUserDeviceOpen(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  target: { readonly hostId: string; readonly deviceId: string },
+): () => void {
+  const key = userDeviceOpenKey(environmentId, threadId, target);
+  userDeviceOpens.set(key, (userDeviceOpens.get(key) ?? 0) + 1);
+  return () => {
+    const count = (userDeviceOpens.get(key) ?? 1) - 1;
+    if (count > 0) userDeviceOpens.set(key, count);
+    else userDeviceOpens.delete(key);
+  };
+}
+
 function hasStreamSession(
   state: DeviceServiceState,
   threadId: ThreadId,
@@ -226,6 +251,10 @@ export function applyDeviceSnapshot(
     if (previous.has(sessionKey(session))) continue;
     const device = deviceFor(session);
     if (!device) continue;
+    // A booted AVD or Expo simulator gets a new id; `openedAs` keeps the one the picker asked for.
+    const requested = { hostId: session.hostId, deviceId: session.openedAs ?? session.deviceId };
+    if (userDeviceOpens.has(userDeviceOpenKey(environmentId, session.threadId, requested)))
+      continue;
     const threadRef = scopeThreadRef(environmentId, session.threadId);
     const target = {
       hostId: session.hostId,
@@ -374,6 +403,7 @@ export function floatPanelSurfaceOnClose(
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
   virtualMachineSessionBaselines.clear();
+  userDeviceOpens.clear();
 }
 
 const agentOpenedPreviewOptions = () => ({
