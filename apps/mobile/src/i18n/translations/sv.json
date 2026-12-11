@@ -14367,5 +14367,7 @@
   "d87e7a2bb3c542f4": "Testning",
   "5664e5b41918f53b": "Granskas",
   "0fffdb73d513d796": "Släppt",
-  "0a8b3d4c29fb5388": ["Fas: ", ["name"], ", steg ", ["step"], " av ", ["steps"]]
+  "0a8b3d4c29fb5388": ["Fas: ", ["name"], ", steg ", ["step"], " av ", ["steps"]],
+  "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
 }
