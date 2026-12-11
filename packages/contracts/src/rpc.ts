@@ -22,6 +22,13 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  McpMigrationApplyInput,
+  McpMigrationError,
+  McpMigrationInput,
+  McpMigrationPreview,
+  McpMigrationResult,
+  McpServerSaveInput,
+  McpServerScope,
 } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
@@ -645,6 +652,9 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   mcpGatewayServers: "mcpGateway.servers",
+  mcpMigrationPreview: "tools.mcpMigration.preview",
+  mcpMigrationApply: "tools.mcpMigration.apply",
+  mcpServerSave: "tools.mcpServer.save",
   mcpServerIcons: "mcpGateway.serverIcons",
   mcpGatewaySignInStart: "mcpGateway.signIn.start",
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
@@ -1136,9 +1146,9 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
 
 /** Servers the environment's agents load from their own configs, ready to add to T3's list. */
 const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
-  payload: Schema.Struct({}),
+  payload: McpServerScope,
   success: AgentMcpServers,
-  error: EnvironmentAuthorizationError,
+  error: Schema.Union([McpMigrationError, EnvironmentAuthorizationError]),
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -2176,9 +2186,27 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
 });
 
 const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
-  payload: Schema.Struct({}),
+  payload: McpServerScope,
   success: McpGatewayServers,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpMigrationPreviewRpc = Rpc.make(WS_METHODS.mcpMigrationPreview, {
+  payload: McpMigrationInput,
+  success: McpMigrationPreview,
+  error: Schema.Union([McpMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpMigrationApplyRpc = Rpc.make(WS_METHODS.mcpMigrationApply, {
+  payload: McpMigrationApplyInput,
+  success: McpMigrationResult,
+  error: Schema.Union([McpMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpServerSaveRpc = Rpc.make(WS_METHODS.mcpServerSave, {
+  payload: McpServerSaveInput,
+  success: Schema.Void,
+  error: Schema.Union([ServerSettingsError, ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
 const WsMcpServerIconsRpc = Rpc.make(WS_METHODS.mcpServerIcons, {
@@ -3307,6 +3335,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
   WsMcpGatewayServersRpc,
+  WsMcpMigrationPreviewRpc,
+  WsMcpMigrationApplyRpc,
+  WsMcpServerSaveRpc,
   WsMcpServerIconsRpc,
   WsMcpGatewaySignInStartRpc,
   WsMcpGatewaySignInCompleteRpc,

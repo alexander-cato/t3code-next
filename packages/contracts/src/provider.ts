@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema";
+import { McpServerScope } from "./agentTools.ts";
+
 import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ThreadId } from "./baseSchemas.ts";
 import {
@@ -103,6 +105,7 @@ export const McpGatewayServer = Schema.Struct({
   name: McpServerName,
   /** Its URL or command line, never a secret. */
   summary: Schema.String,
+  gatewayManaged: Schema.optionalKey(Schema.Boolean),
   /** Absent when agents reach it through the gateway once T3 signs it in. */
   unavailable: Schema.optionalKey(McpGatewayUnavailableReason),
   /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
@@ -128,14 +131,17 @@ export const McpServerIcons = Schema.Struct({
 });
 export type McpServerIcons = typeof McpServerIcons.Type;
 
-export const McpGatewayServerInput = Schema.Struct({ server: McpServerName });
+export const McpGatewayServerInput = Schema.Struct({
+  ...McpServerScope.fields,
+  server: McpServerName,
+});
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 
 export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;
 
 export const McpGatewaySignInCompleteInput = Schema.Struct({
-  server: McpServerName,
+  ...McpGatewayServerInput.fields,
   /** The address the browser was sent to after approving, usually a localhost page. */
   callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
 });

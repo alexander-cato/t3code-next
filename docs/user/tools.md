@@ -1,17 +1,29 @@
 # MCP servers and skills
 
 T3 Code can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. Add, edit and remove servers in **Settings → Tools**, or ask an agent to add one: it asks you
+agents. Add, edit and remove servers in **Settings → MCP servers**, or ask an agent to add one: it asks you
 for any key in a private card. Either way, a value marked **Secret** goes to T3 Code's secret store,
 never into settings.json. You can also edit the environment's `<t3-home>/userdata/settings.json`
 (`~/.t3/userdata/settings.json` by default) yourself. T3 Code reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
-**Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add** copies one
-into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values
-written into the agent's config don't, so the form asks for them again. T3 Code never changes those
-files. A server that signs in with OAuth needs signing in again in T3 Code.
+**Native configurations** shows entries from Claude, Codex, Grok Build, Kiro, Antigravity and fx
+on the selected environment. Choose the matching project to manage its project-scoped entries.
+**Add directly** copies a server into T3 Code for the selected scope. T3 Code preserves
+environment variable references and asks you to re-enter values written in the provider's config.
+
+### Move a server to the gateway
+
+Open **Preview migration** on a native server, or **Preview gateway migration** in a configured
+server's menu. The preview shows where T3 Code will save it, whether the name is already in use,
+and which credentials you need to enter. Apply the preview after enabling **MCP gateway** in
+**Settings → Labs**. The gateway can relay Streamable HTTP over HTTPS or loopback HTTP. Providers
+continue to start local command servers directly.
+
+Use the new T3 server's row to sign in if it offers OAuth. T3 Code keeps its own sign-in and uses
+the secret store for header values you re-enter. Your provider's native entry and sign-in stay
+under the provider's control. If the original entry is enabled, the provider can still load it.
+Restart an open agent session to pick up the gateway configuration.
 
 If the file isn't valid JSON or holds a value T3 Code can't read, T3 Code runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -48,7 +60,7 @@ and the next settings save moves them to the secret store.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
 a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
-them yourself. In Settings → Tools, edit the server and fill in **OAuth client**, or give that
+them yourself. In Settings → MCP servers, edit the server and fill in **OAuth client**, or give that
 client's ID and secret under `oauth` in the file, the secret as a `${NAME}` variable or saved by an
 agent like any other key:
 
@@ -68,7 +80,8 @@ agent like any other key:
 
 With **Settings → Labs → MCP gateway** on, T3 Code signs in to such servers itself, and every agent
 that gets your servers reaches them through T3 Code, which keeps the sign-in out of the agent's
-config. With it off, only Claude and Codex use `oauth`; other agents connect without it.
+config. Turning the gateway off pauses servers configured to require it. For other servers, Claude and
+Codex use `oauth` and other agents connect directly.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
@@ -76,8 +89,7 @@ Set `"enabled": false` on a server to switch it off without removing it. The nam
 These servers come on top of the ones each agent loads from its own config, which T3 Code never
 edits. Claude, Codex, Grok Build, OpenCode and the ACP agents (such as Kiro and Antigravity) get
 them. An ACP agent that doesn't support URL servers gets only the command ones, plus the servers
-T3 Code signed in to through the MCP gateway. OpenCode 1.x gets
-them only when T3 Code starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
+routed through the MCP gateway. OpenCode 1.x gets them when T3 Code starts the OpenCode server. Muse Code and Pi aren't
 supported yet.
 
 ## Skills
@@ -88,7 +100,8 @@ can still use it.
 
 ## Per project
 
-Ask an agent to add a server for one project only, or to switch one off there. In the file,
+Use the project picker in **Settings → MCP servers** to add, edit or migrate servers for one project.
+You can also ask an agent to switch an inherited server on or off there. In the file,
 `projectSettingsOverrides`, keyed by project id, changes these for one project:
 
 ```json

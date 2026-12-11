@@ -3,6 +3,10 @@ import {
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
+  McpMigrationConfirmation,
+  McpMigrationInput,
+  McpMigrationPreview,
+  McpMigrationResult,
   McpServerName,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -22,6 +26,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as McpServerMigration from "../../McpServerMigration.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
@@ -150,9 +155,37 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
+const McpMigrationPreviewTool = Tool.make("t3_mcp_gateway_migration_preview", {
+  ...mcpShared,
+  dependencies: [...mcpShared.dependencies, McpServerMigration.McpServerMigration],
+  description:
+    "Preview moving an existing MCP server into T3's HTTP gateway. Set source.kind to configured for a server listed by t3_mcp_servers_read. Set source.kind to native only with the exact source from the MCP manager. Native files and sign-ins stay under the provider's control. Show the preview to the user before applying.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...McpMigrationInput.fields,
+  }),
+  success: McpMigrationPreview,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const McpMigrationApplyTool = Tool.make("t3_mcp_gateway_migration_apply", {
+  ...mcpShared,
+  dependencies: [...mcpShared.dependencies, McpServerMigration.McpServerMigration],
+  description:
+    "Apply an MCP gateway migration after the user confirms its preview. Pass the same source, projectId and revision. If the preview asks for header values, have the user enter them in Settings → Tools. Never ask the user to paste credentials into chat.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    ...McpMigrationConfirmation.fields,
+  }),
+  success: McpMigrationResult,
+}).annotate(Tool.Destructive, true);
+
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  McpMigrationPreviewTool,
+  McpMigrationApplyTool,
 );

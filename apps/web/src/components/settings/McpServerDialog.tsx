@@ -1,4 +1,4 @@
-import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
+import type { AgentMcpServer, EnvironmentId, McpServerConfig, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -41,6 +41,7 @@ type Mode =
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId;
   /** The environment's server names. */
   readonly names: ReadonlySet<string>;
   /** After a server is added, by hand or from an agent's config. */
@@ -63,6 +64,7 @@ export function useMcpServerDialog(options: {
             key={session.id}
             mode={session.mode}
             environmentId={options.environmentId}
+            {...(options.projectId === undefined ? {} : { projectId: options.projectId })}
             names={options.names}
             {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
             // A save that finishes after this dialog was replaced leaves the new one open.
@@ -94,12 +96,14 @@ function initialDraft(mode: Mode): McpServerDraft {
 function McpServerForm({
   mode,
   environmentId,
+  projectId,
   names,
   onAdded,
   onClose,
 }: {
   readonly mode: Mode;
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
@@ -107,8 +111,7 @@ function McpServerForm({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
-  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const save = useAtomCommand(serverEnvironment.mcpServerSave, { reportFailure: false });
   const [draft, setDraft] = useState(() => initialDraft(mode));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -136,20 +139,10 @@ function McpServerForm({
     const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
     setSaving(true);
     setFailure(null);
-    // T3's sign-in belongs to the server's address: a new one would strand the old grant, out of
-    // reach of Sign out and Remove, and moving back would revive it. So it goes first.
-    const previous = mode.kind === "edit" ? mode.config.transport : undefined;
-    const moved =
-      previous?.type === "http" &&
-      (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
-    const result =
-      signedOut?._tag === "Failure"
-        ? signedOut
-        : await save({
-            environmentId,
-            input: { patch: { mcpServers: { [name]: config } } },
-          });
+    const result = await save({
+      environmentId,
+      input: { name, config, ...(projectId === undefined ? {} : { projectId }) },
+    });
     setSaving(false);
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause, m));
@@ -164,6 +157,10 @@ function McpServerForm({
   };
 
   const http = draft.kind === "http";
+  const managesRouting =
+    mode.kind === "edit" &&
+    mode.config.transport.type === "http" &&
+    mode.config.transport.gateway !== undefined;
   return (
     <>
       <DialogHeader>
@@ -175,7 +172,9 @@ function McpServerForm({
               : gt`Add ${{ server: mode.name }} to T3 Code`}
         </DialogTitle>
         <DialogDescription>
-          {mode.kind === "import" ? (
+          {projectId !== undefined ? (
+            <T>Agents in this project get it.</T>
+          ) : mode.kind === "import" ? (
             <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
           ) : (
             <T>Every agent in this environment gets it.</T>
@@ -414,6 +413,16 @@ function McpServerForm({
           ) : null}
         </form>
       </DialogPanel>
+      {http && managesRouting ? (
+        <label className="flex items-center gap-2 px-6 pb-4 text-sm">
+          <Checkbox
+            checked={draft.gatewayManaged ?? false}
+            disabled={saving}
+            onCheckedChange={(checked) => update({ gatewayManaged: checked === true })}
+          />
+          <T>Require the T3 MCP gateway</T>
+        </label>
+      ) : null}
       <DialogFooter variant="bare">
         <Button variant="outline" onClick={onClose}>
           <T>Cancel</T>

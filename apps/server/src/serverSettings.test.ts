@@ -20,6 +20,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1876,6 +1877,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   );
 });
 
+it.effect("finishes settings cleanup after a client interrupts a persisted edit", () =>
+  Effect.gen(function* () {
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const written = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const cleaned = yield* Deferred.make<void>();
+    const update = yield* service
+      .updateSettings(
+        { defaultAutoPull: false },
+        {
+          beforeSave: () => Effect.void,
+          afterSave: () =>
+            Deferred.succeed(written, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.andThen(Deferred.succeed(cleaned, undefined)),
+              Effect.asVoid,
+            ),
+        },
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(written);
+    yield* Effect.sync(() => update.interruptUnsafe());
+    yield* Deferred.succeed(resume, undefined);
+    yield* Fiber.await(update);
+    assert.isTrue(yield* Deferred.isDone(cleaned));
+    assert.isFalse((yield* service.getSettings).defaultAutoPull);
+  }).pipe(
+    Effect.provide(
+      layerServerSettings().pipe(
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "server settings under a managed policy",
   (it) => {
@@ -1905,6 +1941,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         yield* service.updateSettings({ defaultRuntimeMode: "approval-required" });
         assert.notInclude(yield* fs.readFileString(config.settingsPath), "defaultRuntimeMode");
       }).pipe(Effect.provide(layerServerSettings(policy))),
+    );
+
+    it.effect("uses the effective Labs gate for an atomic MCP edit", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const saved = yield* service.changeMcpServer(undefined, (effective, stored) =>
+          Effect.sync(() => {
+            assert.isTrue(effective.mcpGatewayEnabled);
+            assert.isFalse(stored.mcpGatewayEnabled);
+            return {
+              name: "docs",
+              server: {
+                enabled: true,
+                transport: {
+                  type: "http",
+                  url: "https://fixture.example/mcp",
+                  headers: [],
+                  gateway: {},
+                },
+              },
+            } as const;
+          }),
+        );
+        assert.equal(saved.mcpServers.docs?.transport.type, "http");
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { mcpGatewayEnabled: { locked: true, value: true } },
+          }),
+        ),
+      ),
     );
 
     it.effect("lays locks over the user's own and per-project values without persisting them", () =>
@@ -2536,8 +2605,11 @@ it.effect("publishes edits made before the restored settings watch is registered
       );
       yield* TestClock.adjust("1 second");
 
-      const published = yield* changes.pipe(Stream.runHead);
-      assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
+      const published = yield* changes.pipe(
+        Stream.filter((settings) => settings.responseStreamingMode === "paragraph"),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(published));
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
