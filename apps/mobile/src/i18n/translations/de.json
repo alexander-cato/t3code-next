@@ -14571,5 +14571,7 @@
   "0fffdb73d513d796": "Veröffentlicht",
   "0a8b3d4c29fb5388": ["Phase: ", ["name"], ", Schritt ", ["step"], " von ", ["steps"]],
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
-  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
+  "c6bef9b8089a7e6a": "Konto bei Nutzungslimits wechseln",
+  "c882f6a0d0c2f951": "Mit einem anderen angemeldeten Konto für denselben Anbieter und dasselbe Modell fortfahren, wenn dort Kontingent verfügbar ist."
 }
