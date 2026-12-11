@@ -386,7 +386,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    sourceAnchor?: AssistantCitationSourceAnchor,
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
@@ -3118,11 +3118,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focus?: boolean;
     },
   ): boolean => {
-    if (
-      text.length === 0 ||
-      !canInsertComposerText ||
-      (options?.citationCommentAnchor && !composerEditorRef.current)
-    ) {
+    if (text.length === 0 || !canInsertComposerText) {
       return false;
     }
     if (options?.clipboardPaste) {
@@ -3890,12 +3886,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text);
       },
-      citeAssistantText: (citation, sourceAnchor) =>
-        insertComposerTextStable(
-          formatAssistantCitationForComposer(citation, citation.comment),
-          "cursor",
-          { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
-        ),
+      citeAssistantText: (citation, sourceAnchor) => {
+        if (pendingUserInputs.length > 0 || !composerEditorRef.current) return false;
+        return insertComposerTextStable(formatAssistantCitationForComposer(citation), "cursor", {
+          ensureLeadingBoundary: true,
+          ...(sourceAnchor ? { citationCommentAnchor: sourceAnchor } : {}),
+        });
+      },
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;

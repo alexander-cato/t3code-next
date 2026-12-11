@@ -24142,5 +24142,8 @@
     ]
   ],
   "6dc9750828d5f55c": ["Orkestrerare · ", ["phase"]],
-  "27e895c119b62bf9": "Projektaktivitet"
+  "27e895c119b62bf9": "Projektaktivitet",
+  "c0bfe9fb5b1a6799": "Tryck på Tab för att välja vart citatet ska läggas till. Tryck på F6 för fler åtgärder. Tryck på Enter för att lägga till det i ett utkast. Använd Skift+Enter för en ny rad och Esc för att avbryta.",
+  "2c9688a7e941d0c6": "Kopiera citat",
+  "232dc0f8100109e8": "Lägg till i utkast"
 }

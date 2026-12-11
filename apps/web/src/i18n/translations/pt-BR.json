@@ -24304,5 +24304,8 @@
     ]
   ],
   "6dc9750828d5f55c": ["Orquestrador · ", ["phase"]],
-  "27e895c119b62bf9": "Atividade do projeto"
+  "27e895c119b62bf9": "Atividade do projeto",
+  "c0bfe9fb5b1a6799": "Pressione Tab para mudar o destino da citação. Pressione F6 para acessar mais ações. Pressione Enter para adicioná-la a um rascunho. Use Shift+Enter para inserir uma nova linha e Esc para cancelar.",
+  "2c9688a7e941d0c6": "Copiar citação",
+  "232dc0f8100109e8": "Adicionar ao rascunho"
 }
