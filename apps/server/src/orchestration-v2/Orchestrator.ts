@@ -2767,6 +2767,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
+      if (threadDispatch.hasTerminalHandoff(threadId)) return;
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
@@ -18548,6 +18549,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
+    }
+
+    const handoffThreadId =
+      command.type === "thread.fork" || command.type === "thread.merge_back"
+        ? command.sourceThreadId
+        : commandThreadId(command);
+    if (
+      threadDispatch.hasTerminalHandoff(handoffThreadId) &&
+      (command.type === "message.dispatch" ||
+        command.type === "thread.fork" ||
+        command.type === "thread.merge_back" ||
+        command.type === "checkpoint.rollback" ||
+        command.type === "prepared-run.retry" ||
+        command.type === "queued-run.start" ||
+        command.type === "thread.model-selection.set" ||
+        command.type === "provider.switch")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Exit the CLI agent before continuing this chat.",
+      });
     }
 
     if (observedThreadSequence !== undefined) {

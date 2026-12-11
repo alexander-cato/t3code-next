@@ -257,6 +257,27 @@ export const TerminalOpenInput = Schema.Struct({
 });
 export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
+export const TERMINAL_CHAT_HANDOFF_ID = "chat-cli";
+export const TERMINAL_CLI_ID_PREFIX = "cli-";
+
+export const TerminalLaunchAgentInput = Schema.Struct({
+  ...TerminalSessionInput.fields,
+  agent: Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("command"),
+      executable: TrimmedNonEmptyStringSchema.check(
+        Schema.isMaxLength(4096),
+        Schema.isPattern(/^[^\0]+$/u),
+      ),
+      args: Schema.Array(
+        Schema.String.check(Schema.isMaxLength(8192), Schema.isPattern(/^[^\0]*$/u)),
+      ).check(Schema.isMaxLength(64)),
+    }),
+    Schema.Struct({ type: Schema.Literal("resume") }),
+  ]),
+});
+export type TerminalLaunchAgentInput = typeof TerminalLaunchAgentInput.Type;
+
 export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   // The viewer can skip a discarded prefix using the snapshot's parser state.
@@ -641,6 +662,27 @@ export class TerminalProcessChangedError extends Schema.TaggedError<TerminalProc
   "TerminalProcessChangedError",
   {},
 ) {}
+
+export class TerminalAgentLaunchError extends Schema.TaggedError<TerminalAgentLaunchError>()(
+  "TerminalAgentLaunchError",
+  {
+    reason: Schema.Literals(["unavailable", "busy", "already-open", "startup"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unavailable":
+        return "This thread has no supported CLI session to open.";
+      case "busy":
+        return "Wait for the chat and its queued or background work to finish before opening its CLI session.";
+      case "already-open":
+        return "This chat session is already open in a terminal.";
+      case "startup":
+        return "Could not start the CLI agent. Check that the executable is installed on the host.";
+    }
+  }
+}
 
 export const TerminalError = Schema.Union([
   TerminalCwdError,

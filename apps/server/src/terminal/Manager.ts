@@ -33,6 +33,9 @@ import {
   type TerminalEvent,
   type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
+  TerminalAgentLaunchError,
+  TERMINAL_CHAT_HANDOFF_ID,
+  TERMINAL_CLI_ID_PREFIX,
   type TerminalObserveInput,
   type TerminalResizeInput,
   type ResourceMonitorProcessTableEntry,
@@ -204,6 +207,12 @@ export class TerminalManager extends Context.Service<
       options?: { readonly closeOnInterrupt?: boolean },
     ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
+    readonly openAgent: (
+      input: TerminalOpenInput,
+      command: { readonly executable: string; readonly args: ReadonlyArray<string> },
+      onExit?: () => void,
+    ) => Effect.Effect<TerminalSessionSnapshot, TerminalError | TerminalAgentLaunchError>;
+
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
 
     /**
@@ -321,6 +330,12 @@ const resizePtyProcess = (
 export interface ShellCandidate {
   shell: string;
   args?: string[];
+  agent?: boolean;
+}
+
+interface TerminalAgentProcess {
+  readonly command: { readonly executable: string; readonly args: ReadonlyArray<string> };
+  readonly onExit: (() => void) | undefined;
 }
 
 interface TerminalStartInput {
@@ -376,6 +391,7 @@ interface TerminalSessionState {
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
   runtimeUnsetEnv: ReadonlyArray<string>;
   stopOnSettle: boolean;
+  readonly agentLabel?: string;
   startupError: string | null;
 }
 
@@ -458,6 +474,7 @@ function normalizeChildCommandName(raw: string, platform: NodeJS.Platform): stri
 }
 
 function terminalWireLabel(session: TerminalSessionState): string {
+  if (session.agentLabel) return truncateTerminalWireLabel(session.agentLabel);
   if (session.hasRunningSubprocess && session.childCommandLabel) {
     const trimmed = session.childCommandLabel.trim();
     if (trimmed.length > 0) {
@@ -828,7 +845,7 @@ function windowsCmdPath(env: NodeJS.ProcessEnv): string {
 }
 
 function formatShellCandidate(candidate: ShellCandidate): string {
-  if (!candidate.args || candidate.args.length === 0) return candidate.shell;
+  if (candidate.agent || !candidate.args || candidate.args.length === 0) return candidate.shell;
   return `${candidate.shell} ${candidate.args.join(" ")}`;
 }
 
@@ -3402,7 +3419,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         args: candidate.args ?? [],
         name: "terminal",
         env: spawnEnv,
-        survivesRestart: true,
+        survivesRestart: candidate.agent !== true,
       })
       .pipe(withShellPreparationTimeout);
 
@@ -3443,6 +3460,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     session: TerminalSessionState,
     input: TerminalStartInput,
     eventType: "started" | "restarted",
+    agent?: TerminalAgentProcess,
   ) {
     yield* stopProcess(session);
     yield* Effect.annotateCurrentSpan({
@@ -3479,15 +3497,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
         Effect.andThen(
           Effect.gen(function* () {
-            const shellCandidates = yield* resolveShellCandidates(
-              shellResolver,
-              platform,
-              baseEnv,
-              session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
-            ).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              withShellPreparationTimeout,
-            );
+            const shellCandidates = agent
+              ? [{ shell: agent.command.executable, args: [...agent.command.args], agent: true }]
+              : yield* resolveShellCandidates(
+                  shellResolver,
+                  platform,
+                  baseEnv,
+                  session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+                ).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  withShellPreparationTimeout,
+                );
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
               session.runtimeEnv,
@@ -3532,6 +3552,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             }
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
+            if (agent?.onExit) ptyProcess.onExit(agent.onExit);
             startedShell = spawnResult.shellLabel;
 
             const processPid = ptyProcess.pid;
@@ -3899,6 +3920,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const openWithWorkspaceLease = Effect.fn("terminal.openLocked")(function* (
     requestedInput: TerminalOpenInput & LaunchEnvironmentUnset,
+    agent?: TerminalAgentProcess,
   ) {
     const terminalId = requestedInput.terminalId;
     yield* assertValidCwd(requestedInput.cwd);
@@ -3971,6 +3993,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
+        ...(agent
+          ? { agentLabel: normalizeChildCommandName(agent.command.executable, platform) ?? "CLI" }
+          : {}),
       };
 
       const createdSession = session;
@@ -3991,6 +4016,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               rows,
             },
             "started",
+            agent,
           ),
         ),
         Effect.uninterruptible,
@@ -3999,6 +4025,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
 
     const liveSession = existing;
+    if (liveSession.agentLabel) return liveSession;
     if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
     const nextRuntimeUnsetEnv = normalizedRuntimeUnsetEnv(input.unsetEnv, platform);
@@ -4074,8 +4101,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
 
-  const open: TerminalManager["Service"]["open"] = (input, options) =>
-    withThreadLock(
+  // Reattaching a stopped or lost CLI may show its exit, but only a launch can start a new CLI.
+  const isCliTerminal = (terminalId: string) =>
+    terminalId === TERMINAL_CHAT_HANDOFF_ID || terminalId.startsWith(TERMINAL_CLI_ID_PREFIX);
+
+  const open: TerminalManager["Service"]["open"] = (input, options) => {
+    if (isCliTerminal(input.terminalId)) {
+      return withThreadLock(
+        input.threadId,
+        requireSession(input.threadId, input.terminalId).pipe(
+          Effect.map((session) => snapshot(session)),
+        ),
+      );
+    }
+    return withThreadLock(
       input.threadId,
       resolveLaunchInputEnvironment(input).pipe(
         Effect.flatMap(openLocked),
@@ -4086,6 +4125,31 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           : (effect) => effect,
       ),
     );
+  };
+
+  const openAgent: TerminalManager["Service"]["openAgent"] = Effect.fn("TerminalManager.openAgent")(
+    function* (input, command, onExit) {
+      return yield* withThreadLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const state = yield* readManagerState;
+          const existing = state.sessions.get(toSessionKey(input.threadId, input.terminalId));
+          if (existing && (!existing.agentLabel || existing.process !== null)) {
+            return yield* new TerminalAgentLaunchError({ reason: "already-open" });
+          }
+          if (existing) yield* closeSession(input.threadId, input.terminalId, false);
+          const resolvedInput = yield* resolveLaunchInputEnvironment(input);
+          return yield* withTerminalLease(
+            path.resolve(input.worktreePath ?? input.cwd),
+            openWithWorkspaceLease(resolvedInput, { command, onExit }).pipe(
+              Effect.scoped,
+              Effect.map((session) => snapshot(session)),
+            ),
+          );
+        }),
+      );
+    },
+  );
 
   const getShell = Effect.fn("terminal.getShell")(function* (input: TerminalObserveInput) {
     const session = yield* requireSession(input.threadId, input.terminalId);
@@ -4104,7 +4168,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (input.resume && closedSessionKeys.has(toSessionKey(input.threadId, terminalId))) {
         return null;
       }
-      if (!input.cwd) {
+      if (!input.cwd || isCliTerminal(terminalId)) {
         return yield* new TerminalSessionLookupError({
           threadId: input.threadId,
           terminalId,
@@ -4125,7 +4189,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const targetCols = input.cols ?? session.cols;
     const targetRows = input.rows ?? session.rows;
 
-    if (!input.resume && !session.process && input.cwd && input.restartIfNotRunning === true) {
+    if (
+      !session.agentLabel &&
+      !input.resume &&
+      !session.process &&
+      input.cwd &&
+      input.restartIfNotRunning === true
+    ) {
       const resolvedInput = yield* resolveLaunchInputEnvironment({
         ...input,
         terminalId,
@@ -4978,6 +5048,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     observeStream,
     resyncStream,
     write,
+    openAgent,
     writeAuthorized,
     resize,
     clear,

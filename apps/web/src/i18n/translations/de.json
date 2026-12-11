@@ -24783,5 +24783,15 @@
   "7d3c7ef962168c9b": "Zurück zum rechten Bereich",
   "d51abfdfc9026b8f": "Nach rechts teilen",
   "327103db9e1d1116": "Nach unten teilen",
-  "84010afa83e4377a": "Ablegen, um darunter zu öffnen"
+  "84010afa83e4377a": "Ablegen, um darunter zu öffnen",
+  "a8b9d25cafde8e7e": "Der CLI-Agent konnte nicht gestartet werden.",
+  "e441403e330fe961": "CLI-Agenten",
+  "8d0ed1fc4b1b85a2": "CLI-Sitzung anzeigen",
+  "c68f9d6aada675e8": "Diesen Chat in Claude Code fortsetzen",
+  "55cfa899a17b52e2": "CLI-Agenten",
+  "543f8dd5e174b4e3": "Führen Sie einen in dieser Umgebung installierten Befehl im Terminal des Threads aus.",
+  "5ff100e1bd383191": "Beenden Sie Claude Code, um hier fortzufahren. Claude Code verwendet eigene Berechtigungseinstellungen und speichert seine Beiträge im Terminalverlauf.",
+  "7fb21b372f627651": "Ausführbare Datei",
+  "6c3e4dd0114bc890": "Argumente (eines pro Zeile)",
+  "ea0b194f695a88ec": "CLI-Agent starten"
 }

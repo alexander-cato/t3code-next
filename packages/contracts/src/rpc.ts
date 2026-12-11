@@ -376,6 +376,8 @@ import {
   TerminalError,
   TerminalMetadataStreamEvent,
   TerminalOpenInput,
+  TerminalLaunchAgentInput,
+  TerminalAgentLaunchError,
   TerminalResizeInput,
   TerminalSessionSnapshot,
   TerminalWriteInput,
@@ -695,6 +697,7 @@ export const WS_METHODS = {
   reviewGetBlame: "review.getBlame",
 
   terminalOpen: "terminal.open",
+  terminalLaunchAgent: "terminal.launchAgent",
   terminalAttach: "terminal.attach",
   terminalObserve: "terminal.observe",
   terminalWrite: "terminal.write",
@@ -2367,6 +2370,12 @@ const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
 });
 
+const WsTerminalLaunchAgentRpc = Rpc.make(WS_METHODS.terminalLaunchAgent, {
+  payload: TerminalLaunchAgentInput,
+  success: TerminalSessionSnapshot,
+  error: Schema.Union([TerminalAgentLaunchError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalAttachRpc = Rpc.make(WS_METHODS.terminalAttach, {
   payload: TerminalAttachInput,
   success: TerminalAttachStreamEvent,
@@ -3363,6 +3372,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetDiffFileContentsRpc,
   WsReviewGetBlameRpc,
   WsTerminalOpenRpc,
+  WsTerminalLaunchAgentRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,
   WsTerminalWriteRpc,

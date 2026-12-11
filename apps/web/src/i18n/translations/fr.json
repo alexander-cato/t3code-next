@@ -24831,5 +24831,15 @@
   "7d3c7ef962168c9b": "Replacer dans le volet droit",
   "d51abfdfc9026b8f": "Scinder à droite",
   "327103db9e1d1116": "Scinder en dessous",
-  "84010afa83e4377a": "Déposer pour ouvrir en dessous"
+  "84010afa83e4377a": "Déposer pour ouvrir en dessous",
+  "a8b9d25cafde8e7e": "Impossible de lancer l’agent en ligne de commande.",
+  "e441403e330fe961": "Agents en ligne de commande",
+  "8d0ed1fc4b1b85a2": "Afficher la session en ligne de commande",
+  "c68f9d6aada675e8": "Continuer cette conversation dans Claude Code",
+  "55cfa899a17b52e2": "Agents en ligne de commande",
+  "543f8dd5e174b4e3": "Exécutez une commande installée dans cet environnement depuis le terminal de la conversation.",
+  "5ff100e1bd383191": "Quittez Claude Code pour reprendre ici. Claude Code utilise ses propres autorisations et conserve ses échanges dans l’historique du terminal.",
+  "7fb21b372f627651": "Exécutable",
+  "6c3e4dd0114bc890": "Arguments (un par ligne)",
+  "ea0b194f695a88ec": "Lancer l’agent"
 }

@@ -24714,5 +24714,15 @@
   "7d3c7ef962168c9b": "Voltar ao painel direito",
   "d51abfdfc9026b8f": "Dividir à direita",
   "327103db9e1d1116": "Dividir abaixo",
-  "84010afa83e4377a": "Solte para abrir abaixo"
+  "84010afa83e4377a": "Solte para abrir abaixo",
+  "a8b9d25cafde8e7e": "Não foi possível iniciar o agente de CLI.",
+  "e441403e330fe961": "Agentes de CLI",
+  "8d0ed1fc4b1b85a2": "Mostrar sessão de CLI",
+  "c68f9d6aada675e8": "Continuar este chat no Claude Code",
+  "55cfa899a17b52e2": "Agentes de CLI",
+  "543f8dd5e174b4e3": "Execute um comando instalado neste ambiente no terminal da conversa.",
+  "5ff100e1bd383191": "Saia do Claude Code para retomar aqui. O Claude Code usa suas próprias permissões e mantém os turnos no histórico do terminal.",
+  "7fb21b372f627651": "Executável",
+  "6c3e4dd0114bc890": "Argumentos (um por linha)",
+  "ea0b194f695a88ec": "Iniciar agente de CLI"
 }

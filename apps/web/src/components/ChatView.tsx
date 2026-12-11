@@ -1,3 +1,4 @@
+import { CliAgentLauncher } from "./chat/CliAgentLauncher";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -4226,6 +4227,18 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              cliAgentControl={
+                canOperateTerminal && isServerThread && activeThreadRef && activeProject ? (
+                  <CliAgentLauncher
+                    key={activeThreadRef.threadId}
+                    threadRef={activeThreadRef}
+                    canResume={
+                      selectedProvider === "claudeAgent" &&
+                      activeThreadShell?.activeProviderThreadId != null
+                    }
+                  />
+                ) : null
+              }
               accountControl={
                 selectedProviderEntry && !showProviderSubagentBar ? (
                   <ThreadAccountMenu
