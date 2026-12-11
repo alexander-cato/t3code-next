@@ -15557,5 +15557,15 @@
     ]
   ],
   "069c70601b56ee6a": "Otwórz centrum koordynatora",
-  "6dc9750828d5f55c": ["Orkiestrator · ", ["phase"]]
+  "6dc9750828d5f55c": ["Orkiestrator · ", ["phase"]],
+  "8ed925e35d24797d": "Pull requesty projektu",
+  "8eb94ba079b2d259": "Połącz się ze środowiskiem tego projektu, aby przeglądać pull requesty.",
+  "6f0e108a57a89d78": "Pull requesty są niedostępne",
+  "7b0aa21dde485b57": "Otwarte",
+  "d60b6b409d88cae5": "Scalone",
+  "cc61c0e08d01bcfe": "Wszystkie",
+  "565c8d59be70e5db": ["Dodano do czatu: ", ["pullRequest"]],
+  "605daa590068c38d": ["Dodaj ", ["pullRequest"], " do czatu"],
+  "21c096e50efc3fe4": "W tym projekcie nie skonfigurowano repozytorium dla pull requestów.",
+  "9c5012ffad51f359": "Brak pull requestów"
 }
