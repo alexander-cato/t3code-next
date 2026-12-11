@@ -1,7 +1,7 @@
 // T3 Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ProjectId, ResolvedMcpServer } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -27,6 +27,7 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
     detail: Schema.String,
     /** T3 refused where the server sends its sign-in; no other client may sign it in either. */
     untrusted: Schema.optional(Schema.Boolean),
+    stale: Schema.optional(Schema.Boolean),
     /** The authorization server refused the grant or client; retrying won't help. */
     rejected: Schema.optional(Schema.Boolean),
   },
@@ -72,6 +73,7 @@ interface Discovery {
 }
 
 interface PendingSignIn {
+  readonly projectId: ProjectId | null;
   readonly startedAt: number;
   readonly configuredClient: boolean;
   readonly state: string;
@@ -148,10 +150,14 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+const urlOf = (server: ResolvedMcpServer) =>
+  server.transport.type === "http" ? server.transport.url : undefined;
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
   configuredOAuth(server)?.clientSecret?.value || undefined;
+const grantNamespace = (server: ResolvedMcpServer) =>
+  server.transport.type === "http" ? server.transport.gateway?.native?.grant : undefined;
 
 /**
  * Where a client from settings may sign in: the issuer pinned in settings, else, when it has a
@@ -197,6 +203,15 @@ const grantMatches = (
   return configured?.clientId === grant.clientId && configuredIssuerAllowed(server, grant.issuer);
 };
 
+const attemptMatches = (server: ResolvedMcpServer, attempt: PendingSignIn) =>
+  attempt.url === urlOf(server) &&
+  grantMatches(server, {
+    configuredClient: attempt.configuredClient,
+    clientId: attempt.clientId,
+    issuer: attempt.discovery.issuer,
+    tokenEndpoint: attempt.discovery.tokenEndpoint,
+  });
+
 function discoveryFrom(
   issuer: string,
   protectedResource: Readonly<Record<string, unknown>> | undefined,
@@ -236,16 +251,28 @@ function discoveryFrom(
   };
 }
 
+export interface SignInScope {
+  readonly projectId: ProjectId | null;
+  readonly commit: (
+    write: Effect.Effect<void, McpClientOAuthError>,
+  ) => Effect.Effect<void, McpClientOAuthError>;
+}
+
+const environmentSignIn: SignInScope = { projectId: null, commit: (write) => write };
+type GrantMatch = (server: ResolvedMcpServer) => boolean;
+
 export class McpClientOAuth extends Context.Service<
   McpClientOAuth,
   {
     /** The page to approve on. Its redirect is a loopback address the user pastes back. */
     readonly start: (
       server: ResolvedMcpServer,
+      scope?: SignInScope,
     ) => Effect.Effect<{ readonly authorizationUrl: string }, McpClientOAuthError>;
     readonly complete: (
       server: ResolvedMcpServer,
       callbackUrl: string,
+      scope?: SignInScope,
     ) => Effect.Effect<void, McpClientOAuthError>;
     /**
      * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
@@ -260,8 +287,17 @@ export class McpClientOAuth extends Context.Service<
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
-    /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
-    readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
+    /** Removes the grant only if it belongs to this registration. */
+    readonly signOut: (
+      server: ResolvedMcpServer,
+      projectId?: ProjectId | null,
+    ) => Effect.Effect<GrantMatch | undefined, McpClientOAuthError>;
+    /** Cleans up a saved config change without invalidating the other scopes using this key. */
+    readonly pruneGrant: (
+      server: ResolvedMcpServer,
+      retainFor: ReadonlyArray<ResolvedMcpServer>,
+      retiredProject?: ProjectId | null,
+    ) => Effect.Effect<GrantMatch | undefined, McpClientOAuthError>;
   }
 >()("t3/mcp/McpClientOAuth") {}
 
@@ -276,19 +312,24 @@ const make = Effect.gen(function* () {
   const refreshLock = yield* KeyedLock.make<string>();
   /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
   const unsaved = new Map<string, StoredToken>();
-  /** Sign-outs per server, so a start that began before one never publishes its attempt. */
-  const signOuts = new Map<string, number>();
+  const discovering = new Set<{
+    readonly key: string;
+    readonly projectId: ProjectId | null;
+    cancelled: boolean;
+  }>();
 
   // Name and URL: two projects can give one name different servers, each with its own grant.
   const keyOf = (server: ResolvedMcpServer) =>
     digest
       .digestHex(
         Digest.sha256,
-        new TextEncoder().encode(`${server.name}\u0000${urlOf(server) ?? ""}`),
+        new TextEncoder().encode(
+          `${server.name}\u0000${urlOf(server) ?? ""}${
+            grantNamespace(server) !== undefined ? `\u0000${grantNamespace(server)}` : ""
+          }`,
+        ),
       )
       .pipe(Effect.map((hex) => `mcp-client-oauth-${hex.slice(0, 32)}`));
-  const urlOf = (server: ResolvedMcpServer) =>
-    server.transport.type === "http" ? server.transport.url : undefined;
   const fail = (server: ResolvedMcpServer, detail: string) =>
     new McpClientOAuthError({ server: server.name, detail });
   const refuseTrust = (server: ResolvedMcpServer) =>
@@ -380,18 +421,20 @@ const make = Effect.gen(function* () {
     return value;
   });
 
+  const readGrant = Effect.fn("McpClientOAuth.readGrant")(function* (key: string) {
+    const held = unsaved.get(key);
+    if (held !== undefined) return Option.some(held);
+    return Option.flatMap(yield* store.get(key), (value) =>
+      decodeStored(new TextDecoder().decode(value)),
+    );
+  });
   const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
-    const held = unsaved.get(key);
-    const stored =
-      held !== undefined
-        ? Option.some(held)
-        : Option.flatMap(
-            yield* store.get(key).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>())),
-            (value) => decodeStored(new TextDecoder().decode(value)),
-          );
-    return stored.pipe(
-      Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
+    return yield* readGrant(key).pipe(
+      Effect.orElseSucceed(() => Option.none<StoredToken>()),
+      Effect.map(
+        Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
+      ),
     );
   });
   const writeStored = Effect.fn("McpClientOAuth.writeStored")(function* (
@@ -484,9 +527,10 @@ const make = Effect.gen(function* () {
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
   });
 
-  const start = Effect.fn("McpClientOAuth.start")(function* (server: ResolvedMcpServer) {
-    const key = yield* keyOf(server);
-    const signOutsAtStart = signOuts.get(key) ?? 0;
+  const prepareSignIn = Effect.fn("McpClientOAuth.prepareSignIn")(function* (
+    server: ResolvedMcpServer,
+    projectId: ProjectId | null,
+  ) {
     const url = urlOf(server);
     if (url === undefined) {
       return yield* fail(server, `${server.name} runs locally; it has no sign-in.`);
@@ -536,11 +580,8 @@ const make = Effect.gen(function* () {
       params.set("prompt", "consent");
     }
     const startedAt = yield* Clock.currentTimeMillis;
-    // Checked and published with nothing in between, so a sign-out can't land between the two.
-    if ((signOuts.get(key) ?? 0) !== signOutsAtStart) {
-      return yield* fail(server, `Start the sign-in to ${server.name} again.`);
-    }
-    pending.set(key, {
+    const attempt: PendingSignIn = {
+      projectId,
       startedAt,
       configuredClient: registered !== undefined,
       state,
@@ -550,28 +591,57 @@ const make = Effect.gen(function* () {
       issuedClientSecret: client.issuedClientSecret,
       discovery,
       url,
-    });
-    return { authorizationUrl: authorization.toString() };
+    };
+    return { attempt, authorizationUrl: authorization.toString() };
+  });
+
+  const start = Effect.fn("McpClientOAuth.start")(function* (
+    server: ResolvedMcpServer,
+    scope: SignInScope = environmentSignIn,
+  ) {
+    const key = yield* keyOf(server);
+    const discovery = { key, projectId: scope.projectId, cancelled: false };
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => discovering.add(discovery)),
+      () =>
+        Effect.gen(function* () {
+          const { attempt, authorizationUrl } = yield* prepareSignIn(server, scope.projectId);
+          yield* scope.commit(
+            Effect.suspend(() => {
+              if (discovery.cancelled) {
+                return Effect.fail(
+                  new McpClientOAuthError({
+                    server: server.name,
+                    detail: `Start the sign-in to ${server.name} again.`,
+                    stale: true,
+                  }),
+                );
+              }
+              pending.set(key, attempt);
+              return Effect.void;
+            }),
+          );
+          return { authorizationUrl };
+        }),
+      () => Effect.sync(() => void discovering.delete(discovery)),
+    );
   });
 
   const complete = Effect.fn("McpClientOAuth.complete")(function* (
     server: ResolvedMcpServer,
     callbackUrl: string,
+    scope: SignInScope = environmentSignIn,
   ) {
     const key = yield* keyOf(server);
     const attempt = pending.get(key);
     const now = yield* Clock.currentTimeMillis;
-    // The attempt must still be fresh, for the same URL, client and trusted issuer.
+    if (attempt !== undefined && attempt.projectId !== scope.projectId) {
+      return yield* fail(server, `Start the sign-in to ${server.name} again.`);
+    }
     if (
       attempt === undefined ||
       now - attempt.startedAt > PENDING_TTL_MS ||
-      attempt.url !== urlOf(server) ||
-      !grantMatches(server, {
-        configuredClient: attempt.configuredClient,
-        clientId: attempt.clientId,
-        issuer: attempt.discovery.issuer,
-        tokenEndpoint: attempt.discovery.tokenEndpoint,
-      })
+      !attemptMatches(server, attempt)
     ) {
       // A newer attempt stored meanwhile stays: only this one is stale.
       if (pending.get(key) === attempt) pending.delete(key);
@@ -635,19 +705,21 @@ const make = Effect.gen(function* () {
     };
     // Under the refresh lock: a refresh already running must not overwrite the new grant. The
     // attempt must still be the current one, or a sign-out or a newer sign-in came meanwhile.
-    yield* refreshLock.withLock(
-      key,
-      Effect.gen(function* () {
-        if (pending.get(key) !== attempt) {
-          return yield* fail(server, `Start the sign-in to ${server.name} again.`);
-        }
-        yield* writeStored(server, grant).pipe(
-          Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
-        );
-        unsaved.delete(key);
-        // A newer sign-in may have started while this one saved; leave its attempt alone.
-        if (pending.get(key) === attempt) pending.delete(key);
-      }),
+    yield* scope.commit(
+      refreshLock.withLock(
+        key,
+        Effect.gen(function* () {
+          if (pending.get(key) !== attempt) {
+            return yield* fail(server, `Start the sign-in to ${server.name} again.`);
+          }
+          yield* writeStored(server, grant).pipe(
+            Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
+          );
+          unsaved.delete(key);
+          // A newer sign-in may have started while this one saved; leave its attempt alone.
+          if (pending.get(key) === attempt) pending.delete(key);
+        }),
+      ),
     );
   });
 
@@ -778,24 +850,80 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
+  const invalidateAttempts = (key: string, projectId: ProjectId | null) => {
+    for (const discovery of discovering) {
+      if (discovery.key === key && discovery.projectId === projectId) discovery.cancelled = true;
+    }
+    if (pending.get(key)?.projectId === projectId) pending.delete(key);
+  };
+
+  const removeGrant = (key: string) =>
+    store.remove(key).pipe(Effect.tap(() => Effect.sync(() => void unsaved.delete(key))));
+
+  const servedByGrant =
+    (server: ResolvedMcpServer, stored: StoredToken): GrantMatch =>
+    (candidate) =>
+      candidate.name === server.name &&
+      urlOf(candidate) === stored.url &&
+      grantNamespace(candidate) === grantNamespace(server) &&
+      grantMatches(candidate, stored);
+
+  const signOut = Effect.fn("McpClientOAuth.signOut")(function* (
+    server: ResolvedMcpServer,
+    projectId: ProjectId | null = null,
+  ) {
     const key = yield* keyOf(server);
-    yield* refreshLock.withLock(
-      key,
-      Effect.gen(function* () {
-        signOuts.set(key, (signOuts.get(key) ?? 0) + 1);
-        pending.delete(key);
-        // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
-        yield* store
-          .remove(key)
-          .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
-        // Only now: if the removal failed, a rotated grant held here is still the current one.
-        unsaved.delete(key);
-      }),
-    );
+    return yield* refreshLock
+      .withLock(
+        key,
+        Effect.gen(function* () {
+          invalidateAttempts(key, projectId);
+          const stored = yield* readGrant(key);
+          if (
+            Option.isSome(stored) &&
+            stored.value.url === urlOf(server) &&
+            grantMatches(server, stored.value)
+          ) {
+            yield* removeGrant(key);
+            return servedByGrant(server, stored.value);
+          }
+        }),
+      )
+      .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
+  const pruneGrant = Effect.fn("McpClientOAuth.pruneGrant")(function* (
+    server: ResolvedMcpServer,
+    retainFor: ReadonlyArray<ResolvedMcpServer>,
+    retiredProject?: ProjectId | null,
+  ) {
+    const key = yield* keyOf(server);
+    return yield* refreshLock
+      .withLock(
+        key,
+        Effect.gen(function* () {
+          if (retiredProject !== undefined) invalidateAttempts(key, retiredProject);
+          const stored = yield* readGrant(key);
+          if (Option.isNone(stored)) return undefined;
+          const matches = servedByGrant(server, stored.value);
+          if (!retainFor.some(matches)) {
+            yield* removeGrant(key);
+            return matches;
+          }
+        }),
+      )
+      .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
+  });
+
+  return McpClientOAuth.of({
+    start,
+    complete,
+    status,
+    accessToken,
+    holdsToken,
+    signOut,
+    pruneGrant,
+  });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make).pipe(Layer.provide(FetchHttpClient.layer));

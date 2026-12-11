@@ -616,7 +616,7 @@ it.live("refuses every request it can't tie to the routed session and current se
 
 it.live("ends open streams when the credential is revoked or settings change", () =>
   Effect.gen(function* () {
-    const { route, services, gateway, servers } = yield* setup;
+    const { route, services, gateway, servers, logs } = yield* setup;
     yield* route();
     const { handler } = yield* handlerFor(services, { enabled: true, servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
@@ -632,13 +632,34 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* gateway.policyChanged;
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
 
-    // A sign-out ends only that server's relays.
+    // A sign-out ends only relays that can use the removed grant.
     const kept = yield* openHeldStream(handler);
-    yield* gateway.serverChanged("docs");
     const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+    assert.strictEqual(logs.transport.type, "http");
+    if (logs.transport.type !== "http") return;
+    const different: ResolvedMcpServer = {
+      ...logs,
+      transport: { ...logs.transport, url: logs.transport.url + "/other", gateway: {} },
+    };
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadB,
+      credentialId: "credential-b",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-b",
+      tools: agentTools([different], []),
+    });
+    const otherRelay = yield* gateway.upstream(scopeOf(threadB, "credential-b"), "logs");
+    const oauth = Context.get(services, McpClientOAuth.McpClientOAuth);
+    const unrelated = yield* oauth.signOut(different);
+    assert.isUndefined(unrelated);
     assert.isTrue(yield* relay!.active);
-    yield* gateway.serverChanged("logs");
+    const removed = yield* oauth.signOut(logs);
+    assert.isDefined(removed);
+    yield* gateway.grantRemoved(removed!);
     assert.isFalse(yield* relay!.active);
+    assert.isTrue(yield* otherRelay!.active);
     assert.isTrue((yield* Effect.promise(() => kept.reader.read())).done);
   }).pipe(Effect.scoped),
 );
@@ -747,4 +768,45 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "relays a gateway-managed server with its stored header and pauses it when Labs turns off",
+  () =>
+    Effect.gen(function* () {
+      const upstream = yield* mockUpstream;
+      const services = yield* Layer.build(shared);
+      const gateway = Context.get(services, McpGateway.McpGateway);
+      const server: ResolvedMcpServer = {
+        name: "docs",
+        transport: {
+          type: "http",
+          url: `${upstream.base}/mcp`,
+          headers: [{ name: "Authorization", value: "Bearer fixture-header", sensitive: true }],
+          gateway: {},
+        },
+      };
+      const route = (enabled: boolean) =>
+        gateway.route({
+          enabled,
+          providerInstanceId: claude,
+          threadId: threadA,
+          credentialId: "credential-a",
+          endpoint: "http://127.0.0.1:3773/mcp",
+          authorizationHeader: "Bearer session-a",
+          tools: agentTools([server], []),
+        });
+      const prepared = yield* route(true);
+      assert.include(JSON.stringify(prepared), "/mcp/up/docs");
+      assert.notInclude(JSON.stringify(prepared), "fixture-header");
+      const { handler } = yield* handlerFor(services, { enabled: true, servers: [server] });
+      const response = yield* call(handler, "/mcp/up/docs", { bearer: "session-a" });
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(upstream.hits[0]?.headers.authorization, "Bearer fixture-header");
+      assert.isEmpty((yield* route(false)).servers);
+      assert.strictEqual(
+        (yield* call(handler, "/mcp/up/docs", { bearer: "session-a" })).status,
+        404,
+      );
+    }).pipe(Effect.scoped),
 );

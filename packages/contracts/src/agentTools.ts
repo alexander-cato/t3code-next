@@ -98,6 +98,11 @@ export const McpHttpTransport = Schema.Struct({
   url: TrimmedNonEmptyString,
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   oauth: Schema.optionalKey(McpServerOAuth),
+  gateway: Schema.optionalKey(
+    Schema.Struct({
+      native: Schema.optionalKey(Schema.Struct({ source: Schema.String, grant: Schema.String })),
+    }),
+  ),
 });
 export type McpHttpTransport = typeof McpHttpTransport.Type;
 
@@ -254,7 +259,7 @@ export const AgentMcpServer = Schema.Struct({
   name: Schema.String,
   /** Absent when T3 can't run it: `sse` servers predate the HTTP transport T3 speaks. */
   transport: Schema.optionalKey(McpServerTransport),
-  unsupported: Schema.optionalKey(Schema.Literal("sse")),
+  unsupported: Schema.optionalKey(Schema.Literals(["sse", "unsupported", "credential-address"])),
   /** Variables and headers whose written values the user enters again. */
   valuesToEnter: Schema.Array(Schema.String),
   /** Settings T3 keeps no place for, such as a working folder or timeouts. */
@@ -297,4 +302,93 @@ export function isSuggestedMcpServerName(name: string, candidate: string): boole
   const base = mcpServerNameBase(name);
   const suffix = Number(/-(\d+)$/.exec(candidate)?.[1]);
   return candidate === base || (suffix >= 2 && candidate === numberedMcpServerName(base, suffix));
+}
+
+export const McpServerScope = Schema.Struct({ projectId: Schema.optionalKey(ProjectId) });
+
+const McpMigrationSource = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("configured"), name: McpServerName }),
+  Schema.Struct({
+    kind: Schema.Literal("native"),
+    name: Schema.String,
+    source: AgentMcpServerSource,
+  }),
+]);
+
+export const McpMigrationInput = Schema.Struct({
+  ...McpServerScope.fields,
+  source: McpMigrationSource,
+});
+export type McpMigrationInput = typeof McpMigrationInput.Type;
+
+export const McpMigrationPreview = Schema.Struct({
+  revision: Schema.String,
+  name: McpServerName,
+  conflict: Schema.optionalKey(McpServerName),
+  project: Schema.optionalKey(Schema.String),
+  origin: Schema.String,
+  enabled: Schema.Boolean,
+  gatewayEnabled: Schema.Boolean,
+  applied: Schema.Boolean,
+  native: Schema.optionalKey(
+    Schema.Struct({
+      source: AgentMcpServerSource,
+      cutover: Schema.Literal("unavailable"),
+    }),
+  ),
+  headers: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      action: Schema.Literals(["keep", "reference", "enter"]),
+      reference: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  omitted: Schema.Array(Schema.String),
+  usesCustomOAuth: Schema.Boolean,
+});
+export type McpMigrationPreview = typeof McpMigrationPreview.Type;
+
+export const McpMigrationConfirmation = Schema.Struct({
+  ...McpMigrationInput.fields,
+  revision: Schema.String,
+});
+
+export const McpMigrationApplyInput = Schema.Struct({
+  ...McpMigrationConfirmation.fields,
+  headers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.String)),
+});
+export type McpMigrationApplyInput = typeof McpMigrationApplyInput.Type;
+
+export const McpMigrationResult = Schema.Struct({
+  name: McpServerName,
+  applied: Schema.Boolean,
+});
+export type McpMigrationResult = typeof McpMigrationResult.Type;
+
+export class McpMigrationError extends Schema.TaggedError<
+  McpMigrationError,
+  { readonly brand: unique symbol }
+>()("McpMigrationError", { message: TrimmedNonEmptyString }) {}
+
+export const McpServerSaveInput = Schema.Struct({
+  ...McpServerScope.fields,
+  name: McpServerName,
+  config: Schema.NullOr(McpServerConfig),
+});
+export type McpServerSaveInput = typeof McpServerSaveInput.Type;
+
+/** Display only the origin, since endpoint paths and parameters can contain credentials. */
+export function mcpGatewayMigrationOrigin(url: string): string | undefined {
+  if (!URL.canParse(url) || url.includes("${")) return undefined;
+  const parsed = new URL(url);
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return undefined;
+  const host = parsed.hostname;
+  const loopback =
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) ||
+    host === "[::1]";
+  return parsed.protocol === "https:" || (parsed.protocol === "http:" && loopback)
+    ? parsed.origin
+    : undefined;
 }

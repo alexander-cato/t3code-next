@@ -15,7 +15,7 @@ import {
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import * as McpServerMigration from "./mcp/McpServerMigration.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -2054,7 +2054,7 @@ export const layerWsRpc = (
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const connectors = yield* McpConnectors;
-      const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
+      const mcpMigration = yield* McpServerMigration.McpServerMigration;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const originProps = clientAnalyticsProps;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -3541,7 +3541,17 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
-        [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,
+        [WS_METHODS.mcpGatewayServers]: ({ projectId }) => mcpSignIn.gatewayServers(projectId),
+        [WS_METHODS.mcpMigrationPreview]: (input) => mcpMigration.preview(input),
+        [WS_METHODS.mcpMigrationApply]: (input) => mcpMigration.apply(input),
+        [WS_METHODS.mcpServerSave]: ({ projectId, ...input }) =>
+          mcpSignIn
+            .saveServer({
+              ...input,
+              threadId: undefined,
+              ...(projectId === undefined ? {} : { projectId }),
+            })
+            .pipe(Effect.asVoid),
         [WS_METHODS.mcpServerIcons]: () => mcpSignIn.serverIcons,
         [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
         [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
@@ -3703,7 +3713,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
-        [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+        [WS_METHODS.toolsAgentMcpServers]: ({ projectId }) => mcpMigration.discover(projectId),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined
@@ -3789,9 +3799,13 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const hooks =
+              nextPatch.mcpServers === undefined && nextPatch.projectSettingsOverrides === undefined
+                ? undefined
+                : yield* mcpSignIn.settingsWriteHooks(nextPatch);
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+              ? serverSettings.updateSettings(nextPatch, hooks)
+              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch, hooks);
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST

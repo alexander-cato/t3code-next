@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   type McpServerConfig,
   type ResolvedMcpServer,
+  type ServerSettingsPatch,
   ProjectId,
   McpServerName,
   ProviderInstanceId,
@@ -10,7 +11,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
@@ -19,6 +22,7 @@ import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Projects from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSignIn from "./McpSignIn.ts";
 
@@ -27,9 +31,16 @@ const providerThreadId = ProviderThreadId.make("provider-thread-a");
 const providerSessionId = ProviderSessionId.make("provider-session-a");
 const claude = ProviderInstanceId.make("claudeAgent");
 const input = { threadId, providerThreadId, server: McpServerName.make("logs") };
+const logs = {
+  enabled: true,
+  transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+};
 
 const harness = (options: {
   readonly enabled: boolean;
+  readonly projectId?: ProjectId;
+  readonly discoverOAuth?: Effect.Effect<void>;
+  readonly exchangeOAuth?: Effect.Effect<void>;
   /** T3's discovery finds no OAuth sign-in for the server. */
   readonly t3CantSignIn?: boolean;
   /** T3 refused where the server sends its sign-in. */
@@ -48,10 +59,21 @@ const harness = (options: {
 }) => {
   const calls = {
     t3Completed: [] as Array<string>,
+    t3Started: [] as Array<ProjectId | null>,
     native: [] as Array<string>,
     released: 0,
     reconnected: [] as Array<string>,
   };
+  const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+    mcpGatewayEnabled: options.enabled,
+    mcpServers: options.removed ? {} : { logs },
+    projectSettingsOverrides:
+      options.projectId === undefined
+        ? {}
+        : {
+            [options.projectId]: { mcpServers: { logs } },
+          },
+  });
   const layer = McpSignIn.layer.pipe(
     Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
@@ -70,7 +92,7 @@ const harness = (options: {
     ),
     Layer.provide(
       Layer.mock(McpClientOAuth.McpClientOAuth)({
-        start: (server) =>
+        start: (server, scope) =>
           options.t3CantSignIn || options.untrusted
             ? Effect.fail(
                 new McpClientOAuth.McpClientOAuthError({
@@ -81,28 +103,29 @@ const harness = (options: {
                   ...(options.untrusted ? { untrusted: true } : {}),
                 }),
               )
-            : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
-        complete: (_server, callbackUrl) =>
-          Effect.sync(() => void calls.t3Completed.push(callbackUrl)),
+            : (options.discoverOAuth ?? Effect.void).pipe(
+                Effect.andThen(
+                  scope?.commit(Effect.sync(() => void calls.t3Started.push(scope.projectId))) ??
+                    Effect.void,
+                ),
+                Effect.as({ authorizationUrl: "https://logs.example/authorize" }),
+              ),
+        complete: (_server, callbackUrl, scope) => {
+          const write = Effect.sync(() => void calls.t3Completed.push(callbackUrl));
+          return (options.exchangeOAuth ?? Effect.void).pipe(
+            Effect.andThen(scope?.commit(write) ?? write),
+          );
+        },
       }),
     ),
-    Layer.provide(
-      ServerSettings.ServerSettingsService.layerTest({
-        mcpGatewayEnabled: options.enabled,
-        mcpServers: options.removed
-          ? {}
-          : {
-              logs: {
-                enabled: true,
-                transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
-              },
-            },
-      }),
-    ),
+    Layer.provideMerge(settingsLayer),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: () =>
-          Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
+          Effect.succeed({
+            projectId: options.projectId ?? null,
+            toolOverrides: undefined,
+          } as never),
         getThreadRecords: () =>
           Effect.succeed({ runtimeRequests: [], providerThreads: [] } as never),
       }),
@@ -150,7 +173,14 @@ const harness = (options: {
       }),
     ),
   );
-  return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
+  return {
+    calls,
+    runtime: Effect.all({
+      service: McpSignIn.McpSignIn,
+      settings: ServerSettings.ServerSettingsService,
+    }).pipe(Effect.provide(layer)),
+    signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)),
+  };
 };
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
@@ -241,11 +271,47 @@ it.effect("keeps a provider session another thread still works on", () =>
   }),
 );
 
+it.effect("binds thread sign-in to the row that supplied it through discovery and exchange", () =>
+  Effect.gen(function* () {
+    for (const phase of ["discovery", "exchange"] as const) {
+      const projectId = ProjectId.make("project-a");
+      const inFlight = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const pause = Deferred.succeed(inFlight, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+      );
+      const { runtime, calls } = harness({
+        enabled: true,
+        projectId,
+        ...(phase === "discovery" ? { discoverOAuth: pause } : { exchangeOAuth: pause }),
+      });
+      const { service, settings } = yield* runtime;
+      if (phase === "exchange") yield* service.start(input);
+      const operation =
+        phase === "discovery"
+          ? service.start(input).pipe(Effect.asVoid)
+          : service.complete({ ...input, callbackUrl }).pipe(Effect.asVoid);
+      const signIn = yield* operation.pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(inFlight);
+      yield* settings.updateProjectMcpServer(projectId, input.server, null);
+      yield* Deferred.succeed(resume, undefined);
+      assert.include((yield* Fiber.join(signIn)).detail, "Start the sign-in");
+      assert.deepStrictEqual(calls.t3Started, phase === "discovery" ? [] : [projectId]);
+      assert.deepStrictEqual(calls.t3Completed, []);
+      assert.deepStrictEqual(calls.native, []);
+    }
+  }),
+);
+
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
 const toolsHarness = (
   enabled: boolean,
   options: {
+    readonly exchangeOAuth?: Effect.Effect<void>;
     readonly signOutFails?: boolean;
+    readonly afterSignOut?: Effect.Effect<void>;
+    readonly pruneFailsFor?: string;
+    readonly discoverOAuth?: Effect.Effect<void>;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -253,12 +319,78 @@ const toolsHarness = (
   } = {},
 ) => {
   // `old` is switched off in settings but still holds T3's sign-in.
-  // Grants by server name and configured client, as the real store matches them.
-  const grantOf = (server: ResolvedMcpServer) =>
-    `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
-  const signedIn = new Set<string>(["old\n"]);
-  const calls = { serverChanged: [] as Array<string>, notices: [] as Array<string> };
+  const keyOf = (server: ResolvedMcpServer) =>
+    `${server.name}\n${server.transport.type === "http" ? server.transport.url : ""}`;
+  const clientOf = (server: ResolvedMcpServer) =>
+    server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : "";
+  const signedIn = new Map([["old\nhttps://old.example/mcp", ""]]);
+  const hasGrant = (server: ResolvedMcpServer) => signedIn.get(keyOf(server)) === clientOf(server);
+  const pending = new Map<string, { client: string; projectId: ProjectId | null }>();
+  const cancelAttempt = (key: string, projectId: ProjectId | null) => {
+    if (pending.get(key)?.projectId === projectId) pending.delete(key);
+  };
+  const calls = {
+    removedGrants: [] as Array<(server: ResolvedMcpServer) => boolean>,
+    notices: [] as Array<string>,
+    signedOut: [] as Array<string>,
+  };
+  const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
+    mcpGatewayEnabled: enabled,
+    ...(options.projectSettingsOverrides === undefined
+      ? {}
+      : { projectSettingsOverrides: options.projectSettingsOverrides }),
+    mcpServers: {
+      logs: {
+        enabled: true,
+        transport: {
+          type: "http",
+          url: "https://logs.example/mcp",
+          headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
+          oauth: {
+            clientId: "client",
+            clientSecret: { value: "client-secret", sensitive: true },
+          },
+        },
+      },
+      docs: {
+        enabled: true,
+        transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+      },
+      old: {
+        enabled: false,
+        transport: { type: "http", url: "https://old.example/mcp", headers: [] },
+      },
+      plain: {
+        enabled: true,
+        transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
+      },
+      ...options.extraServers,
+      files: {
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "files-mcp",
+          args: [],
+          env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
+        },
+      },
+    },
+  });
   const layer = McpSignIn.layer.pipe(
+    Layer.provide(
+      Layer.mock(Projects.ProjectService)({
+        getShell: (id) =>
+          Effect.succeedSome({
+            id,
+            title: "Fixture",
+            workspaceRoot: "/fixture",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+      }),
+    ),
     Layer.provide(
       Layer.mock(McpSignInNotices.McpSignInNotices)({
         announce: (_thread, server, requested) =>
@@ -267,7 +399,7 @@ const toolsHarness = (
     ),
     Layer.provide(
       Layer.mock(McpGateway.McpGateway)({
-        serverChanged: (name) => Effect.sync(() => void calls.serverChanged.push(name)),
+        grantRemoved: (matches) => Effect.sync(() => void calls.removedGrants.push(matches)),
         threadsOffering: () => Effect.succeed([]),
       }),
     ),
@@ -278,14 +410,48 @@ const toolsHarness = (
           Effect.succeed(
             server.name === "docs" || server.name === "old"
               ? undefined
-              : signedIn.has(grantOf(server))
+              : hasGrant(server)
                 ? ("signedIn" as const)
                 : ("signedOut" as const),
           ),
-        holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
-        start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
-        complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
-        signOut: (server) =>
+        holdsToken: (server) => Effect.succeed(hasGrant(server)),
+        start: (server, scope) => {
+          const write = Effect.sync(
+            () =>
+              void pending.set(keyOf(server), {
+                client: clientOf(server),
+                projectId: scope?.projectId ?? null,
+              }),
+          );
+          return (options.discoverOAuth ?? Effect.void).pipe(
+            Effect.andThen(scope?.commit(write) ?? write),
+            Effect.as({ authorizationUrl: "https://logs.example/authorize" }),
+          );
+        },
+        complete: (server, _callbackUrl, scope) => {
+          const write = Effect.suspend(() => {
+            const key = keyOf(server);
+            const attempt = pending.get(key);
+            if (
+              attempt?.client !== clientOf(server) ||
+              attempt.projectId !== (scope?.projectId ?? null)
+            ) {
+              return Effect.fail(
+                new McpClientOAuth.McpClientOAuthError({
+                  server: server.name,
+                  detail: "No pending sign-in.",
+                }),
+              );
+            }
+            pending.delete(key);
+            signedIn.set(key, clientOf(server));
+            return Effect.void;
+          });
+          return (options.exchangeOAuth ?? Effect.void).pipe(
+            Effect.andThen(scope?.commit(write) ?? write),
+          );
+        },
+        signOut: (server, projectId = null) =>
           options.signOutFails
             ? Effect.fail(
                 new McpClientOAuth.McpClientOAuthError({
@@ -293,53 +459,42 @@ const toolsHarness = (
                   detail: `Couldn't sign out of ${server.name}.`,
                 }),
               )
-            : Effect.sync(() => void signedIn.delete(grantOf(server))),
+            : Effect.sync(() => {
+                const key = keyOf(server);
+                cancelAttempt(key, projectId);
+                if (hasGrant(server)) {
+                  signedIn.delete(key);
+                  calls.signedOut.push(server.name);
+                  return (candidate: ResolvedMcpServer) =>
+                    keyOf(candidate) === key && clientOf(candidate) === clientOf(server);
+                }
+              }).pipe(Effect.tap(() => options.afterSignOut ?? Effect.void)),
+        pruneGrant: (server, retainFor, retiredProject) =>
+          Effect.suspend(() => {
+            const key = keyOf(server);
+            if (retiredProject !== undefined) cancelAttempt(key, retiredProject);
+            if (retiredProject !== undefined && options.pruneFailsFor === server.name) {
+              return Effect.fail(
+                new McpClientOAuth.McpClientOAuthError({
+                  server: server.name,
+                  detail: "Couldn't remove grant.",
+                }),
+              );
+            }
+            const client = signedIn.get(key);
+            if (client !== undefined && !retainFor.some(hasGrant)) {
+              signedIn.delete(key);
+              calls.signedOut.push(server.name);
+              return Effect.succeed(
+                (candidate: ResolvedMcpServer) =>
+                  keyOf(candidate) === key && clientOf(candidate) === client,
+              );
+            }
+            return Effect.undefined;
+          }),
       }),
     ),
-    Layer.provide(
-      ServerSettings.ServerSettingsService.layerTest({
-        mcpGatewayEnabled: enabled,
-        ...(options.projectSettingsOverrides === undefined
-          ? {}
-          : { projectSettingsOverrides: options.projectSettingsOverrides }),
-        mcpServers: {
-          logs: {
-            enabled: true,
-            transport: {
-              type: "http",
-              url: "https://logs.example/mcp",
-              headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
-              oauth: {
-                clientId: "client",
-                clientSecret: { value: "client-secret", sensitive: true },
-              },
-            },
-          },
-          docs: {
-            enabled: true,
-            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
-          },
-          old: {
-            enabled: false,
-            transport: { type: "http", url: "https://old.example/mcp", headers: [] },
-          },
-          plain: {
-            enabled: true,
-            transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
-          },
-          ...options.extraServers,
-          files: {
-            enabled: true,
-            transport: {
-              type: "stdio",
-              command: "files-mcp",
-              args: [],
-              env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
-            },
-          },
-        },
-      }),
-    ),
+    Layer.provideMerge(settingsLayer),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: () =>
@@ -361,13 +516,20 @@ const toolsHarness = (
     Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
     Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
   );
-  return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
+  return {
+    calls,
+    runtime: Effect.all({
+      service: McpSignIn.McpSignIn,
+      settings: ServerSettings.ServerSettingsService,
+    }).pipe(Effect.provide(layer)),
+    signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)),
+  };
 };
 
 it.effect("lists the environment's servers for the gateway without a secret", () =>
   Effect.gen(function* () {
     const service = yield* toolsHarness(true).signIn;
-    const listed = yield* service.gatewayServers;
+    const listed = yield* service.gatewayServers();
     assert.deepStrictEqual(listed, {
       enabled: true,
       servers: [
@@ -401,15 +563,15 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
     const logs = { server: McpServerName.make("logs") };
     yield* service.gatewaySignInStart(logs);
     yield* service.gatewaySignInComplete({ ...logs, callbackUrl });
-    const signedIn = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    const signedIn = (yield* service.gatewayServers()).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedIn?.signIn, "signed-in");
 
     // Signing out ends open relays, so routed agents ask for a sign-in again.
     yield* service.gatewaySignOut(logs);
-    const signedOut = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    const signedOut = (yield* service.gatewayServers()).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedOut?.signIn, "signed-out");
     // Only that server's relays end.
-    assert.deepStrictEqual(calls.serverChanged, ["logs"]);
+    assert.lengthOf(calls.removedGrants, 1);
 
     // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
     for (const name of ["files", "plain"]) {
@@ -421,7 +583,7 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
     const off = yield* toolsHarness(false).signIn;
     assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
     assert.strictEqual(
-      (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
+      (yield* off.gatewayServers()).servers.find((s) => s.name === "logs")?.unavailable,
       "labs-off",
     );
   }),
@@ -433,7 +595,7 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
     const old = { server: McpServerName.make("old") };
     assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
     yield* service.gatewaySignOut(old);
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "old");
+    const listed = (yield* service.gatewayServers()).servers.find((s) => s.name === "old");
     assert.notStrictEqual(listed?.signIn, "signed-in");
 
     const failing = yield* toolsHarness(true, { signOutFails: true }).signIn;
@@ -466,10 +628,11 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     yield* service.gatewaySignInStart({ server: name });
     yield* service.gatewaySignInComplete({ server: name, callbackUrl });
     yield* service.saveServer({ threadId, name, config: null });
-    assert.deepStrictEqual(calls.serverChanged, ["added"]);
+    assert.lengthOf(calls.removedGrants, 1);
+    assert.isTrue(calls.removedGrants[0]!({ name, transport: added.transport }));
     // Added back, it starts signed out: no grant outlives its server.
     yield* service.saveServer({ threadId: undefined, name, config: added });
-    const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "added");
+    const readded = (yield* service.gatewayServers()).servers.find((s) => s.name === "added");
     assert.strictEqual(readded?.signIn, "signed-out");
   }),
 );
@@ -488,12 +651,241 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
         },
       },
     }).signIn;
-    const listed = yield* service.gatewayServers.pipe(
-      Effect.provideService(HostProcess.Environment, { T3_TEST_MCP_KEY: "key-secret" }),
-    );
+    const listed = yield* service
+      .gatewayServers()
+      .pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_MCP_KEY: "key-secret" }));
     const keyed = listed.servers.find((server) => server.name === "keyed");
     assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
+  }),
+);
+
+it.effect("only clears the OAuth grant when the last scope using it removes its server", () =>
+  Effect.gen(function* () {
+    const name = McpServerName.make("shared");
+    const projectId = ProjectId.make("project-a");
+    const shared = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://shared.example/mcp", headers: [] },
+    };
+    const started = yield* Deferred.make<void>();
+    const finishDiscovery = yield* Deferred.make<void>();
+    const { signIn, calls } = toolsHarness(true, {
+      extraServers: { shared },
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            shared: {
+              ...shared,
+              transport: {
+                ...shared.transport,
+                oauth: { clientId: "project-client" },
+              },
+            },
+          },
+        },
+      },
+      discoverOAuth: Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Deferred.await(finishDiscovery)),
+      ),
+    });
+    const service = yield* signIn;
+    const signingIn = yield* service.gatewaySignInStart({ server: name }).pipe(Effect.forkChild);
+    yield* Deferred.await(started);
+    yield* service.saveServer({ threadId: undefined, projectId, name, config: null });
+    assert.isEmpty(calls.signedOut);
+    yield* Deferred.succeed(finishDiscovery, undefined);
+    yield* Fiber.join(signingIn);
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    const [entry] = (yield* service.gatewayServers()).servers.filter(
+      (server) => server.name === name,
+    );
+    assert.equal(entry?.signIn, "signed-in");
+    yield* service.saveServer({ threadId: undefined, name, config: null });
+    yield* service.saveServer({ threadId: undefined, name, config: shared });
+    const [readded] = (yield* service.gatewayServers()).servers.filter(
+      (server) => server.name === name,
+    );
+    assert.equal(readded?.signIn, "signed-out");
+  }),
+);
+
+it.effect("refuses a callback for a project row removed during token exchange", () =>
+  Effect.gen(function* () {
+    const name = McpServerName.make("shared");
+    const projectId = ProjectId.make("project-a");
+    const shared = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://shared.example/mcp", headers: [] },
+    };
+    const exchanging = yield* Deferred.make<void>();
+    const finishExchange = yield* Deferred.make<void>();
+    const service = yield* toolsHarness(true, {
+      extraServers: { shared },
+      projectSettingsOverrides: { [projectId]: { mcpServers: { shared } } },
+      exchangeOAuth: Deferred.succeed(exchanging, undefined).pipe(
+        Effect.andThen(Deferred.await(finishExchange)),
+      ),
+    }).signIn;
+    yield* service.gatewaySignInStart({ server: name, projectId });
+    const exchange = yield* service
+      .gatewaySignInComplete({ server: name, projectId, callbackUrl })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* Deferred.await(exchanging);
+    yield* service.saveServer({ threadId: undefined, projectId, name, config: null });
+    yield* Deferred.succeed(finishExchange, undefined);
+    assert.include((yield* Fiber.join(exchange)).detail, "Start the sign-in");
+  }),
+);
+
+it.effect("does not restore a removed project's callback when the same row is added again", () =>
+  Effect.gen(function* () {
+    const name = McpServerName.make("shared");
+    const projectId = ProjectId.make("project-a");
+    const shared = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://shared.example/mcp", headers: [] },
+    };
+    const service = yield* toolsHarness(true, {
+      extraServers: { shared },
+      projectSettingsOverrides: { [projectId]: { mcpServers: { shared } } },
+    }).signIn;
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* service.gatewaySignInStart({ server: name, projectId });
+    yield* service.saveServer({ threadId: undefined, projectId, name, config: null });
+    yield* service.saveServer({ threadId: undefined, projectId, name, config: shared });
+    const refused = yield* service
+      .gatewaySignInComplete({ server: name, projectId, callbackUrl })
+      .pipe(Effect.flip);
+    assert.include(refused.detail, "pending sign-in");
+    const listed = yield* service.gatewayServers();
+    assert.strictEqual(listed.servers.find((entry) => entry.name === name)?.signIn, "signed-in");
+  }),
+);
+
+it.effect("retires a changed registration and isolates sign-out of a stale project row", () =>
+  Effect.gen(function* () {
+    const name = McpServerName.make("shared");
+    const projectId = ProjectId.make("project-a");
+    const config = (clientId: string) => ({
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "https://shared.example/mcp",
+        headers: [],
+        oauth: { clientId },
+      },
+    });
+    const service = yield* toolsHarness(true, { extraServers: { shared: config("original") } })
+      .signIn;
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* service.saveServer({ threadId: undefined, name, config: config("new") });
+    yield* service.saveServer({ threadId: undefined, projectId, name, config: config("original") });
+    const listed = (yield* service.gatewayServers(projectId)).servers.find(
+      (entry) => entry.name === name,
+    );
+    assert.strictEqual(listed?.signIn, "signed-out");
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* service.gatewaySignOut({ server: name, projectId });
+    const surviving = (yield* service.gatewayServers()).servers.find(
+      (entry) => entry.name === name,
+    );
+    assert.strictEqual(surviving?.signIn, "signed-in");
+  }),
+);
+
+it.effect("applies the same grant cleanup to bulk server settings edits", () =>
+  Effect.gen(function* () {
+    const name = McpServerName.make("shared");
+    const projectId = ProjectId.make("project-a");
+    const config = (clientId: string) => ({
+      enabled: true,
+      transport: {
+        type: "http" as const,
+        url: "https://shared.example/mcp",
+        headers: [],
+        oauth: { clientId },
+      },
+    });
+    const original = config("original");
+    const projectEntry = { mcpServers: { shared: original } };
+    const { runtime } = toolsHarness(true, {
+      extraServers: { shared: original },
+      projectSettingsOverrides: { [projectId]: projectEntry },
+    });
+    const { service, settings } = yield* runtime;
+    const save = (patch: ServerSettingsPatch) =>
+      service
+        .settingsWriteHooks(patch)
+        .pipe(Effect.flatMap((hooks) => settings.updateSettings(patch, hooks)));
+    yield* service.gatewaySignInStart({ server: name, projectId });
+    yield* save({ projectSettingsOverrides: { [projectId]: null } });
+    yield* save({ projectSettingsOverrides: { [projectId]: projectEntry } });
+    assert.include(
+      (yield* Effect.flip(service.gatewaySignInComplete({ server: name, projectId, callbackUrl })))
+        .detail,
+      "pending sign-in",
+    );
+
+    yield* service.gatewaySignInStart({ server: name });
+    yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+    yield* save({
+      mcpServers: { shared: config("next") },
+      projectSettingsOverrides: { [projectId]: null },
+    });
+    yield* save({ mcpServers: { shared: original } });
+    const restored = (yield* service.gatewayServers()).servers.find((entry) => entry.name === name);
+    assert.strictEqual(restored?.signIn, "signed-out");
+  }),
+);
+
+it.effect("cleans up later rows when a bulk settings edit fails to remove one grant", () =>
+  Effect.gen(function* () {
+    const config = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://shared.example/mcp", headers: [] },
+    };
+    const { runtime, calls } = toolsHarness(true, {
+      extraServers: { first: config, second: config },
+      pruneFailsFor: "first",
+    });
+    const { service, settings } = yield* runtime;
+    for (const name of ["first", "second"]) {
+      const input = { server: McpServerName.make(name) };
+      yield* service.gatewaySignInStart(input);
+      yield* service.gatewaySignInComplete({ ...input, callbackUrl });
+    }
+    const patch = { mcpServers: { first: null, second: null } };
+    const hooks = yield* service.settingsWriteHooks(patch);
+    const failed = yield* Effect.flip(settings.updateSettings(patch, hooks));
+    assert.strictEqual(failed.operation, "remove-secret");
+    assert.deepStrictEqual(calls.signedOut, ["second"]);
+    assert.isUndefined((yield* settings.getSettings).mcpServers.second);
+  }),
+);
+
+it.effect("ends relays even when the sign-out request is interrupted after grant deletion", () =>
+  Effect.gen(function* () {
+    const removed = yield* Deferred.make<void>();
+    const continueSignOut = yield* Deferred.make<void>();
+    const { signIn, calls } = toolsHarness(true, {
+      afterSignOut: Deferred.succeed(removed, undefined).pipe(
+        Effect.andThen(Deferred.await(continueSignOut)),
+      ),
+    });
+    const service = yield* signIn;
+    const input = { server: McpServerName.make("logs") };
+    yield* service.gatewaySignInStart(input);
+    yield* service.gatewaySignInComplete({ ...input, callbackUrl });
+    const interrupted = yield* service.gatewaySignOut(input).pipe(Effect.forkChild);
+    yield* Deferred.await(removed);
+    yield* Effect.sync(() => interrupted.interruptUnsafe());
+    yield* Deferred.succeed(continueSignOut, undefined);
+    yield* Fiber.await(interrupted);
+    assert.lengthOf(calls.removedGrants, 1);
   }),
 );
 
@@ -513,7 +905,7 @@ it.effect("keeps a sign-in a project's own server at the same address still uses
     yield* service.saveServer({ threadId: undefined, name, config: null });
     // Added back, the environment's server finds the project's grant still there.
     yield* service.saveServer({ threadId: undefined, name, config: shared });
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    const listed = (yield* service.gatewayServers()).servers.find((s) => s.name === "shared");
     assert.strictEqual(listed?.signIn, "signed-in");
   }),
 );
@@ -543,7 +935,7 @@ it.effect(
         yield* service.gatewaySignInComplete({ server: name, callbackUrl });
         yield* service.saveServer({ threadId: undefined, name, config: null });
         yield* service.saveServer({ threadId: undefined, name, config: shared });
-        const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+        const listed = (yield* service.gatewayServers()).servers.find((s) => s.name === "shared");
         assert.strictEqual(listed?.signIn, "signed-in");
       }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_SHARED_URL: url }));
     }),
@@ -566,7 +958,7 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
           transport: { type: "http", url: "${T3_TEST_NAMED_URL}", headers: [] },
         },
       });
-      const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "named");
+      const listed = (yield* service.gatewayServers()).servers.find((s) => s.name === "named");
       assert.strictEqual(listed?.signIn, "signed-in");
     }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_NAMED_URL: url }));
   }),
@@ -595,7 +987,7 @@ it.effect("signs out a grant a project's server at the same address can't use", 
     yield* service.gatewaySignInComplete({ server: name, callbackUrl });
     yield* service.saveServer({ threadId: undefined, name, config: null });
     yield* service.saveServer({ threadId: undefined, name, config: shared });
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    const listed = (yield* service.gatewayServers()).servers.find((s) => s.name === "shared");
     assert.strictEqual(listed?.signIn, "signed-out");
   }),
 );

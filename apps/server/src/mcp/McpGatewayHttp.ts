@@ -182,19 +182,19 @@ const makeHandler = Effect.gen(function* () {
       if (value !== undefined && isForwardedRequestHeader(header)) forwarded[header] = value;
     }
     if (sessionId !== undefined) forwarded[SESSION_HEADER] = sessionId;
-    // Header names are case-insensitive; the configured Authorization must not outlive the token.
-    const configured = Object.fromEntries(
-      Object.entries(mcpServerVariableRecord(upstream.transport.headers)).filter(
-        ([header]) => header.toLowerCase() !== "authorization",
-      ),
-    );
-    // Scoped to this request, so an agent that hangs up cancels the upstream call too.
+    const configured = mcpServerVariableRecord(upstream.transport.headers);
     const http = HttpClient.withScope(client);
-    const send = (token: string) => {
+    const send = (token: string | undefined) => {
+      const headers =
+        token === undefined
+          ? configured
+          : Object.fromEntries(
+              Object.entries(configured).filter(([name]) => name.toLowerCase() !== "authorization"),
+            );
       let outgoing = HttpClientRequest.make(method)(upstream.transport.url).pipe(
-        HttpClientRequest.setHeaders({ ...configured, ...forwarded }),
-        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.setHeaders({ ...headers, ...forwarded }),
       );
+      if (token !== undefined) outgoing = HttpClientRequest.bearerToken(outgoing, token);
       if (body !== undefined) {
         outgoing = HttpClientRequest.bodyUint8Array(
           outgoing,
@@ -243,13 +243,15 @@ const makeHandler = Effect.gen(function* () {
 
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
-    if (token.value === undefined) return yield* signInRequired;
+    if (token.value === undefined && upstream.transport.gateway === undefined)
+      return yield* signInRequired;
     if (!(yield* authorized)) return revokedResponse;
     const sent = yield* whileRouted(send(token.value));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;
     if (response.status === 401) {
       // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
+      if (token.value === undefined) return yield* signInRequired;
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));
       if (next === undefined) return revokedResponse;
       if (next.value === undefined || next.value === token.value) return yield* signInRequired;

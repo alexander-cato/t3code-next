@@ -1821,6 +1821,11 @@ export function createServerEnvironmentAtoms<R, E>(
       return {
         enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
+        projectMcpServers: Object.fromEntries(
+          Object.entries(settings?.projectSettingsOverrides ?? {})
+            .filter(([, overrides]) => overrides.mcpServers !== undefined)
+            .map(([id, overrides]) => [id, overrides.mcpServers]),
+        ),
         secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
       };
@@ -2063,6 +2068,19 @@ export function createServerEnvironmentAtoms<R, E>(
     agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:agent-mcp-servers",
       tag: WS_METHODS.toolsAgentMcpServers,
+    }),
+    mcpMigrationPreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-migration-preview",
+      tag: WS_METHODS.mcpMigrationPreview,
+    }),
+    mcpMigrationApply: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-migration-apply",
+      tag: WS_METHODS.mcpMigrationApply,
+      onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
+    }),
+    mcpServerSave: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-server-save",
+      tag: WS_METHODS.mcpServerSave,
     }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",

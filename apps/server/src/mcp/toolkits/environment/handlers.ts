@@ -16,6 +16,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as McpServerMigration from "../../McpServerMigration.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -224,7 +225,15 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
     enabled: server.enabled ?? true,
     transport:
       server.command === undefined
-        ? { type: "http" as const, url: server.url!, headers: variables, ...oauth }
+        ? {
+            type: "http" as const,
+            url: server.url!,
+            headers: variables,
+            ...oauth,
+            ...(transport?.type === "http" && transport.gateway !== undefined
+              ? { gateway: transport.gateway }
+              : {}),
+          }
         : {
             type: "stdio" as const,
             command: server.command,
@@ -342,6 +351,26 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
     }),
   ),
+  t3_mcp_gateway_migration_preview: McpToolAccess.writesEnvironment((input) =>
+    Effect.flatMap(McpServerMigration.McpServerMigration, (service) =>
+      service.preview(input).pipe(Effect.mapError((error) => invalid(error.message))),
+    ),
+  ),
+  t3_mcp_gateway_migration_apply: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const update = check.pipe(
+        Effect.andThen(McpServerMigration.McpServerMigration),
+        Effect.flatMap((service) =>
+          service.apply(input).pipe(Effect.mapError((error) => invalid(error.message))),
+        ),
+      );
+      return yield* scope.thread === undefined
+        ? update
+        : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
   t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -361,8 +390,8 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   current.mcpServers[name],
                   caller?.projectId,
                 );
-          const saved = yield* settings
-            .updateProjectMcpServer(projectId, name, entry)
+          const saved = yield* (yield* McpSignIn.McpSignIn)
+            .saveServer({ projectId, threadId: scope.thread?.threadId, name, config: entry })
             .pipe(Effect.mapError(unavailable));
           return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
         }

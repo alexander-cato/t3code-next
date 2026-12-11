@@ -25,7 +25,7 @@ import * as McpServerIcons from "./McpServerIcons.ts";
 export interface FoundMcpServer {
   readonly name: string;
   readonly transport?: McpServerTransport;
-  readonly unsupported?: "sse";
+  readonly unsupported?: NonNullable<AgentMcpServer["unsupported"]>;
   readonly valuesToEnter: ReadonlyArray<string>;
   readonly dropped: ReadonlyArray<string>;
   readonly disabled: boolean;
@@ -102,8 +102,20 @@ function jsonEntry(name: string, entry: unknown, project?: string): FoundMcpServ
   const url = stringOf(entry.url) ?? stringOf(entry.serverUrl) ?? stringOf(entry.httpUrl);
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
+  if (entry.type !== undefined && entry.type !== "http" && entry.type !== "streamable-http") {
+    return found(name, undefined, { ...common, unsupported: "unsupported" });
+  }
+  if (credentialAddress(url)) {
+    return found(name, undefined, { ...common, unsupported: "credential-address" });
+  }
   const headers = variables(entry.headers, valuesToEnter, (header) => `${header} header`);
   return found(name, { type: "http", url, headers }, common);
+}
+
+function credentialAddress(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return Boolean(parsed.username || parsed.password || parsed.search || parsed.hash);
 }
 
 function jsonServers(servers: unknown, project?: string): ReadonlyArray<FoundMcpServer> {
@@ -145,13 +157,11 @@ const CODEX_ENTRY_KEYS = new Set([
 /** One entry per name, the first winning: a value written out beats one passed through. */
 function firstByName<A extends { readonly name: string }>(
   entries: ReadonlyArray<A>,
-  key: (name: string) => string = (name) => name,
 ): ReadonlyArray<A> {
   const seen = new Set<string>();
   return entries.filter((entry) => {
-    const name = key(entry.name);
-    if (seen.has(name)) return false;
-    seen.add(name);
+    if (seen.has(entry.name)) return false;
+    seen.add(entry.name);
     return true;
   });
 }
@@ -160,7 +170,7 @@ function firstByName<A extends { readonly name: string }>(
 export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
   const file: unknown = parseToml(text);
   if (!isRecord(file) || !isRecord(file.mcp_servers)) return [];
-  return Object.entries(file.mcp_servers).flatMap(([name, entry]) => {
+  return Object.entries(file.mcp_servers).flatMap<FoundMcpServer>(([name, entry]) => {
     if (!isRecord(entry)) return [];
     const valuesToEnter: Array<string> = [];
     const common = {
@@ -172,7 +182,9 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     // keeps T3 from leaving the whole server out over one.
     const passedThrough = (Array.isArray(entry.env_vars) ? entry.env_vars : []).flatMap(
       (variable) =>
-        typeof variable === "string" ? [{ name: variable, value: `\${${variable}:-}` }] : [],
+        typeof variable === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)
+          ? [{ name: variable, value: `\${${variable}:-}` }]
+          : [],
     );
     const command = stringOf(entry.command);
     if (command !== undefined) {
@@ -184,19 +196,31 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     }
     const url = stringOf(entry.url);
     if (url === undefined) return [];
+    if (credentialAddress(url)) {
+      return [{ name, ...common, unsupported: "credential-address" as const }];
+    }
+    const headers = variables(entry.http_headers, valuesToEnter, (header) => `${header} header`);
+    const written = new Set(headers.map(({ name }) => name.toLowerCase()));
     const bearer = stringOf(entry.bearer_token_env_var);
-    const headers = firstByName(
-      [
-        ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`),
-        ...(bearer === undefined ? [] : [{ name: "Authorization", value: `Bearer \${${bearer}}` }]),
-        ...(isRecord(entry.env_http_headers)
-          ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) =>
-              typeof variable === "string" ? [{ name: header, value: `\${${variable}:-}` }] : [],
-            )
-          : []),
-      ],
-      (header) => header.toLowerCase(),
-    );
+    if (
+      bearer !== undefined &&
+      /^[A-Za-z_][A-Za-z0-9_]*$/.test(bearer) &&
+      !written.has("authorization")
+    ) {
+      headers.push({ name: "Authorization", value: `Bearer \${${bearer}}`, sensitive: false });
+      written.add("authorization");
+    }
+    if (isRecord(entry.env_http_headers)) {
+      for (const [header, variable] of Object.entries(entry.env_http_headers)) {
+        if (
+          typeof variable === "string" &&
+          /^[A-Za-z_][A-Za-z0-9_]*$/.test(variable) &&
+          !written.has(header.toLowerCase())
+        ) {
+          headers.push({ name: header, value: `\${${variable}:-}`, sensitive: false });
+        }
+      }
+    }
     return found(name, { type: "http", url, headers }, common) ?? [];
   });
 }
@@ -208,7 +232,9 @@ interface ConfigFile {
   readonly parse: (text: string) => ReadonlyArray<FoundMcpServer>;
 }
 
-const configFiles = Effect.gen(function* () {
+const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
+  projects: ReadonlyArray<string>,
+) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
@@ -223,6 +249,12 @@ const configFiles = Effect.gen(function* () {
       path: path.join(dir("CLAUDE_CONFIG_DIR", ""), ".claude.json"),
       parse: parseClaudeJson,
     },
+    ...projects.map((project) => ({
+      agent: "Claude",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      path: path.join(project, ".mcp.json"),
+      parse: (text: string) => parseMcpServersJson(text).map((server) => ({ ...server, project })),
+    })),
     {
       agent: "Codex",
       driver: ProviderDriverKind.make("codex"),
@@ -258,7 +290,7 @@ const configFiles = Effect.gen(function* () {
 
 /** Two files name the same server when everything T3 would save matches. */
 function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "disabled">) {
-  if (transport === undefined) return [name, unsupported].join("\n");
+  if (transport === undefined) return JSON.stringify([name, unsupported]);
   const values = transport.type === "stdio" ? transport.env : transport.headers;
   // Length-prefixed, so arguments that join to the same command line stay apart.
   const exact = (text: string) => `${text.length}:${text}`;
@@ -272,6 +304,16 @@ function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "d
     .join("");
 }
 
+function sourceGroupKey(server: FoundMcpServer, file: string) {
+  return JSON.stringify([
+    sameServerKey(server),
+    server.project,
+    server.disabled,
+    server.dropped.toSorted(),
+    server.valuesToEnter.length === 0 ? undefined : file,
+  ]);
+}
+
 export class AgentMcpServers extends Context.Service<
   AgentMcpServers,
   {
@@ -279,7 +321,12 @@ export class AgentMcpServers extends Context.Service<
      * Every server the agents' config files name. The same server in several files is listed
      * once, with each file it came from; a missing or unreadable file names none.
      */
-    readonly list: Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
+    readonly list: (
+      project?: string,
+    ) => Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
+    readonly readConfigs: (
+      projects: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<AgentMcpServer>>;
   }
 >()("t3/mcp/AgentMcpServers") {}
 
@@ -287,10 +334,20 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
-  const list = Effect.fn("AgentMcpServers.list")(function* () {
-    return yield* listFrom(fs, icons).pipe(Effect.provideService(Path.Path, path));
+  const list = Effect.fn("AgentMcpServers.list")(function* (project?: string) {
+    return yield* listFrom(fs, icons, project === undefined ? [] : [project]).pipe(
+      Effect.provideService(Path.Path, path),
+    );
   });
-  return AgentMcpServers.of({ list: list() });
+  const readConfigs = Effect.fn("AgentMcpServers.readConfigs")(function* (
+    projects: ReadonlyArray<string>,
+  ) {
+    const { servers } = yield* listFrom(fs, Option.none(), projects).pipe(
+      Effect.provideService(Path.Path, path),
+    );
+    return servers;
+  });
+  return AgentMcpServers.of({ list, readConfigs });
 });
 
 export const layer = Layer.effect(AgentMcpServers, make);
@@ -298,6 +355,7 @@ export const layer = Layer.effect(AgentMcpServers, make);
 const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
   fs: FileSystem.FileSystem,
   icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
+  projectRoots: ReadonlyArray<string>,
 ) {
   const home = yield* HostProcess.HomeDirectory;
   const tilde = (file: string) =>
@@ -310,7 +368,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       dropped: Array<string>;
     }
   >();
-  for (const config of yield* configFiles) {
+  for (const config of yield* configFiles(projectRoots)) {
     const text = yield* fs.readFileString(config.path).pipe(Effect.option);
     if (Option.isNone(text)) continue;
     // A file the agent itself couldn't read either names nothing worth offering.
@@ -318,7 +376,8 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
       try: () => config.parse(text.value),
       catch: () => "unreadable" as const,
     }).pipe(Effect.orElseSucceed(() => []));
-    for (const { project, disabled, ...server } of servers) {
+    for (const found of servers) {
+      const { project, disabled, ...server } = found;
       const source: AgentMcpServerSource = {
         agent: config.agent,
         driver: config.driver,
@@ -326,7 +385,7 @@ const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
         ...(project === undefined ? {} : { project: tilde(project) }),
         ...(disabled ? { disabled } : {}),
       };
-      const key = sameServerKey(server);
+      const key = sourceGroupKey(found, config.path);
       const existing = merged.get(key);
       if (existing === undefined) {
         const sources = [source];

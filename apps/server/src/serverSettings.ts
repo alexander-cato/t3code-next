@@ -303,6 +303,25 @@ function setProjectMcpServer(
   };
 }
 
+function applyMcpServerChange(
+  current: ServerSettings,
+  projectId: ProjectId | undefined,
+  change:
+    | { readonly name: McpServerName; readonly server: McpServerProjectOverride | null }
+    | undefined,
+): ServerSettings {
+  if (change === undefined) return current;
+  if (projectId !== undefined)
+    return setProjectMcpServer(current, projectId, change.name, change.server);
+  const { server, name } = change;
+  if (server !== null && server.transport === undefined) return current;
+  return applyServerSettingsPatch(current, {
+    mcpServers: {
+      [name]: server === null ? null : { enabled: server.enabled, transport: server.transport! },
+    },
+  });
+}
+
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
     definition.kind as string,
@@ -357,6 +376,19 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+export interface SettingsWriteHooks {
+  readonly beforeSave: (
+    current: ServerSettings,
+    proposed: ServerSettings,
+    settingsPath: string,
+  ) => Effect.Effect<void, ServerSettingsError>;
+  readonly afterSave: (
+    previous: ServerSettings,
+    saved: ServerSettings,
+    settingsPath: string,
+  ) => Effect.Effect<void, ServerSettingsError>;
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -371,14 +403,32 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      hooks?: SettingsWriteHooks,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      hooks?: SettingsWriteHooks,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
+    /** A conditional MCP edit against the effective and stored settings from the same write snapshot. */
+    readonly changeMcpServer: <E, EAfter = never>(
+      projectId: ProjectId | undefined,
+      change: (
+        current: ServerSettings,
+        stored: ServerSettings,
+      ) => Effect.Effect<
+        | {
+            readonly name: McpServerName;
+            readonly server: McpServerProjectOverride | null;
+          }
+        | undefined,
+        E
+      >,
+      afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
+    ) => Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter>;
+
     readonly updateProjectMcpServer: (
       projectId: ProjectId,
       name: McpServerName,
@@ -421,16 +471,24 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
-  const updateTestSettings = (
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
+  const updateTestSettings = <E, EAfter = never>(
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
+    afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
+    hooks?: SettingsWriteHooks,
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter> =>
     writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(normalizeServerSettings),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(resolveTextGenerationProvider),
-      ),
+      Effect.gen(function* () {
+        const current = yield* Ref.get(currentSettingsRef);
+        const next = yield* update(current).pipe(Effect.flatMap(normalizeServerSettings));
+        if (hooks !== undefined) yield* hooks.beforeSave(current, next, "test settings");
+        return yield* Effect.gen(function* () {
+          yield* Ref.set(currentSettingsRef, next);
+          const saved = resolveTextGenerationProvider(next);
+          if (afterSave !== undefined) yield* afterSave(saved);
+          if (hooks !== undefined) yield* hooks.afterSave(current, saved, "test settings");
+          return saved;
+        }).pipe(Effect.uninterruptible);
+      }),
     );
 
   return {
@@ -438,17 +496,34 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+    updateSettings: (patch, hooks) =>
+      updateTestSettings(
+        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        undefined,
+        hooks,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, hooks) =>
+      updateTestSettings(
+        (currentSettings) =>
+          Effect.gen(function* () {
+            yield* ensureProviderInstanceMutationAllowed(
+              currentSettings,
+              mutation,
+              "test settings",
+            );
+            const patched = applyServerSettingsPatch(currentSettings, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        undefined,
+        hooks,
+      ),
+    changeMcpServer: (projectId, change, afterSave) =>
+      updateTestSettings(
+        (current) =>
+          Effect.map(change(current, current), (next) =>
+            applyMcpServerChange(current, projectId, next),
+          ),
+        afterSave,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -1505,10 +1580,12 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const updateAndPersistSettings = (
+  const updateAndPersistSettings = <E, EAfter = never>(
     patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
+    afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
+    hooks?: SettingsWriteHooks,
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const { settings: current, parseFailure } = yield* reloadSettings;
@@ -1519,14 +1596,13 @@ const make = Effect.gen(function* () {
             cause: parseFailure.value,
           });
         }
+        const replacement = yield* update(current);
+        if (replacement === current) return yield* getMaterializedSettings;
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
-          withEchoedObservabilityUrls(
-            current,
-            withEchoedSecretReferences(current, yield* update(current)),
-          ),
+          withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, replacement)),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
@@ -1556,14 +1632,18 @@ const make = Effect.gen(function* () {
             managedBy: managedPolicy?.organization,
           });
         }
+        const effective = hooks === undefined ? undefined : yield* getMaterializedSettings;
+        if (hooks !== undefined && effective !== undefined) {
+          yield* hooks.beforeSave(effective, vettedProviders.settings, settingsPath);
+        }
         // After vetting, which can keep stored variables a policy hides from clients.
         const persisted = yield* persistSettingsSecrets(
           current,
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
         const next = yield* normalizeServerSettings(persisted.settings);
-        const resolved = yield* Effect.uninterruptibleMask(() =>
-          Effect.gen(function* () {
+        return yield* Effect.gen(function* () {
+          const resolved = yield* Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;
             const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
             const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
@@ -1582,10 +1662,14 @@ const make = Effect.gen(function* () {
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
-          }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
-        );
-        yield* emitChange(resolved);
-        return resolved;
+          }).pipe(Effect.ensuring(bumpSecretWriteGeneration));
+          yield* emitChange(resolved);
+          if (afterSave !== undefined) yield* afterSave(resolved);
+          if (hooks !== undefined && effective !== undefined) {
+            yield* hooks.afterSave(effective, resolved, settingsPath);
+          }
+          return resolved;
+        }).pipe(Effect.uninterruptible);
       }),
     );
 
@@ -1746,20 +1830,38 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    updateSettings: (patch, hooks) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
+        undefined,
+        hooks,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, hooks) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const patched = applyServerSettingsPatch(current, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        undefined,
+        hooks,
+      ),
+    changeMcpServer: (projectId, change, afterSave) =>
+      updateAndPersistSettings(
+        {},
+        (current) =>
+          getMaterializedSettings.pipe(
+            Effect.flatMap((effective) => change(effective, current)),
+            Effect.map((next) => applyMcpServerChange(current, projectId, next)),
+          ),
+        afterSave,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

@@ -4,8 +4,9 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import { ProjectId, type ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -29,6 +30,8 @@ const oauthServer = (
     readonly issuer?: string;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
+    readonly beforeDiscovery?: () => Promise<void>;
+    readonly beforeCodeExchange?: (clientId: string) => Promise<void>;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
      * Connect), or only in the challenge to an unauthenticated request. */
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
@@ -54,7 +57,7 @@ const oauthServer = (
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
-            request.on("end", () => {
+            request.on("end", async () => {
               const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
               const json = (status: number, value: unknown) => {
                 response.writeHead(status, { "content-type": "application/json" });
@@ -68,6 +71,7 @@ const oauthServer = (
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
+                await options.beforeDiscovery?.();
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
               }
               if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
@@ -99,6 +103,9 @@ const oauthServer = (
               if (path === "/register") return json(201, { client_id: "registered" });
               if (path === "/token") {
                 const form = new URLSearchParams(body);
+                if (form.get("grant_type") === "authorization_code") {
+                  await options.beforeCodeExchange?.(form.get("client_id") ?? "");
+                }
                 grants.push(form.get("grant_type") ?? "");
                 tokenRequests.push({
                   grant: form.get("grant_type") ?? "",
@@ -188,6 +195,133 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     };
     assert.isUndefined(yield* oauth.accessToken(moved));
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("clears a departed client's stored grant while preserving the shared key's sign-in", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server = (clientId: string): ResolvedMcpServer => ({
+      name: "logs",
+      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId } },
+    });
+    const departed = server("project");
+    const surviving = server("environment");
+    yield* oauth.complete(
+      departed,
+      approve((yield* oauth.start(departed)).authorizationUrl).toString(),
+    );
+    const started = yield* oauth.start(surviving);
+    yield* oauth.pruneGrant(departed, [surviving]);
+    assert.isFalse(yield* oauth.holdsToken(departed));
+    yield* oauth.complete(surviving, approve(started.authorizationUrl).toString());
+    yield* oauth.pruneGrant(departed, [surviving]);
+    yield* oauth.signOut(departed, ProjectId.make("project"));
+    yield* oauth.pruneGrant(surviving, [surviving]);
+    assert.isTrue(yield* oauth.holdsToken(surviving));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "rejects a departed client's in-flight exchange without replacing the surviving grant",
+  () =>
+    Effect.gen(function* () {
+      const exchangeStarted = Promise.withResolvers<void>();
+      const finishExchange = Promise.withResolvers<void>();
+      const mock = yield* oauthServer({
+        beforeCodeExchange: async (clientId) => {
+          if (clientId !== "project") return;
+          exchangeStarted.resolve();
+          await finishExchange.promise;
+        },
+      });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server = (clientId: string): ResolvedMcpServer => ({
+        name: "shared",
+        transport: { type: "http", url: mock.url, headers: [], oauth: { clientId } },
+      });
+      const environment = server("environment");
+      const project = server("project");
+      yield* oauth.complete(
+        environment,
+        approve((yield* oauth.start(environment)).authorizationUrl).toString(),
+      );
+      const scope: McpClientOAuth.SignInScope = {
+        projectId: ProjectId.make("project"),
+        commit: (write) => write,
+      };
+      const projectCallback = approve(
+        (yield* oauth.start(project, scope)).authorizationUrl,
+      ).toString();
+      const exchange = yield* oauth
+        .complete(project, projectCallback, scope)
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.promise(() => exchangeStarted.promise);
+      yield* oauth.pruneGrant(project, [environment], scope.projectId);
+      finishExchange.resolve();
+      assert.include((yield* Fiber.join(exchange)).detail, "Start the sign-in");
+      assert.isFalse(yield* oauth.holdsToken(project));
+      assert.strictEqual(yield* oauth.accessToken(environment), "second");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("retires project discovery even when an identical environment config is retained", () =>
+  Effect.gen(function* () {
+    const bothDiscovered = Promise.withResolvers<void>();
+    const finishDiscovery = Promise.withResolvers<void>();
+    let discoveries = 0;
+    const mock = yield* oauthServer({
+      beforeDiscovery: async () => {
+        discoveries += 1;
+        if (discoveries === 2) bothDiscovered.resolve();
+        await finishDiscovery.promise;
+      },
+    });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server = (clientId: string): ResolvedMcpServer => ({
+      name: "shared",
+      transport: { type: "http", url: mock.url, headers: [], oauth: { clientId } },
+    });
+    const environment = server("environment");
+    const project = environment;
+    const scope: McpClientOAuth.SignInScope = {
+      projectId: ProjectId.make("project"),
+      commit: (write) => write,
+    };
+    const keeping = yield* oauth.start(environment).pipe(Effect.forkChild);
+    const dropping = yield* oauth.start(project, scope).pipe(Effect.flip, Effect.forkChild);
+    yield* Effect.promise(() => bothDiscovered.promise);
+    yield* oauth.pruneGrant(project, [environment], scope.projectId);
+    finishDiscovery.resolve();
+    assert.include((yield* Fiber.join(dropping)).detail, "Start the sign-in");
+    const { authorizationUrl } = yield* Fiber.join(keeping);
+    yield* oauth.complete(environment, approve(authorizationUrl).toString());
+    assert.isTrue(yield* oauth.holdsToken(environment));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "keeps a pending callback when an identical server in another scope tries to complete it",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "shared",
+        transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "shared" } },
+      };
+      const project: McpClientOAuth.SignInScope = {
+        projectId: ProjectId.make("project"),
+        commit: (write) => write,
+      };
+      const { authorizationUrl } = yield* oauth.start(server, project);
+      const callback = approve(authorizationUrl).toString();
+      const refused = yield* oauth.complete(server, callback).pipe(Effect.flip);
+      assert.include(refused.detail, "Start the sign-in");
+      assert.isEmpty(mock.grants);
+      yield* oauth.complete(server, callback, project);
+      assert.isTrue(yield* oauth.holdsToken(server));
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("refuses a sign-in whose token endpoint is plain HTTP off this machine", () =>

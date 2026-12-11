@@ -43,6 +43,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpConnectorsRevoke]: AuthProvidersManageScope,
   [WS_METHODS.previewWebMcpAccess]: AuthPreviewOperateScope,
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
+  [WS_METHODS.mcpMigrationPreview]: AuthProvidersManageScope,
+  [WS_METHODS.mcpMigrationApply]: AuthProvidersManageScope,
+  [WS_METHODS.mcpServerSave]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
@@ -182,7 +185,11 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
-  if (method === WS_METHODS.serverCheckSecretSource) {
+  if (
+    method === WS_METHODS.serverCheckSecretSource ||
+    method === WS_METHODS.mcpMigrationApply ||
+    method === WS_METHODS.mcpServerSave
+  ) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
