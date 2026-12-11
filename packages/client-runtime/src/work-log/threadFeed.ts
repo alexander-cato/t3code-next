@@ -1366,7 +1366,12 @@ export function threadFeedEntryMatchesSource(
   if (entry.type === "message") return entry.id === sourceId;
   if (entry.type !== "activity-group") return false;
   const item = entry.activities?.[0]?.projectedItem.item;
-  return item?.type === "proposed_plan" && item.id === sourceId;
+  return (
+    item?.id === sourceId &&
+    (item.type === "proposed_plan" ||
+      item.type === "secret_request" ||
+      item.type === "link_request")
+  );
 }
 
 /**
@@ -2045,7 +2050,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
-  readonly revealedMessageId: MessageId | null;
+  readonly revealedMessageId: MessageId | TurnItemId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
 }
