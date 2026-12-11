@@ -152,6 +152,48 @@ describe("RPC scope middleware", () => {
   );
 });
 
+it.effect("denies Lume deletion and retention changes to an ordinary operate session", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.virtualMachineDeleteExternal,
+      WS_METHODS.virtualMachineSetPolicy,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    let handled = false;
+    const handler = () =>
+      Effect.sync(() => {
+        handled = true;
+      });
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.virtualMachineDeleteExternal, handler),
+          group.toLayerHandler(WS_METHODS.virtualMachineSetPolicy, handler),
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    const target = { name: "fixture", identity: "a".repeat(64) };
+    for (const result of [
+      yield* client[WS_METHODS.virtualMachineDeleteExternal](target).pipe(Effect.flip),
+      yield* client[WS_METHODS.virtualMachineSetPolicy]({ ...target, policy: "temporary" }).pipe(
+        Effect.flip,
+      ),
+    ]) {
+      expect(result).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthEnvironmentMaintainScope,
+      });
+    }
+    expect(handled).toBe(false);
+  }),
+);
+
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;

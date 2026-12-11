@@ -312,6 +312,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.virtualMachineClose]: "vm",
   [WS_METHODS.virtualMachineStop]: "vm",
   [WS_METHODS.virtualMachineDelete]: "vm",
+  [WS_METHODS.virtualMachineDeleteExternal]: "vm",
+  [WS_METHODS.virtualMachineSetPolicy]: "vm",
   [WS_METHODS.virtualMachineDismiss]: "vm",
   [WS_METHODS.virtualMachineAdopt]: "vm",
   [WS_METHODS.virtualMachineScreenshot]: "vm",
