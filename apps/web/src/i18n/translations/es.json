@@ -24692,5 +24692,7 @@
   "1f0e16da2e65523f": "Nombre de la nueva etapa",
   "354f8b7fe810d13d": "Añade una etapa, como Revisión de diseño",
   "6d80e70a6789291e": "ciclo de vida progreso planificación implementación pruebas revisión fusionado publicado desplegado agentes",
-  "e64b68d558226780": ["Hilo, ", ["title"], ", ", ["status"]]
+  "e64b68d558226780": ["Hilo, ", ["title"], ", ", ["status"]],
+  "c6bef9b8089a7e6a": "Cambiar de cuenta al alcanzar un límite de uso",
+  "c882f6a0d0c2f951": "Continúa con otra cuenta que tenga una sesión iniciada y cuota disponible para el mismo proveedor y modelo."
 }

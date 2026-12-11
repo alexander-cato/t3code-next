@@ -14538,5 +14538,7 @@
   "0fffdb73d513d796": "Publicado",
   "0a8b3d4c29fb5388": ["Etapa: ", ["name"], ", paso ", ["step"], " de ", ["steps"]],
   "ea8ffb3231be1db1": [["title"], " · ", ["status"]],
-  "310eb6360ee4e3b9": [["status"], " · ", ["title"]]
+  "310eb6360ee4e3b9": [["status"], " · ", ["title"]],
+  "c6bef9b8089a7e6a": "Cambiar de cuenta al alcanzar un límite de uso",
+  "c882f6a0d0c2f951": "Continúa con otra cuenta que tenga una sesión iniciada y cuota disponible para el mismo proveedor y modelo."
 }

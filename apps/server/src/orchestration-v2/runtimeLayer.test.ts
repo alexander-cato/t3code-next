@@ -12361,8 +12361,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit"] as const)(
-    "manually resumes an %s run ahead of its queued message only once",
+  it.effect.each(["interrupted", "usage_limit", "account_switch"] as const)(
+    "resumes an %s run ahead of its queued message only once",
     (reason) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -12442,7 +12442,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ],
         });
         let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
-        if (reason === "usage_limit") {
+        if (reason !== "interrupted") {
           const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
           yield* events.write({
             events: [
@@ -12472,12 +12472,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                     message: "Plan limit reached.",
                     code: "usageLimitExceeded",
                     retryable: null,
-                    resetAt,
+                    ...(reason === "account_switch" ? {} : { resetAt }),
                   },
                 },
               },
             ],
           });
+        }
+        if (reason === "usage_limit") {
+          const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
           const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
             (thread) => thread.id === threadId,
           )!;
@@ -12502,17 +12505,52 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           createdBy: "user" as const,
           creationSource: "web" as const,
         });
-        yield* orchestrator.dispatch(resume("first"));
+        const automaticSwitch = {
+          ...resume("first"),
+          manualContinuationOfRunId: undefined,
+          usageLimitContinuationOfRunId: source.id,
+          usageLimitSwitchAccountName: "Codex alternate test",
+          modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+          createdBy: "agent",
+          creationSource: "server",
+        } as const;
+        if (reason === "account_switch") {
+          yield* orchestrator.dispatch({
+            ...automaticSwitch,
+            commandId: CommandId.make("account-switch-disabled"),
+          });
+          assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+          const settings = yield* ServerSettings.ServerSettingsService;
+          yield* settings.updateSettings({ autoSwitchLimitedThreads: true });
+          yield* orchestrator.dispatch(automaticSwitch);
+          yield* orchestrator.dispatch(automaticSwitch);
+        } else {
+          yield* orchestrator.dispatch(resume("first"));
+        }
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.lengthOf(after.runs, 3);
         assert.equal(after.runs[1]?.status, "queued");
         assert.equal(after.runs[2]?.status, "starting");
-        assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
+        if (reason === "account_switch") {
+          assert.equal(after.thread.providerInstanceId, alternateInstanceId);
+          assert.equal(after.runs[2]?.providerInstanceId, alternateInstanceId);
+          assert.equal(after.runs[2]?.usageLimitContinuationOfRunId, source.id);
+        } else {
+          assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
+        }
         const resumeMessage = after.messages.find(
           (message) => message.id === resume("first").messageId,
         );
-        assert.equal(resumeMessage?.text, "");
-        assert.equal(resumeMessage?.notification?.summary, "Resumed thread");
+        if (reason === "account_switch") {
+          assert.equal(resumeMessage?.text, "Continue where you left off.");
+          assert.equal(
+            resumeMessage?.notification?.summary,
+            "Switched to Codex alternate test after reaching a usage limit",
+          );
+        } else {
+          assert.equal(resumeMessage?.text, "");
+          assert.equal(resumeMessage?.notification?.summary, "Resumed thread");
+        }
         assert.isFalse(
           after.turnItems.some(
             (item) => item.runId === after.runs[2]?.id && item.type === "user_message",

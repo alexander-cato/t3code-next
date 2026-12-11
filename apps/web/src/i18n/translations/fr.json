@@ -24806,5 +24806,7 @@
   "1f0e16da2e65523f": "Nom de la nouvelle phase",
   "354f8b7fe810d13d": "Ajoutez une phase, par exemple Revue du design",
   "6d80e70a6789291e": "cycle de vie progression planification développement tests revue fusionné publié déployé agents",
-  "e64b68d558226780": ["Fil, ", ["title"], ", ", ["status"]]
+  "e64b68d558226780": ["Fil, ", ["title"], ", ", ["status"]],
+  "c6bef9b8089a7e6a": "Changer de compte à la limite d’utilisation",
+  "c882f6a0d0c2f951": "Continuez avec un autre compte connecté qui dispose d’un quota pour le même fournisseur et le même modèle."
 }

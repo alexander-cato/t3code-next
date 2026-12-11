@@ -1,5 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2DomainEvent,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -14,7 +21,48 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
-import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { hasSwitchAccountCapacity, limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+
+it("requires a distinct signed-in account with capacity for the selected model", () => {
+  const checkedAt = "2026-07-01T09:00:00.000Z";
+  const now = Date.parse(checkedAt);
+  const source: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    version: null,
+    checkedAt,
+    auth: { status: "authenticated", email: "first@example.com" },
+    models: [{ slug: "model-1", name: "Model 1", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  };
+  const window = { id: "primary", kind: "session", label: "Session", usedPercent: 50 } as const;
+  const target: ServerProvider = {
+    ...source,
+    instanceId: ProviderInstanceId.make("codex-alternate"),
+    auth: { status: "authenticated", email: "second@example.com" },
+    usageLimits: { checkedAt, windows: [window] },
+  };
+  const selection = { instanceId: source.instanceId, model: "model-1" };
+  const eligible = (candidate: ServerProvider) =>
+    hasSwitchAccountCapacity(source, candidate, selection, now);
+  assert.isTrue(eligible(target));
+  assert.isFalse(eligible({ ...target, auth: source.auth }));
+  assert.isFalse(eligible({ ...target, auth: { status: "unauthenticated" } }));
+  assert.isFalse(eligible({ ...target, models: [] }));
+  assert.isFalse(
+    eligible({ ...target, usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 100 }] } }),
+  );
+  assert.isFalse(
+    eligible({
+      ...target,
+      usageLimits: { checkedAt, windows: [{ ...window, modelIds: ["other"] }] },
+    }),
+  );
+});
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {

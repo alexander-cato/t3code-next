@@ -33,6 +33,8 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 **Usage → Limits** pools subscription quotas per provider across connected environments and hubs (deduplicating the same account signed in on multiple machines).
 
+Turn on **Switch accounts at usage limits** in **Settings → Threads** to continue a limited thread on another saved account. T3 Code looks on the thread's environment for a signed-in account on the same provider and endpoint that offers the same model and reports available quota. The thread records the switch. T3 Code makes one automatic switch per recovery attempt.
+
 - **In chat**: The web and desktop chat header shows the active account and its tightest reported limit. Open the menu to see other configured accounts for the same provider and switch to one that offers the current model. Switching a running Claude turn restarts it on the selected account. Run `/usage-limits` in the composer for the full snapshot without running the agent. Drag the grip at an item's left edge to move it on the thread details card.
 - **Reset credits**: Click an account segment/row to inspect plan details and redeem banked Codex/Claude reset credits via **Use reset** (Claude resets unavailable on macOS Keychain logins).
 - **Provider notes**:
