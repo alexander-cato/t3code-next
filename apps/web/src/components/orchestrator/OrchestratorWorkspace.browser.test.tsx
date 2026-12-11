@@ -79,6 +79,7 @@ const mockState = vi.hoisted(() => ({
   refreshFile: vi.fn(),
   writeFileMock: vi.fn(),
   setOrchestratorAgentsMock: vi.fn(),
+  setOrchestratorAgentLimitMock: vi.fn(),
   settleThreadMock: vi.fn(),
   openOrchestratorMock: vi.fn(),
   owner: null as EnvironmentOrchestrator | null,
@@ -110,9 +111,16 @@ vi.mock("../../state/orchestrators", () => {
         kind: "setAgent",
         permissionAtom: () => (mockState.canSetAgent ? permissionTrue : permissionFalse),
       },
+      setAgentLimit: {
+        kind: "setAgentLimit",
+        permissionAtom: () => (mockState.canSetAgent ? permissionTrue : permissionFalse),
+      },
     },
+    useOrchestrator: () =>
+      mockState.arrangement.orchestrators.find(
+        (orchestrator) => orchestrator.threadId === orchestratorThreadId,
+      ) ?? null,
     useProjectStandings: () => mockState.standings,
-    useOrchestrator: () => mockState.arrangement.orchestrators[0] ?? null,
     useOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorShells: () => mockState.shells,
     useOrchestratorEnvironmentIds: () => [environmentId],
@@ -196,6 +204,8 @@ vi.mock("../../state/use-atom-command", () => ({
 
 vi.mock("../../orchestratorActions", () => ({
   setOrchestratorAgents: (...args: unknown[]) => mockState.setOrchestratorAgentsMock(...args),
+  setOrchestratorAgentLimit: (...args: unknown[]) =>
+    mockState.setOrchestratorAgentLimitMock(...args),
 }));
 
 vi.mock("../../hooks/useThreadActions", () => ({
@@ -562,6 +572,42 @@ describe("OrchestratorWorkspace", () => {
         ref: scopeThreadRef(environmentId, otherProjectChat.id),
         orchestratorThreadId,
       },
+    ]);
+  });
+
+  it("lists queued launches above the chats and changes how many agents work at once", async () => {
+    setup();
+    const { owner } = seedProjectChats();
+    const queued = ThreadId.make("thread:queued");
+    mockState.arrangement = arrangeOrchestrators([
+      [
+        environmentId,
+        {
+          orchestrators: [
+            {
+              ...owner,
+              agentLimit: 2,
+              queue: [{ threadId: queued, title: "Fix the export", queuedAt: owner.createdAt }],
+            },
+          ],
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <ToastProvider>
+        <OrchestratorPanel threadRef={orchestratorRef} />
+      </ToastProvider>,
+    );
+
+    await expect.element(screen.getByText("Fix the export")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "More agents at once" }));
+    expect(mockState.setOrchestratorAgentLimitMock).toHaveBeenCalledWith(orchestratorRef, 3);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove Fix the export from the queue" }),
+    );
+    expect(mockState.setOrchestratorAgentsMock).toHaveBeenCalledWith([
+      { ref: scopeThreadRef(environmentId, queued), orchestratorThreadId: null },
     ]);
   });
 

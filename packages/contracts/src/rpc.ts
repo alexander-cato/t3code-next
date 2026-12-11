@@ -524,6 +524,7 @@ import {
   OrchestratorOpenResult,
   OrchestratorReadFileInput,
   OrchestratorSetAgentInput,
+  OrchestratorSetAgentLimitInput,
   OrchestratorWriteFileInput,
   OrchestratorWriteFileResult,
 } from "./orchestrators.ts";
@@ -818,6 +819,7 @@ export const WS_METHODS = {
   orchestratorsOpen: "orchestrators.open",
   orchestratorsBrief: "orchestrators.brief",
   orchestratorsSetAgent: "orchestrators.setAgent",
+  orchestratorsSetAgentLimit: "orchestrators.setAgentLimit",
   orchestratorsContext: "orchestrators.context",
   orchestratorsReadFile: "orchestrators.readFile",
   orchestratorsWriteFile: "orchestrators.writeFile",
@@ -2941,6 +2943,11 @@ const WsOrchestratorsSetAgentRpc = Rpc.make(WS_METHODS.orchestratorsSetAgent, {
   success: Schema.Void,
   error: OrchestratorRpcError,
 });
+const WsOrchestratorsSetAgentLimitRpc = Rpc.make(WS_METHODS.orchestratorsSetAgentLimit, {
+  payload: OrchestratorSetAgentLimitInput,
+  success: Schema.Void,
+  error: OrchestratorRpcError,
+});
 const WsOrchestratorsContextRpc = Rpc.make(WS_METHODS.orchestratorsContext, {
   payload: OrchestratorContextInput,
   success: OrchestratorContextResult,
@@ -3224,6 +3231,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestratorsOpenRpc,
   WsOrchestratorsBriefRpc,
   WsOrchestratorsSetAgentRpc,
+  WsOrchestratorsSetAgentLimitRpc,
   WsOrchestratorsContextRpc,
   WsOrchestratorsReadFileRpc,
   WsOrchestratorsWriteFileRpc,

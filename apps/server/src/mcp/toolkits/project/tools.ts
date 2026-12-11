@@ -184,6 +184,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    queued: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Your agents are at their limit, so it waits in your queue and starts when one finishes. It has no thread until then.",
+      }),
+    ),
   }),
   dependencies: [
     ...shared.dependencies,

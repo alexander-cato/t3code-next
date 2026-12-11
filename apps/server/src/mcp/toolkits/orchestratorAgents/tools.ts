@@ -1,4 +1,9 @@
-import { OrchestratorList, OrchestratorMcpFailure, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestratorAgentLimit,
+  OrchestratorList,
+  OrchestratorMcpFailure,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
@@ -8,15 +13,17 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const OrchestratorTool = Tool.make("t3_orchestrator", {
   description:
-    "A project's orchestrator is the chat that oversees its work and runs agent chats. `list` orchestrators with their agents. `add` an existing chat by `threadId` so its orchestrator hears when it finishes, or `remove` it; `orchestratorThreadId` defaults to this chat. From other chats, change these only on user request.",
+    "A project's orchestrator is the chat that oversees its work and runs agent chats. `list` orchestrators with their agents. `add` an existing chat by `threadId` so its orchestrator hears when it finishes, or `remove` it or a queued launch. `limit` sets `agentLimit`, how many agents work at once. `orchestratorThreadId` defaults to this chat. From other chats, change these only on user request.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "add", "remove"]),
+    action: Schema.Literals(["list", "add", "remove", "limit"]),
     threadId: Schema.optional(ThreadId),
     orchestratorThreadId: Schema.optional(ThreadId),
+    agentLimit: Schema.optional(OrchestratorAgentLimit),
   }),
   success: Schema.Struct({
     orchestrators: Schema.optional(OrchestratorList.fields.orchestrators),
     threadId: Schema.optional(ThreadId),
+    agentLimit: Schema.optional(OrchestratorAgentLimit),
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",

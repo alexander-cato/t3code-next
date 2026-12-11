@@ -43,6 +43,7 @@ import {
   partitionOrchestratorChats,
   type OrchestratorChatEntry,
 } from "./orchestratorWorkspace.logic";
+import { OrchestratorQueue } from "./OrchestratorQueue";
 
 /** The right panel of an orchestrator's chat: its project's chats and the files agents share. */
 export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -108,7 +109,10 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === "chats" ? (
-          <ProjectChats threadRef={threadRef} chats={chats} />
+          <>
+            <OrchestratorQueue threadRef={threadRef} />
+            <ProjectChats threadRef={threadRef} chats={chats} />
+          </>
         ) : (
           <OrchestratorContext key={key} threadRef={threadRef} />
         )}

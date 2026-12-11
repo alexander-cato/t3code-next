@@ -17,6 +17,7 @@ import {
   ComposerContextRecord,
   DeviceOperationError,
   DeviceSummary,
+  ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
   OrchestratorMcpTaskRole,
   PreviewAutomationError,
   PreviewAutomationUnavailableError,
@@ -3402,7 +3403,12 @@ export const withT3Note = (testCase: McpToolUseCase): McpToolUseCase => {
   if (note === undefined) return testCase;
   const text =
     note.kind === "orchestrator"
-      ? orchestratorNote(ORCHESTRATOR_FOLDER, note.agents ?? [], [])
+      ? orchestratorNote(
+          ORCHESTRATOR_FOLDER,
+          ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+          note.agents ?? [],
+          [],
+        )
       : agentNote(
           { id: ThreadId.make("thread:orchestrator"), title: "Acme app" },
           { path: ORCHESTRATOR_FOLDER, writable: true },
