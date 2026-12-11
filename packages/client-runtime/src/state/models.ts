@@ -222,6 +222,7 @@ export interface EnvironmentThreadShell {
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
+  readonly pendingDecisionCount?: number;
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
   /** Guest messages waiting for the owner to send or dismiss. */
@@ -410,7 +411,11 @@ export function presentThreadShell(
       thread.pendingRuntimeRequest.kind !== "auth_refresh",
     // Async questions count too, so a thread with any open question leaves Working. So does a
     // wait on work only the user can finish; that has no card, and its own end wakes the agent.
-    hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
+    hasPendingUserInput:
+      thread.pendingRuntimeRequest?.kind === "user_input" ||
+      (thread.pendingDecisionCount ?? 0) > 0 ||
+      waitsOnUserAction,
+    pendingDecisionCount: thread.pendingDecisionCount ?? 0,
     pendingUserInputAt,
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,

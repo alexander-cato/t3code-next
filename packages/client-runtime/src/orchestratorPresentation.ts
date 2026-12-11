@@ -517,9 +517,11 @@ export function orchestratorProjectActivityOverflowLabel(count: number, m: M) {
   return m(msg`Show ${{ count }} more`);
 }
 
-export function orchestratorNeedsYouCount(count: number, m: M) {
+export function orchestratorNeedsYouCount(count: number, m: M, chatCount = count) {
   return m(
-    msg`${plural({ count }, { one: part`${{ count }} chat needs you`, other: part`${{ count }} chats need you` })}`,
+    count === chatCount
+      ? msg`${plural({ count }, { one: part`${{ count }} chat needs you`, other: part`${{ count }} chats need you` })}`
+      : msg`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`,
   );
 }
 
@@ -689,8 +691,14 @@ export function createOrchestratorRequestRowsAtom(input: {
             ? get(input.pendingRequestsAtom(target))
             : null;
         const runtimeRequest = source.source.pendingRuntimeRequest;
-        const privateRequest = runtimeRequest?.userOnly === true ? runtimeRequest : null;
-        const providerCount = (pending?.approvals.length ?? 0) + (pending?.userInputs.length ?? 0);
+        const privateRequest =
+          runtimeRequest?.userOnly === true && runtimeRequest.orchestratorDecision !== true
+            ? runtimeRequest
+            : null;
+        const decisions = pending?.userInputs.filter((request) => request.decisionCard) ?? [];
+        const decisionCount = Math.max(decisions.length, source.pendingDecisionCount ?? 0);
+        const providerCount =
+          (pending?.approvals.length ?? 0) + (pending?.userInputs.length ?? 0) - decisions.length;
         const first = pending?.approvals.length ? { phase: "approval" as const } : status;
         const userOnly = first.phase === "question" && privateRequest !== null;
         const hasSeparatePrivateCard =
@@ -709,7 +717,7 @@ export function createOrchestratorRequestRowsAtom(input: {
             first.phase === "plan"
               ? actionablePlanItemId(get(input.quietThreadAtom(target)))
               : (privateItem?.id ?? null),
-          requestCount: Math.max(1, providerCount + Number(hasSeparatePrivateCard)),
+          requestCount: Math.max(1, providerCount + decisionCount + Number(hasSeparatePrivateCard)),
           userOnly,
         });
       };
@@ -817,6 +825,10 @@ export function orchestratorHubChats(
   return chats;
 }
 
+export const orchestratorNeedsYouRequestCount = (
+  chats: ReadonlyArray<Pick<EnvironmentThreadShell, "pendingDecisionCount">>,
+) => chats.reduce((total, chat) => total + Math.max(1, chat.pendingDecisionCount ?? 0), 0);
+
 /** One thing that wakes an orchestrator without the user: a schedule, webhook or watched PR. */
 export type OrchestratorSubscription =
   | { readonly kind: "task"; readonly key: string; readonly task: ScheduledTask }
@@ -874,6 +886,50 @@ export const projectStandingKey = (ref: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
 }) => `${ref.environmentId}:${ref.projectId}`;
+
+export function orchestratorCatchUpLabel(
+  host: EnvironmentThreadShell,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  owners: OrchestratorArrangement["ownerByThreadKey"],
+  previousVisit: string | null | undefined,
+  resolve: M,
+) {
+  if (previousVisit == null) return null;
+  const since = Date.parse(previousVisit);
+  let running = 0;
+  let failed = 0;
+  const merged = new Set<string>();
+  for (const thread of threads) {
+    const { environmentId, id } = thread;
+    if (
+      environmentId !== host.environmentId ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    )
+      continue;
+    const owner = owners.get(threadKey({ environmentId, threadId: id }));
+    if (
+      id !== host.id &&
+      (isOrchestratorThreadId(id) ||
+        !isListedThreadLineage(thread.lineage) ||
+        (owner?.projectId ?? thread.projectId) !== host.projectId)
+    )
+      continue;
+    if (id !== host.id && isChatRunning(thread)) running++;
+    if (
+      thread.latestRun?.status === "failed" &&
+      Date.parse(thread.latestRun.completedAt ?? "") > since
+    )
+      failed++;
+    for (const pr of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+      if (pr.snapshot?.state === "merged" && Date.parse(pr.snapshot.mergedAt ?? "") > since)
+        merged.add(pr.url);
+    }
+  }
+  return resolve(
+    msg`Since you last read: ${{ merged: merged.size }} merged · ${{ running }} running · ${{ failed }} failed`,
+  );
+}
 
 /**
  * Where every project stands, from all of its chats and not only its orchestrator's agents. An
@@ -986,7 +1042,9 @@ export function projectRowStatus(
   if (own !== null && ownState === "working") inProgress.push(own.shell);
   const running = inProgress.filter(isChatRunning);
   const counts = {
-    "needs-you": (standing?.chats["needs-you"].length ?? 0) + Number(ownState === "needs-you"),
+    "needs-you":
+      orchestratorNeedsYouRequestCount(standing?.chats["needs-you"] ?? []) +
+      (ownState === "needs-you" ? Math.max(1, own?.shell.pendingDecisionCount ?? 0) : 0),
     failed: (standing?.chats.failed.length ?? 0) + Number(ownState === "failed"),
     working: running.length,
     idle: (standing?.chats.idle.length ?? 0) + Number(ownState === "idle" && own?.unread === true),

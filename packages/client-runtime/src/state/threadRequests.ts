@@ -390,6 +390,10 @@ export interface ThreadPendingUserInput {
   readonly responseCapability: OrchestrationV2RuntimeRequest["responseCapability"]["type"];
   readonly responseMode?: "message";
   readonly dismissible: boolean;
+  readonly decisionCard?: Extract<
+    OrchestrationV2ThreadProjection["turnItems"][number],
+    { readonly type: "user_input_request" }
+  >["decisionCard"];
 }
 
 export interface PendingThreadRequests {
@@ -561,6 +565,7 @@ export function derivePendingThreadRequests(
         })),
         responseCapability,
         dismissible: item.responseMode === "message" || responseCapability === "message",
+        ...(item.decisionCard === undefined ? {} : { decisionCard: item.decisionCard }),
         ...(item.responseMode === "message" || responseCapability === "message"
           ? { responseMode: "message" as const }
           : {}),

@@ -19,6 +19,7 @@ import {
   isChatRunning,
   nestedThreadKeysIn,
   orchestratorAgentState,
+  orchestratorCatchUpLabel,
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
@@ -117,6 +118,47 @@ it("finds each project's newest orchestrator among cached threads until the serv
 it("falls back to the listed state for a chat the client has not loaded", () => {
   expect(orchestratorAgentState(agent("done", true), undefined)).toBe("settled");
   expect(orchestratorAgentState(agent("open", false), undefined)).toBe("idle");
+});
+
+it("counts recently merged pull requests once and includes settled work in the catch-up", () => {
+  const at = "2026-12-08T14:30:00.000Z";
+  const host = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: ThreadId.make("orchestrator:release"),
+    projectId,
+  });
+  const merged = {
+    host: "github.com",
+    repository: "acme/app",
+    number: 12,
+    url: "https://github.com/acme/app/pull/12",
+    source: "agent",
+    linkedAt: at,
+    stack: null,
+    snapshot: {
+      state: "merged",
+      title: "Release",
+      headBranch: "release",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: at,
+      syncedAt: at,
+      mergedAt: at,
+    },
+  } as const satisfies ThreadPullRequestLink;
+  const worker = {
+    ...host,
+    id: ThreadId.make("worker"),
+    settledOverride: "settled" as const,
+    pullRequests: [merged],
+  };
+  const threads = [{ ...host, pullRequests: [merged] }, worker];
+  expect(
+    orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mFallback),
+  ).toBe("Since you last read: 1 merged · 0 running · 0 failed");
+  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mFallback)).toBe(
+    "Since you last read: 0 merged · 0 running · 0 failed",
+  );
 });
 
 it("keeps review and running CI out of the Hub's user attention list", () => {
@@ -314,6 +356,59 @@ it("previews the first question from the side chat that asked it", () => {
       status: { phase: "question" },
       detail: "When should we release?",
       requestCount: 2,
+    },
+  ]);
+});
+
+it("counts open decisions in the Hub while request details are incomplete", () => {
+  const requestId = RuntimeRequestId.make("release");
+  const host = presentThreadShell(environmentId, {
+    ...v2ThreadShell,
+    id: ThreadId.make("orchestrator:release"),
+    pendingDecisionCount: 3,
+    pendingRuntimeRequest: {
+      kind: "user_input",
+      id: requestId,
+      createdAt: v2Now,
+      userOnly: true,
+      orchestratorDecision: true,
+    },
+  });
+  const pending = Atom.make({
+    approvals: [],
+    userInputs: [
+      {
+        requestId,
+        createdAt: "2026-12-08T14:30:00.000Z",
+        questions: [
+          {
+            id: "release",
+            header: "Release",
+            question: "Wait for the release check?",
+            options: [],
+            multiSelect: false,
+          },
+        ],
+        responseCapability: "live" as const,
+        dismissible: true,
+        decisionCard: { recommended: "Wait" },
+      },
+    ],
+  });
+  const rows = createOrchestratorRequestRowsAtom({
+    quietThreadAtom: () => Atom.make(null),
+    childThreadInputsAtom: () => Atom.make([]),
+    quietThreadShellAtom: () => Atom.make(null),
+    pendingRequestsAtom: () => pending,
+    quietVisibleTurnItemsAtom: () => Atom.make([]),
+  });
+  expect(AtomRegistry.make().get(rows(host))).toMatchObject([
+    {
+      status: { phase: "question" },
+      detail: "Wait for the release check?",
+      requestCount: 3,
+      timelineItemId: null,
+      userOnly: false,
     },
   ]);
 });
@@ -566,6 +661,9 @@ it("tells running work from waits and the user's turn on a project row", () => {
 
   expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");
   expect(isChatRunning(awaitingMerge)).toBe(false);
+  expect(orchestratorCatchUpLabel(done, [running, awaitingMerge], new Map(), at, mFallback)).toBe(
+    "Since you last read: 0 merged · 1 running · 0 failed",
+  );
   // Neither child thread is listed, so its parent stands for the run.
   expect(isChatRunning(delegated)).toBe(true);
   expect(isChatRunning({ ...running, blockedOnThreadWait: true })).toBe(false);
@@ -615,6 +713,21 @@ it("tells running work from waits and the user's turn on a project row", () => {
       unread: false,
     }),
   ).toEqual({ kind: "needs-you", count: 1 });
+  expect(
+    projectRowStatus(
+      standing({
+        "needs-you": [
+          asked,
+          { ...asked, id: ThreadId.make("worker-decisions"), pendingDecisionCount: 2 },
+        ],
+        working: [running],
+      }),
+      {
+        shell: { ...asked, id: ThreadId.make("orchestrator:release"), pendingDecisionCount: 3 },
+        unread: false,
+      },
+    ),
+  ).toEqual({ kind: "needs-you", count: 6 });
   expect(projectRowStatus(standing({}), { shell: done, unread: false })).toEqual({
     kind: "quiet",
     activeAt: "2026-12-01T00:00:00.000Z",

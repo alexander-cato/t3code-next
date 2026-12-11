@@ -32,6 +32,7 @@ export interface NeedsYouEntry {
   readonly reason: NeedsYouReason;
   /** When it started waiting, as near as the shell tells; older waits rank first. */
   readonly since: string;
+  readonly pendingDecisionCount?: number;
   /** The longest-stuck delegated worker under this thread, which opening the entry shows. */
   readonly worker?: DelegatedWorkerAttention;
 }
@@ -46,6 +47,7 @@ type NeedsYouShell = Pick<
   | "lineage"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
+  | "pendingDecisionCount"
   | "pendingUserInputAt"
   | "pendingSubagentRequest"
   | "pendingGuestMessageCount"
@@ -112,6 +114,7 @@ export function rankNeedsYou(
       title: thread.title,
       reason,
       since,
+      ...(thread.pendingDecisionCount ? { pendingDecisionCount: thread.pendingDecisionCount } : {}),
       ...(worker ? { worker } : {}),
     });
   }
