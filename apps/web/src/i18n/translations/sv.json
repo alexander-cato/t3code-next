@@ -24530,5 +24530,7 @@
   "1f0e16da2e65523f": "Namn på ny fas",
   "354f8b7fe810d13d": "Lägg till en fas, till exempel Designgranskning",
   "6d80e70a6789291e": "livscykel framsteg planering bygger testning granskning mergad släppt driftsatt agenter",
-  "e64b68d558226780": ["Tråd, ", ["title"], ", ", ["status"]]
+  "e64b68d558226780": ["Tråd, ", ["title"], ", ", ["status"]],
+  "c6bef9b8089a7e6a": "Byt konto när en användningsgräns nås",
+  "c882f6a0d0c2f951": "Fortsätt med ett annat inloggat konto som har tillgänglig kvot för samma leverantör och modell."
 }
