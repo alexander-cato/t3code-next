@@ -9,6 +9,7 @@ import {
   type ScheduledTask,
   type ScopedThreadRef,
   type ThreadId,
+  type TurnItemId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -19,7 +20,11 @@ import { msg, part, plural, type M } from "gt-i18n";
 
 import { threadKey } from "./state/entities.ts";
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
-import type { EnvironmentThreadShell, ThreadStructureVisibleTurnItem } from "./state/models.ts";
+import type {
+  EnvironmentThreadShell,
+  EnvironmentThreadStructure,
+  ThreadStructureVisibleTurnItem,
+} from "./state/models.ts";
 import { effectiveSnoozed } from "./state/threadSettled.ts";
 import { isThreadWorking } from "./state/threadInbox.ts";
 import type { PendingThreadRequests } from "./state/threadRequests.ts";
@@ -287,6 +292,12 @@ export function orchestratorProjectActivityOverflowLabel(count: number, m: M) {
   return m(msg`Show ${{ count }} more`);
 }
 
+export function orchestratorNeedsYouCount(count: number, m: M) {
+  return m(
+    msg`${plural({ count }, { one: part`${{ count }} chat needs you`, other: part`${{ count }} chats need you` })}`,
+  );
+}
+
 export function orchestratorProjectActivityLabel(
   working: ReadonlyArray<EnvironmentThreadShell>,
   m: M,
@@ -356,22 +367,81 @@ function conciseOrchestratorReason(reason: string | null | undefined) {
   return reason ? truncateEnd(reason.replace(/\s+/g, " ").trim(), 240) : undefined;
 }
 
-function orchestratorUserOnlyRequestReason(
+function orchestratorUserOnlyRequestItem(
   chat: EnvironmentThreadShell,
   rows: ReadonlyArray<ThreadStructureVisibleTurnItem>,
 ) {
   const request = chat.source.pendingRuntimeRequest;
   if (request?.userOnly !== true) return undefined;
   const item = rows.find((row) => String(row.item.id) === String(request.id))?.item;
-  return item?.type === "secret_request" || item?.type === "link_request"
-    ? conciseOrchestratorReason(item.reason)
-    : undefined;
+  return item?.type === "secret_request" || item?.type === "link_request" ? item : undefined;
 }
 
-export function createOrchestratorRequestReasonAtom(input: {
+function actionablePlanItemId(thread: EnvironmentThreadStructure | null) {
+  const projection = thread?.projection;
+  if (!projection) return null;
+  const active = new Set(
+    projection.plans.flatMap((plan) =>
+      plan.kind === "proposed_plan" && plan.status === "active" ? [plan.id] : [],
+    ),
+  );
+  return (
+    projection.visibleTurnItems.findLast(
+      ({ item }) => item.type === "proposed_plan" && active.has(item.planId),
+    )?.item.id ?? null
+  );
+}
+
+const REQUEST_ACTIONS = {
+  approval: msg("Open approval"),
+  blocked: msg("Open chat"),
+  question: msg("Open question"),
+  plan: msg("Open plan"),
+  guest: msg("Open chat"),
+  "ci-approval": msg("Open pull request"),
+} as const;
+
+type RequestStatus = Extract<OrchestratorChatStatus, { phase: keyof typeof REQUEST_ACTIONS }>;
+
+interface OrchestratorRequestRow {
+  readonly source: EnvironmentThreadShell;
+  readonly status: RequestStatus;
+  readonly detail: string | undefined;
+  readonly userOnly: boolean;
+  readonly requestCount: number;
+  readonly timelineItemId: TurnItemId | null;
+}
+
+function isRequestStatus(status: OrchestratorChatStatus): status is RequestStatus {
+  return Object.hasOwn(REQUEST_ACTIONS, status.phase);
+}
+
+export function orchestratorRequestRowCopy(request: OrchestratorRequestRow, m: M) {
+  const { status, userOnly, requestCount: count } = request;
+  const action =
+    userOnly || status.phase === "plan"
+      ? request.timelineItemId === null
+        ? REQUEST_ACTIONS.blocked
+        : userOnly
+          ? msg("Open request")
+          : REQUEST_ACTIONS.plan
+      : REQUEST_ACTIONS[status.phase];
+  return {
+    kind: userOnly
+      ? m(msg("Action required"))
+      : status.phase === "question"
+        ? m(msg("Question"))
+        : orchestratorChatStatusLabel(status, m),
+    count: count > 1 ? m(msg`${{ count }} pending requests`) : null,
+    action: count > 1 ? m(msg("Open requests")) : m(action),
+  };
+}
+
+export function createOrchestratorRequestRowsAtom(input: {
   readonly childThreadInputsAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly quietThreadAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadStructure | null>;
   readonly quietThreadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>;
   readonly pendingRequestsAtom: (ref: ScopedThreadRef) => Atom.Atom<PendingThreadRequests | null>;
   readonly quietVisibleTurnItemsAtom: (
@@ -380,34 +450,73 @@ export function createOrchestratorRequestReasonAtom(input: {
 }) {
   return Atom.family((chat: EnvironmentThreadShell) =>
     Atom.make((get) => {
-      const status = orchestratorChatStatus(chat);
-      const ownRequest =
-        status.phase === "approval" ? chat.hasPendingApprovals : chat.hasPendingUserInput;
       const ref = { environmentId: chat.environmentId, threadId: chat.id };
-      const kind = status.phase === "approval" ? "approval" : "user_input";
-      let requester = ownRequest ? chat : null;
-      if (!ownRequest) {
+      const rolledUp = chat.pendingSubagentRequest != null;
+      const status = orchestratorChatStatus(chat);
+      const ownStatus = rolledUp
+        ? orchestratorChatStatus({ ...chat, pendingSubagentRequest: null })
+        : status;
+      const rows: OrchestratorRequestRow[] = [];
+      const add = (source: EnvironmentThreadShell, status: RequestStatus) => {
+        const target = { environmentId: source.environmentId, threadId: source.id };
+        const pending =
+          status.phase === "approval" || status.phase === "question"
+            ? get(input.pendingRequestsAtom(target))
+            : null;
+        const runtimeRequest = source.source.pendingRuntimeRequest;
+        const privateRequest = runtimeRequest?.userOnly === true ? runtimeRequest : null;
+        const providerCount = (pending?.approvals.length ?? 0) + (pending?.userInputs.length ?? 0);
+        const first = pending?.approvals.length ? { phase: "approval" as const } : status;
+        const userOnly = first.phase === "question" && privateRequest !== null;
+        const hasSeparatePrivateCard =
+          privateRequest !== null &&
+          !pending?.userInputs.some(({ requestId }) => requestId === privateRequest.id);
+        const privateItem = userOnly
+          ? orchestratorUserOnlyRequestItem(source, get(input.quietVisibleTurnItemsAtom(target)))
+          : undefined;
+        rows.push({
+          source,
+          status: first,
+          detail: userOnly
+            ? conciseOrchestratorReason(privateItem?.reason)
+            : orchestratorChatStatusDetail(first, pending),
+          timelineItemId:
+            first.phase === "plan"
+              ? actionablePlanItemId(get(input.quietThreadAtom(target)))
+              : (privateItem?.id ?? null),
+          requestCount: Math.max(1, providerCount + Number(hasSeparatePrivateCard)),
+          userOnly,
+        });
+      };
+      if (
+        isRequestStatus(ownStatus) &&
+        (ownStatus.phase !== "ci-approval" || status.phase === "ci-approval")
+      ) {
+        add(chat, ownStatus);
+      }
+      if (rolledUp) {
         for (const child of get(input.childThreadInputsAtom(ref))) {
           const current = get(
             input.quietThreadShellAtom({ environmentId: child.environmentId, threadId: child.id }),
           );
-          if (current !== null && childThreadUserRequest(current.source) === kind) {
-            requester = current;
-            break;
+          if (
+            !current ||
+            current.archivedAt !== null ||
+            current.deletedAt !== null ||
+            childThreadUserRequest(current.source) === null
+          )
+            continue;
+          const childStatus = orchestratorChatStatus({ ...current, pendingSubagentRequest: null });
+          if (
+            childStatus.phase === "approval" ||
+            childStatus.phase === "question" ||
+            childStatus.phase === "blocked"
+          ) {
+            add(current, childStatus);
           }
         }
       }
-      if (requester === null) return undefined;
-      const target = { environmentId: requester.environmentId, threadId: requester.id };
-      const requestStatus = requester === chat ? status : orchestratorChatStatus(requester);
-      if (requester.source.pendingRuntimeRequest?.userOnly === true) {
-        return orchestratorUserOnlyRequestReason(
-          requester,
-          get(input.quietVisibleTurnItemsAtom(target)),
-        );
-      }
-      if (requestStatus.phase === "blocked") return orchestratorChatStatusDetail(requestStatus);
-      return orchestratorChatStatusDetail(requestStatus, get(input.pendingRequestsAtom(target)));
+      return rows;
     }).pipe(Atom.setIdleTTL(0)),
   );
 }

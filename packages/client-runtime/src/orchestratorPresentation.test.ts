@@ -14,7 +14,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   arrangeOrchestrators,
-  createOrchestratorRequestReasonAtom,
+  createOrchestratorRequestRowsAtom,
   nestedThreadKeysIn,
   orchestratorAgentState,
   orchestratorChatStatus,
@@ -278,7 +278,8 @@ it("previews the first question from the side chat that asked it", () => {
     responseCapability: "live" as const,
     dismissible: false,
   });
-  const reason = createOrchestratorRequestReasonAtom({
+  const reason = createOrchestratorRequestRowsAtom({
+    quietThreadAtom: () => Atom.make(null),
     childThreadInputsAtom: () => Atom.make([child]),
     quietThreadShellAtom: () => Atom.make(child),
     pendingRequestsAtom: (ref) =>
@@ -292,7 +293,14 @@ it("previews the first question from the side chat that asked it", () => {
       ),
     quietVisibleTurnItemsAtom: () => Atom.make([]),
   });
-  expect(AtomRegistry.make().get(reason(parent))).toBe("When should we release?");
+  expect(AtomRegistry.make().get(reason(parent))).toMatchObject([
+    {
+      source: { id: child.id },
+      status: { phase: "question" },
+      detail: "When should we release?",
+      requestCount: 2,
+    },
+  ]);
 });
 
 it("tracks the current user-only request past a coordinator question and a cached child shell", () => {
@@ -335,20 +343,42 @@ it("tracks the current user-only request past a coordinator question and a cache
     };
   };
   const oldChild = linkChild("Old sign-in request");
-  const currentChild = Atom.make(oldChild);
-  const reason = createOrchestratorRequestReasonAtom({
+  const currentChild = Atom.make<typeof oldChild | null>(oldChild);
+  const reason = createOrchestratorRequestRowsAtom({
+    quietThreadAtom: () => Atom.make(null),
     childThreadInputsAtom: () => Atom.make([coordinatorQuestion, oldChild]),
     quietThreadShellAtom: (ref) =>
       ref.threadId === oldChild.id ? currentChild : Atom.make(coordinatorQuestion),
-    pendingRequestsAtom: () => Atom.make(null),
+    pendingRequestsAtom: () =>
+      Atom.make({
+        approvals: [],
+        userInputs: [
+          {
+            requestId: RuntimeRequestId.make("provider-question"),
+            createdAt: "2026-12-08T14:30:00.000Z",
+            questions: [],
+            responseCapability: "live",
+            dismissible: false,
+          },
+        ],
+      }),
     quietVisibleTurnItemsAtom: () =>
       Atom.make([linkRow("Old sign-in request"), linkRow("New sign-in request")]),
   });
   const registry = AtomRegistry.make();
   const atom = reason(parent);
-  expect(registry.get(atom)).toBe("Old sign-in request");
+  expect(registry.get(atom)).toMatchObject([
+    {
+      detail: "Old sign-in request",
+      userOnly: true,
+      requestCount: 2,
+      timelineItemId: TurnItemId.make("Old sign-in request"),
+    },
+  ]);
   registry.set(currentChild, linkChild("New sign-in request"));
-  expect(registry.get(atom)).toBe("New sign-in request");
+  expect(registry.get(atom)[0]?.detail).toBe("New sign-in request");
+  registry.set(currentChild, null);
+  expect(registry.get(atom)).toEqual([]);
 });
 
 it("counts a project's own chats, and agents for the project whose orchestrator runs them", () => {
