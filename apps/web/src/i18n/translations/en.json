@@ -24169,5 +24169,8 @@
     ]
   ],
   "6dc9750828d5f55c": ["Orchestrator · ", ["phase"]],
-  "27e895c119b62bf9": "Project activity"
+  "27e895c119b62bf9": "Project activity",
+  "c0bfe9fb5b1a6799": "Tab to change where the quote goes. F6 for more actions. Enter to add it to a draft. Shift+Enter for a new line. Escape to cancel.",
+  "2c9688a7e941d0c6": "Copy quote",
+  "232dc0f8100109e8": "Add to draft"
 }

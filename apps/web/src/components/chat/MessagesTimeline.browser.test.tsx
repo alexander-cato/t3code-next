@@ -51,9 +51,10 @@ import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
-import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { isMacPlatform } from "~/lib/utils";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -1207,6 +1208,157 @@ const CITATION_REQUEST = {
 } satisfies NonNullable<TimelineProps["citationRequest"]>;
 
 describe("MessagesTimeline citations", () => {
+  it("focuses only after the drag and keeps the comment while switching draft destinations", async () => {
+    const settings = getClientSettings();
+    __setClientSettingsForTests({
+      ...settings,
+      readAloud: { ...settings.readAloud, provider: "system" },
+    });
+    onTestFinished(() => __setClientSettingsForTests(settings));
+    const onCite = vi.fn(() => true);
+    const onSideChat = vi.fn(() => true);
+    const onNewChat = vi.fn();
+    await using _screen = await renderTimeline(
+      [message("Answer with details", { role: "assistant" }, "answer")],
+      {
+        onCiteAssistantText: onCite,
+        onAskAssistantTextInSideChat: onSideChat,
+        onNewChatWithAssistantText: onNewChat,
+      },
+    );
+    const source = page.getByText("Answer with details", { exact: true });
+    await expect.element(source).toBeVisible();
+    const answer = document.createRange();
+    answer.selectNodeContents(source.element());
+    const rect = answer.getBoundingClientRect();
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x,
+        y: Math.round(rect.top + rect.height / 2),
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const left = Math.floor(rect.left) - 1;
+    const right = Math.ceil(rect.right) + 1;
+    await mouse("mousePressed", left);
+    await mouse("mouseMoved", right);
+    const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+    const input = toolbar.getByRole("textbox", { name: "Comment on selected text" });
+    expect(getSelection()?.toString()).toContain("Answer with details");
+    await expect.element(input).not.toBeInTheDocument();
+    await mouse("mouseReleased", right);
+    expect(document.activeElement).toBe(input.element());
+
+    const clipboard = new DataTransfer();
+    input
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: clipboard, bubbles: true, cancelable: true }),
+      );
+    expect(clipboard.getData("text/plain")).toBe("Answer with details");
+    expect(clipboard.getData("text/html")).toContain("Answer with details");
+
+    await userEvent.keyboard("First{Shift>}{Enter}{/Shift}second");
+    const expectMode = (name: string) =>
+      expect.element(toolbar.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
+    await expectMode("Cite");
+    await userEvent.keyboard("{F6}");
+    await expect.element(toolbar.getByRole("button", { name: "Read from here" })).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(toolbar.getByRole("button", { name: "Copy quote" })).toHaveFocus();
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    onTestFinished(() => {
+      if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    let copiedInsideToolbar = false;
+    using copyCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
+      copiedInsideToolbar = toolbar.element().contains(document.activeElement);
+      return true;
+    });
+    await userEvent.keyboard("{Enter}");
+    expect(copyCommand).toHaveBeenCalledWith("copy");
+    expect(copiedInsideToolbar).toBe(true);
+    await userEvent.keyboard("{F6}");
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expectMode("Ask in side chat");
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expectMode("Cite");
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    const globalJump = vi.fn<(event: KeyboardEvent) => void>();
+    window.addEventListener("keydown", globalJump);
+    onTestFinished(() => window.removeEventListener("keydown", globalJump));
+    await userEvent.keyboard(`{${modifier}>}3{/${modifier}}`);
+    await expectMode("New chat");
+    await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+    await expectMode("Ask in side chat");
+    expect(globalJump.mock.calls.some(([event]) => /^[1-9]$/.test(event.key))).toBe(false);
+    expect(document.activeElement).toBe(input.element());
+    await expect.element(input).toHaveValue("First\nsecond");
+    expect(onCite).not.toHaveBeenCalled();
+    expect(onSideChat).not.toHaveBeenCalled();
+    expect(onNewChat).not.toHaveBeenCalled();
+
+    for (const key of ["Enter", "Escape", "Tab"]) {
+      input
+        .element()
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true }),
+        );
+    }
+    await expectMode("Ask in side chat");
+    await userEvent.keyboard("{Enter}");
+    expect(onSideChat).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: "Answer with details", comment: "First\nsecond" }),
+      undefined,
+    );
+    await expect.element(toolbar).not.toBeInTheDocument();
+    await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+    expect(globalJump).toHaveBeenCalledWith(expect.objectContaining({ key: "2" }));
+  });
+
+  it("leaves keyboard selections adjustable until Shift is released and preserves them on Escape", async () => {
+    const onCite = vi.fn(() => true);
+    await using _screen = await renderTimeline(
+      [message("Select this answer", { role: "assistant" }, "keyboard-answer")],
+      { onCiteAssistantText: onCite, onNewChatWithAssistantText: vi.fn() },
+    );
+    const source = page.getByText("Select this answer", { exact: true });
+    await expect.element(source).toBeVisible();
+    const root = source.element().closest<HTMLElement>("[data-assistant-citation-source]")!;
+    const text = document.createTreeWalker(source.element(), NodeFilter.SHOW_TEXT).nextNode()!;
+    root.focus();
+    getSelection()?.collapse(text, 0);
+    await userEvent.keyboard("{Shift>}{ArrowRight}");
+    // Headless Chromium has no caret browsing UI. Apply the selection it would extend.
+    await act(async () =>
+      getSelection()?.setBaseAndExtent(text, 0, text, text.textContent!.length),
+    );
+    expect(getSelection()?.toString()).toBe("Select this answer");
+    const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+    await expect.element(toolbar).not.toBeInTheDocument();
+    await userEvent.keyboard("{/Shift}");
+    await expect.element(toolbar.getByRole("textbox")).toHaveFocus();
+
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${modifier}>}2{/${modifier}}`);
+    await expect
+      .element(toolbar.getByRole("button", { name: "Cite" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await userEvent.keyboard("{Tab}");
+    await expect
+      .element(toolbar.getByRole("button", { name: "New chat" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await userEvent.keyboard("discard this{Escape}");
+    await expect.element(toolbar).not.toBeInTheDocument();
+    expect(getSelection()?.toString()).toBe("Select this answer");
+    expect(onCite).not.toHaveBeenCalled();
+  });
+
   it("moves focus to the cited response so screen readers follow it", async () => {
     await using _screen = await renderTimeline(
       [

@@ -32,6 +32,11 @@ export function namedClipboardTarget(name: string): ClipboardTarget {
 
 const DEFAULT_CLIPBOARD_TARGET = "text";
 
+type ClipboardWriteOptions = {
+  requireHtml?: boolean;
+  fallbackContainer?: HTMLElement;
+};
+
 function clipboardTargetFields(
   target: ClipboardTarget | undefined,
   failure: "unavailable" | "failure",
@@ -100,7 +105,7 @@ export class ClipboardReadError extends Schema.TaggedError<ClipboardReadError>()
 function writeTextWithExecCommand(
   value: string,
   extraFlavors?: Readonly<Record<string, string>>,
-  requireHtml = false,
+  { requireHtml = false, fallbackContainer }: ClipboardWriteOptions = {},
 ): boolean {
   if (typeof document === "undefined" || typeof document.execCommand !== "function") return false;
 
@@ -124,7 +129,7 @@ function writeTextWithExecCommand(
     event.preventDefault();
     copiedHtml = Boolean(extraFlavors["text/html"]);
   };
-  document.body.appendChild(textarea);
+  (fallbackContainer ?? document.body).appendChild(textarea);
   textarea.addEventListener("copy", copy);
   try {
     textarea.focus({ preventScroll: true });
@@ -147,7 +152,7 @@ export async function writeTextToClipboard(
   value: string,
   target?: ClipboardTarget,
   extraFlavors?: Readonly<Record<string, string>>,
-  options?: { requireHtml?: boolean },
+  options?: ClipboardWriteOptions,
 ) {
   if (typeof window === "undefined") {
     throw new ClipboardApiUnavailableError(clipboardTargetFields(target, "unavailable"));
@@ -171,7 +176,7 @@ export async function writeTextToClipboard(
     };
 
   if (typeof navigator === "undefined" || !focusedClipboard()?.writeText) {
-    if (writeTextWithExecCommand(value, extraFlavors, options?.requireHtml)) return true;
+    if (writeTextWithExecCommand(value, extraFlavors, options)) return true;
     throw new ClipboardApiUnavailableError(clipboardTargetFields(target, "unavailable"));
   }
 
@@ -207,7 +212,7 @@ export async function writeTextToClipboard(
       }
     }
     if (options?.requireHtml) {
-      if (writeTextWithExecCommand(value, extraFlavors, true)) return true;
+      if (writeTextWithExecCommand(value, extraFlavors, options)) return true;
       throw new Error("HTML clipboard writing is unavailable or was rejected");
     }
     await focusedClipboard().writeText(value);
@@ -274,7 +279,7 @@ export function useCopyToClipboard<TContext = void>({
     value: string,
     ctx: TContext,
     flavors?: Readonly<Record<string, string>>,
-    options?: { requireHtml?: boolean },
+    options?: ClipboardWriteOptions,
   ) => void;
   copyPngToClipboard: (png: () => Promise<Blob>, ctx: TContext) => void;
   isCopied: boolean;
@@ -310,7 +315,7 @@ export function useCopyToClipboard<TContext = void>({
       value: string,
       ctx: TContext,
       flavors: Readonly<Record<string, string>> | undefined = extraFlavors,
-      options?: { requireHtml?: boolean },
+      options?: ClipboardWriteOptions,
     ): void => {
       settleCopy(writeTextToClipboard(value, target, flavors, options), ctx);
     },

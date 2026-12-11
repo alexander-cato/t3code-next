@@ -2,6 +2,31 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { observeSelectionActions } from "./selectionActions";
 
 describe("observeSelectionActions", () => {
+  it("does not finalize a keyboard selection after focus moves away", () => {
+    using stack = new DisposableStack();
+    const area = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
+      e.remove(),
+    );
+    const other = area.appendChild(document.createElement("button"));
+    const element = area.appendChild(document.createElement("div"));
+    element.textContent = "An assistant response";
+    element.tabIndex = -1;
+    element.focus();
+    const onSelection = vi.fn();
+    const actions = observeSelectionActions({ element, onSelection, onDismiss: () => {} });
+    stack.defer(() => actions.dispose());
+    const selection = document.getSelection()!;
+    stack.defer(() => selection.removeAllRanges());
+    selection.collapse(element, 0);
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true }));
+    selection.selectAllChildren(element);
+    element.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true }));
+    other.focus();
+    other.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+    expect(onSelection).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(other);
+  });
+
   it("consumes Escape only while an action element is shown", () => {
     using stack = new DisposableStack();
     // A side chat pane listens around the viewport; the main chat listens on the window.

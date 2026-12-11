@@ -74,7 +74,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 ## Quote an assistant response
 
-- **Web and desktop**: Select text in an assistant message or an expanded proposed plan and click **Cite** in the toolbar next to the selection. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
+- On **web and desktop**, select text in an assistant message or an expanded proposed plan and type an optional comment. **Cite** adds the quote to your current draft. Press **Tab** or **Shift+Tab** to switch destinations. On desktop, **Cmd+1**, **Cmd+2**, and **Cmd+3** (**Ctrl** on Windows and Linux) select **Cite**, **Ask in side chat**, and **New chat** when available. Browsers may reserve these number shortcuts for their own tabs. Press **Enter** to add the quote to the chosen draft, **Shift+Enter** for a new line, or **Esc** to cancel. Press **F6** to move from the comment to actions such as **Copy quote** and **Read from here**, then press **F6** again to return. **Cmd+C** (**Ctrl+C**) copies the quote while the comment is empty. Click the pencil on a saved quote chip to edit its comment, or click the chip to jump back to the source.
 - **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source.
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
