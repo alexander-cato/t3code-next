@@ -956,6 +956,7 @@ const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths"
 
 function isOversizedForGitGrep(absolutePath: string): boolean {
   try {
+    // oxlint-disable-next-line t3code/no-sync-filesystem -- the caller slices this scan; see listOversizedGitGrepExcludes.
     const info = NodeFS.lstatSync(absolutePath, { throwIfNoEntry: false });
     // Like git grep, which reads regular files only and does not follow links.
     return info !== undefined && info.isFile() && info.size > GIT_GREP_MAX_FILE_BYTES;
