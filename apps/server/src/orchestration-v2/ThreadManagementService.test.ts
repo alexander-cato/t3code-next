@@ -18,6 +18,8 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TERMINAL_CHAT_HANDOFF_ID,
+  type TerminalSessionSnapshot,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +34,8 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -1029,6 +1033,103 @@ it.effect("returnOnWaiting wakes promptly when the run enters waiting", () =>
       timedOut: true,
       run: { id: runId, status: "waiting" },
     });
+  }),
+);
+
+it.effect("keeps a Claude session reserved until its native CLI exits", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:cli-handoff");
+    const projectId = ProjectId.make("project:cli-handoff");
+    const providerThreadId = ProviderThreadId.make("provider-thread:cli-handoff");
+    const providerSessionId = ProviderSessionId.make("provider-session:cli-handoff");
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const nativeId = "4d975bb7-8a77-4c7c-8c27-a6c2c7c8ec71";
+    const location = { cwd: "/example/worktree", worktreePath: "/example/worktree" };
+    let live = true;
+    let exitCli: (() => void) | undefined;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: threadId,
+                  projectId,
+                  providerInstanceId: instanceId,
+                  deletedAt: null,
+                  archivedAt: null,
+                  activeProviderThreadId: providerThreadId,
+                  worktreePath: location.worktreePath,
+                },
+                providerThreads: [
+                  {
+                    id: providerThreadId,
+                    appThreadId: threadId,
+                    driver: "claudeAgent",
+                    providerInstanceId: instanceId,
+                    providerSessionId,
+                    nativeThreadRef: { driver: "claudeAgent", nativeId, strength: "strong" },
+                    nativeConversationHeadRef: null,
+                    lastRunOrdinal: 1,
+                  },
+                ],
+                runs: [],
+                subagents: [],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            isLive: () => Effect.sync(() => live),
+            releaseUnlessBusy: () =>
+              Effect.sync(() => {
+                live = false;
+                return true;
+              }),
+          }),
+        ),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const threads = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const launch = threads
+      .launchTerminalAgent({
+        threadId,
+        terminalId: TERMINAL_CHAT_HANDOFF_ID,
+        agent: { type: "resume" },
+      })
+      .pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () => Effect.succeedSome({ workspaceRoot: "/example" } as never),
+            }),
+            Layer.mock(TerminalManager.TerminalManager)({
+              openAgent: (input, command, onExit) =>
+                Effect.sync(() => {
+                  expect(live).toBe(false);
+                  expect(input).toMatchObject({
+                    ...location,
+                    threadId,
+                    providerInstanceId: instanceId,
+                  });
+                  expect(command.args).toEqual(["--resume", nativeId]);
+                  exitCli = onExit;
+                  return {
+                    terminalId: input.terminalId,
+                    status: "running",
+                  } as TerminalSessionSnapshot;
+                }),
+            }),
+          ),
+        ),
+      );
+    yield* launch;
+    expect(yield* Effect.flip(launch)).toMatchObject({ reason: "already-open" });
+    exitCli?.();
+    yield* launch;
   }),
 );
 

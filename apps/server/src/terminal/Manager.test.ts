@@ -547,6 +547,53 @@ it.layer(
   ),
   { excludeTestServices: true },
 )("TerminalManager", (it) => {
+  it.effect("keeps the CLI attached to its own process and releases it on exit", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = openInput({ terminalId: "cli-agent" });
+      const command = { executable: "/bin/sh", args: ["-c", "printf '%s' 'two words'"] };
+      const released = yield* Deferred.make<void>();
+      const opened = yield* manager.openAgent(target, command, () => {
+        Deferred.doneUnsafe(released, Effect.void);
+      });
+      expect(opened.status).toBe("running");
+      expect(ptyAdapter.spawnInputs[0]).toMatchObject({ shell: "/bin/sh", args: command.args });
+      expect(opened.label).toBe("sh");
+      expect(yield* Deferred.isDone(released)).toBe(false);
+
+      yield* manager.open({ ...target, env: { SHOULD_NOT_REPLACE_AGENT: "true" } });
+      expect(ptyAdapter.spawnInputs).toHaveLength(1);
+
+      const terminalExited = yield* Deferred.make<void>();
+      yield* manager.subscribe((event) =>
+        event.type === "exited"
+          ? Deferred.succeed(terminalExited, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 0 });
+      yield* Deferred.await(released);
+      yield* Deferred.await(terminalExited);
+
+      const events: TerminalAttachStreamEvent[] = [];
+      const detach = yield* manager.attachStream(
+        { ...target, restartIfNotRunning: true },
+        (event) =>
+          Effect.sync(() => {
+            events.push(event);
+          }),
+      );
+      detach();
+      expect(events[0]).toMatchObject({ type: "snapshot", snapshot: { status: "exited" } });
+
+      yield* manager.close(target);
+      const unavailable = yield* manager
+        .attachStream({ ...target, restartIfNotRunning: true }, () => Effect.void)
+        .pipe(Effect.flip);
+      expect(unavailable._tag).toBe("TerminalSessionLookupError");
+      expect(ptyAdapter.spawnInputs).toHaveLength(1);
+    }),
+  );
+
   it.effect.each([
     { method: "open", location: "managed" },
     { method: "attach", location: "managed" },

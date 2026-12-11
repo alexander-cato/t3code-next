@@ -260,6 +260,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
       scheduler: lifecycleScheduler,
       concurrency: lifecycleConcurrency,
     }),
+    launchAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:terminal:launch-agent",
+      tag: WS_METHODS.terminalLaunchAgent,
+    }),
     write: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:terminal:write",
       tag: WS_METHODS.terminalWrite,

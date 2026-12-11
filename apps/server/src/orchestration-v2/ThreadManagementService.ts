@@ -10,6 +10,13 @@ import type {
   ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  ClaudeSettings,
+  TERMINAL_CHAT_HANDOFF_ID,
+  TERMINAL_CLI_ID_PREFIX,
+  TerminalAgentLaunchError,
+  linkOriginIsFenced,
+  type TerminalLaunchAgentInput,
+  type TerminalSessionSnapshot,
   type ChatAttachment,
   CommandId,
   isDelegatedAppThread,
@@ -65,6 +72,11 @@ import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as ProjectService from "../project/ProjectService.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -431,6 +443,13 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
 export interface ThreadManagementServiceShape {
+  readonly launchTerminalAgent: (
+    input: TerminalLaunchAgentInput,
+  ) => Effect.Effect<
+    TerminalSessionSnapshot,
+    TerminalAgentLaunchError,
+    ProjectService.ProjectService | TerminalManager.TerminalManager
+  >;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, Orchestrator.OrchestratorV2Error>;
@@ -651,6 +670,7 @@ function latestSteerableRun(
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
+const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
 const make = Effect.gen(function* () {
@@ -2113,7 +2133,138 @@ const make = Effect.gen(function* () {
     if (failures[0] !== undefined) return yield* failures[0];
   });
 
+  const launchTerminalAgent: ThreadManagementServiceShape["launchTerminalAgent"] = Effect.fn(
+    "ThreadManagementService.launchTerminalAgent",
+  )(
+    function* (input) {
+      const terminals = yield* TerminalManager.TerminalManager;
+      const projects = yield* ProjectService.ProjectService;
+      const threadId = ThreadId.make(input.threadId);
+      const unavailable = new TerminalAgentLaunchError({ reason: "unavailable" });
+      const busy = new TerminalAgentLaunchError({ reason: "busy" });
+
+      return yield* threadDispatch.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const records = yield* orchestrator.getThreadRecords(
+            threadId,
+            input.agent.type === "resume" ? ["providerThreads", "runs", "subagents"] : [],
+          );
+          const { thread } = records;
+          if (
+            thread.deletedAt !== null ||
+            (thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin))
+          ) {
+            return yield* unavailable;
+          }
+          const project = yield* projects.getById(thread.projectId);
+          if (Option.isNone(project)) return yield* unavailable;
+          const location = {
+            threadId,
+            cwd: thread.worktreePath ?? project.value.workspaceRoot,
+            worktreePath: thread.worktreePath,
+          };
+
+          if (input.agent.type === "command") {
+            if (!input.terminalId.startsWith(TERMINAL_CLI_ID_PREFIX)) return yield* unavailable;
+            return yield* terminals.openAgent(
+              { ...location, terminalId: input.terminalId },
+              input.agent,
+            );
+          }
+
+          if (threadDispatch.hasTerminalHandoff(threadId)) {
+            return yield* new TerminalAgentLaunchError({ reason: "already-open" });
+          }
+          const native = records.providerThreads.find(
+            (item) => item.id === thread.activeProviderThreadId,
+          );
+          const nativeId = native?.nativeThreadRef?.nativeId;
+          if (
+            thread.archivedAt !== null ||
+            thread.handoff !== undefined ||
+            native?.driver !== "claudeAgent" ||
+            native.appThreadId !== threadId ||
+            native.nativeConversationHeadRef !== null ||
+            native.providerInstanceId !== thread.providerInstanceId ||
+            !nativeId ||
+            !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(nativeId) ||
+            native.lastRunOrdinal === null
+          ) {
+            return yield* unavailable;
+          }
+          if (
+            records.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+            records.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
+            (native.pendingBackgroundTasks?.length ?? 0) > 0 ||
+            thread.limitRecovery?.autoResume === true
+          ) {
+            return yield* busy;
+          }
+          const settings = yield* serverSettings.getSettings;
+          const instance = deriveProviderInstanceConfigMap(settings)[native.providerInstanceId];
+          if (
+            instance?.driver !== "claudeAgent" ||
+            !resolveProjectProviderInstanceEnabled(
+              settings,
+              thread.projectId,
+              native.providerInstanceId,
+            ) ||
+            instance.environment?.some((variable) => typeof variable.value !== "string")
+          ) {
+            return yield* unavailable;
+          }
+          const config = decodeClaudeSettings(instance.config ?? {});
+          if (Option.isNone(config)) return yield* unavailable;
+          const executable = expandHomePath(
+            config.value.binaryPath.trim() || "claude",
+            yield* HostProcess.HomeDirectory,
+          );
+
+          // Hold the command lock through release and spawn, then let the PTY's exit release the handoff.
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (
+                native.providerSessionId !== null &&
+                (yield* sessions.isLive(native.providerSessionId))
+              ) {
+                const released = yield* sessions.releaseUnlessBusy({
+                  providerSessionId: native.providerSessionId,
+                  ownProviderThreadIds: [],
+                  throughRunOrdinal: 0,
+                  reason: "manual_shutdown",
+                });
+                if (!released && (yield* sessions.isLive(native.providerSessionId)))
+                  return yield* busy;
+              }
+              const release = threadDispatch.markTerminalHandoff(threadId);
+              const terminal = yield* terminals
+                .openAgent(
+                  {
+                    ...location,
+                    terminalId: TERMINAL_CHAT_HANDOFF_ID,
+                    providerInstanceId: native.providerInstanceId,
+                  },
+                  { executable, args: ["--resume", nativeId] },
+                  release,
+                )
+                .pipe(Effect.tapError(() => Effect.sync(release)));
+              if (terminal.status === "error") release();
+              return terminal;
+            }),
+          );
+        }),
+      );
+    },
+    Effect.mapError((cause) =>
+      cause._tag === "TerminalAgentLaunchError"
+        ? cause
+        : new TerminalAgentLaunchError({ reason: "startup", cause }),
+    ),
+  );
+
   return ThreadManagementService.of({
+    launchTerminalAgent,
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(

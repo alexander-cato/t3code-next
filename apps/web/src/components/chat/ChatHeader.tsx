@@ -70,6 +70,7 @@ interface ChatHeaderProps {
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   accountControl?: ReactNode;
+  cliAgentControl?: ReactNode;
 }
 
 function resolveRenameCommit(input: {
@@ -96,6 +97,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenProjectSettings,
   onFindInThread,
   accountControl,
+  cliAgentControl,
 }: ChatHeaderProps) {
   const gt = useGT();
   const isOrchestrator = isOrchestratorThreadId(activeThreadId);
@@ -446,6 +448,7 @@ export const ChatHeader = memo(function ChatHeader({
           projectRef={scopeProjectRef(activeProject.environmentId, activeProject.id)}
         />
       ) : null}
+      {cliAgentControl}
       {accountControl}
     </div>
   );

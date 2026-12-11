@@ -4417,6 +4417,13 @@ export const layerWsRpc = (
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
         [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
         [WS_METHODS.reviewGetBlame]: (input) => review.getBlame(input),
+        [WS_METHODS.terminalLaunchAgent]: (input) =>
+          threadManagement
+            .launchTerminalAgent(input)
+            .pipe(
+              Effect.provideService(ProjectService.ProjectService, projectService),
+              Effect.provideService(TerminalManager.TerminalManager, terminalManager),
+            ),
         [WS_METHODS.terminalOpen]: (input) =>
           prepareTerminalLaunch(input).pipe(
             Effect.flatMap((launch) =>
