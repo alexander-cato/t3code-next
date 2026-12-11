@@ -28,6 +28,7 @@ import {
   type ThreadPopout,
 } from "../threadPopoutStore";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { moveRequestTimelineJumpToPopout } from "./chat/requestTimelineJump";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
@@ -128,7 +129,13 @@ export function ThreadPopoutHost() {
 }
 
 /** What the main window shows for a thread that is open in its own window. */
-export function PoppedOutThreadState({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function PoppedOutThreadState({
+  threadRef,
+  panelHost,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly panelHost?: ScopedThreadRef;
+}) {
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -140,7 +147,14 @@ export function PoppedOutThreadState({ threadRef }: { readonly threadRef: Scoped
         <Button size="sm" onClick={() => closeThreadPopout(threadRef)}>
           <T>Bring back here</T>
         </Button>
-        <Button size="sm" variant="outline" onClick={() => revealThreadPopout(threadRef)}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            if (revealThreadPopout(threadRef))
+              moveRequestTimelineJumpToPopout(threadRef, panelHost ?? null);
+          }}
+        >
           <T>Show window</T>
         </Button>
       </EmptyContent>
