@@ -53,6 +53,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, ConfirmRow, Note, TextBlock } from "./controls.tsx";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
+import { ProviderReleaseNotesRows } from "./ProviderReleaseNotes.tsx";
 
 function failureText(
   result: AtomCommandResult<unknown, unknown>,
@@ -476,6 +477,13 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                     : undefined,
                 ]}
               />
+              {canRead &&
+              provider.versionAdvisory?.status === "behind_latest" &&
+              latest != null &&
+              provider.compatibilityAdvisory?.latestVersionStatus !== "broken" &&
+              provider.compatibilityAdvisory?.latestVersionStatus !== "unsupported" ? (
+                <ProviderReleaseNotesRows environmentId={props.environmentId} provider={provider} />
+              ) : null}
               {canUpdateProvider(provider) ? (
                 <ActionRow
                   icon="arrow.up.circle"

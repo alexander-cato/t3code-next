@@ -14504,5 +14504,41 @@
   "565c8d59be70e5db": ["Ajouté à la conversation : ", ["pullRequest"]],
   "605daa590068c38d": ["Ajouter ", ["pullRequest"], " à la conversation"],
   "21c096e50efc3fe4": "Aucun dépôt n’est configuré pour les demandes de fusion de ce projet.",
-  "9c5012ffad51f359": "Aucune demande de fusion"
+  "9c5012ffad51f359": "Aucune demande de fusion",
+  "87e30ca7d2a94a55": "Certaines notes de version de cette mise à jour sont indisponibles.",
+  "6fc8b1494c16a222": "Ce fournisseur ne publie pas de notes de version que T3 Code peut afficher ici.",
+  "3f9c77434e27e2d7": "GitHub limite les requêtes de cette machine. Réessayez dans quelques minutes.",
+  "3a9a3a1b6f8fdf3b": "Impossible d’accéder aux notes de version. Vérifiez la connexion et réessayez.",
+  "2832cbd39a70de75": "Impossible de charger les notes de version depuis cette machine.",
+  "c415d95c5d207906": "Chargement des notes de version…",
+  "521e789a11556105": "Aucune note n’a été publiée pour cette version.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " autre modification sur GitHub"],
+        "other": [["count"], " autres modifications sur GitHub"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "Voir la version sur GitHub",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " version antérieure sur le site de l’éditeur"],
+        "other": [["count"], " versions antérieures sur le site de l’éditeur"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Toutes les versions sur le site de l’éditeur",
+  "6cd200004bc49d1f": "Masquer les notes de version",
+  "484fd94731ac5c9f": ["Nouveautés de ", ["provider"]],
+  "3921cceee05d5540": "Nouveautés",
+  "80c5289f372ab3bd": ["Toutes les versions après ", ["installed"], " jusqu’à ", ["offered"], "."],
+  "5a315a28d1c6ea9b": ["Modifications dans ", ["offered"], "."],
+  "aed47c56586f2114": "Aucune note n’a été publiée pour cette version.",
+  "b3aa98796f9ba1e5": "Impossible de charger les notes de version depuis cette machine."
 }

@@ -14492,5 +14492,47 @@
   "565c8d59be70e5db": ["Zum Chat hinzugefügt: ", ["pullRequest"]],
   "605daa590068c38d": ["", ["pullRequest"], " zum Chat hinzufügen"],
   "21c096e50efc3fe4": "Für dieses Projekt ist kein Repository für Pull Requests konfiguriert.",
-  "9c5012ffad51f359": "Keine Pull Requests"
+  "9c5012ffad51f359": "Keine Pull Requests",
+  "87e30ca7d2a94a55": "Einige Versionshinweise zu diesem Update sind nicht verfügbar.",
+  "6fc8b1494c16a222": "Dieser Anbieter veröffentlicht keine Versionshinweise, die T3 Code hier anzeigen kann.",
+  "3f9c77434e27e2d7": "GitHub begrenzt Anfragen von diesem Rechner. Versuche es in ein paar Minuten erneut.",
+  "3a9a3a1b6f8fdf3b": "Die Versionshinweise sind nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",
+  "2832cbd39a70de75": "Die Versionshinweise konnten von diesem Rechner nicht geladen werden.",
+  "c415d95c5d207906": "Versionshinweise werden geladen…",
+  "521e789a11556105": "Für dieses Release wurden keine Hinweise veröffentlicht.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weitere Änderung auf GitHub"],
+        "other": [["count"], " weitere Änderungen auf GitHub"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "Release auf GitHub ansehen",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " älteres Release auf der Website des Anbieters"],
+        "other": [["count"], " ältere Releases auf der Website des Anbieters"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "Alle Releases auf der Website des Anbieters",
+  "6cd200004bc49d1f": "Versionshinweise ausblenden",
+  "484fd94731ac5c9f": ["Neuigkeiten in ", ["provider"]],
+  "3921cceee05d5540": "Neuigkeiten",
+  "80c5289f372ab3bd": [
+    "Alle Releases nach ",
+    ["installed"],
+    " bis einschließlich ",
+    ["offered"],
+    "."
+  ],
+  "5a315a28d1c6ea9b": ["Änderungen in ", ["offered"], "."],
+  "aed47c56586f2114": "Für dieses Release wurden keine Hinweise veröffentlicht.",
+  "b3aa98796f9ba1e5": "Die Versionshinweise konnten von diesem Rechner nicht geladen werden."
 }

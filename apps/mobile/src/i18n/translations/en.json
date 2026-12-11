@@ -14219,5 +14219,41 @@
   "565c8d59be70e5db": ["Added to chat: ", ["pullRequest"]],
   "605daa590068c38d": ["Add ", ["pullRequest"], " to chat"],
   "21c096e50efc3fe4": "This project has no repository configured for pull requests.",
-  "9c5012ffad51f359": "No pull requests"
+  "9c5012ffad51f359": "No pull requests",
+  "87e30ca7d2a94a55": "Some release notes for this update are unavailable.",
+  "6fc8b1494c16a222": "This provider does not publish release notes T3 Code can show here.",
+  "3f9c77434e27e2d7": "GitHub is limiting requests from this machine. Try again in a few minutes.",
+  "3a9a3a1b6f8fdf3b": "Release notes could not be reached. Check the connection and try again.",
+  "2832cbd39a70de75": "Release notes could not be loaded from this machine.",
+  "c415d95c5d207906": "Loading release notes…",
+  "521e789a11556105": "No notes were published for this release.",
+  "bc16a7ddd4f105fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more change on GitHub"],
+        "other": [["count"], " more changes on GitHub"]
+      }
+    ]
+  ],
+  "1e6116e85bb1f518": "View release on GitHub",
+  "447bca77df67b32f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " older release on the vendor's site"],
+        "other": [["count"], " older releases on the vendor's site"]
+      }
+    ]
+  ],
+  "2d8fc41b08de2321": "All releases on the vendor's site",
+  "6cd200004bc49d1f": "Hide release notes",
+  "484fd94731ac5c9f": ["What's new in ", ["provider"]],
+  "3921cceee05d5540": "What's new",
+  "80c5289f372ab3bd": ["Every release after ", ["installed"], " through ", ["offered"], "."],
+  "5a315a28d1c6ea9b": ["Changes in ", ["offered"], "."],
+  "aed47c56586f2114": "No notes were published for this release.",
+  "b3aa98796f9ba1e5": "Release notes could not be loaded from this machine."
 }
