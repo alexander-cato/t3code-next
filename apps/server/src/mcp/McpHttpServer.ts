@@ -104,6 +104,7 @@ import * as AttachmentHandlers from "./toolkits/attachment/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { OrchestratorAgentsToolkit } from "./toolkits/orchestratorAgents/tools.ts";
 import * as OrchestratorAgentsHandlers from "./toolkits/orchestratorAgents/handlers.ts";
+import * as OrchestratorDecisions from "../orchestrators/OrchestratorDecisions.ts";
 import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
@@ -1644,7 +1645,7 @@ export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandl
 const layerOrchestratorAgentsToolkit = toolkitRegistration(
   OrchestratorAgentsToolkit,
   OrchestratorAgentsHandlers.layer,
-);
+).pipe(Layer.provide(OrchestratorDecisions.layer));
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);

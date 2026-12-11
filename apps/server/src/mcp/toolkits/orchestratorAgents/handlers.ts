@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, type OrchestratorError } from "@t3tools/contrac
 import * as Effect from "effect/Effect";
 
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
+import { OrchestratorDecisions } from "../../../orchestrators/OrchestratorDecisions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { OrchestratorAgentsToolkit } from "./tools.ts";
@@ -13,6 +14,15 @@ const invalid = (message: string) =>
 const refused = (error: OrchestratorError) => invalid(error.message);
 
 export const layer = McpToolAccess.toLayer(OrchestratorAgentsToolkit, {
+  t3_decision: McpToolAccess.actsAsCaller(
+    Effect.fnUntraced(function* (
+      input: typeof OrchestratorAgentsToolkit.tools.t3_decision.parametersSchema.Type,
+    ) {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_decision");
+      return yield* (yield* OrchestratorDecisions).update(caller.thread, input);
+    }),
+  ),
   t3_orchestrator: McpToolAccess.either(
     (input) => input.action === "list",
     McpToolAccess.readsAsCaller(
