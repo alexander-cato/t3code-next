@@ -268,13 +268,8 @@
   "82bcca755b3375da": "O túnel de pré-visualização está desativado lá, então seus servidores locais só abrem no navegador transmitido.",
   "02149a5e94cf92b9": "Este dispositivo não consegue abrir páginas de localhost",
   "01e9eeba94f16e47": [["reason"], " Você ainda pode usar o navegador transmitido para esta aba."],
-  "dfeb121b3d5b58c6": ["Atualize o T3 Code em ", ["environment"]],
   "75468727bc97f171": ["Sem conexão com ", ["environment"]],
   "ef0966762e0bc8a2": ["Não é possível acessar ", ["host"]],
-  "af5b12bdf2165f3d": [
-    ["environment"],
-    " executa uma versão do T3 Code que não consegue abrir as páginas de localhost dele neste dispositivo. Atualize-o lá e tente novamente."
-  ],
   "e0024a2eaf9b5531": [
     "As páginas do localhost de ",
     ["environment"],
@@ -330,13 +325,13 @@
       }
     ]
   ],
-  "dc169b011b0738a6": [
+  "5bafa72b473b26d2": [
     ["device"],
     " se conectou pelo ",
     ["product"],
-    ". Se não foi você, remova-o em Configurações → Acesso no T3 Code desse computador."
+    ". Se não foi você, remova-o em Configurações → Acesso no CCode desse computador."
   ],
-  "c8b9648b261cadc6": [
+  "8388e4396f1360d3": [
     [
       "count",
       "plural",
@@ -347,15 +342,15 @@
     ],
     " pelo ",
     ["product"],
-    ". Se não foi você, remova-os em Configurações → Acesso no T3 Code desse computador."
+    ". Se não foi você, remova-os em Configurações → Acesso no CCode desse computador."
   ],
-  "264a434905bff2fe": [
+  "9bfc7dce52508b32": [
     ["device"],
     " se conectou pelo ",
     ["product"],
-    ". Se não foi você, remova-o em Configurações → Acesso no T3 Code de cada computador."
+    ". Se não foi você, remova-o em Configurações → Acesso no CCode de cada computador."
   ],
-  "6d9f3fb9c7f97392": [
+  "bb425ec592241e76": [
     [
       "count",
       "plural",
@@ -366,7 +361,7 @@
     ],
     " pelo ",
     ["product"],
-    ". Se não foi você, remova-os em Configurações → Acesso no T3 Code de cada computador."
+    ". Se não foi você, remova-os em Configurações → Acesso no CCode de cada computador."
   ],
   "1b724aa461039271": "Negar",
   "24cb27df6ff1c9fc": "Aprovar",
@@ -610,11 +605,6 @@
   "20de429f218cecde": [["name"], " está sobrecarregado"],
   "cc68f10e6c5a1150": "Os agentes ficam esperando enquanto o sistema libera memória, então podem parar de responder. Parar o maior agente ajuda os demais.",
   "86bfd4007360f1b2": "Os agentes falham quando o disco enche. Remova os worktrees de que você não precisa mais.",
-  "54088d2b7b56b87b": [
-    "Restam ",
-    ["free"],
-    " onde o T3 Code guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
-  ],
   "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
   "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
   "8331636ba4228be0": [["agent"], " (compartilhado)"],
@@ -871,7 +861,6 @@
   "06f372b474ad4cc7": "Ambiente offline",
   "d499607681259951": "Reconecte para carregar as issues.",
   "9d4dd7d1d3c2c1bf": "Issues indisponíveis",
-  "129754340233135d": "Atualize o servidor do T3 Code do ambiente para navegar pelas issues.",
   "a20baba0c6f9c47f": "Conectar um ambiente",
   "6302509a41c43566": "Adicione um ambiente em Configurações para navegar pelas issues dele.",
   "ee07a37a7d4fa36f": "Falha ao carregar a próxima página.",
@@ -2406,15 +2395,14 @@
   "27c4ea0622dd8d08": "Nenhum ambiente conectado ainda.",
   "20fb17df3ae85930": "Toque em + para adicionar um.",
   "30744965b7824336": "Desativado",
-  "a0027242afc82925": "Os agentes não enviam feedback para a equipe do T3.",
+  "35447c697d54e34a": "Os agentes não enviam feedback para a equipe do CCode.",
   "67b629d0f2dcabdb": "Quando eu pedir",
   "0c642bfe7530bfda": "Quando você pede, vê um breve relatório e o envia se aprovar.",
   "7649181bd2173f19": "Automático",
-  "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Checkout rápido de worktree",
-  "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
-  "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
+  "02aa65c2e3e438d7": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta CCode home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
+  "53f1e964c36eefe1": "Os relatórios vão para a equipe do CCode. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "e16a9dad2a2b646f": "Conecte um ambiente para experimentar os betas dele.",
   "115808deb6cce3ae": "Beta: Feedback dos agentes",
   "0679c5c182b11ff5": ["Beta: Feedback dos agentes · ", ["label"]],
@@ -3431,8 +3419,8 @@
   "334d39ccc4da3883": "Inserir valores com segurança",
   "60bdf5a1798475b3": "Inserir com segurança",
   "11635de46626cc0f": "Recusar",
-  "40a7e6fe2f6fce24": "Feedback para a equipe do T3",
-  "04c01f2b2fd9f85e": "Enviar este relatório para a equipe do T3?",
+  "730a9e3cc1417276": "Feedback para a equipe do CCode",
+  "20069dcf894b8fa4": "Enviar este relatório para a equipe do CCode?",
   "b8cf226928423636": "Isto é tudo o que sai da sua máquina. Nada é enviado até você tocar em Enviar.",
   "840a2c62208b6191": "Incluir a conversa",
   "3edaf4f782a485b3": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
@@ -3596,7 +3584,7 @@
   "08ace06c89b1257e": "Concluir login",
   "702686f194689cec": "Não perguntar novamente",
   "688280f8a1e75025": "Desativar",
-  "6a8ce5846e51d3bd": ["Desativar ", ["server"], " para os agentes no T3 Code"],
+  "64e1fb8de385eb8e": ["Desativar ", ["server"], " para os agentes no CCode"],
   "2f534072153fe558": "Desativado",
   "a10f79215faceff5": [["preview"], ", desativado"],
   "9fe86c1eda93d28b": ["Imagem indisponível. ", ["detail"]],
@@ -3617,7 +3605,6 @@
   "6d49600afc9dede2": "Nenhuma mensagem aguardando nesta fila.",
   "509a461bc24d0107": "Anexos",
   "7ac271fd763812bc": "Mensagem na fila",
-  "202218c66cf95127": "Enviado pelo T3 Code",
   "79dc8f0e03d92a29": "Editando",
   "a4a5a4c55a65e00d": ["Ações da mensagem da fila ", ["number"]],
   "30acc752519ca54c": "Enviar agora",
@@ -7492,7 +7479,7 @@
   "805d4132c9755233": "As versões não foram verificadas. Reconecte o host e verifique as versões.",
   "ee8f10f9673d9aa2": "Atualização pendente. As ferramentas necessárias serão instaladas automaticamente no próximo uso. O host precisa de acesso à rede; uma instalação antiga não é usada como alternativa.",
   "97ecf466ac79272d": "As ferramentas necessárias são instaladas automaticamente quando preciso. Verificar as versões não instala nem inicia nada.",
-  "6f99299bcc321604": "O servidor T3 deste ambiente escolhe as versões das ferramentas de dispositivo para si e para seus hosts SSH. Atualize esse servidor para receber versões mais novas; atualizar só o navegador ou o app móvel não atualiza um servidor remoto.",
+  "daeb9e344c62786a": "O servidor CCode deste ambiente escolhe as versões das ferramentas de dispositivo para si e para seus hosts SSH. Atualize esse servidor para receber versões mais novas; atualizar só o navegador ou o app móvel não atualiza um servidor remoto.",
   "eb6ece736b73c30b": "Não há um assinante DPoP disponível para autorizar a solicitação ao ambiente.",
   "1cc3606699b32265": "Não foi possível criar a prova de autorização da solicitação ao ambiente.",
   "b99d23b1147d1483": "Não há um serviço de autorização do relay disponível para a solicitação ao ambiente.",
@@ -8770,87 +8757,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "82f0239eea08ef07": [
     [
       "status",
       "select",
       {
-        "completed": "Criou threads do T3",
-        "declined": "Recusou-se a criar threads do T3",
-        "failed": "Falha ao criar threads do T3",
-        "inProgress": "Criando threads do T3",
-        "other": "Criando threads do T3",
-        "stopped": "Parou de criar threads do T3"
+        "completed": "Criou threads do CCode",
+        "declined": "Recusou-se a criar threads do CCode",
+        "failed": "Falha ao criar threads do CCode",
+        "inProgress": "Criando threads do CCode",
+        "other": "Criando threads do CCode",
+        "stopped": "Parou de criar threads do CCode"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "516c474df0c9b7ad": [
     [
       "status",
       "select",
       {
-        "completed": "Iniciou uma thread do T3",
-        "declined": "Recusou-se a iniciar uma thread do T3",
-        "failed": "Falha ao iniciar uma thread do T3",
-        "inProgress": "Iniciando uma thread do T3",
-        "other": "Iniciando uma thread do T3",
-        "stopped": "Parou de iniciar uma thread do T3"
+        "completed": "Iniciou uma thread do CCode",
+        "declined": "Recusou-se a iniciar uma thread do CCode",
+        "failed": "Falha ao iniciar uma thread do CCode",
+        "inProgress": "Iniciando uma thread do CCode",
+        "other": "Iniciando uma thread do CCode",
+        "stopped": "Parou de iniciar uma thread do CCode"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "45a15e2c8da08d55": [
     [
       "status",
       "select",
       {
-        "completed": "Listou threads do T3",
-        "declined": "Recusou-se a listar threads do T3",
-        "failed": "Falha ao listar threads do T3",
-        "inProgress": "Listando threads do T3",
-        "other": "Listando threads do T3",
-        "stopped": "Parou de listar threads do T3"
+        "completed": "Listou threads do CCode",
+        "declined": "Recusou-se a listar threads do CCode",
+        "failed": "Falha ao listar threads do CCode",
+        "inProgress": "Listando threads do CCode",
+        "other": "Listando threads do CCode",
+        "stopped": "Parou de listar threads do CCode"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "dec57fd17e703b70": [
     [
       "status",
       "select",
       {
-        "completed": "Leu uma thread do T3",
-        "declined": "Recusou-se a ler uma thread do T3",
-        "failed": "Falha ao ler uma thread do T3",
-        "inProgress": "Lendo uma thread do T3",
-        "other": "Lendo uma thread do T3",
-        "stopped": "Parou de ler uma thread do T3"
+        "completed": "Leu uma thread do CCode",
+        "declined": "Recusou-se a ler uma thread do CCode",
+        "failed": "Falha ao ler uma thread do CCode",
+        "inProgress": "Lendo uma thread do CCode",
+        "other": "Lendo uma thread do CCode",
+        "stopped": "Parou de ler uma thread do CCode"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "c2a3cf02bb6289b2": [
     [
       "status",
       "select",
       {
-        "completed": "Enviou para uma thread do T3",
-        "declined": "Recusou-se a enviar para uma thread do T3",
-        "failed": "Falha ao enviar para uma thread do T3",
-        "inProgress": "Enviando para uma thread do T3",
-        "other": "Enviando para uma thread do T3",
-        "stopped": "Parou de enviar para uma thread do T3"
+        "completed": "Enviou para uma thread do CCode",
+        "declined": "Recusou-se a enviar para uma thread do CCode",
+        "failed": "Falha ao enviar para uma thread do CCode",
+        "inProgress": "Enviando para uma thread do CCode",
+        "other": "Enviando para uma thread do CCode",
+        "stopped": "Parou de enviar para uma thread do CCode"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "2b330e6e2a916212": [
     [
       "status",
       "select",
       {
-        "completed": "Aguardou uma thread do T3",
-        "declined": "Recusou-se a aguardar uma thread do T3",
-        "failed": "Falha ao aguardar uma thread do T3",
-        "inProgress": "Aguardando uma thread do T3",
-        "other": "Aguardando uma thread do T3",
-        "stopped": "Parou de aguardar uma thread do T3"
+        "completed": "Aguardou uma thread do CCode",
+        "declined": "Recusou-se a aguardar uma thread do CCode",
+        "failed": "Falha ao aguardar uma thread do CCode",
+        "inProgress": "Aguardando uma thread do CCode",
+        "other": "Aguardando uma thread do CCode",
+        "stopped": "Parou de aguardar uma thread do CCode"
       }
     ]
   ],
@@ -8882,17 +8869,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "129e0d50ffa76711": [
     [
       "status",
       "select",
       {
-        "completed": "Pediu a interrupção de uma thread do T3",
-        "declined": "Recusou-se a interromper uma thread do T3",
-        "failed": "Falha ao interromper uma thread do T3",
-        "inProgress": "Interrompendo uma thread do T3",
-        "other": "Interrompendo uma thread do T3",
-        "stopped": "Parou de interromper uma thread do T3"
+        "completed": "Pediu a interrupção de uma thread do CCode",
+        "declined": "Recusou-se a interromper uma thread do CCode",
+        "failed": "Falha ao interromper uma thread do CCode",
+        "inProgress": "Interrompendo uma thread do CCode",
+        "other": "Interrompendo uma thread do CCode",
+        "stopped": "Parou de interromper uma thread do CCode"
       }
     ]
   ],
@@ -9540,17 +9527,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "8ce5172d7c6003eb": [
     [
       "status",
       "select",
       {
-        "completed": "Atualizou os metadados da thread do T3",
-        "declined": "Recusou-se a atualizar os metadados da thread do T3",
-        "failed": "Falha ao atualizar os metadados da thread do T3",
-        "inProgress": "Atualizando os metadados da thread do T3",
-        "other": "Atualizando os metadados da thread do T3",
-        "stopped": "Parou de atualizar os metadados da thread do T3"
+        "completed": "Atualizou os metadados da thread do CCode",
+        "declined": "Recusou-se a atualizar os metadados da thread do CCode",
+        "failed": "Falha ao atualizar os metadados da thread do CCode",
+        "inProgress": "Atualizando os metadados da thread do CCode",
+        "other": "Atualizando os metadados da thread do CCode",
+        "stopped": "Parou de atualizar os metadados da thread do CCode"
       }
     ]
   ],
@@ -10024,10 +10011,10 @@
   "28876a1af0f91aaf": [["name"], " (setup)"],
   "88cabe9d3d76aa3c": [["name"], " (ao concluir)"],
   "7e2a2a42f64ae9aa": "Este link não tem prompt.",
-  "f6dd82054d2c8b75": [
+  "91cd8f8de727ceda": [
     "Depois que você parar, ",
     ["environment"],
-    " envia a gravação para o OpenRouter. O OpenRouter escolhe quem executa seu modelo. O T3 solicita retenção zero de dados; sua conta do OpenRouter pode permitir retenção por segurança."
+    " envia a gravação para o OpenRouter. O OpenRouter escolhe quem executa seu modelo. O CCode solicita retenção zero de dados; sua conta do OpenRouter pode permitir retenção por segurança."
   ],
   "3dddfb8a85fbfab9": [
     "Depois que você parar, ",
@@ -10072,15 +10059,15 @@
   "40c8e225eed10ca7": "Atualizar uma tarefa agendada",
   "0e50139ae52e8574": "Excluir uma tarefa agendada",
   "426e688beafeafb5": "Pedir um segredo",
-  "65c6ae1b8c479bd9": "Criar threads do T3",
-  "0bf893cf81f4d690": "Iniciar uma thread do T3",
-  "991645bf3b64de7e": "Listar threads do T3",
-  "fd3ad10da61be23e": "Ler uma thread do T3",
-  "a4ec28193a956093": "Enviar para uma thread do T3",
-  "aff5dac41c1f2c66": "Aguardar uma thread do T3",
+  "b72bb0e021699055": "Criar threads do CCode",
+  "90b551fc0beb7fe6": "Iniciar uma thread do CCode",
+  "d493ea9e6f4387ba": "Listar threads do CCode",
+  "46908cf3a870f45b": "Ler uma thread do CCode",
+  "ab331935049fe23d": "Enviar para uma thread do CCode",
+  "4de52e1697710888": "Aguardar uma thread do CCode",
   "6c0f36e93d8e8707": "Parar um workflow",
   "ad9eee7524568002": "Atualizar esperas em segundo plano",
-  "19b48fcc52328f1a": "Interromper uma thread do T3",
+  "f1e9b14eb43c3ecc": "Interromper uma thread do CCode",
   "c2df5bdda884d8bc": "Transferir a thread para um worktree do git",
   "d27ed5407327d529": "Obter o status do worktree da thread",
   "fc504215ae399b8d": "Obter o status do navegador de pré-visualização",
@@ -10127,7 +10114,7 @@
   "b8f026420851a65e": "Pesquisar o conteúdo das threads",
   "5f92fd5ae0997594": "Ler transferências de threads",
   "51dba0dc3fafe4af": "Organizar uma thread",
-  "aabc7679b1936396": "Atualizar os metadados da thread do T3",
+  "f2e565acd35d8188": "Atualizar os metadados da thread do CCode",
   "bfe15d7f26aa7012": "Listar os branches do workspace",
   "509b376752a0aaac": "Listar as abas de pré-visualização",
   "289a225a6b746ff3": "Fechar uma aba de pré-visualização",
@@ -12067,7 +12054,7 @@
   "c8c52fccfab3ed12": "Dias inativos",
   "bd1801b4c1402c9f": "Os padrões de conclusão automática diferem",
   "a39859173ceced06": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da lista quando precisam de você. Enquanto isso estiver ativado, as threads ativas são ordenadas por tempo e não podem ser movidas.",
-  "3a260203f2c67208": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
+  "8b4d605fbc9e73c5": "Os relatórios vão para a equipe do CCode. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "dd96626316161779": ["Baixar ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -12236,7 +12223,7 @@
   ],
   "cd33167e7c49cac0": "Esta ação precisa de uma thread salva.",
   "bd011a70a5d3a000": "Não foi possível fazer pull",
-  "4e0710d19dfc2e7e": "Enviar este relatório para a equipe do T3?",
+  "cc88d80c79723160": "Enviar este relatório para a equipe do CCode?",
   "bddfc683c21e1362": "Isto é tudo o que sai da sua máquina. Nada é enviado até você tocar em Enviar.",
   "bf19826f81484328": "Incluir a conversa",
   "ddb7e6f8ce99e657": "Somente quem pode executar agentes nesta máquina pode enviar ou recusar o relatório.",
@@ -13524,9 +13511,9 @@
   "d026e4c5624bd14c": ["Fixar ", ["title"]],
   "4b3c32488aeb6888": ["A sessão deste dispositivo em ", ["host"], " expirou"],
   "4f999b756625e3c9": ["O acesso deste dispositivo a ", ["host"], " foi revogado"],
-  "2c0262f6931c8c4d": ["O T3 Code em ", ["host"], " não recebeu o login deste dispositivo"],
+  "324a3f62972322ee": ["O CCode em ", ["host"], " não recebeu o login deste dispositivo"],
   "96b19540d3b0d48b": "O T3 Connect rejeitou a prova de login deste dispositivo",
-  "133b5b6c6db541b9": ["O T3 Code em ", ["host"], " rejeitou a prova de login deste dispositivo"],
+  "579368286af17860": ["O CCode em ", ["host"], " rejeitou a prova de login deste dispositivo"],
   "99764ff16fb386f2": ["Este dispositivo não tem permissão para acessar ", ["host"]],
   "f121312ffb55e385": [
     "A sessão deste dispositivo em ",
@@ -13579,8 +13566,8 @@
     ["host"],
     " que conceda as permissões necessárias."
   ],
-  "a424fe10a4cfed9d": [
-    "O T3 Code em ",
+  "69c1aad3b2eb1327": [
+    "O CCode em ",
     ["host"],
     " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
   ],
@@ -13657,7 +13644,7 @@
   "06159fe223ae0433": "Pular blocos de código",
   "95be9183d2878d55": "Parar prévia",
   "92d17671e6a4dff8": "Reproduzir prévia",
-  "184c28e16922152d": "Este é o T3 Code. A resposta do seu agente está pronta para ser lida em voz alta.",
+  "0369c55109893d66": "Este é o CCode. A resposta do seu agente está pronta para ser lida em voz alta.",
   "8ed56457c94b3078": "É executado no ambiente selecionado, então as respostas são lidas sem sair dele.",
   "635dac88b4f0e978": ["Cancelar o download de ", ["name"]],
   "f3df412f1662e110": [["percent"], "% baixado"],
@@ -13892,12 +13879,12 @@
   "56ef974c72b05473": "Tirar foto",
   "b3e9819921187846": "Não foi possível abrir a câmera.",
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
-  "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
+  "135f72c5a7146584": "Permita que o CCode adicione fotos nos Ajustes.",
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
   "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
   "a00650204a67f954": "Só é possível parear diretamente um endereço encontrado pelo T3 Connect.",
   "3706b4712aa54731": "Conecte-se a este ambiente antes de parear diretamente.",
-  "19ec7f443ee94399": "Atualize o T3 Code neste ambiente para parear diretamente.",
+  "657dcbe961351899": "Atualize o CCode neste ambiente para parear diretamente.",
   "2f27f3ecb9bf8c15": ["O ambiente não conseguiu emitir um código de pareamento: ", ["cause"]],
   "fdf05ae83a79abfe": "Este ambiente não está mais salvo.",
   "515cd49a93147b17": "Este dispositivo não conseguiu assinar a solicitação de pareamento.",
@@ -14031,8 +14018,8 @@
   "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "bc938a56ea843ae5": [["target"], " não está online no CCode."],
+  "a1fc2922f6e0bcda": "Inicie o CCode lá e reconecte para vincular sem um código de pareamento.",
   "ed2c3b72b15074e5": [["organization"], " gerencia as atualizações do CCode."],
   "053210723ff46d0e": [
     ["organization"],
@@ -14444,7 +14431,7 @@
   "21c096e50efc3fe4": "Este projeto não tem um repositório configurado para pull requests.",
   "9c5012ffad51f359": "Nenhum pull request",
   "87e30ca7d2a94a55": "Algumas notas desta atualização não estão disponíveis.",
-  "6fc8b1494c16a222": "Este provedor não publica notas da versão que o T3 Code possa mostrar aqui.",
+  "f8c2f9a545c8e612": "Este provedor não publica notas da versão que o CCode possa mostrar aqui.",
   "3f9c77434e27e2d7": "O GitHub está limitando as solicitações desta máquina. Tente novamente em alguns minutos.",
   "3a9a3a1b6f8fdf3b": "Não foi possível acessar as notas da versão. Verifique a conexão e tente novamente.",
   "2832cbd39a70de75": "Não foi possível carregar as notas da versão desta máquina.",

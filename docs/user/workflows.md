@@ -18,7 +18,7 @@ Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The
 Example (`~/.t3/workflows/release.ts`):
 
 ```ts
-const { workflow, step, ask, stop, title } = T3;
+const { workflow, step, ask, stop, title } = CCode;
 
 export default workflow(
   "release",
@@ -36,7 +36,7 @@ export default workflow(
 );
 ```
 
-- `T3`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
+- `CCode`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
@@ -86,7 +86,7 @@ Give a bot a name and a project with `T3.githubBot`. On GitHub, start a new issu
 or pull request conversation comment with `@patch-bot` followed by the request.
 The bot accepts new comments from the GitHub accounts you list.
 
-1. On the server, add your repository as a T3 Code project and set up GitHub under
+1. On the server, add your repository as a CCode project and set up GitHub under
    **Settings → Source control & issues**. The agent also needs authenticated Git
    and GitHub CLI access to push a branch and open a draft PR.
 2. Make a private directory on the server for the bot. Create `SOUL.md` for its

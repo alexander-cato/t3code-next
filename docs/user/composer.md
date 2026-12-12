@@ -26,7 +26,7 @@ Attach up to **100 files** per message:
 Files upload to the environment's machine as soon as you attach them, and all uploads must finish before sending. Provider and model limits still apply.
 
 - **Web and desktop**: Drag, paste, or pick files. Reloading before an upload finishes requires re-attaching.
-- **Mobile**: Pick files, share into T3 Code via the system share sheet, or drag images in Android split screen.
+- **Mobile**: Pick files, share into CCode via the system share sheet, or drag images in Android split screen.
 
 In the desktop app, when the thread's environment runs on this computer, drag a
 folder onto the composer or choose **Folder…** from the attach button to add its
@@ -57,7 +57,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 ## Custom models and defaults
 
-- **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
+- **Remembered defaults**: CCode remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
 - **Custom models**: Add unlisted models in **Settings → Providers → Models** (web and desktop; not supported for Antigravity, which uses its account catalog).
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
@@ -88,7 +88,7 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, a predicted next message appears in the empty composer. It's on by default; turn it off in **Settings → Chat → Suggest next prompt** (a per-environment setting that applies right away).
 
 - Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. Typing replaces it.
-- T3 Code asks a small model from the same provider account for the prediction, such as a Haiku, Mini, or Flash model. Each one is a short extra request on that account, and it sends only an excerpt of your last message and the reply. A provider with no small model, or for OpenCode none from the same provider as the thread's model, shows no suggestion.
+- CCode asks a small model from the same provider account for the prediction, such as a Haiku, Mini, or Flash model. Each one is a short extra request on that account, and it sends only an excerpt of your last message and the reply. A provider with no small model, or for OpenCode none from the same provider as the thread's model, shows no suggestion.
 - It follows a message you typed, not a `/` command, and needs the thread to have a workspace. Threads run by another agent (such as delegated subagents) get none.
 - A suggestion that takes longer than about 12 seconds is dropped, and sending again cancels it.
 - Some setups show no suggestion even with a small model: Antigravity with global hooks or MCP servers, and Cursor with a custom sandbox configuration.
@@ -134,7 +134,7 @@ through your selected environment and use API billing. They share the API keys s
 voice, then use the preview to try it. For OpenRouter, you can choose **Sign in with OpenRouter**
 instead of pasting a key: OpenRouter creates a key for your environment after you approve it. If
 your environment isn't reachable over HTTPS or on this computer, OpenRouter shows a code to paste
-back into T3 Code instead.
+back into CCode instead.
 
 **Local model** reads replies on your selected environment, so the text never leaves it.
 Download a model once from the same settings page, where you can search models and filter them by
@@ -175,7 +175,7 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - `/debug <problem>` asks the agent to reproduce the problem, find its cause, and verify a fix. It works with every provider.
-- On Claude, `/design <brief>` makes an HTML design preview and `/slides <brief>` an HTML slide deck. If your Claude Code version has its own `/design` or `/slides`, that runs. Otherwise T3 Code asks Claude to save one standalone HTML file (inline styles, no scripts) in the thread's workspace, using the thread's usual file permissions. When the turn saves an HTML, SVG, PDF, or PPTX file in the workspace, an **Open design preview** or **Open slide deck** link follows the reply and opens it in the preview panel (web and desktop) or the file viewer (mobile). T3 Code's version needs a workspace, and its reply says so when Claude saved no file.
+- On Claude, `/design <brief>` makes an HTML design preview and `/slides <brief>` an HTML slide deck. If your Claude Code version has its own `/design` or `/slides`, that runs. Otherwise CCode asks Claude to save one standalone HTML file (inline styles, no scripts) in the thread's workspace, using the thread's usual file permissions. When the turn saves an HTML, SVG, PDF, or PPTX file in the workspace, an **Open design preview** or **Open slide deck** link follows the reply and opens it in the preview panel (web and desktop) or the file viewer (mobile). CCode's version needs a workspace, and its reply says so when Claude saved no file.
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
@@ -184,7 +184,7 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 **Settings → Skills** on web and desktop manages the skill catalog on the selected
 environment: `~/.agents/skills/skills`, one folder with a `SKILL.md` per skill. Turning a
 tool on links the skill into that tool's own skills folder, and turning it off removes the
-link. This covers T3 Code's providers, Devin when you add it from the ACP Registry, and other
+link. This covers CCode's providers, Devin when you add it from the ACP Registry, and other
 installed tools such as Gemini CLI, Copilot, Goose, Junie, Warp, and Windsurf.
 
 - **Install** takes a git repository or a GitHub folder link and copies the skills you pick
@@ -201,7 +201,7 @@ installed tools such as Gemini CLI, Copilot, Goose, Junie, Warp, and Windsurf.
   turns this on when the catalog already has a remote. Commits use the repository's git settings,
   including commit signing.
 
-The server also checks sources for updates and backs up edits made outside T3 Code every 12
+The server also checks sources for updates and backs up edits made outside CCode every 12
 hours while it runs.
 
 Sources and scenarios are saved in the catalog's `.t3-skills.json`. Skills inside a project,
@@ -230,7 +230,7 @@ Attached context—files, terminal excerpts, diff/file review comments, preview 
 
 Select any file chip in a draft or sent message to preview it (syntax-highlighted code/JSON, rendered/raw Markdown/HTML/CSV/TSV, audio playback, and ZIP folder browsing). Select **Load anyway** when a remote attachment exceeds the preview download limit.
 
-When a preview asks for a file password, enter it and select **Unlock**. T3 Code uses the password on your device. Web and desktop can unlock supported PDF, ZIP, Office, and OpenDocument files. The mobile app can unlock ZIP attachments, and Android can unlock PDFs. Ebooks protected by DRM need a compatible reader.
+When a preview asks for a file password, enter it and select **Unlock**. CCode uses the password on your device. Web and desktop can unlock supported PDF, ZIP, Office, and OpenDocument files. The mobile app can unlock ZIP attachments, and Android can unlock PDFs. Ebooks protected by DRM need a compatible reader.
 
 ## Images and videos in messages
 
@@ -247,4 +247,4 @@ Following an agent's file link to a file outside the workspace opens it read-onl
 
 ## HTML and PDF files in the file viewer
 
-On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your T3 Code session; line-specific HTML links open source view). On mobile, PDFs open in the native iOS viewer or an installed Android viewer.
+On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your CCode session; line-specific HTML links open source view). On mobile, PDFs open in the native iOS viewer or an installed Android viewer.

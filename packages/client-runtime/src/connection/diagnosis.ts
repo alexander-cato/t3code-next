@@ -119,11 +119,11 @@ function headline(
     case "session_revoked":
       return resolve(msg`This device's access to ${{ host }} was revoked`);
     case "missing_credential":
-      return resolve(msg`T3 Code on ${{ host }} did not receive this device's sign-in`);
+      return resolve(msg`CCode on ${{ host }} did not receive this device's sign-in`);
     case "dpop_proof_rejected":
       return located.hop === "relay"
         ? resolve(msg("T3 Connect rejected this device's sign-in proof"))
-        : resolve(msg`T3 Code on ${{ host }} rejected this device's sign-in proof`);
+        : resolve(msg`CCode on ${{ host }} rejected this device's sign-in proof`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
@@ -331,7 +331,7 @@ function steps(
         ? [
             relayPath
               ? resolve(
-                  msg`T3 Code on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again.`,
+                  msg`CCode on ${{ host }} did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again.`,
                 )
               : resolve(
                   msg`This device's sign-in to ${{ host }} expired or was revoked. Pair it again with a new pairing link from ${{ host }}.`,

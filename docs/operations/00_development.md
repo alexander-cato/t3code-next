@@ -175,6 +175,12 @@ The fork drops upstream's request for model and harness attribution. When a nigh
 the Pull requests section of `AGENTS.md`, `.github/pull_request_template.md`, or step 8 of
 `.github/triage/PLAYBOOK.md`, keep the fork's version of that line.
 
+The fork is called CCode, so new upstream copy that says "T3" or "T3 Code" fails the lint rule
+`t3code/no-t3-product-name` and `vp run i18n:check`. On `sync/upstream-nightly`, change those
+strings to CCode, then run `vp run i18n:generate` and carry each translation to its new key. Keep
+upstream service names (T3 Connect, T3 Chat) and internal identifiers (`t3_*` tools, `t3-thread://`,
+`~/.t3`, the `t3` command).
+
 Installed clients update from this repository's releases; the earlier `alexander-cato/t3code` fork
 is retired.
 

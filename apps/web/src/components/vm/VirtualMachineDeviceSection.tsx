@@ -99,7 +99,7 @@ function VmDetails(props: {
       ambiguous: gt`Name matches multiple VMs`,
     }[status] ?? gt`Unknown state`;
   const ownership = {
-    managed: gt`T3-managed`,
+    managed: gt`CCode-managed`,
     adopted: gt`Adopted from Lume`,
     discovered: gt`Discovered in Lume · Origin unknown`,
   }[origin];
@@ -762,7 +762,7 @@ export function VirtualMachineDeviceSection(props: {
                     >
                       {machine.adopted ? (
                         <>
-                          <Unlink /> <T>Remove from T3</T>
+                          <Unlink /> <T>Remove from CCode</T>
                         </>
                       ) : (
                         <>
@@ -822,7 +822,7 @@ export function VirtualMachineDeviceSection(props: {
                       variant="outline"
                       size="sm"
                       disabled={!canOperate || !openable || busy !== null}
-                      aria-label={gt`Open ${{ name: machine.name }} in T3`}
+                      aria-label={gt`Open ${{ name: machine.name }} in CCode`}
                       onClick={() => setAdoptName(machine.name)}
                     >
                       {busy === machine.name ? <Spinner size="xs" /> : <ArrowUpRight />}
@@ -890,14 +890,14 @@ export function VirtualMachineDeviceSection(props: {
           <AlertDialogHeader>
             <AlertDialogTitle>
               <T>
-                Open <Var>{adoptName}</Var> in T3?
+                Open <Var>{adoptName}</Var> in CCode?
               </T>
             </AlertDialogTitle>
             <AlertDialogDescription>
               <T>
-                T3 starts the original VM. Changes inside it stay there. The desktop requires Cua's
-                guest service. Remove it from T3 later to return it to the discovered list and keep
-                its files.
+                CCode starts the original VM. Changes inside it stay there. The desktop requires
+                Cua's guest service. Remove it from CCode later to return it to the discovered list
+                and keep its files.
               </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -911,7 +911,7 @@ export function VirtualMachineDeviceSection(props: {
                 if (adoptName) void adoptMachine(adoptName);
               }}
             >
-              <T>Open in T3</T>
+              <T>Open in CCode</T>
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -1118,7 +1118,7 @@ export function VirtualMachineDeviceSection(props: {
                 {inventoryAction.action === "delete"
                   ? gt`This permanently removes the VM and all files inside it. Confirm that no other tools or workflows need this VM.`
                   : inventoryAction.action === "temporary"
-                    ? gt`T3 will permanently delete this VM and its files after ${{ days: VIRTUAL_MACHINE_RETENTION_DAYS }} days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows.`
+                    ? gt`CCode will permanently delete this VM and its files after ${{ days: VIRTUAL_MACHINE_RETENTION_DAYS }} days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows.`
                     : inventoryAction.action === "template"
                       ? gt`Future VMs can copy this source from the template picker. This keeps the existing VM and cancels any scheduled cleanup.`
                       : gt`This clears the template designation or scheduled cleanup and keeps the VM and its files.`}
@@ -1159,7 +1159,7 @@ export function VirtualMachineDeviceSection(props: {
             <AlertDialogTitle>
               {deleteAdopted ? (
                 <T>
-                  Remove <Var>{deleteName}</Var> from T3?
+                  Remove <Var>{deleteName}</Var> from CCode?
                 </T>
               ) : (
                 <T>
@@ -1170,7 +1170,7 @@ export function VirtualMachineDeviceSection(props: {
             <AlertDialogDescription>
               {deleteAdopted ? (
                 <T>
-                  T3 stops managing this VM and suspends it if it's running. The VM and its files
+                  CCode stops managing this VM and suspends it if it's running. The VM and its files
                   stay in Lume.
                 </T>
               ) : (
@@ -1189,7 +1189,7 @@ export function VirtualMachineDeviceSection(props: {
                 if (deleteName) void deleteMachine(deleteName);
               }}
             >
-              {deleteAdopted ? <T>Remove from T3</T> : <T>Delete VM</T>}
+              {deleteAdopted ? <T>Remove from CCode</T> : <T>Delete VM</T>}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

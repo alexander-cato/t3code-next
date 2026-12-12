@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
     const { name, source } = input.source;
     const home = yield* HostProcess.HomeDirectory;
     if (!projectMatches(project?.workspaceRoot, source.project, home)) {
-      return yield* fail("Select the T3 project that matches this server's native scope.");
+      return yield* fail("Select the CCode project that matches this server's native scope.");
     }
     const roots =
       project === undefined

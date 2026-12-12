@@ -49,7 +49,7 @@ const create = Tool.make("vm_create", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const remove = Tool.make("vm_delete", {
   description:
-    "Permanently delete a T3-managed local macOS VM and its guest files. Suspend it first with device_close shutdown: true. Use only when the user wants this VM removed.",
+    "Permanently delete a CCode-managed local macOS VM and its guest files. Suspend it first with device_close shutdown: true. Use only when the user wants this VM removed.",
   parameters: VirtualMachineTarget,
   success: done,
   failure,
