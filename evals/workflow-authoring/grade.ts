@@ -128,6 +128,7 @@ const world = Effect.fn("gradeWorkflow.world")(function* (
   const engine = (loaded: ReadonlyArray<WorkflowDefinition>) =>
     WorkflowEngine.layer(loaded).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents, agents)),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, fileSystem)),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
       Layer.orDie,

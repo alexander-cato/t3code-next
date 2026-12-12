@@ -77,7 +77,16 @@ const hooks = Layer.mock(Workflows.Workflows)({
   deliver: (delivery) =>
     Effect.sync(() => {
       workflowDeliveries.push(delivery);
-      return delivery.token === "tok" ? Option.some({ runId: "run-1" }) : Option.none();
+      switch (delivery.token) {
+        case "tok":
+          return { _tag: "accepted", runId: "run-1" } as const;
+        case "ignored":
+          return { _tag: "ignored" } as const;
+        case "unsigned":
+          return { _tag: "rejected_signature" } as const;
+        default:
+          return { _tag: "not_found" } as const;
+      }
     }).pipe(
       Effect.filterOrFail(
         () => delivery.token !== "busy",
@@ -146,12 +155,15 @@ describe("webhook route", () => {
       expect(accepted.status).toBe(202);
       expect(yield* Effect.promise(() => accepted.json())).toEqual({ runId: "run-1" });
       expect((yield* send("wrong")).status).toBe(404);
+      expect((yield* send("ignored")).status).toBe(200);
+      expect((yield* send("unsigned")).status).toBe(401);
       const busy = yield* send("busy");
       expect([busy.status, busy.headers.get("retry-after")]).toEqual([429, "60"]);
       expect(yield* Effect.promise(() => busy.json())).toEqual({ error: "rate_limited" });
       expect(tasks).toBe(0);
       expect(workflowDeliveries[0]).toMatchObject({
         hookId: "wf-inbound.push",
+        rawBody: new TextEncoder().encode("hello"),
         request: { method: "POST", query: "a=1", body: "hello", headers: { "x-delivery": "d1" } },
       });
       yield* Effect.promise(dispose);

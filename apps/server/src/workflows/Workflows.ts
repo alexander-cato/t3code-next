@@ -12,7 +12,6 @@ import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -74,6 +73,10 @@ export type WorkflowError =
   | WorkflowRunNotFoundError
   | WorkflowInputError
   | WorkflowHookBusyError;
+
+type WorkflowHookDeliveryResult =
+  | { readonly _tag: "accepted"; readonly runId: string }
+  | { readonly _tag: "ignored" | "not_found" | "rejected_signature" };
 
 export class Workflows extends Context.Service<
   Workflows,
@@ -182,7 +185,7 @@ export class Workflows extends Context.Service<
     /** The hook URLs of the registered workflows. */
     readonly hooks: Effect.Effect<ReadonlyArray<WorkflowHook>, WorkflowInputError>;
     /**
-     * Start the run a request to a hook asks for. Nothing, for a hook or token that is not known.
+     * Start the run a request to a hook asks for, after any intake filter on that hook.
      * `deliveryId` names the delivery when its carrier vouches for one, so its retry is one run.
      * A hook starts a bounded number of new runs a minute and is busy past that.
      */
@@ -190,8 +193,9 @@ export class Workflows extends Context.Service<
       readonly hookId: string;
       readonly token: string;
       readonly request: WebhookRequest;
+      readonly rawBody?: Uint8Array;
       readonly deliveryId?: string;
-    }) => Effect.Effect<Option.Option<{ readonly runId: string }>, WorkflowError>;
+    }) => Effect.Effect<WorkflowHookDeliveryResult, WorkflowError>;
     /** What workflows keep in the store under keys starting with `prefix`, for a person to see. */
     readonly stored: (
       prefix: string,
@@ -245,7 +249,7 @@ export const disabled = Workflows.of({
   unfinished: Effect.succeed([]),
   hooks: Effect.succeed([]),
   deliver: Effect.fn("Workflows.deliver")(function* () {
-    return yield* Effect.succeed(Option.none<{ readonly runId: string }>());
+    return yield* Effect.succeed({ _tag: "not_found" } as const);
   }),
   stored: Effect.fn("Workflows.stored")(function* () {
     return yield* Effect.succeed<ReadonlyArray<{ key: string; value: Schema.Json }>>([]);
