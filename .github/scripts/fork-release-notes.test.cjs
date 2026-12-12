@@ -75,9 +75,9 @@ function fixture({
     async get(params) {
       calls.push({ method: "pulls.get", ...params });
       const pull = pulls[params.pull_number];
-      if (!pull) {
-        const error = new Error("Not Found");
-        error.status = 404;
+      if (!pull || pull.status) {
+        const error = new Error(pull?.status ? "Server Error" : "Not Found");
+        error.status = pull?.status ?? 404;
         throw error;
       }
       return { data: pull };
@@ -169,17 +169,23 @@ test("shows each merged pull request once, grouped by conventional type", async 
     commit(10, "feat(web): first pass at the template gallery"),
     commit(11, "feat(web): polish gallery cards"),
     commit(12, "Merge pull request #42 from example/gallery", [{}, {}]),
-    commit(13, "perf: direct commit with no pull request"),
-    commit(14, "fix(web): repair the sidebar (#57)"),
-    commit(15, "fix(desktop): repair the tray icon"),
-    commit(16, "Merge pull request #58 from example/tray", [{}, {}]),
-    commit(17, "Merge upstream sync", [{}, {}]),
+    // An upstream squash-merge number; it must never be resolved against the fork.
+    commit(13, "feat(upstream): polish remote media (#9999)"),
+    commit(14, "Merge upstream sync", [{}, {}]),
+    commit(15, "fix(web): tighten the sidebar rows"),
+    commit(16, "chore(desktop): sweep the tray cache"),
+    commit(17, "Merge pull request #58 from example/tray", [{}, {}]),
+    commit(18, "Merge pull request #60 from example/docs", [{}, {}]),
+    commit(19, "perf: late commit with no pull request"),
+    commit(20, "fix(web): mystery patch"),
+    commit(21, "Merge pull request #70 from example/mystery", [{}, {}]),
   ];
   const { options, calls } = fixture({
     releases: [[release(2, "- A nightly highlight."), release(1, "- Old baseline.")]],
     pulls: {
       42: { title: "feat(web): add a template gallery", merged_at: "2026-12-11T00:00:00Z" },
-      57: { title: "fix(web): repair the sidebar", merged_at: "2026-12-11T00:00:00Z" },
+      58: { title: "fix(web): repair the sidebar", merged_at: "2026-12-11T00:00:00Z" },
+      60: { title: "docs: refresh the contributor guide", merged_at: "2026-12-11T00:00:00Z" },
     },
     ranges: {
       [`${previous}...${current}`]: [commits],
@@ -190,8 +196,8 @@ test("shows each merged pull request once, grouped by conventional type", async 
   assert.equal(
     notes.trim(),
     "## New\n\n- Add a template gallery\n\n" +
-      "## Fixes\n\n- Repair the sidebar\n- Repair the tray icon\n\n" +
-      "## Performance\n\n- Direct commit with no pull request\n\n" +
+      "## Fixes\n\n- Repair the sidebar\n- Mystery patch\n\n" +
+      "## Performance\n\n- Late commit with no pull request\n\n" +
       "## Other\n\n- A nightly highlight.",
   );
   assert.deepEqual(
@@ -199,9 +205,28 @@ test("shows each merged pull request once, grouped by conventional type", async 
       .filter((call) => call.method === "pulls.get")
       .map((call) => call.pull_number)
       .sort(),
-    [42, 57, 58],
+    [42, 58, 60, 70],
   );
-  assert.doesNotMatch(notes, /first pass|polish gallery cards|Merge pull request|#42|#57|#58/);
+  assert.doesNotMatch(
+    notes,
+    /first pass|polish gallery|remote media|9999|tighten|tray cache|contributor guide|Merge|upstream sync/i,
+  );
+});
+
+test("fails loudly when a pull request lookup errors instead of degrading", async () => {
+  const commits = [
+    commit(10, "fix(web): mystery patch"),
+    commit(11, "Merge pull request #70 from example/mystery", [{}, {}]),
+  ];
+  const { options } = fixture({
+    relations: { [`${upstream}...${previous}`]: "ahead" },
+    pulls: { 70: { status: 500 } },
+    ranges: {
+      [`${previous}...${current}`]: [commits],
+      [`${upstream}...${current}`]: [commits],
+    },
+  });
+  await assert.rejects(() => generateForkReleaseNotes(options), /Server Error/);
 });
 
 test("omits merge and maintenance noise while preferring explicit release notes", async () => {

@@ -43,7 +43,9 @@ function isVersionedReleaseNotes(value: unknown): value is VersionedReleaseNotes
             typeof item.text === "string" &&
             (!("sha" in item) || typeof item.sha === "string") &&
             (!("pullRequest" in item) || typeof item.pullRequest === "string") &&
-            (!("kind" in item) || typeof item.kind === "string"),
+            (!("kind" in item) ||
+              (typeof item.kind === "string" &&
+                ["new", "fixes", "performance", "other"].includes(item.kind))),
         )))
   );
 }

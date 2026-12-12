@@ -865,8 +865,10 @@ describe("DesktopUpdates under a managed policy", () => {
           }),
         ),
       });
+      const fetchedPaths: string[] = [];
       const fetch: typeof globalThis.fetch = async (request) => {
         const { pathname } = new URL(String(request));
+        fetchedPaths.push(pathname);
         if (pathname.endsWith("/releases")) {
           return Response.json([
             {
@@ -889,12 +891,17 @@ describe("DesktopUpdates under a managed policy", () => {
               title: "fix(web): repair the sidebar",
               merged_at: "2026-12-09T13:00:00.000Z",
             },
+            {
+              number: 162,
+              title: "docs: refresh the contributor guide",
+              merged_at: "2026-12-09T14:00:00.000Z",
+            },
           ]);
         }
         if (pathname.endsWith(`${installedSource}...v${offeredVersion}`)) {
           return Response.json({
             status: "ahead",
-            total_commits: 6,
+            total_commits: 9,
             commits: [
               {
                 sha: "a".repeat(40),
@@ -914,15 +921,31 @@ describe("DesktopUpdates under a managed policy", () => {
               {
                 sha: "d".repeat(40),
                 parents: [{}],
-                commit: { message: "fix(web): tighten the sidebar rows" },
+                // An upstream squash-merge number; it must never be resolved here.
+                commit: { message: "feat(upstream): polish remote media (#9999)" },
               },
               {
                 sha: "e".repeat(40),
                 parents: [{}, {}],
-                commit: { message: "Merge pull request #161 from example/sidebar" },
+                commit: { message: "chore(sync): merge v0.1.16-nightly.2" },
               },
               {
                 sha: "f".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(web): tighten the sidebar rows" },
+              },
+              {
+                sha: "9".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #161 from example/sidebar" },
+              },
+              {
+                sha: "8".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #162 from example/docs" },
+              },
+              {
+                sha: "7".repeat(40),
                 parents: [{}],
                 commit: { message: "perf: direct housekeeping" },
               },
@@ -956,6 +979,11 @@ describe("DesktopUpdates under a managed policy", () => {
             { kind: "fixes", items: ["Repair the sidebar"] },
             { kind: "performance", items: ["Direct housekeeping"] },
           ]);
+          // Upstream squash-merge numbers in the range must not hit the fork's PR API.
+          assert.deepEqual(
+            fetchedPaths.filter((pathname) => /\/pulls\/\d+/.test(pathname)),
+            [],
+          );
         }),
       ).pipe(Effect.provide(harness.layer));
     },

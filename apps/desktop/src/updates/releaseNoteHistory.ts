@@ -46,7 +46,17 @@ const GitHubPull = Schema.Struct({
 const GitHubPulls = Schema.Array(GitHubPull);
 
 const MERGE_PULL_REQUEST = /^Merge (?:pull request|PR) #(\d+)\b/i;
-const SQUASH_PULL_REQUEST = /\s*\(#(\d+)\)[.!]?$/;
+// Commits ending in "(#N)" inside a release range are upstream squash merges — N is an
+// upstream number, so resolving it here would collide with unrelated fork PRs.
+const CONVENTIONAL_TYPE = /^(\w+)(?:\([^)]*\))?!?:/;
+const USER_FACING_TYPE = /^(?:feat|fix|perf|revert)$/i;
+
+// Internal-only work (chore/ci/docs/test/build/style/refactor) stays out of the notes.
+// Titles without a conventional prefix still show.
+function isInternalPullTitle(title: string): boolean {
+  const type = CONVENTIONAL_TYPE.exec(title.trim())?.[1];
+  return type !== undefined && !USER_FACING_TYPE.test(type);
+}
 
 const PackageSource = Schema.fromJsonString(Schema.Struct({ t3codeCommitHash: Schema.String }));
 export const decodeInstalledSource = Schema.decodeUnknownOption(PackageSource);
@@ -166,7 +176,9 @@ const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function*
   }
   if (!verifiedAncestry) return undefined;
 
-  // Compare lists commits oldest-first, so the commits a merge absorbed sit right before it.
+  // Compare lists commits oldest-first, so the commits a merge absorbed sit right before
+  // it — approximately: interleaved branches can absorb each other's commits, and resolving
+  // parents[1] ancestry exactly would need a commit lookup per merge.
   // Resolve the merged PR once and show its title; unmerged commits stay as their subjects.
   const changes: ReleaseNoteChange[] = [];
   let pending: ReleaseNoteChange[] = [];
@@ -177,11 +189,13 @@ const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function*
       const title = yield* pullTitle(Number(mergedPull[1]));
       if (Option.isSome(title)) {
         pending = [];
-        changes.push({
-          text: title.value,
-          sha: entry.sha,
-          pullRequest: `pr:${repositoryKey}#${mergedPull[1]}`,
-        });
+        if (!isInternalPullTitle(title.value)) {
+          changes.push({
+            text: title.value,
+            sha: entry.sha,
+            pullRequest: `pr:${repositoryKey}#${mergedPull[1]}`,
+          });
+        }
       } else {
         changes.push(...pending);
       }
@@ -189,20 +203,6 @@ const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function*
       continue;
     }
     if (entry.merged) continue;
-    const squashedPull = SQUASH_PULL_REQUEST.exec(entry.subject);
-    const squashedTitle = squashedPull
-      ? yield* pullTitle(Number(squashedPull[1]))
-      : Option.none<string>();
-    if (Option.isSome(squashedTitle)) {
-      changes.push(...pending);
-      pending = [];
-      changes.push({
-        text: squashedTitle.value,
-        sha: entry.sha,
-        pullRequest: `pr:${repositoryKey}#${squashedPull![1]}`,
-      });
-      continue;
-    }
     pending.push({ text: entry.subject, sha: entry.sha });
   }
   changes.push(...pending);

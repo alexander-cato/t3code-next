@@ -23,7 +23,9 @@ const CONVENTIONAL_PREFIX =
 const REVERT_PREFIX = /^revert(?:\([^)]*\))?!?:\s*/i;
 const CONVENTIONAL_TYPE = /^(\w+)(?:\([^)]*\))?!?:/;
 const MERGE_PULL_REQUEST = /^Merge (?:pull request|PR) #(\d+)\b/i;
-const SQUASH_PULL_REQUEST = /\s*\(#(\d+)\)[.!]?$/;
+// Commits ending in "(#N)" are upstream squash merges inside this compare range —
+// N is an upstream number, so resolving it here would collide with fork PRs.
+const USER_FACING_TYPE = /^(?:feat|fix|perf|revert)$/i;
 
 const CHANGE_GROUPS = [
   ["new", "New"],
@@ -70,6 +72,13 @@ function humanizePullTitle(title) {
   };
 }
 
+// Internal-only work (chore/ci/docs/test/build/style/refactor) stays out of the notes,
+// matching the commitHighlights filter. Titles without a conventional prefix still show.
+function isInternalPullTitle(title) {
+  const type = CONVENTIONAL_TYPE.exec(title.trim())?.[1];
+  return type !== undefined && !USER_FACING_TYPE.test(type);
+}
+
 function commitHighlights(commit) {
   const message = commit?.commit?.message;
   if (!isSha(commit?.sha) || typeof message !== "string" || !Array.isArray(commit.parents))
@@ -109,7 +118,9 @@ function commitHighlights(commit) {
   ];
 }
 
-// Compare lists commits oldest-first, so the commits a merge absorbed sit right before it.
+// Compare lists commits oldest-first, so the commits a merge absorbed sit right before it —
+// approximately: interleaved branches can absorb each other's commits, and resolving
+// parents[1] ancestry exactly would need a commit lookup per merge.
 // Each merged PR contributes its title once; its branch commits stay out of the list.
 function partitionPullRequests(commits) {
   const partitions = [];
@@ -124,13 +135,6 @@ function partitionPullRequests(commits) {
       continue;
     }
     if (merged) continue;
-    const squashed = SQUASH_PULL_REQUEST.exec(subject);
-    if (squashed) {
-      partitions.push(...pending.map((entry) => ({ commit: entry })));
-      pending = [];
-      partitions.push({ pull: Number(squashed[1]), commits: [commit] });
-      continue;
-    }
     pending.push(commit);
   }
   partitions.push(...pending.map((entry) => ({ commit: entry })));
@@ -311,15 +315,20 @@ async function generateForkReleaseNotes({
       try {
         const { data } = await github.rest.pulls.get({ ...fork, pull_number: pull });
         if (data?.merged_at && typeof data.title === "string") pullTitles.set(pull, data.title);
-      } catch {}
+      } catch (error) {
+        // 404 means no such PR on the fork; anything else should fail loudly, not silently
+        // degrade merged PRs to raw commit subjects.
+        if (error?.status !== 404) throw error;
+      }
     }
     forkItems = uniqueHighlights(
       partitions
-        .flatMap(({ pull, commits, commit }) =>
-          pull !== undefined && pullTitles.has(pull)
-            ? [{ ...humanizePullTitle(pullTitles.get(pull)), curated: true }]
-            : (commits ?? [commit]).flatMap(commitHighlights),
-        )
+        .flatMap(({ pull, commits, commit }) => {
+          const title = pull === undefined ? undefined : pullTitles.get(pull);
+          if (title !== undefined && !isInternalPullTitle(title))
+            return [{ ...humanizePullTitle(title), curated: true }];
+          return (commits ?? [commit]).toReversed().flatMap(commitHighlights);
+        })
         .sort((a, b) => Number(b.curated) - Number(a.curated)),
     );
   }
