@@ -32,6 +32,7 @@ function fixture({
   relations = {},
   ranges = {},
   additionalRefs = {},
+  pulls = {},
   previousRef = "previous",
 } = {}) {
   const calls = [];
@@ -70,6 +71,18 @@ function fixture({
       };
     },
   };
+  const pullRequests = {
+    async get(params) {
+      calls.push({ method: "pulls.get", ...params });
+      const pull = pulls[params.pull_number];
+      if (!pull || pull.status) {
+        const error = new Error(pull?.status ? "Server Error" : "Not Found");
+        error.status = pull?.status ?? 404;
+        throw error;
+      }
+      return { data: pull };
+    },
+  };
   return {
     calls,
     options: {
@@ -77,7 +90,7 @@ function fixture({
       ref: "current",
       previousRef,
       github: {
-        rest: { repos },
+        rest: { repos, pulls: pullRequests },
         async paginate(method, params, map = (response) => response.data) {
           calls.push({ method: "paginate", ...params });
           const pages =
@@ -123,7 +136,7 @@ test("uses only newly incorporated upstream nightlies and new fork-only commits"
   const notes = await generateForkReleaseNotes(options);
   assert.equal(
     summary(notes).trim(),
-    "## CCode\n\n- **CCode:** Remember the selected provider\n\n## T3 Code (Upstream)\n\n- **T3 Code (Upstream): Upstream improvement.** Restore remote connections.",
+    "## New\n\n- Remember the selected provider\n\n## Other\n\n- **Upstream improvement.** Restore remote connections.",
   );
   assert.doesNotMatch(
     notes,
@@ -147,8 +160,73 @@ test("does not repeat upstream highlights on a fork-only rebuild", async () => {
     },
   });
   const notes = await generateForkReleaseNotes(options);
-  assert.equal(summary(notes).trim(), "## CCode\n\n- **CCode:** Retain the selected environment");
+  assert.equal(summary(notes).trim(), "## Fixes\n\n- Retain the selected environment");
   assert.match(notes, new RegExp(`/releases/tag/${tag(2)}`));
+});
+
+test("shows each merged pull request once, grouped by conventional type", async () => {
+  const commits = [
+    commit(10, "feat(web): first pass at the template gallery"),
+    commit(11, "feat(web): polish gallery cards"),
+    commit(12, "Merge pull request #42 from example/gallery", [{}, {}]),
+    // An upstream squash-merge number; it must never be resolved against the fork.
+    commit(13, "feat(upstream): polish remote media (#9999)"),
+    commit(14, "Merge upstream sync", [{}, {}]),
+    commit(15, "fix(web): tighten the sidebar rows"),
+    commit(16, "chore(desktop): sweep the tray cache"),
+    commit(17, "Merge pull request #58 from example/tray", [{}, {}]),
+    commit(18, "Merge pull request #60 from example/docs", [{}, {}]),
+    commit(19, "perf: late commit with no pull request"),
+    commit(20, "fix(web): mystery patch"),
+    commit(21, "Merge pull request #70 from example/mystery", [{}, {}]),
+  ];
+  const { options, calls } = fixture({
+    releases: [[release(2, "- A nightly highlight."), release(1, "- Old baseline.")]],
+    pulls: {
+      42: { title: "feat(web): add a template gallery", merged_at: "2026-12-11T00:00:00Z" },
+      58: { title: "fix(web): repair the sidebar", merged_at: "2026-12-11T00:00:00Z" },
+      60: { title: "docs: refresh the contributor guide", merged_at: "2026-12-11T00:00:00Z" },
+    },
+    ranges: {
+      [`${previous}...${current}`]: [commits],
+      [`${upstream}...${current}`]: [commits],
+    },
+  });
+  const notes = summary(await generateForkReleaseNotes(options));
+  assert.equal(
+    notes.trim(),
+    "## New\n\n- Add a template gallery\n\n" +
+      "## Fixes\n\n- Repair the sidebar\n- Mystery patch\n\n" +
+      "## Performance\n\n- Late commit with no pull request\n\n" +
+      "## Other\n\n- A nightly highlight.",
+  );
+  assert.deepEqual(
+    calls
+      .filter((call) => call.method === "pulls.get")
+      .map((call) => call.pull_number)
+      .sort(),
+    [42, 58, 60, 70],
+  );
+  assert.doesNotMatch(
+    notes,
+    /first pass|polish gallery|remote media|9999|tighten|tray cache|contributor guide|Merge|upstream sync/i,
+  );
+});
+
+test("fails loudly when a pull request lookup errors instead of degrading", async () => {
+  const commits = [
+    commit(10, "fix(web): mystery patch"),
+    commit(11, "Merge pull request #70 from example/mystery", [{}, {}]),
+  ];
+  const { options } = fixture({
+    relations: { [`${upstream}...${previous}`]: "ahead" },
+    pulls: { 70: { status: 500 } },
+    ranges: {
+      [`${previous}...${current}`]: [commits],
+      [`${upstream}...${current}`]: [commits],
+    },
+  });
+  await assert.rejects(() => generateForkReleaseNotes(options), /Server Error/);
 });
 
 test("omits merge and maintenance noise while preferring explicit release notes", async () => {
@@ -191,7 +269,7 @@ test("paginates both commit ranges before intersecting their SHAs", async () => 
   });
   assert.equal(
     summary(await generateForkReleaseNotes(options)).trim(),
-    "## CCode\n\n- **CCode:** Load long threads faster",
+    "## Performance\n\n- Load long threads faster",
   );
   for (const basehead of [`${previous}...${current}`, `${upstream}...${current}`]) {
     assert.ok(
@@ -211,8 +289,8 @@ test("describes a first release using only the newest included upstream baseline
     const notes = await generateForkReleaseNotes(options);
     assert.match(summary(notes), /First CCode release\./);
     assert.ok(summary(notes).includes(countSummary.slice(2)));
-    assert.match(summary(notes), /## T3 Code \(Upstream\)\n\n- \*\*T3 Code \(Upstream\):/);
-    assert.doesNotMatch(summary(notes), /## CCode|CCode:/);
+    assert.match(summary(notes), /## Other\n\n- \*\*3 /);
+    assert.doesNotMatch(summary(notes), /## New|## Fixes|CCode:/);
     assert.doesNotMatch(notes, /Old highlight|compare\/0000000000000000000000000000000000000002/);
   }
 });
@@ -239,10 +317,9 @@ test("deduplicates and bounds highlights while leaving room for a new upstream h
   const notes = summary(await generateForkReleaseNotes(options));
   assert.equal((notes.match(/^- /gm) ?? []).length, 7);
   assert.equal((notes.match(/Repair action 9/g) ?? []).length, 1);
-  assert.match(notes, /^## CCode\n\n- \*\*CCode:\*\* Reopen closed threads after restart\./);
+  assert.match(notes, /^## Other\n\n- Reopen closed threads after restart\./m);
   assert.match(notes, /Upstream improvement/);
-  assert.equal((notes.match(/^- \*\*CCode:/gm) ?? []).length, 6);
-  assert.equal((notes.match(/^- \*\*T3 Code \(Upstream\):/gm) ?? []).length, 1);
+  assert.equal((notes.match(/^- Repair action/gm) ?? []).length, 5);
 });
 
 test("collapses repeated change descriptions and drops attribution tails", async () => {
@@ -278,13 +355,14 @@ test("collapses repeated change descriptions and drops attribution tails", async
   const notes = summary(await generateForkReleaseNotes(options));
   assert.equal(
     notes.trim(),
-    "## CCode\n\n- **CCode:** Restore pane focus\n" +
-      "- **CCode:** Revert enable automatic updates\n" +
-      "- **CCode:** Enable automatic updates\n" +
-      "- **CCode:** Localize needs-you request actions\n\n" +
-      "## T3 Code (Upstream)\n\n" +
-      "- **T3 Code (Upstream):** Clarify needs-you requests\n" +
-      "- **T3 Code (Upstream):** Revert remember pinned threads",
+    "## Fixes\n\n" +
+      "- Restore pane focus\n" +
+      "- Enable automatic updates\n" +
+      "- Localize needs-you request actions\n" +
+      "- Clarify needs-you requests\n\n" +
+      "## Other\n\n" +
+      "- Revert enable automatic updates\n" +
+      "- Revert remember pinned threads",
   );
   assert.doesNotMatch(notes, /fix\(|by @dev|github\.com\/pingdotgg\/t3code\/pull/);
 });
