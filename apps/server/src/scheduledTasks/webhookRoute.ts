@@ -112,6 +112,7 @@ export const layer = HttpApiBuilder.group(
           .deliver({
             hookId: params.hookId,
             token: params.token,
+            rawBody: body.value,
             request: {
               method: request.method,
               headers,
@@ -135,9 +136,16 @@ export const layer = HttpApiBuilder.group(
           yield* Effect.logWarning("Workflow hook delivery failed", { hookId: params.hookId });
           return json(500, { error: "internal_error" }, "error");
         }
-        return Option.isNone(started.success)
-          ? json(404, { error: "hook_not_found" }, "not_found")
-          : json(202, { runId: started.success.value.runId }, "accepted");
+        switch (started.success._tag) {
+          case "accepted":
+            return json(202, { runId: started.success.runId }, "accepted");
+          case "ignored":
+            return json(200, { outcome: "ignored" }, "ignored");
+          case "not_found":
+            return json(404, { error: "hook_not_found" }, "not_found");
+          case "rejected_signature":
+            return json(401, { error: "invalid_signature" }, "rejected_signature");
+        }
       }
       const result = yield* scheduledTasks
         .triggerWebhook({
