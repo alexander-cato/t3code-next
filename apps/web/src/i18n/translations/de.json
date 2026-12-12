@@ -24882,5 +24882,7 @@
   "35b5baf931896f8c": "Aktivitätsdetails einklappen",
   "957f336e59850b94": "PRs",
   "c49ed20890ba60a9": "Auslöser",
-  "143ad3f714c79f2e": ["Intervall: ", ["interval"]]
+  "143ad3f714c79f2e": ["Intervall: ", ["interval"]],
+  "0475363ab0dea4b0": "Neu",
+  "0ebba90105826ed0": "Fehlerbehebungen"
 }
