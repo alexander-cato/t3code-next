@@ -346,7 +346,7 @@ function PendingSecretRequest(props: {
   );
 }
 
-const FEEDBACK_TITLE = msg("Feedback for the CCode team");
+const FEEDBACK_TITLE = msg("Feedback about CCode");
 
 function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -428,12 +428,12 @@ function PendingFeedbackRequest(props: {
     <Card>
       <View layout={{ gap: 4 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Send this report to the CCode team?"))}
+          {m(msg("Send this report?"))}
         </Text>
         <RequestNote>
           {m(
             msg(
-              "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
+              "Nothing is sent unless you tap Send. Then this report, with the provider, model and app version, goes only to the usage data receiver set up on the server, and only while Share usage and diagnostics is on. Otherwise it stays on the server.",
             ),
           )}
         </RequestNote>
