@@ -274,7 +274,7 @@ const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   {
     mode: "off",
     label: msg("Off"),
-    description: msg("Agents send no feedback to the CCode team."),
+    description: msg("Agents send no feedback reports."),
   },
   {
     mode: "on-request",
@@ -343,9 +343,10 @@ function AgentFeedbackSection() {
       })}
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
-          Reports go to the CCode team. A report you ask for is shown to you first in a card, with
-          an outline of recent turns. Turn on Include the conversation there to add the messages of
-          the turns the report is about.
+          Reports go only to the usage data receiver set up on the server, while Share usage and
+          diagnostics is on, and otherwise stay on the server. A report you ask for is shown to you
+          first in a card, with an outline of recent turns. Turn on Include the conversation there
+          to add the messages of the turns the report is about.
         </T>
       </Text>
     </View>

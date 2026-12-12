@@ -349,9 +349,9 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   auto: msg("Automatic"),
 };
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the CCode team."),
+  off: msg("Agents send no feedback reports."),
   "on-request": msg(
-    "When you ask, agents show you a short report about CCode and send it to the CCode team if you approve.",
+    "When you ask, agents show you a short report about CCode and send it if you approve. Reports go only to the usage data receiver set up on the server, while Share usage and diagnostics is on, and otherwise stay on the server.",
   ),
   auto: msg(
     "Agents also report CCode problems they hit on their own, such as a CCode tool that failed.",
