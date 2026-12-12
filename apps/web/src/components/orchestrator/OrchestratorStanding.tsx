@@ -1,14 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type ProjectStanding,
   orchestratorHubChatCount,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
-  orchestratorProjectActivityHostLabel,
-  orchestratorProjectActivityLabel,
-  orchestratorProjectActivityOverflowLabel,
-  orchestratorProjectActivityPreview,
+  orchestratorNeedsYouRequestCount,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -22,13 +18,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import {
-  ActivityIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CircleAlertIcon,
-  NetworkIcon,
-} from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CircleAlertIcon, NetworkIcon } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -43,7 +33,6 @@ import {
 } from "../../state/orchestrators";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { useEnvironmentShellStatus } from "../../state/shell";
 import ChatMarkdown from "../ChatMarkdown";
 import { preloadProjectPullRequestsPanel } from "../chat/rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -58,16 +47,15 @@ import {
   OrchestratorChatPopoverRow,
   RelativeTime,
 } from "./OrchestratorChats";
-import { OrchestratorActivity } from "./OrchestratorActivity";
-import { OrchestratorListening } from "./OrchestratorListening";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
 const COLLAPSED_KEY = "t3code:orchestrator-summary-collapsed";
 
-const STATUS_PILL_VARIANT: Record<OpenChatState, ButtonVariant> = {
+type StandingChatState = Exclude<OpenChatState, "working">;
+
+const STATUS_PILL_VARIANT: Record<StandingChatState, ButtonVariant> = {
   "needs-you": "warning-outline",
   failed: "destructive-outline",
-  working: "ghost-muted",
   idle: "ghost-muted",
 };
 
@@ -80,10 +68,7 @@ export function OrchestratorStanding({
   readonly projectRef: ScopedProjectRef;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const standing = useProjectStandings().get(projectStandingKey(projectRef));
-  const listed = useAtomValue(orchestratorEnvironment.isListedOrchestratorAtom(threadRef));
-  const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
   const canWriteSourceControl = useEnvironmentScope(
     threadRef.environmentId,
     AuthSourceControlWriteScope,
@@ -93,15 +78,6 @@ export function OrchestratorStanding({
     useQuietThreadShell(threadRef),
     canWriteSourceControl,
   );
-  const activity =
-    listed && shellStatus === "live"
-      ? orchestratorProjectActivityLabel(chats.working, messages)
-      : null;
-  const preview =
-    activity === null
-      ? null
-      : orchestratorProjectActivityPreview(chats.working, threadRef.threadId, 3);
-  const hasPreview = preview !== null && preview.entries.length > 0;
   const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, false, Schema.Boolean);
   const brief = useBrief(projectRef, !collapsed);
   const isHubOpen = useRightPanelStore(
@@ -121,33 +97,12 @@ export function OrchestratorStanding({
     >
       <div className="@container mx-auto w-full max-w-(--chat-content-max-width)">
         <div className="flex min-h-9 flex-wrap items-center gap-1 py-1.5">
-          <span role="status" className="sr-only">
-            {activity}
-          </span>
           {standing || totalOpenCount > 0 ? (
             <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <ChatCounts
-                threadRef={threadRef}
-                chats={chats}
-                activity={hasPreview ? null : activity}
-              />
-              {hasPreview && preview.host !== undefined ? (
-                <ChatCount
-                  threadRef={threadRef}
-                  chats={[preview.host]}
-                  state="working"
-                  activity={orchestratorProjectActivityHostLabel(preview.host, messages)}
-                />
-              ) : null}
-              {preview !== null && preview.remaining > 0 ? (
-                <Button size="xs" variant="ghost-muted" onClick={() => openAllChats(threadRef)}>
-                  {orchestratorProjectActivityOverflowLabel(preview.remaining, messages)}
-                </Button>
-              ) : null}
+              <ChatCounts threadRef={threadRef} chats={chats} />
             </div>
           ) : null}
           <div className="ms-auto flex items-center gap-1">
-            <OrchestratorListening threadRef={threadRef} />
             <SharedTooltipTrigger
               render={
                 <Button
@@ -219,7 +174,6 @@ export function OrchestratorStanding({
             </SharedTooltipTrigger>
           </div>
         </div>
-        {hasPreview ? <OrchestratorActivity hostRef={threadRef} entries={preview.entries} /> : null}
         {collapsed ? null : (
           <BriefText threadRef={threadRef} brief={brief} hasChats={totalOpenCount > 0} />
         )}
@@ -299,11 +253,9 @@ function BriefText({
 function ChatCounts({
   threadRef,
   chats,
-  activity,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly chats: ProjectStanding["chats"];
-  readonly activity: string | null;
 }) {
   if (OPEN_CHAT_STATES.every((state) => chats[state].length === 0)) {
     return (
@@ -312,29 +264,21 @@ function ChatCounts({
       </span>
     );
   }
-  return OPEN_CHAT_STATES.filter((state) =>
-    state === "working" ? activity !== null : chats[state].length > 0,
-  ).map((state) => (
-    <ChatCount
-      key={state}
-      threadRef={threadRef}
-      chats={chats[state]}
-      state={state}
-      activity={state === "working" ? activity : null}
-    />
-  ));
+  return OPEN_CHAT_STATES.flatMap((state) =>
+    state !== "working" && chats[state].length > 0
+      ? [<ChatCount key={state} threadRef={threadRef} chats={chats[state]} state={state} />]
+      : [],
+  );
 }
 
 function ChatCount({
   threadRef,
   chats,
   state,
-  activity,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly chats: ProjectStanding["chats"][OpenChatState];
-  readonly state: OpenChatState;
-  readonly activity: string | null;
+  readonly chats: ProjectStanding["chats"][StandingChatState];
+  readonly state: StandingChatState;
 }) {
   const messages = useMessages();
   const gt = useGT();
@@ -348,29 +292,21 @@ function ChatCount({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        render={
-          <Button
-            size={state === "working" ? "sm-multiline" : "xs"}
-            variant={STATUS_PILL_VARIANT[state]}
-            className="max-w-full"
-          />
-        }
+        render={<Button size="xs" variant={STATUS_PILL_VARIANT[state]} className="max-w-full" />}
       >
-        {needsYou ? (
-          <CircleAlertIcon aria-hidden />
-        ) : state === "working" ? (
-          <ActivityIcon aria-hidden />
-        ) : (
-          <ChatStateDot state={state} />
-        )}
-        {state === "working" ? (
-          <span className="min-w-0 wrap-anywhere tabular-nums">{activity}</span>
-        ) : state === "idle" ? (
+        {needsYou ? <CircleAlertIcon aria-hidden /> : <ChatStateDot state={state} />}
+        {state === "idle" ? (
           <span className="tabular-nums">
             {orchestratorHubChatCount(state, chats.length, messages)}
           </span>
         ) : needsYou ? (
-          <span className="tabular-nums">{orchestratorNeedsYouCount(chats.length, messages)}</span>
+          <span className="tabular-nums">
+            {orchestratorNeedsYouCount(
+              orchestratorNeedsYouRequestCount(chats),
+              messages,
+              chats.length,
+            )}
+          </span>
         ) : (
           <ChatStateCount state={state} count={chats.length} />
         )}
@@ -385,13 +321,9 @@ function ChatCount({
         {needsYou ? null : (
           <div className="flex items-center justify-between gap-2 pb-1.5">
             <span className="flex items-center gap-1.5 font-medium text-xs text-muted-foreground">
-              <ChatStateDot state={state} />
+              <ChatStateDot state={state} chat={chats[0]} />
               <span>
-                {state === "working"
-                  ? gt`In progress`
-                  : state === "idle"
-                    ? gt`Other open chats`
-                    : messages(CHAT_STATE_LABELS[state])}
+                {state === "idle" ? gt`Other open chats` : messages(CHAT_STATE_LABELS[state])}
               </span>
               <span className="tabular-nums">{chats.length}</span>
             </span>

@@ -63,7 +63,7 @@ export function useMcpMigrationDialog(environmentId: EnvironmentId) {
                   <T>Preview gateway migration</T>
                 </DialogTitle>
                 <DialogDescription>
-                  <T>Review the settings T3 Code will save.</T>
+                  <T>Review the settings CCode will save.</T>
                 </DialogDescription>
               </DialogHeader>
               {preview !== null ? (
@@ -166,7 +166,7 @@ function MigrationReview({
                 </div>
               ) : (
                 <div>
-                  <T>T3 configuration</T>
+                  <T>CCode configuration</T>
                 </div>
               )}
             </dd>
@@ -181,7 +181,7 @@ function MigrationReview({
               <T>Transport</T>
             </dt>
             <dd className="wrap-break-word">
-              <T>Streamable HTTP via T3 gateway</T>
+              <T>Streamable HTTP via CCode gateway</T>
               <div className="font-mono text-xs">{preview.origin}</div>
             </dd>
             <dt className="text-muted-foreground">
@@ -206,7 +206,7 @@ function MigrationReview({
           </dl>
           {preview.conflict === undefined ? null : (
             <p className="rounded-md bg-muted px-3 py-2">
-              {gt`${{ taken: preview.conflict }} is in use. T3 Code will save this server as ${{ destination: preview.name }}.`}
+              {gt`${{ taken: preview.conflict }} is in use. CCode will save this server as ${{ destination: preview.name }}.`}
             </p>
           )}
           <div className="space-y-2 border-t border-border pt-3">
@@ -217,11 +217,11 @@ function MigrationReview({
               {native ? (
                 <T>
                   Provider sign-ins stay with the provider. If this server offers OAuth, sign in
-                  from the T3 server row after saving.
+                  from the CCode server row after saving.
                 </T>
               ) : (
                 <T>
-                  T3 keeps any existing gateway sign-in. Use the server row if it needs a new
+                  CCode keeps any existing gateway sign-in. Use the server row if it needs a new
                   sign-in.
                 </T>
               )}
@@ -270,7 +270,7 @@ function MigrationReview({
               ) : (
                 <p>
                   <T>
-                    This entry stays enabled in the native config. T3 cannot switch it off from
+                    This entry stays enabled in the native config. CCode cannot switch it off from
                     here.
                   </T>
                 </p>

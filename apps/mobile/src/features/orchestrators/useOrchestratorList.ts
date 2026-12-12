@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import { AuthSourceControlWriteScope, type ScopedProjectRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMemo } from "react";
 
 import { useProjects } from "../../state/entities";
 import {
@@ -10,6 +11,7 @@ import {
 } from "../../state/orchestrators";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildHomeProjectScopes } from "../home/homeThreadList";
 import type { OrchestratorListInput } from "./orchestratorListItems";
@@ -25,6 +27,11 @@ export const showAllOrchestratorsAtom = Atom.make(false).pipe(
 export function useOrchestratorList(): OrchestratorListInput {
   const arrangement = useOrchestratorArrangement();
   const environmentIds = useAtomValue(orchestratorEnvironmentIdsAtom);
+  const sourceControlWriters = useEnvironmentsWithScope(
+    // The hook builds an atom per list it is given, so the list keeps its identity.
+    useMemo(() => environmentIds.map((environmentId) => ({ environmentId })), [environmentIds]),
+    AuthSourceControlWriteScope,
+  );
   const allProjects = useProjects();
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
   const showsAll = useAtomValue(showAllOrchestratorsAtom);
@@ -52,7 +59,15 @@ export function useOrchestratorList(): OrchestratorListInput {
     environmentId: null,
     projectGroupingMode: sidebarProjectGroupingMode,
   });
-  return { arrangement, projects, scopes, collapsed, showsAll, expandedKeys };
+  return {
+    arrangement,
+    projects,
+    scopes,
+    collapsed,
+    showsAll,
+    expandedKeys,
+    sourceControlWriters,
+  };
 }
 
 export function useToggleOrchestratorsCollapsed() {

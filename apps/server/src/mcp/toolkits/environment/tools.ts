@@ -159,7 +159,7 @@ const McpMigrationPreviewTool = Tool.make("t3_mcp_gateway_migration_preview", {
   ...mcpShared,
   dependencies: [...mcpShared.dependencies, McpServerMigration.McpServerMigration],
   description:
-    "Preview moving an existing MCP server into T3's HTTP gateway. Set source.kind to configured for a server listed by t3_mcp_servers_read. Set source.kind to native only with the exact source from the MCP manager. Native files and sign-ins stay under the provider's control. Show the preview to the user before applying.",
+    "Preview moving an existing MCP server into CCode's HTTP gateway. Set source.kind to configured for a server listed by t3_mcp_servers_read. Set source.kind to native only with the exact source from the MCP manager. Native files and sign-ins stay under the provider's control. Show the preview to the user before applying.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...McpMigrationInput.fields,

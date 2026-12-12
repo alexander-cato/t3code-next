@@ -643,6 +643,7 @@ it.effect("mark unread leaves a future snooze untouched", () =>
     assert.deepEqual(yield* projections.getThread(threadId), {
       ...visited,
       lastVisitedAt: DateTime.subtract(completedAt, { milliseconds: 1 }),
+      readResetId: CommandId.make("mark-unread-future-snooze"),
     });
   }).pipe(Effect.provide(layerTest)),
 );

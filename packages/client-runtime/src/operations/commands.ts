@@ -30,6 +30,7 @@ import {
   type TaskStageKey,
   type ThreadGroup,
   type ThreadId,
+  type TurnItemId,
   type ThreadToolOverrides,
   type ThreadEnvMode,
   type UploadChatAttachment,
@@ -149,12 +150,16 @@ export interface UnsnoozeThreadInput extends ThreadCommandInput {
 
 export interface VisitThreadInput extends ThreadCommandInput {
   readonly visitedAt: string;
+  readonly openOnly?: true;
+  readonly read?: { readonly itemId: TurnItemId; readonly resetId?: CommandId };
   /** Counts toward search frecency; `searchQuery` is the palette query that picked it. */
   readonly opened?: boolean;
   readonly searchQuery?: string;
 }
 
-export type MarkThreadUnreadInput = ThreadCommandInput;
+export interface MarkThreadUnreadInput extends ThreadCommandInput {
+  readonly fromItemId?: TurnItemId;
+}
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
@@ -785,6 +790,8 @@ export const visitThread = Effect.fn("EnvironmentCommands.visitThread")(function
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     visitedAt: input.visitedAt,
+    ...(input.openOnly ? { openOnly: true } : {}),
+    ...(input.read ? { read: input.read } : {}),
     ...(input.opened ? { opened: true } : {}),
     ...(input.searchQuery ? { searchQuery: input.searchQuery } : {}),
   });
@@ -797,6 +804,7 @@ export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread"
     type: "thread.mark-unread",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
+    ...(input.fromItemId ? { fromItemId: input.fromItemId } : {}),
   });
 });
 

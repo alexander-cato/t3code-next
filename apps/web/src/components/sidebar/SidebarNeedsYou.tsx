@@ -10,7 +10,12 @@ import { useGT, useMessages, plural, part } from "gt-react";
 import { BellDotIcon, ChevronDownIcon } from "lucide-react";
 
 import { shortcutLabelForCommand } from "../../keybindings";
-import { NEEDS_YOU_REASON_LABELS, nextNeedsYou, rankNeedsYou } from "../../needsYou";
+import {
+  NEEDS_YOU_REASON_LABELS,
+  needsYouRequestCount,
+  nextNeedsYou,
+  rankNeedsYou,
+} from "../../needsYou";
 import {
   useDelegatedUnderParent,
   useHiddenThreadKeys,
@@ -61,6 +66,7 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const queue = useNeedsYouQueue();
   if (queue.length === 0) return null;
+  const count = needsYouRequestCount(queue);
   const jumpShortcut = shortcutLabelForCommand(keybindings, "thread.nextNeedsYou");
   const canJump = nextNeedsYou(queue, routeThreadKey) !== null;
   return (
@@ -76,7 +82,7 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
       >
         <BellDotIcon className="size-3.5 shrink-0 text-warning" />
         <span className="min-w-0 flex-1 truncate">
-          {gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} thread needs you`, other: part`${{ count: queue.length }} threads need you` })}`}
+          {gt`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`}
         </span>
         <ChevronDownIcon className="size-3 shrink-0 text-sidebar-muted-foreground" />
       </MenuTrigger>

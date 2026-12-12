@@ -95,5 +95,5 @@ it("does not mark a run that finishes in a background window as seen", async () 
   document.dispatchEvent(new Event("visibilitychange"));
   window.dispatchEvent(new Event("focus"));
 
-  expect(visitedThreadIds()).toEqual(["c", "c"]);
+  expect(visitedThreadIds()).toEqual(["c"]);
 });

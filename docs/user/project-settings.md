@@ -1,6 +1,6 @@
 # Settings and project overrides
 
-T3 Code separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control).
+CCode separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control).
 
 ## Scope and inheritance
 
@@ -24,15 +24,15 @@ If you moved or renamed a project's folder, open **Settings → Projects**, pick
 
 ## Project icons and multi-repo projects
 
-- **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, T3 Code generates a two-character monogram (or single CJK character) from the project name.
+- **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, CCode generates a two-character monogram (or single CJK character) from the project name.
 - **Multiple repositories**: See [Projects with several repositories](./multi-repo-projects.md).
-- **Auto-create scripts**: When a checkout has no actions, choose **Auto-create scripts** in its project settings or thread details (mobile: the thread's Terminal menu). T3 Code adds common `package.json` scripts and build and test commands for Cargo, Go, and Swift packages.
+- **Auto-create scripts**: When a checkout has no actions, choose **Auto-create scripts** in its project settings or thread details (mobile: the thread's Terminal menu). CCode adds common `package.json` scripts and build and test commands for Cargo, Go, and Swift packages.
 
 ## Worktree settings
 
 Configure worktrees in **Settings → Worktrees** (environment default or project override):
 
-- **Projects inside another repository**: A project folder that sits inside a repository without being committed to it can't start a worktree; T3 Code names that repository's root instead of checking out the whole parent tree. Add the repository root as the project, or run `git init` in the folder and create an initial commit.
+- **Projects inside another repository**: A project folder that sits inside a repository without being committed to it can't start a worktree; CCode names that repository's root instead of checking out the whole parent tree. Add the repository root as the project, or run `git init` in the folder and create an initial commit.
 
 - **Branch naming**: Choose a static prefix (default `t3/`), model-selected semantic prefix (`feat/`, `fix/`), or custom instructions. Falls back to the temporary branch name if generation fails or collides.
 - **Submodules** (under Advanced): Defaults to recursive checkout; set to **Top level only** or **Skip** (or `"worktreeSubmodules"` in `t3.json`) for repos with heavy nested submodules.
@@ -50,7 +50,7 @@ Create a `.worktreeinclude` file at the root of the repository's main checkout. 
 !/config/private.local.json
 ```
 
-T3 Code copies matching files from the main checkout before worktree setup scripts run. Git must ignore each file in both checkouts. T3 Code skips missing files, symbolic links, and paths that already exist in the new worktree. With multiple repositories, put a `.worktreeinclude` in each repository that needs one. If you use a custom worktree layout command, copy any local files as part of that command.
+CCode copies matching files from the main checkout before worktree setup scripts run. Git must ignore each file in both checkouts. CCode skips missing files, symbolic links, and paths that already exist in the new worktree. With multiple repositories, put a `.worktreeinclude` in each repository that needs one. If you use a custom worktree layout command, copy any local files as part of that command.
 
 ### Storage cleanup
 
@@ -74,6 +74,8 @@ Create and manage scheduled tasks from **Scheduled tasks** in the sidebar (web a
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
+- **Stop rules** (web/desktop setup): **Stop when** takes a plain-language condition that each run's agent checks, turning the task off once it holds. **Stop after** turns it off after that many runs in total, and **Turn off after** does so after that many failed runs in a row. The list shows why a task turned off; turning it back on resets that, though a task at its run limit needs a higher limit first.
+- **Run history** (web/desktop): Open it from a task's menu to see its last 50 runs, what started each one, its thread, and the result its agent reported. An agent reports each run as **Notified** (worth a look) or **Silent** (its thread settles). Agents can also keep notes in the task's **Memory** for the next run; clear it there.
 
 ### Webhook automations
 

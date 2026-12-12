@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -6,10 +6,70 @@ import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
 import {
+  createMessageReadReporter,
   createThreadVisitTracker,
+  isUnreadHistoryMissing,
+  isUnreadMessage,
+  MESSAGE_READ_DWELL_MS,
+  MESSAGE_READ_INTERVAL_MS,
   VISIT_DISPATCH_THROTTLE_MS,
   VISIT_RETRY_THROTTLE_MS,
 } from "./threadVisits.ts";
+
+it("treats the first messages of a never-read chat as unread", () => {
+  const message = {
+    itemId: TurnItemId.make("first-message"),
+    ordinal: 1,
+    at: "2026-01-01T00:00:00.000Z",
+  };
+  expect(isUnreadMessage(message, undefined, null)).toBe(true);
+  expect(isUnreadMessage(message, undefined, undefined)).toBe(false);
+  expect(isUnreadMessage(message, message, null)).toBe(false);
+  expect(isUnreadHistoryMissing(false, { position: undefined, since: null }, message)).toBe(false);
+  expect(isUnreadHistoryMissing(true, { position: undefined, since: null }, message)).toBe(true);
+});
+
+it("retains a read earned during throttling and discards it when another device rewinds", async () => {
+  vi.useFakeTimers();
+  const writes: number[] = [];
+  const reader = createMessageReadReporter(async (target) => {
+    writes.push(target.ordinal);
+    return true;
+  });
+  const message = (ordinal: number) => ({
+    ordinal,
+    itemId: TurnItemId.make(`read-${ordinal}`),
+    at: "2026-01-01T00:00:00.000Z",
+  });
+  try {
+    reader.observe(message(1));
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_DWELL_MS + 1);
+    expect(writes).toEqual([1]);
+    reader.observe(message(2));
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_DWELL_MS);
+    reader.observe(undefined);
+    expect(reader.earnedOrdinal(undefined)).toBe(2);
+    expect(writes).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_INTERVAL_MS);
+    expect(writes).toEqual([1, 2]);
+    reader.observe(message(3));
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_DWELL_MS);
+    const reset = CommandId.make("cross-device-reset");
+    reader.observe(undefined, reset);
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_INTERVAL_MS);
+    expect(reader.earnedOrdinal(reset)).toBeUndefined();
+    expect(writes).toEqual([1, 2]);
+    reader.observe(message(2), reset);
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_DWELL_MS + 1);
+    reader.observe(message(3), reset);
+    await vi.advanceTimersByTimeAsync(MESSAGE_READ_DWELL_MS);
+    reader.finish();
+    expect(writes).toEqual([1, 2, 2, 3]);
+  } finally {
+    reader.reset();
+    vi.useRealTimers();
+  }
+});
 
 const environmentId = EnvironmentId.make("env-visits");
 

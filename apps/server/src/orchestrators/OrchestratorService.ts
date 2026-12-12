@@ -38,6 +38,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
@@ -54,6 +55,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
@@ -171,6 +173,9 @@ export class OrchestratorService extends Context.Service<
   }
 >()("t3/orchestrators/OrchestratorService") {}
 
+const sameWakes = (a: ReadonlyMap<ThreadId, string>, b: ReadonlyMap<ThreadId, string>) =>
+  a.size === b.size && [...a].every(([threadId, at]) => b.get(threadId) === at);
+
 const make = Effect.gen(function* () {
   const store = yield* OrchestratorStore;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -178,8 +183,11 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wake = yield* Queue.dropping<void>(1);
+  /** By chat: the soonest run of an enabled scheduled task bound to it. */
+  const nextWakeAt = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
   const lock = yield* Semaphore.make(1);
   const fileLock = yield* Semaphore.make(1);
 
@@ -216,6 +224,7 @@ const make = Effect.gen(function* () {
     const agents = yield* store.listedAgents;
     const queue = yield* store.queue;
     const limits = yield* store.agentLimits;
+    const wakes = yield* Ref.get(nextWakeAt);
     const orchestrators = yield* Effect.forEach(
       yield* store.orchestrators,
       Effect.fnUntraced(function* (orchestrator) {
@@ -226,8 +235,10 @@ const make = Effect.gen(function* () {
         const context = yield* OrchestratorContext.listFiles(
           store.directory(orchestrator.projectId),
         ).pipe(Effect.provide(files));
+        const wakeAt = wakes.get(orchestrator.threadId);
         return {
           ...orchestrator,
+          ...(wakeAt === undefined ? {} : { nextWakeAt: wakeAt }),
           agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
           queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt }) =>
             orchestratorThreadId === orchestrator.threadId ? [{ threadId, title, queuedAt }] : [],
@@ -558,6 +569,31 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         Effect.logWarning("Orchestrators stopped following agent events", { cause }),
       ),
+    ),
+  );
+  // Project rows show a scheduled wake as waiting, without each client following every task.
+  yield* forkParked(
+    scheduledTasks.subscribeList().pipe(
+      Stream.runForEach(({ tasks }) => {
+        const soonest = new Map<ThreadId, string>();
+        for (const task of tasks) {
+          if (!task.enabled || task.blockedByPolicy !== undefined) continue;
+          if (task.threadId === null || task.nextRunAt === null) continue;
+          if (!isOrchestratorThreadId(task.threadId)) continue;
+          const current = soonest.get(task.threadId);
+          if (current === undefined || task.nextRunAt < current) {
+            soonest.set(task.threadId, task.nextRunAt);
+          }
+        }
+        // Task runs and webhook deliveries change the list far more often than any wake moves.
+        return Ref.modify(nextWakeAt, (previous) => [!sameWakes(previous, soonest), soonest]).pipe(
+          Effect.flatMap((changed) => (changed ? Queue.offer(wake, undefined) : Effect.void)),
+        );
+      }),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Orchestrators stopped following scheduled tasks", { cause }),
+      ),
+      Effect.retry(Schedule.spaced(SWEEP_INTERVAL)),
     ),
   );
   // Long-lived by design. The fixed command id applies it once, so the user can turn it back on.

@@ -30,16 +30,30 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  historyGapSeamsByRow,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  createMessageReadReporter,
+  createThreadVisitTracker,
+  isExplicitThreadUnread,
+  isUnreadHistoryMissing,
+  isUnreadMessage,
+  messageReadTarget,
+  readPositionSince,
+  unreadGapBefore,
+  type MessageReadTarget,
+} from "@t3tools/client-runtime/state/thread-visits";
 import {
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
+  feedEntryHistoryEndOrdinal,
   isContextCompactionActivityGroup,
+  messageFoldRunId,
   type ThreadFeedEntry,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
@@ -50,13 +64,14 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -64,11 +79,16 @@ import {
   List,
   type ListItem,
   type ListRenderers,
+  type ScrollEvent,
   Text,
+  useRootContext,
   View,
 } from "nitro-ui-renderer";
+import type { View as NativeView } from "nitro-ui-renderer/hybrids";
+import { Button } from "../../ui/Button.tsx";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -101,9 +121,8 @@ import {
   projectAtomOrNone,
   threadEnvironment,
   unconfirmedEnvironmentAtom,
-  visitThread,
 } from "../../state/threads.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -138,6 +157,7 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { NextActions } from "./NextActions.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
@@ -220,10 +240,27 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
 }
 
 type Rows = { [Type in EntryCellType]: TimelineRow } & {
-  history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
+  history: {
+    readonly loading: boolean;
+    readonly error: string | null;
+    readonly hasMore: boolean;
+    readonly seamItemId?: string;
+  };
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
+
+const threadVisitTracker = createThreadVisitTracker({
+  threadShellAtom: environmentThreadShells.threadShellAtom,
+  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+  visit: threadEnvironment.visit,
+  openOnly: true,
+});
+
+function ThreadReadReceipt({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  useAtomMount(threadVisitTracker(threadRef));
+  return null;
+}
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
   <TimelineEntry row={item.data} />
@@ -234,6 +271,8 @@ const sameEntryRow = (
   right: { readonly data: TimelineRow },
 ) =>
   left.data.entry === right.data.entry &&
+  left.data.startsUnread === right.data.startsUnread &&
+  left.data.unread === right.data.unread &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
@@ -248,7 +287,8 @@ const sameHistoryRow = (
 ) =>
   left.data.loading === right.data.loading &&
   left.data.error === right.data.error &&
-  left.data.hasMore === right.data.hasMore;
+  left.data.hasMore === right.data.hasMore &&
+  left.data.seamItemId === right.data.seamItemId;
 
 const sameWorktreeSetupRow = (
   left: { readonly data: Rows["worktreeSetup"] },
@@ -355,6 +395,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const insets = useSafeArea("bottom");
+  const screenController = useRootContext();
   const contentSides = useThreadContentInsets();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
@@ -372,12 +413,45 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
+  const focused = useIsFocused();
+  const foreground = useAppForeground();
+  const viewed = focused && foreground && inspectorPreview === undefined;
   useAtomMount(threadStreamHaptics(threadRef));
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const detailReadPosition = useAtomValue(environmentThreadDetails.readPositionAtom(threadRef));
+  const detailReadResetId = useAtomValue(environmentThreadDetails.readResetIdAtom(threadRef));
+  const detailVisitedAt = useAtomValue(environmentThreadDetails.lastVisitedAtAtom(threadRef));
+  const readPosition = shell === null ? detailReadPosition : shell.source.readPosition;
+  const readResetId = shell === null ? detailReadResetId : shell.source.readResetId;
+  const visitedAt =
+    shell === null
+      ? detailVisitedAt === null
+        ? null
+        : DateTime.formatIso(detailVisitedAt)
+      : shell.lastVisitedAt;
+  const [readWindow, setReadWindow] = useState(() => ({
+    viewed,
+    since: readPositionSince(readPosition, visitedAt),
+    resetId: readResetId,
+  }));
+  if (
+    (shell !== null || thread !== null) &&
+    ((viewed && !readWindow.viewed) ||
+      readResetId !== readWindow.resetId ||
+      (readWindow.since === undefined && visitedAt !== undefined))
+  ) {
+    setReadWindow({
+      viewed,
+      since: readPositionSince(readPosition, visitedAt),
+      resetId: readResetId,
+    });
+  } else if (viewed !== readWindow.viewed) {
+    setReadWindow({ ...readWindow, viewed });
+  }
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
@@ -386,11 +460,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     hasMoreHistory,
     loading: historyLoading,
     error: historyError,
+    gaps: historyGaps,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
-  const userInput = requests?.userInputs[0] ?? null;
+  const userInput = requests?.userInputs.find((request) => !request.decisionCard) ?? null;
   const runControls = useThreadRunControls(threadRef);
   const [feedCache] = useState(createThreadFeedCache);
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
@@ -431,7 +506,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       },
     }),
   );
-
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
   const stop = async () => {
@@ -483,11 +557,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   useEffect(() => {
-    void visitThread(threadRef);
     return () => {
       workRowCopyRef.current?.cancel();
     };
-  }, [threadRef]);
+  }, []);
 
   useEffect(() => {
     if (projectId === null) return;
@@ -1155,6 +1228,197 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     syncWorktreeSetupDetails(worktreeSetupProps);
   }, [worktreeSetupProps]);
 
+  const viewport = useRef<NativeView | null>(null);
+  const mountedReadCells = useRef(new Map<string, NativeView>());
+  const frame = useRef<number | null>(null);
+  const [engagedResetId, setEngagedResetId] = useState(readResetId);
+  const resetBlocked = engagedResetId !== readResetId;
+  const [unreadJump, setUnreadJump] = useState<Pick<ListItem<Rows>, "key" | "type"> | null>(null);
+  const [anchorItem, setAnchorItem] = useState<Pick<ListItem<Rows>, "key" | "type"> | undefined>();
+  const [readAnchorTopInset, setReadAnchorTopInset] = useState(
+    () => screenController.view.safeAreaInsets.top,
+  );
+  const pendingUnreadJump = useRef(false);
+  const [readHistoryMissing, setReadHistoryMissing] = useState(false);
+  const [readGapItemId, setReadGapItemId] = useState<string | null>(null);
+  const scrollOffset = useRef(0);
+  const resetScrollOffset = useRef(0);
+  const readRows = useRef<{
+    readonly snapshot: ReturnType<typeof rows.getSnapshot>;
+    readonly unread: ReturnType<typeof rows.getSnapshot>["entries"];
+    readonly oldest: MessageReadTarget | undefined;
+  } | null>(null);
+  const [reader] = useState(() =>
+    createMessageReadReporter(async (target, resetId) => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.visit,
+        {
+          environmentId,
+          input: {
+            threadId,
+            visitedAt: target.at,
+            read: { itemId: target.itemId, ...(resetId === undefined ? {} : { resetId }) },
+          },
+        },
+        { reportFailure: false },
+      );
+      return result._tag === "Success";
+    }),
+  );
+  const sampleReadCells = () => {
+    const bounds = viewport.current?.getFrameInWindow();
+    const snapshot = rows.getSnapshot();
+    if (readRows.current?.snapshot !== snapshot) {
+      const firstMessage = snapshot.entries.find(
+        ({ item }) =>
+          "entry" in item.data &&
+          item.data.entry.type === "message" &&
+          item.data.entry.message.projectedItem?.visibility === "local",
+      );
+      const entry =
+        firstMessage && "entry" in firstMessage.item.data ? firstMessage.item.data.entry : null;
+      readRows.current = {
+        snapshot,
+        unread: snapshot.entries.filter(({ item }) => "unread" in item.data && item.data.unread),
+        oldest:
+          entry?.type === "message"
+            ? messageReadTarget(entry.message.projectedItem, entry.createdAt)
+            : undefined,
+      };
+    }
+    const { unread, oldest } = readRows.current;
+    const first = unread[0]?.item;
+    const firstEntry = first && "entry" in first.data ? first.data.entry : undefined;
+    const firstTarget =
+      firstEntry?.type === "message"
+        ? messageReadTarget(firstEntry.message.projectedItem, firstEntry.createdAt)
+        : undefined;
+    const firstGap = unreadGapBefore(historyGaps, readPosition?.ordinal, firstTarget);
+    setReadGapItemId(firstGap?.seamItemId ?? null);
+    const historyMissing = isUnreadHistoryMissing(
+      hasMoreHistory,
+      { position: readPosition, since: visitedAt },
+      oldest,
+    );
+    setReadHistoryMissing(historyMissing);
+    let candidate: MessageReadTarget | undefined;
+    let firstVisible = false;
+    if (bounds !== undefined && bounds.height > 0) {
+      const earned = reader.earnedOrdinal(readResetId) ?? -Infinity;
+      const viewportTop = Math.max(bounds.y, screenController.view.safeAreaInsets.top);
+      const cellIsVisible = (id: string, fromTop: boolean) => {
+        const cell = mountedReadCells.current.get(id)?.getFrameInWindow();
+        if (cell === undefined || cell.height <= 0) return false;
+        if (fromTop && cell.y < viewportTop - 1) return false;
+        const overlap =
+          Math.min(bounds.y + bounds.height, cell.y + cell.height) - Math.max(viewportTop, cell.y);
+        return overlap >= Math.min(cell.height, bounds.height * 0.2) - 1;
+      };
+      for (const { item } of unread) {
+        if (!("entry" in item.data) || item.data.entry.type !== "message") break;
+        const entry = item.data.entry;
+        const target = messageReadTarget(entry.message.projectedItem, entry.createdAt);
+        const visible = cellIsVisible(entry.id, true);
+        if (item === first) firstVisible = visible;
+        if ((target?.ordinal ?? Infinity) <= earned) continue;
+        if (
+          unreadGapBefore(historyGaps, Math.max(readPosition?.ordinal ?? -Infinity, earned), target)
+        )
+          break;
+        if (!visible) break;
+        if (entry.message.streaming) break;
+        candidate = target;
+      }
+      if (candidate === undefined && readPosition !== undefined && latestRun?.completedAt) {
+        const last = snapshot.entries.find(
+          ({ item }) =>
+            "entry" in item.data &&
+            item.data.entry.type === "message" &&
+            item.data.entry.message.projectedItem?.item.id === readPosition.itemId &&
+            item.data.entry.message.runId === latestRun.runId,
+        );
+        const entry = last && "entry" in last.item.data ? last.item.data.entry : null;
+        if (entry?.type === "message" && cellIsVisible(entry.id, false)) {
+          const point = messageReadTarget(entry.message.projectedItem, entry.createdAt);
+          if (point !== undefined) candidate = { ...point, completedAt: latestRun.completedAt };
+        }
+      }
+    }
+    const outsideView = firstVisible && !resetBlocked ? undefined : first;
+    setUnreadJump((current) =>
+      current?.key === outsideView?.key
+        ? current
+        : outsideView === undefined
+          ? null
+          : { key: outsideView.key, type: outsideView.type },
+    );
+    if (
+      pendingUnreadJump.current &&
+      !historyMissing &&
+      firstGap === undefined &&
+      first !== undefined
+    ) {
+      pendingUnreadJump.current = false;
+      setAnchorItem({ key: first.key, type: first.type });
+    } else if (firstVisible) {
+      setAnchorItem(undefined);
+    }
+    reader.observe(
+      viewed && !syncingMessages && !historyMissing && !resetBlocked ? candidate : undefined,
+      readResetId,
+    );
+  };
+  const sampleReadCellsRef = useRef(sampleReadCells);
+  useInsertionEffect(() => {
+    sampleReadCellsRef.current = sampleReadCells;
+  });
+  const scheduleReadSample = useCallback(() => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      sampleReadCellsRef.current();
+    });
+  }, []);
+  const attachViewport = useCallback(
+    (view: NativeView | null) => {
+      viewport.current = view;
+      scheduleReadSample();
+    },
+    [scheduleReadSample],
+  );
+  const onReadScroll = useCallback(
+    ({ contentOffset }: ScrollEvent) => {
+      scrollOffset.current = contentOffset.y;
+      if (resetBlocked && Math.abs(resetScrollOffset.current - contentOffset.y) >= 32)
+        setEngagedResetId(readResetId);
+      scheduleReadSample();
+    },
+    [readResetId, resetBlocked, scheduleReadSample],
+  );
+  const registerReadCell = useCallback(
+    (id: string, view: NativeView | null) => {
+      if (view === null) mountedReadCells.current.delete(id);
+      else mountedReadCells.current.set(id, view);
+      scheduleReadSample();
+    },
+    [scheduleReadSample],
+  );
+  useEffect(() => {
+    resetScrollOffset.current = scrollOffset.current;
+    if (!viewed) reader.flush();
+    scheduleReadSample();
+    const unsubscribe = rows.subscribe(scheduleReadSample);
+    return () => {
+      unsubscribe();
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      reader.pause();
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- remeasure native cells when the viewport becomes readable or has a new marker
+  }, [rows, reader, viewed, syncingMessages, readResetId, resetBlocked, scheduleReadSample]);
+  useEffect(() => () => reader.finish(), [reader]);
+
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
     const feed = buildThreadFeed(items, {
@@ -1163,18 +1427,37 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       resolve: m,
       locale,
     });
-    const presented = deriveThreadFeedPresentation(
-      feed,
-      latestRun,
-      expandedRuns,
-      expandedGroups,
-      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
-      runlessWorkStartedAt !== null,
-      feedCache,
-      { toolCallVisibility, revealedMessageId: null, windowsHost },
-      m,
-      locale,
-    );
+    const explicitReadAnchor = readPosition?.before ? readPosition : undefined;
+    const readBoundary = explicitReadAnchor
+      ? feed.find(
+          (entry) =>
+            entry.type === "message" &&
+            entry.message.projectedItem?.item.id === explicitReadAnchor.itemId,
+        )
+      : undefined;
+    const revealedMessageId = readBoundary?.type === "message" ? readBoundary.message.id : null;
+    const present = (expanded: ReadonlySet<RunId>) =>
+      deriveThreadFeedPresentation(
+        feed,
+        latestRun,
+        expanded,
+        expandedGroups,
+        worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
+        runlessWorkStartedAt !== null,
+        feedCache,
+        { toolCallVisibility, revealedMessageId, windowsHost },
+        m,
+        locale,
+      );
+    const initial = present(expandedRuns);
+    const unreadFold =
+      revealedMessageId !== null && !initial.some((entry) => entry.id === revealedMessageId)
+        ? messageFoldRunId(feed, revealedMessageId, initial)
+        : null;
+    const presented =
+      unreadFold !== null && !expandedRuns.has(unreadFold)
+        ? present(new Set(expandedRuns).add(unreadFold))
+        : initial;
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -1198,6 +1481,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : null,
     );
 
+    const explicitlyUnreadRun =
+      readPosition === undefined && isExplicitThreadUnread(visitedAt, latestRun?.completedAt)
+        ? latestRun?.runId
+        : undefined;
+    const unreadEntries = new Set(
+      presented.flatMap((entry) => {
+        const target =
+          entry.type === "message"
+            ? messageReadTarget(entry.message.projectedItem, entry.createdAt)
+            : undefined;
+        return target !== undefined &&
+          ((explicitlyUnreadRun !== undefined &&
+            entry.type === "message" &&
+            entry.message.runId === explicitlyUnreadRun) ||
+            isUnreadMessage(target, readPosition, visitedAt))
+          ? [entry.id]
+          : [];
+      }),
+    );
+    const firstUnread = unreadEntries.values().next().value;
     const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
       const message = entry.type === "message" ? entry.message : null;
       const showAssistantMeta =
@@ -1223,13 +1526,26 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           dimmed: syncingMessages,
+          startsUnread: entry.id === firstUnread,
+          unread: unreadEntries.has(entry.id),
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
     };
 
     const listed: Array<ListItem<Rows>> = [];
+    const gapSeams = historyGapSeamsByRow(historyGaps, presented, feedEntryHistoryEndOrdinal);
+    const addGapControls = (entryId: string | null) => {
+      for (const seamItemId of gapSeams.get(entryId) ?? []) {
+        listed.push({
+          type: "history",
+          key: `history-gap:${seamItemId}`,
+          data: { loading: historyLoading, error: null, hasMore: true, seamItemId },
+        });
+      }
+    };
     for (let index = 0; index < presented.length; index += 1) {
+      addGapControls(presented[index]!.id);
       listed.push(toRow(presented[index]!));
       if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
         listed.push({
@@ -1239,6 +1555,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         });
       }
     }
+    addGapControls(null);
     if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparingWorktree)) {
       listed.push({
         type: "worktreeSetup",
@@ -1340,6 +1657,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     guestShare?.guestName,
     hasMoreHistory,
     historyError,
+    historyGaps,
     historyLoading,
     items,
     latestRun,
@@ -1348,6 +1666,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     pendingGuestMessages,
     preparingWorktree,
     projection,
+    readPosition,
+    visitedAt,
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
@@ -1366,9 +1686,21 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
   useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
 
+  const markMessageUnread = useCallback(
+    (fromItemId: TurnItemId) => {
+      reader.reset();
+      void runAtomCommand(appAtomRegistry, threadEnvironment.markUnread, {
+        environmentId,
+        input: { threadId, fromItemId },
+      });
+    },
+    [environmentId, threadId, reader],
+  );
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
+      registerReadCell,
+      markMessageUnread: canOperate ? markMessageUnread : null,
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
@@ -1403,33 +1735,79 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       },
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
-      loadEarlier: () =>
+      loadEarlier: (gapSeamItemId) =>
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
           environmentId,
-          input: { threadId },
+          input: { threadId, ...(gapSeamItemId === undefined ? {} : { gapSeamItemId }) },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, threadId, threadRef],
+    [
+      canOperate,
+      canQuote,
+      cwd,
+      environmentId,
+      foldExpansion,
+      markMessageUnread,
+      registerReadCell,
+      threadId,
+      threadRef,
+    ],
   );
 
-  const timeline = useMemo(
-    () => (
+  const timeline = (
+    <View ref={attachViewport} layout={{ flex: 1 }}>
       <List
         dataSource={rows}
         renderers={renderers}
+        anchorItem={anchorItem}
+        onScroll={onReadScroll}
         estimatedItemSize={140}
-        // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
+        // List anchors measure from section padding, inside the viewport covered by the bar.
         contentPadding={{
           left: contentSides.left,
           right: contentSides.right,
-          top: 8,
+          top: readAnchorTopInset + 8,
           bottom: 12,
         }}
         layout={{ flex: 1 }}
       />
-    ),
-    [rows, contentSides.left, contentSides.right],
+    </View>
   );
+
+  const unreadControl =
+    unreadJump === null && !readHistoryMissing && readGapItemId === null ? null : (
+      <View layout={{ alignItems: "center", paddingTop: 4, paddingBottom: 4 }}>
+        <Button
+          compact
+          tone="secondary"
+          label={m(msg("Jump to first unread"))}
+          disabled={historyLoading}
+          onPress={() => {
+            setEngagedResetId(readResetId);
+            setReadAnchorTopInset((current) =>
+              Math.max(current, screenController.view.safeAreaInsets.top),
+            );
+            if (readHistoryMissing || readGapItemId !== null) {
+              pendingUnreadJump.current = true;
+              void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+                environmentId,
+                input: {
+                  threadId,
+                  ...(readGapItemId !== null && !readHistoryMissing
+                    ? { gapSeamItemId: readGapItemId }
+                    : readPosition === undefined
+                      ? {}
+                      : { throughEntryId: readPosition.itemId, detach: true }),
+                },
+              });
+            } else if (unreadJump !== null) {
+              setAnchorItem(unreadJump);
+            }
+            scheduleReadSample();
+          }}
+        />
+      </View>
+    );
 
   const providerSubagentProvider =
     isProviderSubagent && shell
@@ -1448,6 +1826,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
       <TimelineContext.Provider value={actions}>
+        {viewed ? <ThreadReadReceipt threadRef={threadRef} /> : null}
         {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
         {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
         <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -1549,6 +1928,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 gap: 6,
               }}
             >
+              {unreadControl}
               <ThreadHandoffCard thread={shell} />
               <ChildThreadApprovals threadRef={threadRef} />
               <ProviderSubagentBar
@@ -1589,6 +1969,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 gap: 6,
               }}
             >
+              {unreadControl}
               <ThreadHandoffCard thread={shell} />
             </View>
           ) : (
@@ -1605,6 +1986,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               }}
               accessory={
                 <>
+                  {unreadControl}
                   {shell && missingWorkspace ? (
                     <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
                   ) : null}
@@ -1620,6 +2002,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
                   <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+                  <NextActions
+                    threadRef={threadRef}
+                    decisions={requests?.userInputs.filter((request) => request.decisionCard) ?? []}
+                    shell={shell}
+                    previousVisit={readWindow.since}
+                    canOperate={canOperate}
+                  />
                   <ThreadInlineWorkflowCards threadRef={threadRef} />
                   <ThreadStatusPills
                     threadRef={threadRef}

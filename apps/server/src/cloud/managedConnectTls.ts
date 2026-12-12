@@ -40,7 +40,7 @@ export const start = Effect.fn("ManagedConnectTls.start")(function* (
   }
   if (address === null || (address.host !== "127.0.0.1" && address.host !== "[::1]")) {
     return yield* new ManagedConnectTlsError({
-      message: "Managed pinned TLS requires a loopback T3 Code server.",
+      message: "Managed pinned TLS requires a loopback CCode server.",
     });
   }
   const fs = yield* FileSystem.FileSystem;

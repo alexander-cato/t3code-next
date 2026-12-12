@@ -3,11 +3,13 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   chatTaskStage,
+  isChatRunning,
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
+  orchestratorNeedsYouRequestCount,
   orchestratorRequestRowCopy,
   taskStageCompactLabel,
   type EnvironmentOrchestrator,
@@ -288,7 +290,8 @@ function Chats(props: {
       host?.latestRun &&
       hostStatus !== null &&
       !chatsByState["needs-you"].includes(host) &&
-      !chatsByState.working.includes(host) ? (
+      !chatsByState.working.includes(host) &&
+      !chatsByState.failed.includes(host) ? (
         <Note>{gt`Orchestrator · ${{ status: orchestratorChatStatusLabel(hostStatus, m) }}`}</Note>
       ) : null}
       {sections.map(({ state, chats }) => (
@@ -298,7 +301,11 @@ function Chats(props: {
             state === "working"
               ? gt`In progress`
               : state === "needs-you"
-                ? orchestratorNeedsYouCount(chats.length, m)
+                ? orchestratorNeedsYouCount(
+                    orchestratorNeedsYouRequestCount(chats),
+                    m,
+                    chats.length,
+                  )
                 : state === "idle"
                   ? gt`Other open chats`
                   : m(PROJECT_CHAT_STATE_COPY[state].label)
@@ -347,7 +354,11 @@ function Chats(props: {
             ) : (
               <ActionRow
                 key={chat.id}
-                icon={PROJECT_CHAT_STATE_COPY[state].icon}
+                icon={
+                  state === "working" && !isChatRunning(chat)
+                    ? "clock"
+                    : PROJECT_CHAT_STATE_COPY[state].icon
+                }
                 label={chat.title}
                 ownerTitle={ownerTitle}
                 description={chatDescription(

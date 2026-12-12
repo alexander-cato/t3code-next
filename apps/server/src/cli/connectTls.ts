@@ -48,7 +48,7 @@ const ingressCommand = Command.make("ingress", {
   ...identityFlags,
   port: Flag.Int("port").pipe(Flag.withDescription("Loopback port Cloudflare will reach.")),
   environmentPort: Flag.Int("environment-port").pipe(
-    Flag.withDescription("Loopback port of the T3 Code server."),
+    Flag.withDescription("Loopback port of the CCode server."),
   ),
   clientCa: Flag.String("client-ca").pipe(Flag.withDescription("Path to the client CA PEM.")),
 }).pipe(
@@ -105,6 +105,6 @@ const forwardCommand = Command.make("forward", {
 );
 
 export const tlsTunnelCommand = Command.make("tls-tunnel").pipe(
-  Command.withDescription("Connect to T3 Code through a self-managed, pinned TLS 1.3 tunnel."),
+  Command.withDescription("Connect to CCode through a self-managed, pinned TLS 1.3 tunnel."),
   Command.withSubcommands([ingressCommand, forwardCommand]),
 );

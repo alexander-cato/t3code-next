@@ -34,7 +34,7 @@ import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
-  type NodeId,
+  NodeId,
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
@@ -63,6 +63,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ThreadReadPosition,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -768,6 +769,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.model-selection.set":
     case "provider-session.detach":
     case "delegated-worker.attention":
+    case "decision.ask":
+    case "decision.withdraw":
     case "thread.native-subagent-message.send":
     case "message.dispatch":
     case "notification.delivery.accept":
@@ -883,7 +886,7 @@ export const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
-  "T3 Code could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
+  "CCode could not confirm that your answer reached the agent. If the run stays stuck, stop it and try again.";
 
 function withoutPreparationResult(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>,
@@ -4562,6 +4565,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const getReadPositionItem = Effect.fn("orchestrationV2.getReadPositionItem")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "thread.visit" | "thread.mark-unread" }
+    >,
+    itemId: TurnItemId,
+  ) {
+    return yield* projectionStore
+      .getMessageReadAnchor(command.threadId, itemId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+  });
+
   const dispatchThreadVisit = Effect.fn("orchestrationV2.dispatch.threadVisit")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.visit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -4588,9 +4607,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} visit time ${command.visitedAt} is not a valid timestamp.`,
       });
     }
+    const item =
+      !command.openOnly && command.read?.resetId === thread.readResetId && command.read
+        ? yield* getReadPositionItem(command, command.read.itemId)
+        : null;
+    const prior = thread.readPosition;
+    const advancesPosition =
+      item !== null &&
+      (prior === undefined ||
+        item.ordinal > prior.ordinal ||
+        (item.ordinal === prior.ordinal && prior.before === true));
+    const observesCompletion =
+      item?.runCompletedAt != null && item.itemId === prior?.itemId && prior.before !== true;
+    const acknowledgesWake = [thread.snoozedUntil, thread.lastSnoozeWakeAt].some(
+      (at) => at != null && DateTime.toEpochMillis(at) === DateTime.toEpochMillis(visitedAt.value),
+    );
+    const proposedVisitedAt =
+      command.read === undefined
+        ? (thread.readResetId === undefined && prior === undefined) || acknowledgesWake
+          ? visitedAt.value
+          : null
+        : (item?.runCompletedAt ?? item?.at ?? null);
     const movesForward =
-      thread.lastVisitedAt === null ||
-      DateTime.toEpochMillis(visitedAt.value) > DateTime.toEpochMillis(thread.lastVisitedAt);
+      !command.openOnly &&
+      proposedVisitedAt !== null &&
+      (command.read === undefined || advancesPosition || observesCompletion) &&
+      (thread.lastVisitedAt === null ||
+        DateTime.toEpochMillis(proposedVisitedAt) > DateTime.toEpochMillis(thread.lastVisitedAt));
     const occurredAt = yield* DateTime.now;
     // Opens are timed by the server clock so devices with skewed clocks agree.
     const opens = command.opened
@@ -4600,7 +4643,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.searchQuery,
         )
       : null;
-    if (!movesForward && opens === null) return;
+    if (!movesForward && !advancesPosition && opens === null) return;
     // Viewing a thread changes read state only. Loading its transcript, bumping
     // updatedAt, or copying the thread into the event makes a read receipt scale with it.
     yield* emit(
@@ -4612,7 +4655,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: thread.providerInstanceId,
       occurredAt,
       payload: {
-        lastVisitedAt: movesForward ? visitedAt.value : thread.lastVisitedAt,
+        lastVisitedAt: movesForward ? proposedVisitedAt : thread.lastVisitedAt,
+        ...(advancesPosition && item !== null
+          ? {
+              readPosition: {
+                itemId: item.itemId,
+                ordinal: item.ordinal,
+                at: DateTime.formatIso(item.at),
+              },
+            }
+          : {}),
         ...(opens ? { opens } : {}),
       },
     });
@@ -5511,23 +5563,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       snoozedUntil = parsedSnoozedUntil.value;
     }
     let markUnreadVisitedAt: DateTime.Utc | null = null;
+    let markUnreadPosition: OrchestrationV2ThreadReadPosition | undefined;
     if (command.type === "thread.mark-unread") {
-      const shell = yield* projectionStore
-        .getThreadShell(command.threadId)
-        .pipe(
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-          ),
-        );
-      const latestRunCompletedAt = shell?.latestRunCompletedAt ?? null;
-      if (latestRunCompletedAt === null) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} has no completed run to mark unread.`,
-        });
+      if (command.fromItemId !== undefined) {
+        const item = yield* getReadPositionItem(command, command.fromItemId);
+        if (item === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This message is no longer in the thread.",
+          });
+        }
+        const at = item.at;
+        markUnreadVisitedAt = DateTime.subtract(at, { milliseconds: 1 });
+        markUnreadPosition = {
+          itemId: item.itemId,
+          ordinal: item.ordinal,
+          at: DateTime.formatIso(at),
+          before: true,
+        };
+      } else {
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        const latestRunCompletedAt = shell?.latestRunCompletedAt ?? null;
+        if (latestRunCompletedAt === null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} has no completed run to mark unread.`,
+          });
+        }
+        markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
       }
-      markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
@@ -5676,9 +5748,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const snoozeExpired =
             thread.snoozedUntil != null &&
             DateTime.toEpochMillis(thread.snoozedUntil) <= DateTime.toEpochMillis(now);
+          const { readPosition: _priorPosition, ...previousThread } = thread;
           return {
-            ...thread,
+            ...previousThread,
             lastVisitedAt: markUnreadVisitedAt,
+            readResetId: command.commandId,
+            ...(markUnreadPosition === undefined ? {} : { readPosition: markUnreadPosition }),
             ...(snoozeExpired
               ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: thread.snoozedUntil }
               : {}),
@@ -12636,7 +12711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : command.feedbackStatus === "sent"
               ? "completed"
               : "cancelled",
-          title: "Feedback for the T3 team",
+          title: "Feedback about CCode",
           startedAt: existing?.startedAt ?? now,
           completedAt: pending ? null : now,
           updatedAt: now,
@@ -12987,11 +13062,115 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchDecisionAsk = Effect.fn("Orchestrator.dispatchDecisionAsk")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "decision.ask" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { threadId, runId, requestId, input } = command;
+    if (
+      yield* projectionStore.getRuntimeRequest(threadId, requestId).pipe(mapDispatchError(command))
+    ) {
+      return;
+    }
+    const { thread, runs } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+      .pipe(mapDispatchError(command));
+    const run = runs.find((candidate) => candidate.id === runId);
+    if (
+      run?.rootNodeId == null ||
+      !isActiveRun(run) ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      (yield* stopReachedRun(command, threadId, runId))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This decision requires an active run.",
+      });
+    }
+    yield* refuseMovedThread(command, thread.handoff);
+    const now = yield* DateTime.now;
+    const nodeId = NodeId.make(`node:${requestId}`);
+    const context = { threadId, runId, nodeId, occurredAt: now };
+    const origin = {
+      threadId,
+      runId,
+      providerThreadId: run.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      startedAt: now,
+      completedAt: null,
+      status: "waiting",
+    } as const;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      ...context,
+      type: "node.updated",
+      payload: {
+        ...origin,
+        id: nodeId,
+        parentNodeId: run.rootNodeId,
+        rootNodeId: run.rootNodeId,
+        kind: "user_input_request",
+        countsForRun: false,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+      },
+    });
+    yield* emitEvent({
+      ...context,
+      type: "turn-item.updated",
+      payload: {
+        ...origin,
+        id: TurnItemId.make(`turn-item:${requestId}`),
+        nodeId,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal({ thread }),
+        updatedAt: now,
+        title: null,
+        type: "user_input_request",
+        requestId,
+        responseMode: "message",
+        questions: [
+          {
+            id: "decision",
+            header: "Decision",
+            question: input.question,
+            options: input.options.map((label) => ({ label, description: label })),
+            required: true,
+          },
+        ],
+        decisionCard: {
+          recommended: input.recommended,
+          ...(input.links === undefined ? {} : { links: input.links }),
+        },
+      },
+    });
+    yield* emitEvent({
+      ...context,
+      type: "runtime-request.updated",
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        orchestratorDecision: true,
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+  });
+
   const dispatchRuntimeRequestRespond = Effect.fn("Orchestrator.dispatchRuntimeRequestRespond")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+      withdrawDecision = false,
     ) {
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
@@ -13007,6 +13186,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Runtime request ${command.requestId} was not found.`,
         });
+      }
+      if (withdrawDecision) {
+        if (runtimeRequest.orchestratorDecision !== true) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This request is not an orchestrator decision.",
+          });
+        }
+        if (runtimeRequest.status !== "pending") return;
       }
       if (runtimeRequest.status !== "pending") {
         if (
@@ -13310,6 +13499,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...approvalTurnItem,
+            ...(withdrawDecision &&
+            approvalTurnItem.type === "user_input_request" &&
+            approvalTurnItem.decisionCard !== undefined
+              ? { decisionCard: { ...approvalTurnItem.decisionCard, withdrawn: true } }
+              : {}),
             ...(approvalTurnItem.type === "user_input_request" && answers !== undefined
               ? {
                   questionAnswer: {
@@ -18457,6 +18651,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
+        break;
+      case "decision.ask":
+        yield* dispatchDecisionAsk(command, events);
+        break;
+      case "decision.withdraw":
+        yield* dispatchRuntimeRequestRespond(
+          { ...command, type: "runtime-request.respond", decision: "cancel" },
+          events,
+          effects,
+          true,
+        );
         break;
       default:
         return yield* dispatchUnsupported(command);

@@ -14,6 +14,8 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  type ScheduledTask,
+  type ScheduledTaskListResult,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -24,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -42,6 +45,7 @@ import OrchestratorAgentsMigration from "../persistence/ForkMigrations/127_Orche
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrators from "./OrchestratorService.ts";
 import * as OrchestratorStore from "./OrchestratorStore.ts";
@@ -106,6 +110,7 @@ const setup = Effect.gen(function* () {
   /** The engine answers a refused command id the same way ever after. */
   const refuse = { next: false, ids: new Set<string>(), seen: yield* Queue.unbounded<string>() };
   const started = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
+  const scheduledTasks = yield* Queue.unbounded<ScheduledTaskListResult>();
   const queuedLaunch = {
     before: (_: ThreadLaunch.ThreadLaunchInput): Effect.Effect<void> => Effect.void,
   };
@@ -277,6 +282,9 @@ const setup = Effect.gen(function* () {
           ]),
         }),
         ServerSettings.layerTest(),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          subscribeList: () => Stream.fromQueue(scheduledTasks),
+        }),
         Layer.mock(ProjectService.ProjectService)({
           withProjectLock: (_projectId, effect) => effect,
           getById: (id) =>
@@ -310,6 +318,7 @@ const setup = Effect.gen(function* () {
     started,
     queuedLaunch,
     stateDir,
+    scheduledTasks,
   };
 });
 
@@ -670,7 +679,7 @@ it.effect("opening reuses a provisioned orchestrator and can replace it after de
 
 it.effect("lists every open agent but only the newest settled ones", () =>
   Effect.gen(function* () {
-    const { layer } = yield* setup;
+    const { layer, scheduledTasks } = yield* setup;
     yield* Effect.gen(function* () {
       const orchestrators = yield* Orchestrators.OrchestratorService;
       const store = yield* OrchestratorStore.OrchestratorStore;
@@ -697,6 +706,26 @@ it.effect("lists every open agent but only the newest settled ones", () =>
         agents[0],
         ...agents.slice(5).toReversed(),
       ]);
+      expect(listed[0]?.nextWakeAt).toBeUndefined();
+
+      // Its soonest enabled wake shows on the list, so project rows need no task subscription.
+      const task = (threadId: ThreadId, nextRunAt: string, enabled = true) =>
+        ({ threadId, nextRunAt, enabled }) as ScheduledTask;
+      yield* Queue.offer(scheduledTasks, {
+        tasks: [
+          task(lead, "2026-12-02T09:00:00.000Z"),
+          task(lead, "2026-12-01T14:30:00.000Z"),
+          task(lead, "2026-12-01T08:00:00.000Z", false),
+          task(agents[0]!, "2026-12-01T07:00:00.000Z"),
+        ],
+      });
+      const woken = yield* orchestrators.subscribe.pipe(
+        Stream.filter((list) => list.orchestrators[0]?.nextWakeAt !== undefined),
+        Stream.runHead,
+      );
+      expect(woken.pipe(Option.map((list) => list.orchestrators[0]?.nextWakeAt))).toEqual(
+        Option.some("2026-12-01T14:30:00.000Z"),
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

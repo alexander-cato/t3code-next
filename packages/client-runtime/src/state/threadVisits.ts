@@ -1,5 +1,13 @@
 // @effect-diagnostics globalTimers:off globalDate:off - The tracker runs in atom subscriptions, outside an Effect runtime.
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  CommandId,
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadReadPosition,
+  ScopedThreadRef,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -12,6 +20,171 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 // broadcast to all shell subscribers. Unseen completions and wakes still send at once.
 export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
 export const VISIT_RETRY_THROTTLE_MS = 10_000;
+
+export const MESSAGE_READ_DWELL_MS = 600;
+export const MESSAGE_READ_INTERVAL_MS = 3_000;
+
+export interface MessageReadTarget {
+  readonly itemId: TurnItemId;
+  readonly ordinal: number;
+  readonly at: string;
+  readonly completedAt?: string;
+}
+
+export interface MessageReadWindow {
+  readonly since: string | null | undefined;
+  readonly position: OrchestrationV2ThreadReadPosition | undefined;
+  readonly resetId: CommandId | undefined;
+  readonly enabled: boolean;
+}
+
+export function messageReadTarget(
+  row: OrchestrationV2ProjectedTurnItem | undefined,
+  at: string,
+): MessageReadTarget | undefined {
+  if (row?.visibility !== "local") return undefined;
+  if (row.item.type !== "user_message" && row.item.type !== "assistant_message") return undefined;
+  return { itemId: row.item.id, ordinal: row.item.ordinal, at };
+}
+
+export function isUnreadMessage(
+  target: MessageReadTarget,
+  position: OrchestrationV2ThreadReadPosition | undefined,
+  visitedAt: string | null | undefined,
+) {
+  if (position !== undefined) {
+    return (
+      target.ordinal > position.ordinal ||
+      (target.ordinal === position.ordinal && position.before === true)
+    );
+  }
+  return (
+    visitedAt === null || (visitedAt !== undefined && Date.parse(target.at) > Date.parse(visitedAt))
+  );
+}
+
+export function isUnreadHistoryMissing(
+  hasMoreHistory: boolean,
+  window: Pick<MessageReadWindow, "position" | "since">,
+  oldest: MessageReadTarget | undefined,
+) {
+  if (!hasMoreHistory || oldest === undefined) return false;
+  return window.position === undefined
+    ? window.since === null ||
+        (window.since !== undefined && Date.parse(window.since) < Date.parse(oldest.at))
+    : oldest.ordinal > window.position.ordinal;
+}
+
+export function unreadGapBefore<Gap extends { readonly ordinal: number }>(
+  gaps: ReadonlyArray<Gap> | undefined,
+  readOrdinal: number | undefined,
+  target: MessageReadTarget | undefined,
+): Gap | undefined {
+  if (target === undefined) return undefined;
+  return gaps?.find(
+    (gap) => gap.ordinal > (readOrdinal ?? -Infinity) && gap.ordinal <= target.ordinal,
+  );
+}
+
+export function readPositionSince(
+  position: OrchestrationV2ThreadReadPosition | undefined,
+  fallback: string | null | undefined,
+) {
+  return position?.before === true
+    ? new Date(Date.parse(position.at) - 1).toISOString()
+    : (position?.at ?? fallback);
+}
+
+/** A message can leave the viewport after it has earned a receipt, before it can be sent. */
+export function createMessageReadReporter(
+  write: (target: MessageReadTarget, resetId?: CommandId) => Promise<boolean>,
+) {
+  let pending: MessageReadTarget | undefined;
+  let earned: MessageReadTarget | undefined;
+  let sent: MessageReadTarget | undefined;
+  let reset: CommandId | undefined;
+  let sentAt = -Infinity;
+  let dwellTimer: ReturnType<typeof setTimeout> | undefined;
+  let sendTimer: ReturnType<typeof setTimeout> | undefined;
+  const sameReceipt = (left: MessageReadTarget | undefined, right: MessageReadTarget | undefined) =>
+    left?.itemId === right?.itemId && left?.completedAt === right?.completedAt;
+  const pause = () => {
+    if (dwellTimer !== undefined) clearTimeout(dwellTimer);
+    dwellTimer = undefined;
+    pending = undefined;
+  };
+  const resetReporter = () => {
+    pause();
+    if (sendTimer !== undefined) clearTimeout(sendTimer);
+    sendTimer = undefined;
+    earned = undefined;
+    sent = undefined;
+    sentAt = -Infinity;
+  };
+  const flush = () => {
+    if (sendTimer !== undefined) clearTimeout(sendTimer);
+    sendTimer = undefined;
+    if (earned === undefined || sameReceipt(sent, earned)) return;
+    const target = earned;
+    sent = target;
+    sentAt = Date.now();
+    const clearFailed = () => {
+      if (sent === target) sent = undefined;
+    };
+    void write(target, reset).then((accepted) => {
+      if (!accepted) clearFailed();
+    }, clearFailed);
+  };
+  const queueReceipt = () => {
+    if (sendTimer !== undefined || earned === undefined || sameReceipt(sent, earned)) return;
+    sendTimer = setTimeout(flush, Math.max(0, sentAt + MESSAGE_READ_INTERVAL_MS - Date.now()));
+  };
+  return {
+    pause,
+    flush,
+    finish() {
+      flush();
+      resetReporter();
+    },
+    reset: resetReporter,
+    earnedOrdinal: (resetId: CommandId | undefined) =>
+      reset === resetId ? earned?.ordinal : undefined,
+    observe(target: MessageReadTarget | undefined, resetId?: CommandId) {
+      if (reset !== resetId) {
+        resetReporter();
+        reset = resetId;
+      }
+      queueReceipt();
+      if (sameReceipt(target, pending)) return;
+      pause();
+      if (
+        target === undefined ||
+        (earned !== undefined &&
+          (target.ordinal < earned.ordinal ||
+            (target.ordinal === earned.ordinal &&
+              (target.completedAt === undefined || sameReceipt(target, earned)))))
+      )
+        return;
+      pending = target;
+      dwellTimer = setTimeout(() => {
+        pause();
+        earned = target;
+        queueReceipt();
+      }, MESSAGE_READ_DWELL_MS);
+    },
+  };
+}
+
+export function isExplicitThreadUnread(
+  lastVisitedAt: string | null | undefined,
+  completedAt: string | null | undefined,
+) {
+  return (
+    completedAt != null &&
+    lastVisitedAt != null &&
+    Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
+  );
+}
 
 const IDLE_TRACKER: Atom.Atom<void> = Atom.make(undefined).pipe(
   Atom.withLabel("thread-visit-tracker:idle"),
@@ -50,6 +223,7 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  readonly openOnly?: boolean;
 }
 
 /**
@@ -109,15 +283,8 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
 
       // A lost-ack open followed by a mark-unread looks like another device's open of an
       // older shell; only the server's rewind to 1ms before the latest completion tells them apart.
-      const markedUnread = (currentShell: VisitedShell | null) => {
-        const completedAt = currentShell?.latestRun?.completedAt;
-        const lastVisitedAt = currentShell?.lastVisitedAt;
-        return (
-          completedAt != null &&
-          lastVisitedAt != null &&
-          Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
-        );
-      };
+      const markedUnread = (currentShell: VisitedShell | null) =>
+        isExplicitThreadUnread(currentShell?.lastVisitedAt, currentShell?.latestRun?.completedAt);
 
       const openConfirmedByShell = (
         currentShell: VisitedShell | null,
@@ -159,6 +326,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
               threadId: shell.id,
               visitedAt: requestVisitedAt,
               ...(opened ? { opened: true } : {}),
+              ...(options.openOnly ? { openOnly: true } : {}),
             },
           },
           { reportFailure: false },
@@ -238,6 +406,14 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
             () => onShell(registry.get(options.threadShellAtom(ref))),
             VISIT_RETRY_THROTTLE_MS - elapsed,
           );
+          return;
+        }
+        if (options.openOnly) {
+          if (openPending) {
+            openPending = false;
+            const watermark = shell.lastVisitedAt ?? new Date(0).toISOString();
+            dispatch(shell, watermark, true);
+          }
           return;
         }
         // The open rides on the first visit the server hears, however late

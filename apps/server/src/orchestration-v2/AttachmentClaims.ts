@@ -9,6 +9,8 @@ import * as Schema from "effect/Schema";
 import { isSvgAttachment } from "@t3tools/shared/image";
 
 import {
+  attachmentFileExtension,
+  createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   planAttachmentClaim,
@@ -37,7 +39,7 @@ export interface ClaimedAttachments {
   readonly claimedPaths: ReadonlyArray<string>;
 }
 
-export function attachmentIsPendingUpload(attachment: ChatAttachment): boolean {
+export function attachmentIsPendingUpload(attachment: Pick<ChatAttachment, "id">): boolean {
   return parseThreadSegmentFromAttachmentId(attachment.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
 }
 
@@ -170,3 +172,42 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
     return { attachments, claimedPaths } satisfies ClaimedAttachments;
   },
 );
+
+/**
+ * Stages another thread's file as a pending upload, so a send claims a copy of its own. Thread
+ * deletion and queued-edit cleanup remove every file id a thread's messages hold, so two threads
+ * must never share one. The send scope owns the staged upload.
+ */
+export const stageAttachmentCopy = Effect.fn("AttachmentClaims.stageAttachmentCopy")(function* (
+  attachment: ChatAttachment,
+) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const staged: ChatAttachment = {
+    ...attachment,
+    id: ChatAttachmentId.make(
+      createPendingAttachmentId(
+        attachment.type === "file" ? attachmentFileExtension(attachment.name) : undefined,
+      ),
+    ),
+  };
+  const sourcePath = resolveAttachmentPath({ attachmentsDir, attachment });
+  const stagedPath = resolveAttachmentPath({ attachmentsDir, attachment: staged });
+  const unavailable = (cause?: unknown) =>
+    new AttachmentClaimError({
+      message: `Attachment '${attachment.name}' is no longer available in its thread.`,
+      cause,
+    });
+  if (sourcePath === null || stagedPath === null) return yield* unavailable();
+  yield* Effect.addFinalizer(() => releaseClaimedAttachments([stagedPath]));
+  // Use a fresh mtime so a sweep cannot mistake an older source for an expired pending upload.
+  yield* fileSystem
+    .copyFile(sourcePath, stagedPath)
+    .pipe(Effect.mapError(unavailable), Effect.uninterruptible);
+  if (yield* fileSystem.exists(`${sourcePath}.txt`).pipe(Effect.orElseSucceed(() => false))) {
+    yield* fileSystem
+      .copyFile(`${sourcePath}.txt`, `${stagedPath}.txt`)
+      .pipe(Effect.ignore, Effect.uninterruptible);
+  }
+  return staged;
+});

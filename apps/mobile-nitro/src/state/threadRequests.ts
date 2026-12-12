@@ -152,11 +152,17 @@ export async function declineForSend(
   return declinePendingApprovals(approvals, respond);
 }
 
-export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  const answers = buildPendingUserInputAnswers(
-    request.questions,
-    userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
-  );
+export function submitUserInput(
+  ref: ThreadRef,
+  request: ThreadPendingUserInput,
+  directAnswers?: import("@t3tools/contracts").ProviderUserInputAnswers,
+) {
+  const answers =
+    directAnswers ??
+    buildPendingUserInputAnswers(
+      request.questions,
+      userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
+    );
   if (answers === null || request.responseCapability === "not_resumable") {
     return Promise.resolve(undefined);
   }

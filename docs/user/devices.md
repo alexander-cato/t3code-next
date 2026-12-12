@@ -78,32 +78,32 @@ the source's apps, files, settings, and any credentials stored in the guest.
 
 The panel distinguishes VMs managed by this environment, VMs you adopted from
 Lume, and VMs discovered in Lume. For discoveries, Lume can report the storage
-location and allocated disk space, but generally cannot tell T3 what created
+location and allocated disk space, but generally cannot tell CCode what created
 them. APFS clones can share disk blocks, so allocated space is an estimate of
 image size and says little about what deletion will free.
 
 **Open** on a discovered VM adopts and starts the original. Everything that
-changes in the guest stays in that VM. **Remove from T3** suspends an adopted VM
+changes in the guest stays in that VM. **Remove from CCode** suspends an adopted VM
 if it is running and returns it to the discovered list with its files intact.
 **Delete from Lume** permanently removes a discovered VM. The VM must be fully
-shut down and free of T3 sessions and template designations. This action
+shut down and free of CCode sessions and template designations. This action
 requires the standard Lume home as the only configured store. Check that
 outside tools and workflows no longer need it before confirming the host and
 VM name.
 
 Use **Schedule cleanup** to designate an eligible discovered Lume VM temporary.
-T3 waits at least seven days, then cleans up when the VM is fully shut down and idle. The
+CCode waits at least seven days, then cleans up when the VM is fully shut down and idle. The
 cleanup date appears on the VM. **Keep VM** cancels cleanup, and marking it as
 a template also cancels cleanup. This policy is opt-in per VM. Keep VMs managed
 by other tools under those tools' own retention policies.
 
 Agents can still use `vm_create` with `from` to clone a stopped VM. Lume copies
-start stopped. To open them in T3, the guest must run Cua's guest service and the
+start stopped. To open them in CCode, the guest must run Cua's guest service and the
 app running the environment server needs **System Settings → Privacy & Security
 → Local Network** permission on the host. See
 [macOS 27 guests](../internals/macos-vms.md#macos-27-guests).
 
-In the mobile app, the thread's **Devices** menu starts or opens T3-managed and
+In the mobile app, the thread's **Devices** menu starts or opens CCode-managed and
 adopted VMs. The viewer can reconnect, close the thread's view, or suspend the
 VM. Creation, template and cleanup management, and adding Lume VMs are available
 on web and desktop.
@@ -127,7 +127,7 @@ Use simulators/emulators on another macOS or Linux machine (e.g., a Mac build ho
 Connect to a [Simlock](https://incubator.callstack.com/simlock/) device pool (requires Simlock 0.9.0 or later with `capabilities.stream.enabled` and `capabilities.input.enabled`):
 
 1. Enable **Settings → Labs → Simlock device hosts (alpha)** and **Settings → Devices → Simulators and emulators**.
-2. Choose **Add source → Simlock pool** with an agent token (`simlock --gateway token create --role agent`) over HTTPS or Tailscale (give each T3 server its own token; treat it like worker shell access).
+2. Choose **Add source → Simlock pool** with an agent token (`simlock --gateway token create --role agent`) over HTTPS or Tailscale (give each CCode server its own token; treat it like worker shell access).
 3. Closing a device with **Return device to the pool** releases the lease; simulators and emulators are wiped. Toolbar tools/rotation/screenshots are unavailable in the UI (agents can still invoke them via `device_open`).
 
 ### Enrolled phones and tablets
@@ -140,4 +140,4 @@ The enrolled phones and tablets that are ready on a connected, undrained worker 
 
 ## Device tool updates
 
-The T3 server manages device hub and `agent-device` versions automatically on itself and SSH hosts. Check versions in **Settings → Devices → Check versions**; update the remote T3 server to receive newer device tools.
+The CCode server manages device hub and `agent-device` versions automatically on itself and SSH hosts. Check versions in **Settings → Devices → Check versions**; update the remote CCode server to receive newer device tools.

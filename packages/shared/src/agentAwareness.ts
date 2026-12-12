@@ -59,6 +59,9 @@ export function subagentUserWait(
     thread.lineage.relationshipToParent === "subagent" && !isProviderNativeSubagentThread(thread);
   if (!subagent && thread.lineage.sideChat !== true) return null;
   const request = thread.pendingRuntimeRequest;
+  if (request?.orchestratorDecision === true) {
+    return { id: request.id, waitsForInput: true };
+  }
   if (
     subagent &&
     request !== null &&

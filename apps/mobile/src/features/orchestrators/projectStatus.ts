@@ -1,8 +1,10 @@
 import {
-  orchestratorAgentState,
+  projectRowStatus,
   type ProjectStanding,
+  type ProjectWait,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { msg, part, plural, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -55,23 +57,30 @@ export const PROJECT_CHAT_STATE_COPY: Record<
 };
 
 export interface ProjectStatus {
-  readonly state: ProjectChatState | null;
+  readonly state: ProjectChatState | "waiting" | null;
   readonly count: number;
+  /** Set while the project only waits, on CI, a pull request or another agent. */
+  readonly wait: ProjectWait | null;
 }
 
 /**
  * The one status a project's row shows. The orchestrator's own chat is not in the standing, but it
- * is only listed here, so its own question, failure or run counts too.
+ * is only listed here, so its own question, failure, run or unread turn counts too.
  */
 export function projectStatus(
   standing: ProjectStanding | undefined,
   orchestrator: EnvironmentThreadShell | undefined,
+  viewer: { readonly canWriteSourceControl: boolean; readonly nextWakeAt?: string | undefined },
 ): ProjectStatus {
-  const own = orchestrator && orchestratorAgentState({ settled: false }, orchestrator);
-  for (const state of PROJECT_CHAT_STATES) {
-    const count =
-      (standing?.chats[state].length ?? 0) + (own === state && state !== "idle" ? 1 : 0);
-    if (count > 0) return { state, count };
-  }
-  return { state: null, count: 0 };
+  const status = projectRowStatus(
+    standing,
+    orchestrator ? { shell: orchestrator, unread: hasUnseenCompletion(orchestrator) } : null,
+    viewer,
+  );
+  if (status === null || status.kind === "quiet") return { state: null, count: 0, wait: null };
+  return {
+    state: status.kind,
+    count: status.count,
+    wait: status.kind === "waiting" ? status.wait : null,
+  };
 }

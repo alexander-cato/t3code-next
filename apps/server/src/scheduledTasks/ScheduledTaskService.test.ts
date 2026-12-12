@@ -33,6 +33,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import * as ScheduledTaskTurnNote from "./ScheduledTaskTurnNote.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
@@ -177,6 +178,8 @@ it.effect(
       const hugeInterval = '{"type":"interval","everyMs":9000000000000000}';
       for (const row of [
         { id: "stuck-valid", next: now, status: "running" },
+        { id: "stuck-limited", next: now, status: "running" },
+        { id: "stuck-dispatched", next: now, status: "running" },
         { id: "stuck-corrupt", next: now, status: "running", scheduleJson: "broken" },
         { id: "stuck-huge", next: now, status: "running", scheduleJson: hugeInterval },
         { id: null, next: now, status: "running" },
@@ -188,6 +191,28 @@ it.effect(
       ]) {
         yield* insertRow(sql, { ...row, enabled: 1 }, now);
       }
+      yield* sql`
+        UPDATE scheduled_tasks SET last_run_at = ${now}, max_runs = 1
+        WHERE task_id IN ('stuck-limited', 'stuck-dispatched')
+      `;
+      yield* sql`
+        UPDATE scheduled_tasks SET last_run_message_id = 'unsent' WHERE task_id = 'stuck-limited'
+      `;
+      yield* sql`
+        UPDATE scheduled_tasks SET last_run_message_id = 'sent', run_count = 1, max_runs = 2
+        WHERE task_id = 'stuck-dispatched'
+      `;
+      yield* sql`
+        INSERT INTO scheduled_task_runs (task_id, started_at, trigger, status, message_id)
+        VALUES ('stuck-limited', ${now}, 'scheduled', 'running', 'unsent'),
+               ('stuck-dispatched', ${now}, 'manual', 'failed', 'earlier'),
+               ('stuck-dispatched', ${now}, 'scheduled', 'running', 'sent')
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('sent', 'thread:recovered', 'run:recovered', 'user', 0, ${now}, ${now}, '{}')
+      `;
 
       yield* TestClock.setTime(Date.parse(now) + 1_000);
       const dispatched = yield* Ref.make(0);
@@ -217,7 +242,12 @@ it.effect(
                   namedProjectsRoot: "/projects",
                   isScratchProject: () => Effect.succeed(false),
                 }),
-                Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+                Layer.mock(ThreadManagementService.ThreadManagementService)({
+                  getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+                  getProjectThreadRecords: () =>
+                    Effect.succeed({ runs: [{ id: "run:recovered" }] } as never),
+                  waitForThread: () => Effect.succeed({ run: { status: "completed" } } as never),
+                }),
                 Layer.mock(SecretRequests.SecretRequests)({}),
                 NodeCrypto.layer,
                 Scheduler.layer,
@@ -241,10 +271,36 @@ it.effect(
         last_run_error: string | null;
         next_run_at: string | null;
         run_count: number;
-      }>`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count
+        enabled: number;
+        stopped_reason: string | null;
+      }>`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count, enabled, stopped_reason
        FROM scheduled_tasks ORDER BY task_id`;
       const byId = new Map(rows.map((row) => [row.task_id, row]));
-      assert.equal(rows.length, 9);
+      assert.equal(rows.length, 11);
+      for (const [id, limit] of [
+        ["stuck-limited", 1],
+        ["stuck-dispatched", 2],
+      ] as const) {
+        const row = byId.get(id);
+        assert.equal(row?.run_count, limit);
+        assert.equal(row?.enabled, 0);
+        assert.isNull(row?.next_run_at);
+        assert.equal(row?.stopped_reason, `Reached its run limit (${limit}).`);
+      }
+      assert.equal(byId.get("stuck-limited")?.last_run_status, "failed");
+      assert.equal(byId.get("stuck-dispatched")?.last_run_status, "succeeded");
+      const history = yield* sql<{ status: string; thread_id: string | null }>`
+        SELECT status, thread_id FROM scheduled_task_runs
+        WHERE task_id IN ('stuck-dispatched', 'stuck-limited') ORDER BY task_id, rowid
+      `;
+      assert.deepEqual(
+        history.map((run) => [run.status, run.thread_id]),
+        [
+          ["failed", null],
+          ["succeeded", "thread:recovered"],
+          ["failed", null],
+        ],
+      );
       assert.equal(byId.get("stuck-valid")?.last_run_status, "failed");
       assert.isNotNull(byId.get("stuck-valid")?.next_run_at);
       assert.equal(byId.get("stuck-corrupt")?.last_run_status, "failed");
@@ -369,6 +425,8 @@ const restartAfterInterruptedFixedTimeRun = (options: {
     const nextSlotIso = DateTime.formatIso(DateTime.toUtc(nextSlot));
     const startedAtIso = DateTime.formatIso(DateTime.toUtc(startedAt));
     const initialRunCount = options.slotAlreadyCompleted ? 1 : 0;
+    const fireKey = `fixed-interrupted:${DateTime.toEpochMillis(startedAt)}:scheduled`;
+    const messageId = `scheduled-task-message:${fireKey}`;
     yield* insertRow(
       sql,
       {
@@ -382,14 +440,20 @@ const restartAfterInterruptedFixedTimeRun = (options: {
     );
     yield* sql`
       UPDATE scheduled_tasks
-      SET last_run_at = ${startedAtIso}, run_count = ${initialRunCount}
+      SET last_run_at = ${startedAtIso}, run_count = ${initialRunCount},
+          last_run_message_id = ${messageId},
+          max_consecutive_failures = ${options.accepted || options.slotAlreadyCompleted ? null : 1}
       WHERE task_id = 'fixed-interrupted'
+    `;
+    yield* sql`
+      INSERT INTO scheduled_task_runs (task_id, started_at, trigger, status, message_id)
+      VALUES ('fixed-interrupted', ${startedAtIso}, 'scheduled', 'running', ${messageId})
     `;
     if (options.accepted) {
       yield* sql`
         INSERT INTO orchestration_command_receipts
           (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
-        VALUES (${`scheduled-task:fixed-interrupted:${DateTime.toEpochMillis(startedAt)}:scheduled`}, 'thread',
+        VALUES (${`scheduled-task:${fireKey}`}, 'thread',
           'thread:fixed', 'thread.launch', ${startedAtIso}, 1, 'accepted', NULL)
       `;
     }
@@ -432,20 +496,25 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       next_run_at: string | null;
       run_count: number;
     }>`SELECT last_run_status, next_run_at, run_count FROM scheduled_tasks WHERE task_id = 'fixed-interrupted'`;
-    return { launches: yield* Ref.get(launches), row, nextSlotIso };
+    const history = yield* sql<{ status: string }>`
+      SELECT status FROM scheduled_task_runs WHERE task_id = 'fixed-interrupted'
+    `;
+    return { launches: yield* Ref.get(launches), row, nextSlotIso, history };
   }).pipe(Effect.provide(SqlitePersistence.layerMemory));
 
 it.effect(
   "a fixed-time run a restart interrupted before dispatch still sends its prompt within the grace period",
   () =>
     Effect.gen(function* () {
-      const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+      const { launches, row, nextSlotIso, history } = yield* restartAfterInterruptedFixedTimeRun({
         accepted: false,
       });
       assert.deepEqual(launches, ["Run task"]);
       assert.equal(row?.last_run_status, "succeeded");
       assert.equal(row?.next_run_at, nextSlotIso);
       assert.equal(row?.run_count, 1);
+      assert.lengthOf(history, 1);
+      assert.notEqual(history[0]?.status, "failed");
     }),
 );
 
@@ -860,6 +929,260 @@ it.effect("a launch that fails because the project is gone records that reason",
 
       assert.equal(task.lastRunStatus, "failed");
       assert.equal(task.lastRunError, "Project no longer exists.");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a cancelled Run now request leaves its dispatch running", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: () =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as({ threadId: ThreadId.make("thread:manual"), resumed: false } as never),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(null),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:manual");
+      yield* service.upsert({
+        id,
+        title: "Check the deploy",
+        prompt: "Check the deploy",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        threadMode: "new_thread",
+      });
+      const request = yield* Effect.forkChild(service.runNow({ id }));
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(request);
+      assert.equal((yield* service.find(id))?.lastRunStatus, "running");
+      const completed = yield* service.subscribeList().pipe(
+        Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
+        Stream.filter((task) => task.id === id && task.lastRunStatus === "succeeded"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Deferred.succeed(release, undefined);
+      const task = yield* Fiber.join(completed);
+      assert.equal(Option.getOrUndefined(task)?.runCount, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("turns a task off at its run limit or after failures in a row, and keeps its runs", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (input) =>
+              Effect.fail(
+                new ThreadLaunchService.ThreadLaunchError({
+                  operation: "resolve-project",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  cause: "Project no longer exists.",
+                }),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input = {
+        title: "Nightly triage",
+        prompt: "Triage new issues",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        threadMode: "new_thread",
+      } as const;
+
+      const failing = ScheduledTaskId.make("task:failing");
+      yield* service.upsert({ ...input, id: failing, maxConsecutiveFailures: 2 });
+      assert.isTrue((yield* service.runNow({ id: failing })).task.enabled);
+      // Runs are keyed by their start time.
+      yield* TestClock.adjust("1 second");
+      const failedOut = (yield* service.runNow({ id: failing })).task;
+      const stored = (yield* service.list()).tasks.find((task) => task.id === failing);
+      assert.isFalse(stored?.enabled);
+      assert.isNull(stored?.nextRunAt);
+      assert.equal(stored?.stoppedReason, "Turned off after 2 failed runs in a row.");
+      assert.equal(failedOut.lastRunStatus, "failed");
+      const { runs, memory } = yield* service.listRuns({ id: failing });
+      assert.equal(memory, "");
+      assert.deepEqual(
+        runs.map((run) => [run.trigger, run.status, run.error]),
+        [
+          ["manual", "failed", "Project no longer exists."],
+          ["manual", "failed", "Project no longer exists."],
+        ],
+      );
+      const reenabled = yield* service.setEnabled({ id: failing, enabled: true });
+      assert.isNull(reenabled.task.stoppedReason);
+
+      const overlap = ScheduledTaskId.make("task:overlap");
+      yield* service.upsert({ ...input, id: overlap, maxConsecutiveFailures: 2 });
+      yield* service.runNow({ id: overlap });
+      yield* TestClock.adjust("1 second");
+      const queuedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO scheduled_task_runs (task_id, started_at, trigger, status, message_id)
+        VALUES (${overlap}, ${queuedAt}, 'scheduled', 'running', 'still-running')
+      `;
+      yield* TestClock.adjust("1 second");
+      yield* service.runNow({ id: overlap });
+      assert.isTrue((yield* service.find(overlap))?.enabled);
+
+      const limited = ScheduledTaskId.make("task:limited");
+      yield* service.upsert({ ...input, id: limited, maxRuns: 1 });
+      yield* service.runNow({ id: limited });
+      const atLimit = (yield* service.list()).tasks.find((task) => task.id === limited);
+      assert.isFalse(atLimit?.enabled);
+      assert.equal(atLimit?.stoppedReason, "Reached its run limit (1).");
+      const refused = yield* Effect.flip(service.setEnabled({ id: limited, enabled: true }));
+      assert.include(refused.message, "Raise or clear its run limit");
+      const manual = yield* Effect.flip(service.runNow({ id: limited }));
+      assert.include(manual.message, "Raise or clear its run limit");
+      // A client that predates the limit omits it, which keeps it.
+      const kept = yield* service.upsert({ ...input, id: limited, enabled: false });
+      assert.equal(kept.task.maxRuns, 1);
+      const raised = yield* service.upsert({ ...input, id: limited, maxRuns: null });
+      assert.isTrue(raised.task.enabled);
+      assert.isNull(raised.task.stoppedReason);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("the agent of a scheduled turn reads its memory and reports the run's result", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:bound");
+    const sent = yield* Ref.make<string | null>(null);
+    const settled = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    const layer = Layer.mergeAll(ScheduledTaskService.layer, ScheduledTaskTurnNote.layer).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            getProjectThreadRecords: () =>
+              Effect.succeed({ runs: [{ id: "run:watched" }] } as never),
+            // The turn never ends, so its run stays running.
+            waitForThread: () => Effect.never,
+            getThreadRecords: () =>
+              Effect.map(Ref.get(sent), (userMessageId) =>
+                userMessageId === null
+                  ? ({ runs: [] } as never)
+                  : ({ runs: [{ status: "running", ordinal: 1, userMessageId }] } as never),
+              ),
+            settleThread: (input) =>
+              Ref.update(settled, (all) => [...all, input.threadId]).pipe(
+                Effect.as({ settlesWhenTurnEnds: true } as const),
+              ),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const notes = yield* ScheduledTaskTurnNote.ScheduledTaskTurnNote;
+      const id = ScheduledTaskId.make("task:watch");
+      yield* service.upsert({
+        id,
+        title: "Watch the deploy",
+        prompt: "Check the deploy",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        stopWhen: "The deploy finished",
+      });
+      // Before any scheduled run, the thread's turns are a person's.
+      assert.isNull(yield* service.currentRun(threadId));
+
+      yield* service.setMemory({ id, memory: "Last seen: build 41" });
+      yield* service.runNow({ id });
+      const messageId = yield* Ref.get(sent);
+      assert.isNotNull(messageId);
+      const note = yield* notes.turnNote(messageId as never);
+      assert.include(note, "The deploy finished");
+      assert.include(note, "Last seen: build 41");
+      assert.equal((yield* service.currentRun(threadId))?.taskId, id);
+
+      yield* service.reportRunResult({
+        threadId,
+        decision: "silent",
+        title: "Deploy finished",
+        summary: "Build 42 is live.",
+        stop: true,
+      });
+      assert.deepEqual(yield* Ref.get(settled), [threadId]);
+      const task = (yield* service.list()).tasks.find((candidate) => candidate.id === id);
+      assert.isFalse(task?.enabled);
+      assert.equal(task?.stoppedReason, "Stopped by its agent: Deploy finished");
+      const { runs, memory } = yield* service.listRuns({ id });
+      assert.equal(memory, "Last seen: build 41");
+      assert.equal(runs[0]?.threadId, threadId);
+      assert.equal(runs[0]?.status, "running");
+      assert.deepEqual(
+        runs.map((run) => run.result && [run.result.decision, run.result.title, run.result.stop]),
+        [["silent", "Deploy finished", true]],
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

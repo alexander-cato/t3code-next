@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import { messageReadTarget } from "@t3tools/client-runtime/state/thread-visits";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
@@ -51,6 +52,7 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
@@ -66,7 +68,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -128,7 +130,9 @@ export interface TimelineActions {
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
-  readonly loadEarlier: () => void;
+  readonly loadEarlier: (gapSeamItemId?: string) => void;
+  readonly registerReadCell: (id: string, view: NativeView | null) => void;
+  readonly markMessageUnread: ((itemId: TurnItemId) => void) | null;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -150,6 +154,8 @@ export interface TimelineRow {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
+  readonly startsUnread?: boolean;
+  readonly unread?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -482,7 +488,7 @@ const UserMessage = memo(function UserMessage(props: {
             color={theme.muted}
             layout={USER_ATTRIBUTION_LAYOUT}
           >
-            {m(msg("Sent by T3 Code"))}
+            {m(msg("Sent by CCode"))}
           </Text>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
@@ -1528,10 +1534,52 @@ const UNDIMMED_STYLE = { opacity: 1 } as const;
 
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { registerReadCell, markMessageUnread } = useActions();
+  const { entry } = props.row;
+  const target =
+    entry.type === "message"
+      ? messageReadTarget(entry.message.projectedItem, entry.createdAt)
+      : undefined;
+  const attach = useCallback(
+    (view: NativeView | null) => {
+      registerReadCell(entry.id, view);
+    },
+    [entry.id, registerReadCell],
+  );
   // Always wrapped, so a sync that starts or ends does not rebuild the cell.
   return (
-    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+    <View
+      ref={target === undefined ? undefined : attach}
+      style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}
+      layout={props.row.unread ? { paddingLeft: 8 } : undefined}
+    >
+      {props.row.unread ? (
+        <View
+          layout={{ position: "absolute", top: 0, bottom: 0, left: 0, width: 2 }}
+          style={{ background: theme.secondary, opacity: 0.3 }}
+        />
+      ) : null}
+      {props.row.startsUnread ? (
+        <Text
+          color={theme.secondary}
+          fontSize={12}
+          fontWeight="medium"
+          layout={{ paddingBottom: 6 }}
+        >
+          {m(msg("New since you last read"))}
+        </Text>
+      ) : null}
       <TimelineEntryContent row={props.row} />
+      {target !== undefined && markMessageUnread !== null ? (
+        <Button
+          tone="text"
+          compact
+          label={m(msg("Mark unread from here"))}
+          onPress={() => markMessageUnread(target.itemId)}
+        />
+      ) : null}
     </View>
   );
 });
@@ -1658,6 +1706,7 @@ export function LoadEarlier(props: {
   readonly loading: boolean;
   readonly error: string | null;
   readonly hasMore: boolean;
+  readonly seamItemId?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -1672,7 +1721,7 @@ export function LoadEarlier(props: {
             }
             icon="chevron.up"
             disabled={props.loading}
-            onPress={loadEarlier}
+            onPress={() => loadEarlier(props.seamItemId)}
           />
         </View>
       ) : null}

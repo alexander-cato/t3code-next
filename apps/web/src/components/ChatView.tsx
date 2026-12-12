@@ -55,6 +55,8 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { OrchestratorStanding } from "./orchestrator/OrchestratorStanding";
+import { OrchestratorComposerActivity } from "./orchestrator/OrchestratorComposerActivity";
+import { NextActions } from "./orchestrator/NextActions";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import {
@@ -348,6 +350,7 @@ import {
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
+  useThreadReadPosition,
   useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadStatus,
@@ -359,6 +362,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { ThreadComposerActivity } from "./chat/ThreadComposerActivity";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -470,7 +474,8 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
-import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
+import { ThreadVisitWatermark, useThreadDocumentViewed } from "./chat/ThreadVisitWatermark";
+import { readPositionSince } from "@t3tools/client-runtime/state/thread-visits";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
@@ -691,6 +696,7 @@ export default function ChatView(props: ChatViewProps) {
   const fallbackDetailRef = serverThreadShell === null ? routeThreadDetailRef : null;
   const fallbackUpdatedAt = useThreadUpdatedAt(fallbackDetailRef);
   const fallbackLastVisitedAt = useThreadLastVisitedAt(fallbackDetailRef);
+  const fallbackRead = useThreadReadPosition(fallbackDetailRef);
   const serverThread =
     serverThreadShell !== null || serverProjection === null || fallbackUpdatedAt === null
       ? serverThreadShell
@@ -1293,6 +1299,32 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
+  const readPosition =
+    fallbackDetailRef === null ? activeThreadShell?.source.readPosition : fallbackRead.position;
+  const readResetId =
+    fallbackDetailRef === null ? activeThreadShell?.source.readResetId : fallbackRead.resetId;
+  const threadViewed = useThreadDocumentViewed();
+  const [readWindow, setReadWindow] = useState(() => ({
+    threadKey: activeThreadKey,
+    viewed: threadViewed,
+    since: readPositionSince(readPosition, activeThreadShell?.lastVisitedAt),
+    resetId: readResetId,
+  }));
+  if (
+    readWindow.threadKey !== activeThreadKey ||
+    readWindow.resetId !== readResetId ||
+    (threadViewed && !readWindow.viewed) ||
+    (readWindow.since === undefined && activeThreadShell?.lastVisitedAt !== undefined)
+  ) {
+    setReadWindow(() => ({
+      threadKey: activeThreadKey,
+      viewed: threadViewed,
+      since: readPositionSince(readPosition, activeThreadShell?.lastVisitedAt),
+      resetId: readResetId,
+    }));
+  } else if (readWindow.viewed !== threadViewed) {
+    setReadWindow({ ...readWindow, viewed: threadViewed });
+  }
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -3101,13 +3133,6 @@ export default function ChatView(props: ChatViewProps) {
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
-    const defaultSelection =
-      draftDefaultModelSelection ??
-      resolveProjectDefaultProviderModelSelection(
-        providerStatuses,
-        settings,
-        draftThread?.projectId ?? null,
-      );
     const fallback =
       !isServerThread &&
       multipleModelSelections === null &&
@@ -3122,10 +3147,7 @@ export default function ChatView(props: ChatViewProps) {
       ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
       : null;
     const fallbackItems: ComposerBannerStackItem[] =
-      fallback &&
-      fallbackSelection &&
-      defaultSelection &&
-      fallbackWindow !== dismissedFallbackWindow
+      fallback && fallbackSelection && fallbackWindow !== dismissedFallbackWindow
         ? [
             modelFallbackBannerItem(
               {
@@ -3135,13 +3157,8 @@ export default function ChatView(props: ChatViewProps) {
                     ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
                   fallbackSelection.model,
                 defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
-                defaultModelName:
-                  fallback.provider.models.find((model) => model.slug === defaultSelection.model)
-                    ?.name ?? defaultSelection.model,
                 resetsAt: fallback.resetsAt,
                 timestampFormat,
-                onUseDefault: () =>
-                  onProviderModelSelectStable(defaultSelection.instanceId, defaultSelection.model),
                 onDismiss: () => setDismissedFallbackWindow(fallbackWindow),
               },
               messages,
@@ -3896,7 +3913,9 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
+  const hasComposerActivity = isServerThread && activeThreadRef !== null && !isDraftHeroState;
+  const timelineGoal = hasComposerActivity ? null : goalNow;
+  const hasThreadNow = attentionNow !== null || workNow !== null || timelineGoal !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3942,7 +3961,12 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
+        <ThreadNow
+          key={routeThreadKey}
+          attention={attentionNow}
+          work={workNow}
+          goal={timelineGoal}
+        />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
@@ -4289,6 +4313,9 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
+            {activeThreadRef && isServerThread ? (
+              <NextActions threadRef={activeThreadRef} previousVisit={readWindow.since} />
+            ) : null}
             {isOrchestratorChat && activeThreadRef && activeProjectRef ? (
               <OrchestratorStanding threadRef={activeThreadRef} projectRef={activeProjectRef} />
             ) : null}
@@ -4317,6 +4344,12 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  readWindow={{
+                    since: activeThreadShell?.lastVisitedAt,
+                    position: readPosition,
+                    resetId: readResetId,
+                    enabled: threadViewed && !backgroundThread && isServerThread,
+                  }}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4502,6 +4535,23 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {hasComposerActivity ? (
+                      isOrchestratorChat && activeProjectRef ? (
+                        <OrchestratorComposerActivity
+                          key={routeThreadKey}
+                          threadRef={activeThreadRef}
+                          projectRef={activeProjectRef}
+                          goal={goalNow}
+                        />
+                      ) : (
+                        <ThreadComposerActivity
+                          key={routeThreadKey}
+                          threadRef={activeThreadRef}
+                          pullRequests={visiblePullRequests}
+                          goal={goalNow}
+                        />
+                      )
+                    ) : null}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

@@ -18,7 +18,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import {
+  createThreadVisitTracker,
+  readPositionSince,
+} from "@t3tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
@@ -258,6 +261,7 @@ import { OrchestratorPanel, showsOrchestratorPanel } from "../orchestrators/Orch
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { NextActions } from "./NextActions";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
@@ -447,6 +451,7 @@ const threadVisitTracker = createThreadVisitTracker({
   threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
   sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
   visit: threadEnvironment.visit,
+  openOnly: true,
 });
 
 // Past the composer's 180 ms height animation.
@@ -482,6 +487,24 @@ function ThreadDetailBody(
   },
 ) {
   const gt = useGT();
+  const isFocused = useIsFocused();
+  const appIsActive = useAppActive();
+  const viewed = isFocused && appIsActive;
+  const { readPosition, readResetId } = props.selectedThread.source;
+  const [readWindow, setReadWindow] = useState(() => ({
+    viewed,
+    since: readPositionSince(readPosition, props.selectedThread.lastVisitedAt),
+    resetId: readResetId,
+  }));
+  if ((viewed && !readWindow.viewed) || readWindow.resetId !== readResetId) {
+    setReadWindow({
+      viewed,
+      since: readPositionSince(readPosition, props.selectedThread.lastVisitedAt),
+      resetId: readResetId,
+    });
+  } else if (viewed !== readWindow.viewed) {
+    setReadWindow({ ...readWindow, viewed });
+  }
   const messages = useMessages();
   const openPullRequest = useNavigateToPullRequest();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
@@ -1450,7 +1473,7 @@ function ThreadDetailBody(
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
-      showContent && !props.draftMode
+      showContent && viewed && !props.draftMode
         ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
         : null,
     ),
@@ -1786,6 +1809,13 @@ function ThreadDetailBody(
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
+                    readWindow={{
+                      since: props.selectedThread.lastVisitedAt,
+                      position: readPosition,
+                      resetId: readResetId,
+                      enabled: viewed && showContent && !props.draftMode,
+                    }}
+                    canMarkMessageUnread={props.canOperateThread}
                     toolCallVisibility={toolCallVisibility}
                     windowsHost={props.serverConfig?.environment.platform.os === "windows"}
                     environmentId={props.environmentId}
@@ -2114,6 +2144,15 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}
                     />
+                    {props.selectedThreadDetailRef === null ? null : (
+                      <NextActions
+                        threadRef={props.selectedThreadDetailRef}
+                        shell={props.selectedThread}
+                        previousVisit={readWindow.since}
+                        canOperate={props.canOperateThread}
+                        onInputFocusChange={handleOwnedInputFocusChange}
+                      />
+                    )}
                     {props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"

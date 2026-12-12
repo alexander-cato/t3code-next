@@ -280,13 +280,8 @@
   "82bcca755b3375da": "Tunel podglądu jest tam wyłączony, więc jego lokalne serwery otwierają się tylko w przesyłanej przeglądarce.",
   "02149a5e94cf92b9": "To urządzenie nie może otwierać stron localhost",
   "01e9eeba94f16e47": [["reason"], " Nadal możesz używać przesyłanej przeglądarki dla tej karty."],
-  "dfeb121b3d5b58c6": ["Zaktualizuj T3 Code na ", ["environment"]],
   "75468727bc97f171": ["Brak połączenia z ", ["environment"]],
   "ef0966762e0bc8a2": ["Nie można połączyć się z ", ["host"]],
-  "af5b12bdf2165f3d": [
-    ["environment"],
-    " uruchamia wersję T3 Code, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
-  ],
   "e0024a2eaf9b5531": [
     "Strony na localhoście ",
     ["environment"],
@@ -344,13 +339,13 @@
       }
     ]
   ],
-  "dc169b011b0738a6": [
+  "5bafa72b473b26d2": [
     ["device"],
     " połączyło się przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na tym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w CCode na tym komputerze."
   ],
-  "c8b9648b261cadc6": [
+  "8388e4396f1360d3": [
     [
       "count",
       "plural",
@@ -363,15 +358,15 @@
     ],
     " przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na tym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w CCode na tym komputerze."
   ],
-  "264a434905bff2fe": [
+  "9bfc7dce52508b32": [
     ["device"],
     " połączyło się przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w CCode na każdym komputerze."
   ],
-  "6d9f3fb9c7f97392": [
+  "bb425ec592241e76": [
     [
       "count",
       "plural",
@@ -384,7 +379,7 @@
     ],
     " przez ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w T3 Code na każdym komputerze."
+    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w CCode na każdym komputerze."
   ],
   "1b724aa461039271": "Odmów",
   "24cb27df6ff1c9fc": "Zatwierdź",
@@ -678,11 +673,6 @@
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
-  "54088d2b7b56b87b": [
-    "Zostało ",
-    ["free"],
-    " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
-  ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
   "8331636ba4228be0": [["agent"], " (współdzielony)"],
@@ -947,7 +937,6 @@
   "06f372b474ad4cc7": "Środowisko offline",
   "d499607681259951": "Połącz ponownie, aby wczytać zgłoszenia.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
-  "129754340233135d": "Zaktualizuj serwer T3 Code środowiska, aby przeglądać zgłoszenia.",
   "a20baba0c6f9c47f": "Połącz środowisko",
   "6302509a41c43566": "Dodaj środowisko w Ustawieniach, aby przeglądać jego zgłoszenia.",
   "ee07a37a7d4fa36f": "Pobranie następnej strony nie powiodło się.",
@@ -2507,15 +2496,14 @@
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Tap + to add one.",
   "30744965b7824336": "Wyłączone",
-  "a0027242afc82925": "Agenci nie wysyłają feedbacku zespołowi T3.",
+  "04f4369582d8598b": "Agenci nie wysyłają raportów z opiniami.",
   "67b629d0f2dcabdb": "Gdy zapytam",
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
   "7649181bd2173f19": "Automatycznie",
-  "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
-  "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
-  "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
+  "02aa65c2e3e438d7": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym CCode zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
+  "bc453f7fc0b7962b": "Raporty trafiają tylko do odbiorcy danych o użyciu skonfigurowanego na serwerze, gdy opcja „Udostępniaj dane o użyciu i diagnostykę” jest włączona, a w przeciwnym razie zostają na serwerze. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz z zarysem ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "115808deb6cce3ae": "Beta: Feedback agentów",
   "0679c5c182b11ff5": ["Beta: Feedback agentów · ", ["label"]],
@@ -3548,9 +3536,9 @@
   "334d39ccc4da3883": "Enter values securely",
   "60bdf5a1798475b3": "Enter securely",
   "11635de46626cc0f": "Odrzuć",
-  "40a7e6fe2f6fce24": "Informacja zwrotna dla zespołu T3",
-  "04c01f2b2fd9f85e": "Wysłać ten raport do zespołu T3?",
-  "b8cf226928423636": "To wszystko, co opuszcza Twoją maszynę. Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij.",
+  "a22d415d2863f3fa": "Opinia o CCode",
+  "8230b2938318bea2": "Wysłać ten raport?",
+  "56175e3b1d75c0ef": "Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij. Wtedy ten raport, wraz z dostawcą, modelem i wersją aplikacji, trafia tylko do odbiorcy danych o użyciu skonfigurowanego na serwerze i tylko wtedy, gdy opcja „Udostępniaj dane o użyciu i diagnostykę” jest włączona. W przeciwnym razie zostaje na serwerze.",
   "840a2c62208b6191": "Dołącz rozmowę",
   "3edaf4f782a485b3": "Tylko ktoś, kto może uruchamiać agentów na tej maszynie, może go wysłać lub odrzucić.",
   "3c1b66a2c683daa3": "Wyślij",
@@ -3713,7 +3701,7 @@
   "08ace06c89b1257e": "Dokończ logowanie",
   "702686f194689cec": "Nie pytaj ponownie",
   "688280f8a1e75025": "Wyłącz",
-  "6a8ce5846e51d3bd": ["Wyłącz ", ["server"], " dla agentów w T3 Code"],
+  "64e1fb8de385eb8e": ["Wyłącz ", ["server"], " dla agentów w CCode"],
   "2f534072153fe558": "Wyłączony",
   "a10f79215faceff5": [["preview"], ", wyłączony"],
   "9fe86c1eda93d28b": ["Obraz niedostępny. ", ["detail"]],
@@ -3734,7 +3722,6 @@
   "6d49600afc9dede2": "Brak wiadomości czekających w tej kolejce.",
   "509a461bc24d0107": "Załączniki",
   "7ac271fd763812bc": "Wiadomość w kolejce",
-  "202218c66cf95127": "Wysłane przez T3 Code",
   "79dc8f0e03d92a29": "Edytowanie",
   "a4a5a4c55a65e00d": ["Działania dla wiadomości w kolejce ", ["number"]],
   "30acc752519ca54c": "Wyślij teraz",
@@ -8231,7 +8218,7 @@
   "805d4132c9755233": "Wersje nie zostały sprawdzone. Połącz hosta ponownie i sprawdź wersje.",
   "ee8f10f9673d9aa2": "Aktualizacja oczekuje. Wymagane narzędzia zainstalują się automatycznie przy następnym użyciu. Host potrzebuje dostępu do sieci; starsza instalacja nie jest używana jako zapas.",
   "97ecf466ac79272d": "Wymagane narzędzia instalują się automatycznie w razie potrzeby. Sprawdzanie wersji niczego nie instaluje ani nie uruchamia.",
-  "6f99299bcc321604": "Serwer T3 tego środowiska wybiera wersje narzędzi urządzeń dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
+  "daeb9e344c62786a": "Serwer CCode tego środowiska wybiera wersje narzędzi urządzeń dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
   "eb6ece736b73c30b": "Brak podpisującego DPoP do autoryzacji żądania środowiska.",
   "1cc3606699b32265": "Nie udało się utworzyć dowodu autoryzacji żądania środowiska.",
   "b99d23b1147d1483": "Brak usługi autoryzacji relaya dla żądania środowiska.",
@@ -9539,87 +9526,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "82f0239eea08ef07": [
     [
       "status",
       "select",
       {
-        "completed": "Utworzono wątki T3",
-        "declined": "Odmówiono utworzenia wątków T3",
-        "failed": "Nie udało się utworzyć wątków T3",
-        "inProgress": "Tworzenie wątków T3",
-        "other": "Tworzenie wątków T3",
-        "stopped": "Zatrzymano tworzenie wątków T3"
+        "completed": "Utworzono wątki CCode",
+        "declined": "Odmówiono utworzenia wątków CCode",
+        "failed": "Nie udało się utworzyć wątków CCode",
+        "inProgress": "Tworzenie wątków CCode",
+        "other": "Tworzenie wątków CCode",
+        "stopped": "Zatrzymano tworzenie wątków CCode"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "516c474df0c9b7ad": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek T3",
-        "declined": "Odmówiono uruchomienia wątku T3",
-        "failed": "Nie udało się uruchomić wątku T3",
-        "inProgress": "Uruchamianie wątku T3",
-        "other": "Uruchamianie wątku T3",
-        "stopped": "Zatrzymano uruchamianie wątku T3"
+        "completed": "Uruchomiono wątek CCode",
+        "declined": "Odmówiono uruchomienia wątku CCode",
+        "failed": "Nie udało się uruchomić wątku CCode",
+        "inProgress": "Uruchamianie wątku CCode",
+        "other": "Uruchamianie wątku CCode",
+        "stopped": "Zatrzymano uruchamianie wątku CCode"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "45a15e2c8da08d55": [
     [
       "status",
       "select",
       {
-        "completed": "Wyświetlono listę wątków T3",
-        "declined": "Odmówiono wyświetlenia listy wątków T3",
-        "failed": "Nie udało się wyświetlić listy wątków T3",
-        "inProgress": "Wyświetlanie listy wątków T3",
-        "other": "Wyświetlanie listy wątków T3",
-        "stopped": "Zatrzymano wyświetlanie listy wątków T3"
+        "completed": "Wyświetlono listę wątków CCode",
+        "declined": "Odmówiono wyświetlenia listy wątków CCode",
+        "failed": "Nie udało się wyświetlić listy wątków CCode",
+        "inProgress": "Wyświetlanie listy wątków CCode",
+        "other": "Wyświetlanie listy wątków CCode",
+        "stopped": "Zatrzymano wyświetlanie listy wątków CCode"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "dec57fd17e703b70": [
     [
       "status",
       "select",
       {
-        "completed": "Przeczytano wątek T3",
-        "declined": "Odmówiono przeczytania wątku T3",
-        "failed": "Nie udało się przeczytać wątku T3",
-        "inProgress": "Czytanie wątku T3",
-        "other": "Czytanie wątku T3",
-        "stopped": "Zatrzymano czytanie wątku T3"
+        "completed": "Przeczytano wątek CCode",
+        "declined": "Odmówiono przeczytania wątku CCode",
+        "failed": "Nie udało się przeczytać wątku CCode",
+        "inProgress": "Czytanie wątku CCode",
+        "other": "Czytanie wątku CCode",
+        "stopped": "Zatrzymano czytanie wątku CCode"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "c2a3cf02bb6289b2": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano do wątku T3",
-        "declined": "Odmówiono wysłania do wątku T3",
-        "failed": "Nie udało się wysłać do wątku T3",
-        "inProgress": "Wysyłanie do wątku T3",
-        "other": "Wysyłanie do wątku T3",
-        "stopped": "Zatrzymano wysyłanie do wątku T3"
+        "completed": "Wysłano do wątku CCode",
+        "declined": "Odmówiono wysłania do wątku CCode",
+        "failed": "Nie udało się wysłać do wątku CCode",
+        "inProgress": "Wysyłanie do wątku CCode",
+        "other": "Wysyłanie do wątku CCode",
+        "stopped": "Zatrzymano wysyłanie do wątku CCode"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "2b330e6e2a916212": [
     [
       "status",
       "select",
       {
-        "completed": "Oczekiwano na wątek T3",
-        "declined": "Odmówiono oczekiwania na wątek T3",
-        "failed": "Nie udało się doczekać na wątek T3",
-        "inProgress": "Oczekiwanie na wątek T3",
-        "other": "Oczekiwanie na wątek T3",
-        "stopped": "Zatrzymano oczekiwanie na wątek T3"
+        "completed": "Oczekiwano na wątek CCode",
+        "declined": "Odmówiono oczekiwania na wątek CCode",
+        "failed": "Nie udało się doczekać na wątek CCode",
+        "inProgress": "Oczekiwanie na wątek CCode",
+        "other": "Oczekiwanie na wątek CCode",
+        "stopped": "Zatrzymano oczekiwanie na wątek CCode"
       }
     ]
   ],
@@ -9651,17 +9638,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "129e0d50ffa76711": [
     [
       "status",
       "select",
       {
-        "completed": "Zażądano przerwania wątku T3",
-        "declined": "Odmówiono przerwania wątku T3",
-        "failed": "Nie udało się przerwać wątku T3",
-        "inProgress": "Przerywanie wątku T3",
-        "other": "Przerywanie wątku T3",
-        "stopped": "Zatrzymano przerywanie wątku T3"
+        "completed": "Zażądano przerwania wątku CCode",
+        "declined": "Odmówiono przerwania wątku CCode",
+        "failed": "Nie udało się przerwać wątku CCode",
+        "inProgress": "Przerywanie wątku CCode",
+        "other": "Przerywanie wątku CCode",
+        "stopped": "Zatrzymano przerywanie wątku CCode"
       }
     ]
   ],
@@ -10309,17 +10296,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "8ce5172d7c6003eb": [
     [
       "status",
       "select",
       {
-        "completed": "Zaktualizowano metadane wątku T3",
-        "declined": "Odmówiono zaktualizowania metadanych wątku T3",
-        "failed": "Nie udało się zaktualizować metadanych wątku T3",
-        "inProgress": "Aktualizowanie metadanych wątku T3",
-        "other": "Aktualizowanie metadanych wątku T3",
-        "stopped": "Zatrzymano aktualizowanie metadanych wątku T3"
+        "completed": "Zaktualizowano metadane wątku CCode",
+        "declined": "Odmówiono zaktualizowania metadanych wątku CCode",
+        "failed": "Nie udało się zaktualizować metadanych wątku CCode",
+        "inProgress": "Aktualizowanie metadanych wątku CCode",
+        "other": "Aktualizowanie metadanych wątku CCode",
+        "stopped": "Zatrzymano aktualizowanie metadanych wątku CCode"
       }
     ]
   ],
@@ -10793,10 +10780,10 @@
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (przy dokończeniu)"],
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "f6dd82054d2c8b75": [
+  "91cd8f8de727ceda": [
     "Po zatrzymaniu ",
     ["environment"],
-    " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. T3 żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."
+    " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. CCode żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."
   ],
   "3dddfb8a85fbfab9": [
     "Po zatrzymaniu ",
@@ -10841,15 +10828,15 @@
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",
   "0e50139ae52e8574": "Usuń zaplanowane zadanie",
   "426e688beafeafb5": "Poproś o sekret",
-  "65c6ae1b8c479bd9": "Utwórz wątki T3",
-  "0bf893cf81f4d690": "Uruchom wątek T3",
-  "991645bf3b64de7e": "Wyświetl listę wątków T3",
-  "fd3ad10da61be23e": "Przeczytaj wątek T3",
-  "a4ec28193a956093": "Wyślij do wątku T3",
-  "aff5dac41c1f2c66": "Czekaj na wątek T3",
+  "b72bb0e021699055": "Utwórz wątki CCode",
+  "90b551fc0beb7fe6": "Uruchom wątek CCode",
+  "d493ea9e6f4387ba": "Wyświetl listę wątków CCode",
+  "46908cf3a870f45b": "Przeczytaj wątek CCode",
+  "ab331935049fe23d": "Wyślij do wątku CCode",
+  "4de52e1697710888": "Czekaj na wątek CCode",
   "6c0f36e93d8e8707": "Zatrzymaj workflowa",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",
-  "19b48fcc52328f1a": "Przerwij wątek T3",
+  "f1e9b14eb43c3ecc": "Przerwij wątek CCode",
   "c2df5bdda884d8bc": "Przekaż wątek do worktree gita",
   "d27ed5407327d529": "Pobierz status worktree wątku",
   "fc504215ae399b8d": "Pobierz status przeglądarki podglądu",
@@ -10896,7 +10883,7 @@
   "b8f026420851a65e": "Przeszukaj treść wątku",
   "5f92fd5ae0997594": "Przeczytaj transfery wątku",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
-  "aabc7679b1936396": "Zaktualizuj metadane wątku T3",
+  "f2e565acd35d8188": "Zaktualizuj metadane wątku CCode",
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi obszaru roboczego",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
@@ -13090,7 +13077,7 @@
   "c8c52fccfab3ed12": "Dni bezczynności",
   "bd1801b4c1402c9f": "Domyślne automatyczne dokańczanie różni się",
   "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",
-  "3a260203f2c67208": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
+  "7bfafa1a7151f3f6": "Raporty trafiają tylko do odbiorcy danych o użyciu skonfigurowanego na serwerze, gdy opcja „Udostępniaj dane o użyciu i diagnostykę” jest włączona, a w przeciwnym razie zostają na serwerze. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz z zarysem ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -13257,8 +13244,8 @@
   ],
   "cd33167e7c49cac0": "To działanie wymaga zapisanego wątku.",
   "bd011a70a5d3a000": "Nie udało się wykonać pull",
-  "4e0710d19dfc2e7e": "Wysłać ten raport do zespołu T3?",
-  "bddfc683c21e1362": "To wszystko, co opuszcza Twoją maszynę. Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij.",
+  "59efd9730a65cf2e": "Wysłać ten raport?",
+  "d3cf9ad5fe513153": "Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij. Wtedy ten raport, wraz z dostawcą, modelem i wersją aplikacji, trafia tylko do odbiorcy danych o użyciu skonfigurowanego na serwerze i tylko wtedy, gdy opcja „Udostępniaj dane o użyciu i diagnostykę” jest włączona. W przeciwnym razie zostaje na serwerze.",
   "bf19826f81484328": "Dołącz rozmowę",
   "ddb7e6f8ce99e657": "Tylko ktoś, kto może uruchamiać agentów na tej maszynie, może go wysłać lub odrzucić.",
   "47d48991411b7be7": "Zachowaj bieżącą sesję",
@@ -14589,9 +14576,9 @@
   "d026e4c5624bd14c": ["Przypnij ", ["title"]],
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
-  "2c0262f6931c8c4d": ["T3 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
+  "324a3f62972322ee": ["CCode na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "96b19540d3b0d48b": "T3 Connect odrzuciło dowód logowania tego urządzenia",
-  "133b5b6c6db541b9": ["T3 Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
+  "579368286af17860": ["CCode na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
   "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
   "f121312ffb55e385": [
     "Sesja tego urządzenia na ",
@@ -14644,8 +14631,8 @@
     ["host"],
     ", który przyznaje potrzebne uprawnienia."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code na ",
+  "69c1aad3b2eb1327": [
+    "CCode na ",
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
@@ -14722,7 +14709,7 @@
   "06159fe223ae0433": "Pomijaj bloki kodu",
   "95be9183d2878d55": "Zatrzymaj podgląd",
   "92d17671e6a4dff8": "Odtwórz podgląd",
-  "184c28e16922152d": "To jest T3 Code. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
+  "0369c55109893d66": "To jest CCode. Odpowiedź Twojego agenta jest gotowa do przeczytania na głos.",
   "8ed56457c94b3078": "Działa w wybranym środowisku, więc odpowiedzi są czytane bez opuszczania go.",
   "635dac88b4f0e978": ["Anuluj pobieranie ", ["name"]],
   "f3df412f1662e110": ["Pobrano ", ["percent"], "%"],
@@ -14991,12 +14978,12 @@
   "56ef974c72b05473": "Zrób zdjęcie",
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
-  "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
+  "135f72c5a7146584": "Zezwól aplikacji CCode na dodawanie zdjęć w Ustawieniach.",
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
   "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
   "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez T3 Connect.",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
-  "19ec7f443ee94399": "Zaktualizuj T3 Code w tym środowisku, aby sparować bezpośrednio.",
+  "657dcbe961351899": "Zaktualizuj CCode w tym środowisku, aby sparować bezpośrednio.",
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "fdf05ae83a79abfe": "To środowisko nie jest już zapisane.",
   "515cd49a93147b17": "To urządzenie nie mogło podpisać żądania parowania.",
@@ -15136,8 +15123,8 @@
   "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "bc938a56ea843ae5": [["target"], " nie jest online w CCode."],
+  "a1fc2922f6e0bcda": "Uruchom tam CCode, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "ed2c3b72b15074e5": [["organization"], " zarządza aktualizacjami CCode."],
   "053210723ff46d0e": [
     ["organization"],
@@ -15507,6 +15494,8 @@
   "4c4641da89267638": "Polecenie jest niedostępne w tym żądaniu.",
   "fa68a93a0f8057bd": "Cel jest niedostępny w tym żądaniu.",
   "31966434d202cc84": "Pełny tekst",
+  "6a731b79ee6ea71e": "Zgłoś zaplanowane uruchomienie",
+  "c03957f6fdc2c568": "Zaktualizuj pamięć zaplanowanego zadania",
   "79ebf44dd5ccdc02": "Wymaga Twojego działania",
   "fdfb7966ab932a7c": "Wymagana odpowiedź",
   "2d84f2abd5fe5225": "Plan gotowy",
@@ -15569,7 +15558,7 @@
   "21c096e50efc3fe4": "W tym projekcie nie skonfigurowano repozytorium dla pull requestów.",
   "9c5012ffad51f359": "Brak pull requestów",
   "87e30ca7d2a94a55": "Część informacji o tym wydaniu jest niedostępna.",
-  "6fc8b1494c16a222": "Ten dostawca nie publikuje informacji o wydaniu, które T3 Code może tu pokazać.",
+  "f8c2f9a545c8e612": "Ten dostawca nie publikuje informacji o wydaniu, które CCode może tu pokazać.",
   "3f9c77434e27e2d7": "GitHub ogranicza żądania z tego komputera. Spróbuj ponownie za kilka minut.",
   "3a9a3a1b6f8fdf3b": "Nie udało się pobrać informacji o wydaniu. Sprawdź połączenie i spróbuj ponownie.",
   "2832cbd39a70de75": "Nie udało się wczytać informacji o wydaniu z tego komputera.",
@@ -15650,5 +15639,43 @@
   "7cd6f886b6e8a9d1": "Więcej agentów jednocześnie",
   "e6c3901a982077ca": "W kolejce",
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "20fa4654ec3986da": "Agenci jednocześnie"
+  "20fa4654ec3986da": "Agenci jednocześnie",
+  "63353298239c0714": ["Oczekujące: ", ["count"]],
+  "80931f81f8cb97f5": ["Czeka na #", ["number"]],
+  "3f9f972921a304c0": "Czeka na CI",
+  "5837c2b881a7ea69": "Następne działania",
+  "2a19390d9a37dec4": [["option"], " (zalecane)"],
+  "1794190073d02474": "Inna opcja…",
+  "3c6f974e1c974ded": "Własna odpowiedź",
+  "e72fde0355deef79": "Wyślij odpowiedź",
+  "ba4268e3d2a7a9ad": "Nowe od ostatniego odczytu",
+  "3e1fa8fcca857517": [
+    "Od ostatniego odczytu: ",
+    ["merged"],
+    " scalono · ",
+    ["running"],
+    " w toku · ",
+    ["failed"],
+    " niepowodzeń"
+  ],
+  "776ecc1d476e0113": "Wycofano prośbę o decyzję",
+  "bb564fe9cd9a68c6": "Pominięto decyzję",
+  "9306554bf666ffbb": "Udzielono odpowiedzi",
+  "5d7ab4378a9dede0": "Oczekuje na decyzję",
+  "e39e1641c0526f25": "Oznacz jako nieprzeczytane od tego miejsca",
+  "dc086eb67c39ec63": "Przejdź do pierwszej nieprzeczytanej wiadomości",
+  "8b5fa8bd90596479": ["Budzi się o ", ["time"]],
+  "cb4d9814141cfc5c": ["Budzi się ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " prośba czeka na Ciebie"],
+        "few": [["count"], " prośby czekają na Ciebie"],
+        "many": [["count"], " próśb czeka na Ciebie"],
+        "other": [["count"], " prośby czeka na Ciebie"]
+      }
+    ]
+  ]
 }

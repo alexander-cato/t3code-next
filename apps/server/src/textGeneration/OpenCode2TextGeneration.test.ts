@@ -40,7 +40,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
                 frame: {
                   type: "session.create",
                   input: {
-                    title: "T3 Code predictNextPrompt",
+                    title: "CCode predictNextPrompt",
                     location: { directory: "<any>" },
                     model: { providerID: "openai", id: "gpt-5-mini" },
                     permissions: [{ action: "*", resource: "*", effect: "ask" }],

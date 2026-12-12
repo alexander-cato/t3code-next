@@ -1,6 +1,6 @@
-# Running T3 Code in the background
+# Running CCode in the background
 
-Run T3 Code as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
+Run CCode as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
 
 ## Manage the service
 
@@ -22,7 +22,7 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 
 ## Keep desktop agents running after you quit
 
-Quit the desktop app, then run `t3 service install` using the same T3 home. Reopen the desktop app and choose **Open as client** when prompted. Use `t3 pair` to connect the service from the environment picker the first time. The desktop reconnects using the saved connection when it reopens. You can quit the desktop while the service and its agent sessions keep running.
+Quit the desktop app, then run `t3 service install` using the same CCode home. Reopen the desktop app and choose **Open as client** when prompted. Use `t3 pair` to connect the service from the environment picker the first time. The desktop reconnects using the saved connection when it reopens. You can quit the desktop while the service and its agent sessions keep running.
 
 To switch back, stop the service with `t3 service uninstall`, then turn on **Local environment** in the desktop settings.
 
@@ -32,7 +32,7 @@ New services bind to localhost only. Run `t3 up --lan` (sets `T3CODE_LAN=true` i
 
 ## Configure the service environment
 
-Add `KEY=VALUE` entries to `service.env` in your T3 home directory (`~/.t3/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+Add `KEY=VALUE` entries to `service.env` in your CCode home directory (`~/.t3/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
 T3CODE_PORT=3773
@@ -44,7 +44,7 @@ T3CODE_HOST=127.0.0.1
 
 ## Platform support
 
-- **Linux**: Requires systemd user services with lingering enabled so T3 Code starts at boot and survives logout.
+- **Linux**: Requires systemd user services with lingering enabled so CCode starts at boot and survives logout.
 - **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `t3` path in `~/Library/LaunchAgents/com.t3tools.t3code.service.plist`.
 - **Windows**: Runs windowless via Task Scheduler (`t3code-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
@@ -62,7 +62,7 @@ It previews system changes, asks for confirmation and `sudo`, and optionally pro
 
 When the host is in trouble, the sidebar (or a pill at the bottom of the thread
 list on mobile) says so: **Low on memory** (this can happen before
-memory runs out), **Almost out of disk space** (where T3 Code keeps its data and
+memory runs out), **Almost out of disk space** (where CCode keeps its data and
 worktrees), or **Machine overloaded** (work waiting for a CPU or for the disk).
 A machine that is merely busy shows nothing. With several machines in trouble,
 one notice covers them all.
@@ -78,7 +78,7 @@ You can hide the notice until the problem clears, for an hour, or until tomorrow
 lasts only on that device, and a different problem always shows. A notice hidden
 until the problem clears also shows again if the problem comes back later, or if
 no device was connected to that machine for a while. The thread warning icons
-stay. A machine running an older T3
+stay. A machine running an older CCode
 Code can't tell when a problem clears, so there only the timed choices are
 offered and a swipe hides the pill for an hour.
 
@@ -86,19 +86,19 @@ offered and a swipe hides the pill for an hour.
 
 Run `t3 service status` on the host to see the log path and health checks:
 
-| Status                                 | Fix                                                                                                                                             |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run T3 Code as root. |
-| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
-| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t3 service install`.                                                      |
-| `restart-pending`                      | Run `t3 service restart` to switch to the newly installed version.                                                                              |
+| Status                                 | Fix                                                                                                                                           |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run CCode as root. |
+| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                         |
+| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                              |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t3 service install`.                                                    |
+| `restart-pending`                      | Run `t3 service restart` to switch to the newly installed version.                                                                            |
 
 For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
 
 ## Reclaim database space
 
-T3 Code automatically prunes old internal history while keeping conversations. Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
+CCode automatically prunes old internal history while keeping conversations. Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
 
 For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 
@@ -113,7 +113,7 @@ t3 doctor --fix    # Non-interactive recommended repairs
 
 ## Recover from a failed database migration
 
-Before upgrading an existing database, the desktop app and headless server save a gzip backup in `userdata/statev2.sqlite.backups` under the T3 Code data directory. Startup logs the archive path. T3 Code keeps the five most recent backups. If a migration fails or is interrupted, restarting the same build verifies and restores the original backup before retrying the upgrade.
+Before upgrading an existing database, the desktop app and headless server save a gzip backup in `userdata/statev2.sqlite.backups` under the CCode data directory. Startup logs the archive path. CCode keeps the five most recent backups. If a migration fails or is interrupted, restarting the same build verifies and restores the original backup before retrying the upgrade.
 
 To roll back the database, quit the desktop app and stop any server using that data directory. Run the following command against the archive you want to restore, using `--base-dir` if you use a custom data directory.
 

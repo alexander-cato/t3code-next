@@ -11,6 +11,7 @@ export interface ThreadNowItem {
   readonly id: string;
   readonly icon: ReactNode;
   readonly title: ReactNode;
+  readonly meta?: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
 }
@@ -53,6 +54,9 @@ function ThreadNowLine({
       </span>
       <span ref={textRef} className="min-w-0 truncate">
         {item.title}
+        {item.meta ? (
+          <span className="ms-1.5 text-muted-foreground tabular-nums">{item.meta}</span>
+        ) : null}
         {item.description ? (
           <>
             {" "}

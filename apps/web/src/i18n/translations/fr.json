@@ -3129,7 +3129,7 @@
   "805d4132c9755233": "Les versions n’ont pas été vérifiées. Reconnectez l’hôte et vérifiez les versions.",
   "ee8f10f9673d9aa2": "Mise à jour en attente. Les outils requis s’installeront automatiquement à leur prochaine utilisation. L’hôte doit avoir accès au réseau ; une installation plus ancienne n’est pas utilisée en secours.",
   "97ecf466ac79272d": "Les outils requis s’installent automatiquement quand ils sont nécessaires. Vérifier les versions n’installe ni ne lance rien.",
-  "6f99299bcc321604": "Le serveur T3 de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
+  "daeb9e344c62786a": "Le serveur CCode de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
   "eb6ece736b73c30b": "Aucun signataire DPoP n’est disponible pour autoriser la requête vers l’environnement.",
   "1cc3606699b32265": "Impossible de créer la preuve d’autorisation de la requête vers l’environnement.",
   "80f2e896f90df81a": "L’environnement n’est pas connecté.",
@@ -4427,87 +4427,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "82f0239eea08ef07": [
     [
       "status",
       "select",
       {
-        "completed": "Fils T3 créés",
-        "declined": "Refus de créer des fils T3",
-        "failed": "Impossible de créer des fils T3",
-        "inProgress": "Création de fils T3",
-        "other": "Création de fils T3",
-        "stopped": "Arrêt de la création de fils T3"
+        "completed": "Fils CCode créés",
+        "declined": "Refus de créer des fils CCode",
+        "failed": "Impossible de créer des fils CCode",
+        "inProgress": "Création de fils CCode",
+        "other": "Création de fils CCode",
+        "stopped": "Arrêt de la création de fils CCode"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "516c474df0c9b7ad": [
     [
       "status",
       "select",
       {
-        "completed": "Fil T3 démarré",
-        "declined": "Refus de démarrer un fil T3",
-        "failed": "Impossible de démarrer un fil T3",
-        "inProgress": "Démarrage d’un fil T3",
-        "other": "Démarrage d’un fil T3",
-        "stopped": "Arrêt du démarrage d’un fil T3"
+        "completed": "Fil CCode démarré",
+        "declined": "Refus de démarrer un fil CCode",
+        "failed": "Impossible de démarrer un fil CCode",
+        "inProgress": "Démarrage d’un fil CCode",
+        "other": "Démarrage d’un fil CCode",
+        "stopped": "Arrêt du démarrage d’un fil CCode"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "45a15e2c8da08d55": [
     [
       "status",
       "select",
       {
-        "completed": "Fils T3 listés",
-        "declined": "Refus de lister les fils T3",
-        "failed": "Impossible de lister les fils T3",
-        "inProgress": "Liste des fils T3",
-        "other": "Liste des fils T3",
-        "stopped": "Arrêt de la liste des fils T3"
+        "completed": "Fils CCode listés",
+        "declined": "Refus de lister les fils CCode",
+        "failed": "Impossible de lister les fils CCode",
+        "inProgress": "Liste des fils CCode",
+        "other": "Liste des fils CCode",
+        "stopped": "Arrêt de la liste des fils CCode"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "dec57fd17e703b70": [
     [
       "status",
       "select",
       {
-        "completed": "Fil T3 lu",
-        "declined": "Refus de lire un fil T3",
-        "failed": "Impossible de lire un fil T3",
-        "inProgress": "Lecture d’un fil T3",
-        "other": "Lecture d’un fil T3",
-        "stopped": "Arrêt de la lecture d’un fil T3"
+        "completed": "Fil CCode lu",
+        "declined": "Refus de lire un fil CCode",
+        "failed": "Impossible de lire un fil CCode",
+        "inProgress": "Lecture d’un fil CCode",
+        "other": "Lecture d’un fil CCode",
+        "stopped": "Arrêt de la lecture d’un fil CCode"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "c2a3cf02bb6289b2": [
     [
       "status",
       "select",
       {
-        "completed": "Envoyé vers un fil T3",
-        "declined": "Refus d’envoyer vers un fil T3",
-        "failed": "Impossible d’envoyer vers un fil T3",
-        "inProgress": "Envoi vers un fil T3",
-        "other": "Envoi vers un fil T3",
-        "stopped": "Arrêt de l’envoi vers un fil T3"
+        "completed": "Envoyé vers un fil CCode",
+        "declined": "Refus d’envoyer vers un fil CCode",
+        "failed": "Impossible d’envoyer vers un fil CCode",
+        "inProgress": "Envoi vers un fil CCode",
+        "other": "Envoi vers un fil CCode",
+        "stopped": "Arrêt de l’envoi vers un fil CCode"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "2b330e6e2a916212": [
     [
       "status",
       "select",
       {
-        "completed": "Fil T3 attendu",
-        "declined": "Refus d’attendre un fil T3",
-        "failed": "Impossible d’attendre un fil T3",
-        "inProgress": "Attente d’un fil T3",
-        "other": "Attente d’un fil T3",
-        "stopped": "Arrêt de l’attente d’un fil T3"
+        "completed": "Fil CCode attendu",
+        "declined": "Refus d’attendre un fil CCode",
+        "failed": "Impossible d’attendre un fil CCode",
+        "inProgress": "Attente d’un fil CCode",
+        "other": "Attente d’un fil CCode",
+        "stopped": "Arrêt de l’attente d’un fil CCode"
       }
     ]
   ],
@@ -4539,17 +4539,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "129e0d50ffa76711": [
     [
       "status",
       "select",
       {
-        "completed": "Interruption d’un fil T3 demandée",
-        "declined": "Refus d’interrompre un fil T3",
-        "failed": "Impossible d’interrompre un fil T3",
-        "inProgress": "Interruption d’un fil T3",
-        "other": "Interruption d’un fil T3",
-        "stopped": "Arrêt de l’interruption d’un fil T3"
+        "completed": "Interruption d’un fil CCode demandée",
+        "declined": "Refus d’interrompre un fil CCode",
+        "failed": "Impossible d’interrompre un fil CCode",
+        "inProgress": "Interruption d’un fil CCode",
+        "other": "Interruption d’un fil CCode",
+        "stopped": "Arrêt de l’interruption d’un fil CCode"
       }
     ]
   ],
@@ -5197,17 +5197,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "8ce5172d7c6003eb": [
     [
       "status",
       "select",
       {
-        "completed": "Métadonnées du fil T3 mises à jour",
-        "declined": "Refus de mettre à jour les métadonnées d’un fil T3",
-        "failed": "Impossible de mettre à jour les métadonnées d’un fil T3",
-        "inProgress": "Mise à jour des métadonnées d’un fil T3",
-        "other": "Mise à jour des métadonnées d’un fil T3",
-        "stopped": "Arrêt de la mise à jour des métadonnées d’un fil T3"
+        "completed": "Métadonnées du fil CCode mises à jour",
+        "declined": "Refus de mettre à jour les métadonnées d’un fil CCode",
+        "failed": "Impossible de mettre à jour les métadonnées d’un fil CCode",
+        "inProgress": "Mise à jour des métadonnées d’un fil CCode",
+        "other": "Mise à jour des métadonnées d’un fil CCode",
+        "stopped": "Arrêt de la mise à jour des métadonnées d’un fil CCode"
       }
     ]
   ],
@@ -5594,7 +5594,7 @@
   "dd4c9171aa1932db": "Contexte transféré",
   "93518930036bf744": "Fil dupliqué",
   "680804065f42e3a9": "Fil créé",
-  "40a7e6fe2f6fce24": "Retour pour l'équipe T3",
+  "a22d415d2863f3fa": "Retour sur CCode",
   "fd895c390f33d87d": "Déplacer ce fil",
   "804788512db53b4b": ["Associer ", ["target"]],
   "3731506899160dae": "Appel d’outil",
@@ -5700,10 +5700,10 @@
   "28876a1af0f91aaf": [["name"], " (configuration)"],
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
-  "f6dd82054d2c8b75": [
+  "91cd8f8de727ceda": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
-    " l’envoie à OpenRouter. OpenRouter choisit qui exécute votre modèle. T3 demande une conservation nulle des données ; votre compte OpenRouter peut autoriser une conservation à des fins de sécurité."
+    " l’envoie à OpenRouter. OpenRouter choisit qui exécute votre modèle. CCode demande une conservation nulle des données ; votre compte OpenRouter peut autoriser une conservation à des fins de sécurité."
   ],
   "3dddfb8a85fbfab9": [
     "Une fois l’enregistrement arrêté, ",
@@ -5748,15 +5748,15 @@
   "40c8e225eed10ca7": "Mettre à jour une tâche planifiée",
   "0e50139ae52e8574": "Supprimer une tâche planifiée",
   "426e688beafeafb5": "Demander un secret",
-  "65c6ae1b8c479bd9": "Créer des fils T3",
-  "0bf893cf81f4d690": "Démarrer un fil T3",
-  "991645bf3b64de7e": "Lister les fils T3",
-  "fd3ad10da61be23e": "Lire un fil T3",
-  "a4ec28193a956093": "Envoyer vers un fil T3",
-  "aff5dac41c1f2c66": "Attendre un fil T3",
+  "b72bb0e021699055": "Créer des fils CCode",
+  "90b551fc0beb7fe6": "Démarrer un fil CCode",
+  "d493ea9e6f4387ba": "Lister les fils CCode",
+  "46908cf3a870f45b": "Lire un fil CCode",
+  "ab331935049fe23d": "Envoyer vers un fil CCode",
+  "4de52e1697710888": "Attendre un fil CCode",
   "6c0f36e93d8e8707": "Arrêter un workflow",
   "ad9eee7524568002": "Mettre à jour les attentes en arrière-plan",
-  "19b48fcc52328f1a": "Interrompre un fil T3",
+  "f1e9b14eb43c3ecc": "Interrompre un fil CCode",
   "c2df5bdda884d8bc": "Transférer le fil vers un worktree git",
   "d27ed5407327d529": "Récupérer le statut du worktree du fil",
   "fc504215ae399b8d": "Récupérer le statut du navigateur d’aperçu",
@@ -5803,7 +5803,7 @@
   "b8f026420851a65e": "Rechercher dans le contenu des fils",
   "5f92fd5ae0997594": "Lire les transferts de fil",
   "51dba0dc3fafe4af": "Organiser un fil",
-  "aabc7679b1936396": "Mettre à jour les métadonnées d’un fil T3",
+  "f2e565acd35d8188": "Mettre à jour les métadonnées d’un fil CCode",
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",
@@ -7305,9 +7305,9 @@
   "809d74fd98dd8b0f": "Basculer sur une branche de fonctionnalité et continuer",
   "cfb1a85746fe42a4": "Ajout de l’étoile…",
   "567b7f461cf778d0": "Merci pour l’étoile !",
-  "db949852ac5b4c41": "Ça aide vraiment T3 Code à grandir.",
+  "150f036a235944c8": "Ça aide vraiment CCode à grandir.",
   "3c5be802ccc64b05": "Ouvrir GitHub",
-  "dd3a8796f47ecdb8": "Vous aimez T3 Code ?",
+  "fd72cefa5d03739a": "Vous aimez CCode ?",
   "99020a2649fd8ba8": "Donnez-nous une étoile sur GitHub pour nous le faire savoir !",
   "0bd1b8f50cb4b363": "Mettre une étoile sur GitHub",
   "a9c009ddc444e832": "Ignorer",
@@ -9713,7 +9713,6 @@
   "08f979c38ed4282d": ["Utilisation de ", ["model"]],
   "895bec2dd692227a": [["provider"], " a épuisé son quota · réinitialisation ", ["time"]],
   "617eacd73691e907": [["provider"], " a épuisé son quota"],
-  "8e06c110d8bdbf7b": ["Utiliser ", ["model"]],
   "2609a5de095121e5": "Masquer l’avis de modèle de secours",
   "5050d02bde9c371f": "Afficher/masquer le nom du compte",
   "5c40f1cc9782862d": "Cliquez pour afficher le compte",
@@ -9749,8 +9748,8 @@
   "2b36dc7c5be8ad4e": "Média suivant",
   "49e543f73bb88d18": "Reconnectez-vous à cet environnement et ouvrez à nouveau le média.",
   "d6b607cda6d4b09c": "L’environnement a renvoyé une URL de média non valide.",
-  "4e0710d19dfc2e7e": "Envoyer ce rapport à l'équipe T3 ?",
-  "87d0ae0723ba75d1": "Voici tout ce qui quitte votre machine. Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer.",
+  "59efd9730a65cf2e": "Envoyer ce rapport ?",
+  "905d0b87b33cb4ab": "Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer. Ce rapport, avec le fournisseur, le modèle et la version de l'app, va alors uniquement au récepteur de données d'utilisation configuré sur le serveur, et seulement tant que « Partager l’utilisation et les diagnostics » est activé. Sinon, il reste sur le serveur.",
   "bf19826f81484328": "Inclure la conversation",
   "ddb7e6f8ce99e657": "Seule une personne autorisée à exécuter des agents sur cette machine peut l'envoyer ou le refuser.",
   "03c1eb603c112f47": "Ne pas envoyer",
@@ -9988,13 +9987,13 @@
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
   "7833bb766b06f6d4": "Ne plus demander",
-  "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
+  "64e1fb8de385eb8e": ["Désactiver ", ["server"], " pour les agents dans CCode"],
   "34866ffe6c166212": "Désactiver",
   "f43fa890850a3e27": "Désactivé",
-  "2354a8fa6832f30f": ["Réactiver ", ["server"], " pour les agents dans T3 Code"],
+  "6fc51012e533a4d2": ["Réactiver ", ["server"], " pour les agents dans CCode"],
   "6e033e6754f40bdd": "Activer",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
-  "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
+  "d6feffa877c23fb9": [["server"], " nécessite une connexion dans CCode"],
   "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "2281dc87b05d4a4c": "Démarrage de la connexion…",
@@ -13153,7 +13152,7 @@
       "v": "v"
     }
   ],
-  "0070a15f6b693068": "Utilisez T3 Code sur votre téléphone",
+  "706218a4d024a78b": "Utilisez CCode sur votre téléphone",
   "37c66042ce1906da": "Scannez avec votre téléphone pour obtenir l’app.",
   "1b4364ef89b07f35": "Impossible de vérifier T3 Connect.",
   "7b10d40dd15938e5": "Votre téléphone peut joindre cet ordinateur. Connectez-vous à l’app avec le même compte.",
@@ -13359,18 +13358,18 @@
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Dépôt ", ["repository"]],
   "cd186c9e57ca07aa": ["Modèle ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "5f8369c25ac32aaf": [
     [
       "count",
       "plural",
       {
         "one": [
-          "T3 Code a supprimé ",
+          "CCode a supprimé ",
           ["count"],
           " caractère caché. Lisez le prompt avant de l’envoyer."
         ],
         "other": [
-          "T3 Code a supprimé ",
+          "CCode a supprimé ",
           ["count"],
           " caractères cachés. Lisez le prompt avant de l’envoyer."
         ]
@@ -15481,7 +15480,7 @@
   "20f3cb39c1f669d7": "Impossible de désactiver le fournisseur ACP",
   "47d6ece51d3ebbb2": "Impossible de se déconnecter de l’agent ACP",
   "d625821545e3ae43": "Sessions natives",
-  "d92270ccb20ba9fd": "Reprenez les conversations gérées par l’agent sous forme de fils T3.",
+  "922982f26f25ead8": "Reprenez les conversations gérées par l’agent sous forme de fils CCode.",
   "e516960215bf709e": "Ajoutez un projet avant d’importer des sessions.",
   "8b3cdd5bc557db66": "Déconnexion",
   "5271f62a8c9e39ef": "Se déconnecter",
@@ -16180,7 +16179,7 @@
   "90f46dbf8782cfde": "Se connecter",
   "2c2103f711ffceb5": "Essayer la connexion dans votre navigateur",
   "f2400365e53495c3": "Autres moyens de connexion",
-  "90ad13e5c4703e22": "Utilisez T3 desktop pour un retour automatique",
+  "753e4c58f61d29a8": "Utilisez CCode desktop pour un retour automatique",
   "ee07cdc25d1562d0": "Mettre à jour Codex",
   "c4e68ca143d1cb28": "Changer de compte",
   "d356add77d113720": "Déconnecter",
@@ -16544,7 +16543,7 @@
   "e2ac02a6e1c73828": ["Échec de l’envoi de ", ["signal"], "."],
   "ce6972cd8f367f64": ["Impossible d’envoyer ", ["signal"]],
   "ffdd21efa04271ce": "Le processus est déjà terminé",
-  "9dc8e988e685158a": "Le processus n’est pas un enfant du serveur T3. Il est peut-être déjà terminé.",
+  "83a82ff8826d5c9c": "Le processus n’est pas un enfant du serveur CCode. Il est peut-être déjà terminé.",
   "ed33043f6024489c": "Connectez un environnement pour voir les diagnostics.",
   "09dcfad3da6317c4": "Vérification de l’accès aux diagnostics…",
   "3eb589386105b027": "Processus actifs",
@@ -16559,7 +16558,7 @@
   "d489f6ab9a0ef0cd": "Historique des ressources",
   "2f19f17367b3ab23": "Actualiser l’historique des ressources",
   "cb4cf9fd738f6d4d": "Temps CPU",
-  "4721d7f4ca1f7953": "Temps CPU actif approximatif du processus racine du serveur T3 et de ses descendants pendant la fenêtre choisie. Il n’augmente que lorsque les processus échantillonnés utilisent le CPU, et les anciens échantillons sortent à mesure que la fenêtre avance.",
+  "85cd1936093d7d72": "Temps CPU actif approximatif du processus racine du serveur CCode et de ses descendants pendant la fenêtre choisie. Il n’augmente que lorsque les processus échantillonnés utilisent le CPU, et les anciens échantillons sortent à mesure que la fenêtre avance.",
   "683c45c1912cd9de": "Échantillons",
   "c3b9d0afcb711282": "Échantillons de processus conservés en mémoire par le serveur. Le serveur échantillonne seulement quand les diagnostics sont ouverts, et ils sont réinitialisés au redémarrage du serveur.",
   "6fc1033f8bf7f4ed": "Intervalle",
@@ -17241,7 +17240,7 @@
   "30744965b7824336": "Désactivé",
   "67b629d0f2dcabdb": "À ma demande",
   "7649181bd2173f19": "Automatique",
-  "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
+  "04f4369582d8598b": "Les agents n'envoient aucun rapport de retour.",
   "9d32746c0e493ffb": "Bêta",
   "450a2adc716f74ab": "Garde ensemble dans la barre latérale les fils liés de cette machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Tant qu'il est désactivé, ses fils gardent leurs groupes, mais rien ne les affiche.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
@@ -17249,17 +17248,17 @@
   "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
   "1c1929d5704758d3": "Environnements associés",
-  "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
+  "6e767fe89e0e8bfe": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire CCode de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
-  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
+  "9974242cb5b2ef87": "Les agents accèdent aux serveurs MCP HTTP via CCode, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
-  "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
+  "02aa65c2e3e438d7": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier CCode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
@@ -17423,12 +17422,12 @@
   "d4a54e392cc7b9aa": [["server"], " ajouté"],
   "f59c4eab59b5c8dd": "Ajouter un serveur MCP",
   "d3262164682ff1f5": ["Modifier ", ["server"]],
-  "66436082d2f0231b": ["Ajouter ", ["server"], " à T3 Code"],
-  "8c7e8e15a62e2dea": "Comment T3 Code le joint",
+  "4d68708b44a36264": ["Ajouter ", ["server"], " à CCode"],
+  "ca69e9f9304a5ee4": "Comment CCode le joint",
   "b9c4c7d3dfe7987e": "Enregistrement du client",
   "e97d4e7821636f8b": "Enregistré. Saisissez une valeur pour le remplacer.",
   "29dd981bf838aad1": "Seulement si le client en a un",
-  "a09e9567c6f08d66": ["T3 Code ne conserve pas ces réglages : ", ["settings"], "."],
+  "c0feb4d5006671a7": ["CCode ne conserve pas ces réglages : ", ["settings"], "."],
   "be21b2f58d2e4c60": "Nom de l’en-tête",
   "1894118c5ac15892": "Nom de la variable",
   "3bcdb4aa83c99ebf": "Valeur",
@@ -17436,7 +17435,7 @@
   "9d81377ebcc1ad8c": ["Valeur de ", ["name"]],
   "305dbd9eab931373": "Retirer l’en-tête",
   "a8f1086a51ee475d": "Retirer la variable",
-  "6c0859dc1af3b156": "Chaque agent le reçoit de T3 Code. La configuration propre de l’agent reste inchangée.",
+  "bdc9d6320f9f2cba": "Chaque agent le reçoit de CCode. La configuration propre de l’agent reste inchangée.",
   "c6441dec648218e1": "Chaque agent de cet environnement le reçoit.",
   "dc634d8a4725cea7": "URL",
   "4b38d6d240fa28ea": "Arguments, un par ligne",
@@ -17456,15 +17455,15 @@
   "8bc4b2121710b2ea": "Enregistrement du client",
   "5f35cdb6701a255d": "Automatique",
   "503855211a14e0ae": "Manuel",
-  "f119b08bc6441449": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas T3 Code en enregistrer un.",
-  "86e96d05466345ab": "T3 Code enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet.",
+  "cb025ae163d929be": "Utilisez un client enregistré auprès du serveur, pour les serveurs comme ceux de Google qui ne laissent pas CCode en enregistrer un.",
+  "78e9ef5906af3c42": "CCode enregistre lui-même un client quand le serveur se connecte avec OAuth et le permet.",
   "43c1f0f9ff920a00": "ID client",
   "c684ff9c409fc8c0": "Secret client",
   "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
   "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
   "ef9d2fa913e924e7": "Ce serveur MCP n’existe plus.",
   "27b44316eab62b46": "Ajouter un serveur",
-  "47ad995f980033f7": "T3 Code a déjà un serveur portant ce nom.",
+  "d99e377477e37eed": "CCode a déjà un serveur portant ce nom.",
   "d5ae1220fef464ca": "Utilisez des lettres minuscules, des chiffres, - et _, en commençant par une lettre.",
   "b8f689eb90bde889": "Saisissez la commande qui démarre le serveur.",
   "5997d8db800cf069": "Saisissez l’URL du serveur.",
@@ -18005,7 +18004,6 @@
   "e466d65f3252de93": ["Impossible de mettre à jour ", ["provider"]],
   "f3d22b20bb1626fd": "La commande de mise à jour du fournisseur n’a pas pu démarrer.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
-  "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y T3 Code à jour.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
   "e2b388715f77b641": "Fournisseur supprimé, mais des fichiers gérés restent",
@@ -18090,7 +18088,7 @@
   "e91d7f236678f00d": ["Routage des pull requests de ", ["environment"]],
   "ae4761ddc038b102": "Les machines auxquelles vous faites confiance ici peuvent lire les données des PR via l’accès à la gestion de versions des unes et des autres. Activez les deux machines. Lire et agir peut utiliser des autorisations plus larges que celles de la machine qui les possède. Ne s’applique qu’à cet appareil.",
   "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
-  "b628f596e7e9e45d": "Mettez à jour T3 Code dans cet environnement pour le renommer.",
+  "435f5a057ea63cb9": "Mettez à jour CCode dans cet environnement pour le renommer.",
   "d9b307729a2ddeaf": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
   "5316e9d9a5da0eb9": [["value"], " s"],
@@ -18115,7 +18113,7 @@
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Utilitaire Electron",
   "3cbac41eddac50a5": "Moniteur",
-  "82d18b1120d49c38": "Processus T3",
+  "001286bfcc619ec4": "Processus CCode",
   "addc78bb457301d6": "Octets de stockage",
   "dbcb24b060cb8669": "Octets logiques",
   "002cdca641ce0cb6": "Tous les octets d’E/S",
@@ -18249,7 +18247,7 @@
   "cd6fd6913adfa373": "Nombre",
   "4d05417a58dd4fc2": "Aucune E/S applicative instrumentée n’a encore été enregistrée.",
   "ca04162de1fbce83": "Actualiser l’instantané de télémétrie",
-  "2b067fba95e3312b": "Empreinte système de T3",
+  "4843c8e703fa4ef6": "Empreinte système de CCode",
   "68adbf70a881158a": "Compteurs natifs en direct pour le serveur, les fournisseurs, les terminaux, les processus de bureau et le moniteur lui-même.",
   "d8aa38c63052c605": "Relancer le moniteur",
   "1486685f8451aff4": "État de l’hôte",
@@ -18266,7 +18264,7 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Octets logiques par opération",
-  "1f9cf5bf4b81c465": "Les compteurs natifs indiquent quel processus lit ou écrit. Ces compteurs applicatifs identifient des opérations T3 connues, pour relier les pics des processus à des chemins de persistance et de journalisation précis.",
+  "71e94346a4a43119": "Les compteurs natifs indiquent quel processus lit ou écrit. Ces compteurs applicatifs identifient des opérations CCode connues, pour relier les pics des processus à des chemins de persistance et de journalisation précis.",
   "e3349eb2353ee27c": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
   "080160002915c666": "Exiger l’approbation des nouveaux appareils",
   "73dd0f86f5363431": "L’appareil doit être approuvé ici avant de pouvoir se reconnecter.",
@@ -19316,7 +19314,7 @@
   "2d192f49e02b8859": "Accès",
   "17c269657b2c23a1": "Raccourci",
   "1815b62081d354ef": "Installer l’extension",
-  "61012ca3fada17ac": "L’extension GNOME de T3 Code vous permet de capturer d’autres fenêtres et de les ajouter à votre brouillon. Déconnectez-vous une fois après l’installation.",
+  "4ca6106faabeadbe": "L’extension GNOME de CCode vous permet de capturer d’autres fenêtres et de les ajouter à votre brouillon. Déconnectez-vous une fois après l’installation.",
   "08a52827eb121ee5": "Extension installée",
   "82803d4b15897dd5": "Enregistrez votre travail, puis déconnectez-vous et reconnectez-vous. Votre configuration vous attendra ici.",
   "7fa9827113b721e0": "Mettre à jour l’extension",
@@ -19324,13 +19322,13 @@
   "c0b46f14d6e28750": "Autoriser les extensions GNOME",
   "18d968335ebca0e2": "Ouvrez Extensions GNOME, activez les extensions, puis vérifiez à nouveau.",
   "9f3f07294dea7d56": "Activer l’extension",
-  "d68983a388835743": "Activez T3 Code SnapShots pour commencer à capturer des fenêtres.",
+  "e7352e0e0f0ba1cb": "Activez CCode SnapShots pour commencer à capturer des fenêtres.",
   "a89203266254bb69": "La capture est prête",
   "f9e09253d998c3a3": "Ensuite, choisissez votre raccourci.",
   "76a265aaea458a65": "La capture automatique n’est pas disponible",
   "a34017c7bb90d72b": "Utilisez Prendre une capture dans la palette de commandes pour choisir une fenêtre.",
   "9368ba432b822921": "Impossible de configurer l’extension",
-  "b699ae86604091ff": "Vérifiez T3 Code SnapShots dans Extensions GNOME, puis réessayez.",
+  "a2801392c61734bc": "Vérifiez CCode SnapShots dans Extensions GNOME, puis réessayez.",
   "b330a212b79494e3": "Réessayons",
   "b2ade4e31e35e148": "Impossible de vérifier les captures. Réessayez pour continuer.",
   "40ad1b4baf743921": "Vérifier l’accès à la capture",
@@ -19795,7 +19793,7 @@
   "4d6851557ad60082": "Modifications non commitées",
   "768b9a26068535b1": "Fichiers suivis modifiés",
   "80efb3b748eec039": [["counts"], " sur chaque machine"],
-  "a075d846d0c9faef": "Dossier où les nouveaux worktrees sont créés, sur n’importe quel disque, comme D:\\worktrees ou ~/worktrees. Les worktrees existants restent où ils sont. Laissez vide pour utiliser le dossier T3 home.",
+  "de5b07ab42252a67": "Dossier où les nouveaux worktrees sont créés, sur n’importe quel disque, comme D:\\worktrees ou ~/worktrees. Les worktrees existants restent où ils sont. Laissez vide pour utiliser le dossier CCode home.",
   "d8db23c37e3b4683": "Réinitialiser l’emplacement des worktrees à la valeur par défaut",
   "06488e13efb35ebc": "Emplacement des worktrees",
   "95e2dbc011342486": ["Diminuer ", ["label"]],
@@ -20361,11 +20359,11 @@
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
   "ac0e43322ffe0fa7": "Afficher les serveurs de",
   "62f675cebd956a18": "Désactivé",
-  "e2ee6e4a9f2bcaaa": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
+  "69f109b6ca024081": "Désactivé dans les paramètres. CCode conserve sa connexion.",
   "0462bb0803bc46c8": "Local",
-  "cc1a9b02fe13c9a9": "S'exécute sur cette machine. T3 Code conserve sa connexion.",
+  "d31feb26c9c3e6ae": "S'exécute sur cette machine. CCode conserve sa connexion.",
   "4fb23f60717d69d3": "HTTP simple",
-  "507dc2d8e54de112": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion. T3 Code conserve sa connexion.",
+  "e366ae759d827251": "HTTP non chiffré vers une autre machine ; CCode n'y enverra pas de connexion. CCode conserve sa connexion.",
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
   "6e26e63dc5feafca": "Utilise des en-têtes",
@@ -20373,7 +20371,7 @@
   "599789f783e8fee1": "Sans connexion",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
-  "9707bea3eb79cb1a": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
+  "8e239a0a65fdac79": "HTTP non chiffré vers une autre machine ; CCode n'y enverra pas de connexion.",
   "87f474254f5564fe": "Désactivé dans les paramètres.",
   "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
   "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
@@ -20389,8 +20387,8 @@
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
-  "b8754f7527d78d38": "Les agents ne le reçoivent plus de T3 Code, et T3 Code s’y déconnecte.",
-  "e1c877654d08f0ac": "Les agents ne le reçoivent plus de T3 Code.",
+  "984d5c628f3abbeb": "Les agents ne le reçoivent plus de CCode, et CCode s’y déconnecte.",
+  "ea98ad47547cfbfc": "Les agents ne le reçoivent plus de CCode.",
   "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
   "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
   "3a47c1420ef44a91": "Tous les agents",
@@ -20910,7 +20908,7 @@
   "0c46d104588a93ed": "télémétrie analytique données d’utilisation suivi mentions légales refuser",
   "4a235d1b7925d25e": "OTel OTLP télémétrie export points de terminaison journaux traces métriques Grafana",
   "ed563ada609c0b4a": "journaux traces processus historique des ressources échecs spans cpu mémoire",
-  "6d39b0ef101b8992": "rapport bug problème t3 équipe envoyer retour agents outils automatique à ma demande",
+  "a631327596b1674a": "rapport bug problème envoyer retour récepteur agents outils automatique à ma demande",
   "5201b8c26ff58c79": "raccourcis clavier touches commandes associations json",
   "fd99201d73f2bd1d": "fenêtre capture capture d’écran",
   "e3a45cb8f4591ace": "Inclure le texte de l’app",
@@ -21731,7 +21729,7 @@
     }
   ],
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
-  "2bebb2c9c65ced7b": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
+  "776ba859dd635845": "CCode ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Tokens",
@@ -22587,23 +22585,6 @@
   "8b883c038d6b98a6": "Impossible de refuser la machine",
   "d87189f4efe88d9a": "Réessayez dans un instant.",
   "cd54512f1e4f9f95": "Machines en attente d'ajout",
-  "d0f0ffdbc8828415": [
-    "Indiqué : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "e68641b96cc3941d": [
     "Vu depuis ",
     {
@@ -22637,13 +22618,9 @@
   "b71568956ab7ff02": ["Épingler ", ["label"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "2c0262f6931c8c4d": ["T3 Code sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
+  "324a3f62972322ee": ["CCode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "96b19540d3b0d48b": "T3 Connect a rejeté la preuve de connexion de cet appareil",
-  "133b5b6c6db541b9": [
-    "T3 Code sur ",
-    ["host"],
-    " a rejeté la preuve de connexion de cet appareil"
-  ],
+  "579368286af17860": ["CCode sur ", ["host"], " a rejeté la preuve de connexion de cet appareil"],
   "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
   "f121312ffb55e385": [
     "La session de cet appareil sur ",
@@ -22696,8 +22673,8 @@
     ["host"],
     " qui accorde les permissions nécessaires."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code sur ",
+  "69c1aad3b2eb1327": [
+    "CCode sur ",
     ["host"],
     " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
   ],
@@ -22852,7 +22829,7 @@
   "a7ed9f047a895afc": "Ignorer les blocs de code pendant la lecture",
   "c4bc14284dfb850e": "Aperçu",
   "327315889483ee44": "Lit un court extrait avec le fournisseur vocal sélectionné.",
-  "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "0369c55109893d66": "Voici CCode. La réponse de votre agent est prête à être lue à voix haute.",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
   "3b7e02db063aee0c": [
@@ -22884,7 +22861,7 @@
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
   "a00650204a67f954": "Seule une adresse trouvée par T3 Connect peut être associée directement.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
-  "19ec7f443ee94399": "Mettez à jour T3 Code sur cet environnement pour l’associer directement.",
+  "657dcbe961351899": "Mettez à jour CCode sur cet environnement pour l’associer directement.",
   "2f27f3ecb9bf8c15": ["L’environnement n’a pas pu émettre de code d’association : ", ["cause"]],
   "fdf05ae83a79abfe": "Cet environnement n’est plus enregistré.",
   "515cd49a93147b17": "Cet appareil n’a pas pu signer la demande d’association.",
@@ -23003,8 +22980,8 @@
   "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "bc938a56ea843ae5": [["target"], " n’est pas en ligne dans CCode."],
+  "a1fc2922f6e0bcda": "Lancez CCode dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "fa895ba7c209a3e5": [
     "Votre session sur ",
     {
@@ -23320,13 +23297,13 @@
   "b00b84fd46d9ecba": "Ouvrir en vue partagée",
   "3277d73c9d44dfe2": "Ajouter à un orchestrateur",
   "ef4e8ef2caca3c9d": "Retirer de l’orchestrateur",
-  "dd6ae2b57e2f67e9": [
+  "5df28379996a2e6e": [
     ["label"],
     " exécute CCode ",
     ["serverVersion"],
     ", mais cette app desktop est en ",
     ["appVersion"],
-    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur T3 sur ",
+    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur CCode sur ",
     ["label"],
     " pour qu’il exécute ",
     ["appVersion"],
@@ -23342,18 +23319,18 @@
   "ecebbd28f9ec2ab7": "Exportation du fil…",
   "53741f1028e840e2": "Fil exporté",
   "cbbdbb10ab9cdc26": "Impossible d’exporter le fil",
-  "12ee9dd49b31dcb2": [
+  "d3a0db5e36daf431": [
     [
       "count",
       "plural",
       {
         "one": [
           ["count"],
-          " fil contient un historique d’agent qui n’a pas pu être associé de façon sûre à ses tours T3 ; cet historique n’a pas été importé."
+          " fil contient un historique d’agent qui n’a pas pu être associé de façon sûre à ses tours CCode ; cet historique n’a pas été importé."
         ],
         "other": [
           ["count"],
-          " fils contiennent un historique d’agent qui n’a pas pu être associé de façon sûre à leurs tours T3 ; cet historique n’a pas été importé."
+          " fils contiennent un historique d’agent qui n’a pas pu être associé de façon sûre à leurs tours CCode ; cet historique n’a pas été importé."
         ]
       }
     ]
@@ -23460,8 +23437,8 @@
   "56d96d5f5b2a0751": "T3 Connect account",
   "822d6639ade889fb": "Impossible de copier le modèle d’inscription",
   "2802dfe979e2661a": "Modèle d’inscription copié",
-  "e5cade3de4e17d07": "Enregistrez-le sous connect-tls.json dans votre dossier personnel T3, lisible par vous seul. Remplacez les chemins par les fichiers de certificat de cet appareil, redémarrez CCode, puis ajoutez l’environnement avec son lien d’association.",
-  "4fb41160e7b025aa": "Cet environnement utilise TLS épinglé. Ajoutez-le à connect-tls.json dans votre dossier personnel T3 avec les fichiers de certificat de cet appareil, redémarrez CCode, puis ajoutez l’environnement avec son lien d’association.",
+  "1ed625e37b37d5a8": "Enregistrez-le sous connect-tls.json dans votre dossier personnel CCode, lisible par vous seul. Remplacez les chemins par les fichiers de certificat de cet appareil, redémarrez CCode, puis ajoutez l’environnement avec son lien d’association.",
+  "18a9613dcc3126ae": "Cet environnement utilise TLS épinglé. Ajoutez-le à connect-tls.json dans votre dossier personnel CCode avec les fichiers de certificat de cet appareil, redémarrez CCode, puis ajoutez l’environnement avec son lien d’association.",
   "7b8eacb20634334c": "Cet environnement utilise TLS épinglé. Inscrivez-le dans l’app de bureau ou mobile CCode avec les fichiers de certificat que son opérateur vous a transmis.",
   "3a0754e23be71b51": "Inscription TLS épinglé requise",
   "63a8c176f62c3ea8": "Copier la configuration",
@@ -23628,9 +23605,6 @@
   "486adb324c7c5bf8": "L’orchestrateur et ses agents lisent et modifient ces fichiers.",
   "190008a0db0e2963": "Aucun fichier pour l’instant. Ajoutez des notes, des specs ou des décisions que chaque agent doit connaître.",
   "e09a36ef3ffd9115": "Unsaved",
-  "63452f76ccc59d5c": "À l’écoute",
-  "14efec87000cac9f": ["Modifications de #", ["number"], ", suivies par ", ["agent"]],
-  "db97547877309e2f": ["Modifications de la pull request #", ["number"]],
   "07ac404e527bb732": ["Ne plus écouter ", ["title"]],
   "e156121ac75b5526": "Supprimer",
   "1cf293229983be54": "Réveille cet orchestrateur",
@@ -23955,8 +23929,8 @@
   "a5f92717eb78d3cb": "Onglets : onglet suivant",
   "4cbc68822cd4c780": "Onglets : onglet précédent",
   "83827b19c8919bef": "CCode ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",
-  "9f109b81e1a4af0a": "À votre demande, les agents vous présentent un court rapport sur CCode et l'envoient à l'équipe T3 si vous l'approuvez.",
-  "e260e509a850a198": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans CCode, comme un outil T3 qui échoue.",
+  "fd8e8fa32f53d95f": "À votre demande, les agents vous présentent un court rapport sur CCode et l'envoient si vous l'approuvez. Les rapports ne vont qu'au récepteur de données d'utilisation configuré sur le serveur, tant que « Partager l’utilisation et les diagnostics » est activé, et restent sinon sur le serveur.",
+  "5062a22faadb5d69": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans CCode, comme un outil CCode qui échoue.",
   "b8cab307f86534e1": [
     "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
     " ",
@@ -24335,16 +24309,6 @@
     ["free"],
     " là où CCode conserve ses données et ses worktrees. Les agents échouent une fois l’espace plein. Supprimez les worktrees dont vous n’avez plus besoin."
   ],
-  "7806019415edaa60": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil vous attend"],
-        "other": [["count"], " fils vous attendent"]
-      }
-    ]
-  ],
   "bda8b13c39d90c0c": "Aller au suivant",
   "08c76d4c09eae370": "Vous attendent",
   "20b60fe98e8985f4": ["Masquer les agents de ", ["title"]],
@@ -24385,7 +24349,7 @@
   "77495ec6987d41f7": ["Ignorer l’échec de création de ", ["name"]],
   "e8779588285d680e": ["Suspendre ", ["name"]],
   "263a68303cccdf1c": ["Actions pour ", ["name"]],
-  "dcc4cf75ffa51094": ["Ouvrir ", ["name"], " dans T3"],
+  "b029904e312e3578": ["Ouvrir ", ["name"], " dans CCode"],
   "49e12082c47c17b0": "Créer une machine virtuelle",
   "91fb4e8691c3ac83": "Un Mac distinct pour tester des apps et le contrôle par les agents.",
   "1c688c1e344c695b": "Start the virtual machine from",
@@ -24398,29 +24362,29 @@
   "8ce71e2414dc970f": "Aucune machine virtuelle macOS pour l’instant.",
   "70c9a182971793f6": "Suspendre",
   "557a9d40c18ad861": "Libère le processeur et la mémoire et déconnecte toutes les vues ouvertes de cette VM.",
-  "ef6d074c05a41966": "Retirer de T3",
+  "f5f713f4e96f7063": "Retirer de CCode",
   "0c4e93327f3126c6": "Supprimer la VM",
   "83defb7c89354a34": "Ouvrir",
-  "b3c33d4ff2705e1c": [
+  "80bfb18aec505c03": [
     "Ouvrir ",
     {
       "i": 1,
       "v": "v"
     },
-    " dans T3 ?"
+    " dans CCode ?"
   ],
-  "643324664fb14f81": "Ouvrir dans T3",
+  "19573c9c6db6df87": "Ouvrir dans CCode",
   "f341b53e2f8d158c": "Nom de la machine virtuelle",
   "152a237db32d71f4": "Commencez par une lettre ou un chiffre. Utilisez jusqu’à 64 lettres, chiffres, traits d’union ou tirets bas.",
   "0ad9364f040b7982": "macOS Tahoe · 4 CPU · 8 Go de mémoire",
   "219276a9e53bd45b": "Premier téléchargement : environ 24 Go. Gardez au moins 60 Go d’espace disque libre.",
-  "d68fca257dfc2e60": [
+  "3d33e3111597a523": [
     "Retirer ",
     {
       "i": 1,
       "v": "v"
     },
-    " de T3 ?"
+    " de CCode ?"
   ],
   "5c46a49040e096a0": [
     "Supprimer ",
@@ -24430,7 +24394,7 @@
     },
     " ?"
   ],
-  "21dfe7cfe89cc215": "T3 cesse de gérer cette VM et la suspend si elle est en cours d’exécution. La VM et ses fichiers restent dans Lume.",
+  "d55b72a46b2acec3": "CCode cesse de gérer cette VM et la suspend si elle est en cours d’exécution. La VM et ses fichiers restent dans Lume.",
   "fa4dda84a44b3698": "Cette action supprime définitivement la machine virtuelle et tous les fichiers qu’elle contient.",
   "150105624df3d60b": ["Impossible de confirmer la déconnexion de ", ["name"]],
   "4d3b5191f631445d": [
@@ -24532,6 +24496,46 @@
   "4c4641da89267638": "La commande est indisponible dans cette demande.",
   "fa68a93a0f8057bd": "La cible est indisponible dans cette demande.",
   "c36ec93c4265afa5": "Texte intégral",
+  "6a731b79ee6ea71e": "Signaler une exécution planifiée",
+  "c03957f6fdc2c568": "Mettre à jour la mémoire d'une tâche planifiée",
+  "370bc10ace66d9c5": "Selon la planification",
+  "d9269353a0a9437c": "Exécuter maintenant",
+  "bcb20c6328e0c894": "Webhook",
+  "2505138925cf7f7a": "Impossible d'effacer la mémoire",
+  "88d41ff87197b99d": "Règles d'arrêt non valides",
+  "0cf09cd3c3561082": "Arrêter quand",
+  "fd57ce952a2aa416": "facultatif",
+  "ebefd39fe053ee5c": "Le déploiement est terminé",
+  "ccc8bcafa5a08c36": "Arrêter après",
+  "3c17a1d8e5df49a6": "exécutions, facultatif",
+  "cc84de5aae856d4e": "Aucune limite",
+  "52aa52a7c13bef59": "Désactiver après",
+  "f2e7a4f3bdfa7fb6": "échecs consécutifs, facultatif",
+  "4fbd3406ce57b057": "Historique des exécutions",
+  "03365fe380dea4f3": [
+    "Historique des exécutions · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "15bd1df35dbfa3e5": "Les dernières exécutions de cette tâche et ce que son agent a signalé.",
+  "42efc9e2e6d00413": "Effacer la mémoire",
+  "be34fd580b388bc6": "Chargement des exécutions…",
+  "914dadf434f6db5a": "Aucune exécution pour l'instant.",
+  "13eabdcaa80c5bc8": "Notifié",
+  "9fc9deac7a8b3cd0": "Silencieux",
+  "388fe758a85bcd98": "L'agent de chaque exécution vérifie cette condition et désactive la tâche dès qu'elle est remplie. Les agents peuvent aussi laisser des notes pour l'exécution suivante ; consultez-les dans l'historique des exécutions.",
+  "72aa1214bb4ee4bf": [
+    "La limite d'exécutions doit être un nombre entier de 1 à ",
+    ["max"],
+    ", ou rester vide."
+  ],
+  "cf110ea7145c9d88": [
+    "La limite d'échecs doit être un nombre entier de 1 à ",
+    ["max"],
+    ", ou rester vide."
+  ],
   "79ebf44dd5ccdc02": "En attente de votre intervention",
   "d7384fe73b0435f6": "Message d’un invité",
   "ee540a7b06dc9a0b": "Approbation CI requise",
@@ -24584,9 +24588,9 @@
   "27e895c119b62bf9": "Activité du projet",
   "05081e3922eb51f1": ["Passerelle configurée pour ", ["server"]],
   "f3fefc5929dbda58": "Tous les projets de cet environnement",
-  "ee24d4999336acd3": [
+  "f755bdb1592f942d": [
     ["taken"],
-    " est déjà utilisé. T3 Code enregistrera ce serveur sous le nom ",
+    " est déjà utilisé. CCode enregistrera ce serveur sous le nom ",
     ["destination"],
     "."
   ],
@@ -24594,40 +24598,40 @@
   "9836fdd00db0131d": ["Saisir à nouveau ", ["header"]],
   "2f1e52c44684dfeb": ["Ces paramètres restent dans la configuration native : ", ["fields"]],
   "6cca4f822d4db33e": "Aperçu de la migration vers la passerelle",
-  "2522f8535e503cc2": "Vérifiez les paramètres que T3 Code va enregistrer.",
+  "290938b0a3ca88d0": "Vérifiez les paramètres que CCode va enregistrer.",
   "c317fa79a76d4963": "Source",
-  "5a5d5de8f5023f0a": "Configuration T3",
+  "680bc386b24047ba": "Configuration CCode",
   "431eab959a9a3c95": "Destination",
   "e4c938ffecbcc0f9": "Transport",
-  "cb3fad7b703bf0a8": "Streamable HTTP via la passerelle T3",
+  "8cbbcb0769229279": "Streamable HTTP via la passerelle CCode",
   "327e22128f8cdcbf": "Modification des paramètres",
   "f8e1cb9f93e96c68": "Le routage par la passerelle est déjà configuré.",
   "0ab11d34ca706c16": "Créer un serveur de passerelle activé au point de terminaison actuel.",
   "a77f7e4014c5580d": "Créer un serveur de passerelle désactivé au point de terminaison actuel.",
   "2f31b4d707633ad1": "Exiger la passerelle pour ce serveur. Le point de terminaison, les identifiants, la portée et l’activation sont conservés.",
   "407515a8f5a29698": "Authentification",
-  "77b3b1d18d43fa2f": "Les connexions restent chez le fournisseur. Si ce serveur propose OAuth, connectez-vous depuis sa ligne dans T3 après l’enregistrement.",
-  "fb8be906470abea8": "T3 conserve la connexion à la passerelle. Utilisez la ligne du serveur si une nouvelle connexion est nécessaire.",
+  "c35e2a01b0fe21ff": "Les connexions restent chez le fournisseur. Si ce serveur propose OAuth, connectez-vous depuis sa ligne dans CCode après l’enregistrement.",
+  "4e2d8441431e1aa2": "CCode conserve la connexion à la passerelle. Utilisez la ligne du serveur si une nouvelle connexion est nécessaire.",
   "ac5b00669c040de4": "Conserver le client OAuth enregistré.",
   "908d88bc8fe50d20": "Configuration native",
   "c2b009a37900c289": "Cette entrée est désactivée dans la configuration native.",
-  "2f13aca60ea1d563": "Cette entrée reste activée dans la configuration native. T3 ne peut pas la désactiver ici.",
+  "f27f0674d4b42498": "Cette entrée reste activée dans la configuration native. CCode ne peut pas la désactiver ici.",
   "204aa7b1fb521f2a": "La passerelle est désactivée. Activez-la dans Labs avant d’appliquer la migration.",
   "3b638607fb221d21": "Actualiser l’aperçu",
   "3da957dae0e8e2dd": "Appliquer la migration",
   "ed655e7e3f8f0083": "Les agents de ce projet reçoivent le serveur.",
-  "8b03cae8785e72c4": "Exiger la passerelle MCP de T3",
+  "cd36986187b6a1b2": "Exiger la passerelle MCP de CCode",
   "9b8052ff672a7d94": "Rechercher des serveurs MCP",
   "705cf0f7f42019a1": "Serveurs MCP de l’environnement",
   "241a4b8c9006d3d2": "Serveurs MCP du projet",
   "2412de21801dfda2": "Configurations natives",
   "5b00cfea3c451d44": ["Aperçu de la migration de ", ["server"], " vers la passerelle"],
-  "741ccab0f564074f": ["Ajouter ", ["server"], " directement à T3 Code"],
+  "9c2394433a7a6922": ["Ajouter ", ["server"], " directement à CCode"],
   "ec74b73b4c1ec2ac": "Sélectionnez une copie de travail pour gérer les serveurs MCP du projet.",
-  "c65a88308f12965f": "Gérez les serveurs que T3 Code fournit aux agents de cet environnement.",
+  "18b93c60e6798d96": "Gérez les serveurs que CCode fournit aux agents de cet environnement.",
   "b21ae89b8db62d94": "Gérez les serveurs de ce projet. Les serveurs de l’environnement se gèrent dans Tous les projets.",
   "c96676b91a44a629": "Aucun serveur configuré correspondant",
-  "0f8d5e1fe582d07b": "La passerelle MCP est désactivée. Activez-la dans Labs pour faire passer les serveurs HTTP compatibles par T3 Code.",
+  "d05c60d781e0eded": "La passerelle MCP est désactivée. Activez-la dans Labs pour faire passer les serveurs HTTP compatibles par CCode.",
   "d8d9ae318845db7b": "Désactiver le serveur",
   "ba844f3eedca1759": "Activer le serveur",
   "28ae21fe9fc01849": "Passerelle en pause",
@@ -24643,7 +24647,7 @@
   "42027e72b1198c0b": "Transport non pris en charge",
   "7ab5c5387feaa5bb": "Exécution directe",
   "cf3192fd04c44713": "Adresse incompatible avec la passerelle",
-  "0aed45eff8d8322a": "Dans T3",
+  "74218ed3c1d879ce": "Dans CCode",
   "003daae439262cf3": "Ajouter directement",
   "c0bfe9fb5b1a6799": "Appuyez sur Tab pour changer la destination de la citation. Appuyez sur F6 pour accéder à d’autres actions. Appuyez sur Entrée pour l’ajouter à un brouillon. Utilisez Maj+Entrée pour insérer un saut de ligne et Échap pour annuler.",
   "2c9688a7e941d0c6": "Copier la citation",
@@ -24668,7 +24672,7 @@
   ],
   "2d8fc41b08de2321": "Toutes les versions sur le site de l’éditeur",
   "aed47c56586f2114": "Aucune note n’a été publiée pour cette version.",
-  "49fc9f6e5c45abea": "Ce fournisseur ne publie pas de notes de version que T3 Code peut afficher ici.",
+  "57e890b8c2f7998b": "Ce fournisseur ne publie pas de notes de version que CCode peut afficher ici.",
   "5709a84aed704f96": "GitHub limite les requêtes de cette machine. Réessayez dans quelques minutes.",
   "33f241b3d3e49767": "Impossible d’accéder aux notes de version. Vérifiez la connexion et réessayez.",
   "f5633064cdca15d0": [
@@ -24706,7 +24710,7 @@
   "dfb34e51f71e4745": "Provisioning",
   "5cfa91623f32ca85": "Name matches multiple VMs",
   "4fe8634efd59c21d": "Unknown state",
-  "358aec093489df14": "T3-managed",
+  "713d6b636a0de74a": "CCode-managed",
   "02f0e4ed8556f2d7": "Adopted from Lume",
   "4ed1b808edcb98e4": "Discovered in Lume · Origin unknown",
   "eb3f20af03ddb206": ["Storage: ", ["location"]],
@@ -24731,8 +24735,8 @@
   "49224cf131525fac": ["Mark ", ["name"], " as a template?"],
   "c869073cb8609285": ["Keep ", ["name"], " as an ordinary VM?"],
   "8688504caad99fd9": "This permanently removes the VM and all files inside it. Confirm that no other tools or workflows need this VM.",
-  "a06bdd67a3a41f92": [
-    "T3 will permanently delete this VM and its files after ",
+  "2ca817f14b44dd79": [
+    "CCode will permanently delete this VM and its files after ",
     ["days"],
     " days, once it is shut down and idle. Use Keep VM before then to cancel. Choose this only for a VM you no longer need in other tools or workflows."
   ],
@@ -24749,7 +24753,7 @@
   "f94aa109be19f00c": "Keep VM",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
-  "2b012de0d31e90c2": "T3 starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from T3 later to return it to the discovered list and keep its files.",
+  "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
   "a9f4714fb7dff25b": "Fresh macOS install",
   "09b1b277a36296ff": "Create from template",
   "3346b10f676a4e07": "Clone an existing VM",
@@ -24861,5 +24865,67 @@
   "32026a9c9c11ae97": ["Retirer ", ["title"], " de la file d’attente"],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "20fa4654ec3986da": "Agents simultanés",
-  "0581f1c4e1a28ff5": "Chacun démarre quand un agent en cours termine."
+  "0581f1c4e1a28ff5": "Chacun démarre quand un agent en cours termine.",
+  "63353298239c0714": [["count"], " en attente"],
+  "80931f81f8cb97f5": ["En attente de #", ["number"]],
+  "3f9f972921a304c0": "En attente de la CI",
+  "c937504c427832eb": "En attente",
+  "3e1fa8fcca857517": [
+    "Depuis votre dernière lecture : ",
+    ["merged"],
+    " fusionnés · ",
+    ["running"],
+    " en cours · ",
+    ["failed"],
+    " en échec"
+  ],
+  "776ecc1d476e0113": "Décision retirée",
+  "bb564fe9cd9a68c6": "Décision ignorée",
+  "9306554bf666ffbb": "Décision répondue",
+  "5d7ab4378a9dede0": "Décision demandée",
+  "b1b2c1e7c1d52f8e": "Nouveautés depuis votre dernière lecture",
+  "5837c2b881a7ea69": "Prochaines actions",
+  "2a19390d9a37dec4": [["option"], " (recommandé)"],
+  "1794190073d02474": "Autre…",
+  "3c6f974e1c974ded": "Réponse personnalisée",
+  "e72fde0355deef79": "Envoyer la réponse",
+  "754d86e69b0674a2": "Marquer comme non lu à partir d’ici",
+  "6d92b479022389de": "Aller au premier message non lu",
+  "8b5fa8bd90596479": ["Réveil à ", ["time"]],
+  "cb4d9814141cfc5c": ["Réveil le ", ["date"]],
+  "0a2a3f2be1b9a934": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande vous attend"],
+        "other": [["count"], " demandes vous attendent"]
+      }
+    ]
+  ],
+  "6a3cc10368d86ce0": "Travail en cours",
+  "498919a0542a5d2b": "Objectif",
+  "35b5baf931896f8c": "Réduire les détails de l’activité",
+  "957f336e59850b94": "PR",
+  "c49ed20890ba60a9": "Déclencheurs",
+  "143ad3f714c79f2e": ["Intervalle de ", ["interval"]],
+  "0475363ab0dea4b0": "Nouveau",
+  "0ebba90105826ed0": "Corrections",
+  "c9d2cfa1416524bf": [
+    "Indiqué : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", CCode ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ]
 }

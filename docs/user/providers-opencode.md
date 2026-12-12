@@ -1,21 +1,21 @@
 # OpenCode
 
-Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in T3 Code. Install OpenCode on the server machine, enable it in **Settings → Providers** (see [provider setup](./install.md#providers)), then connect a model provider from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. T3 Code runs `opencode auth login` on the server and shows its terminal in the app. With an external **Server URL**, authenticate on that server instead; **Sign in** is hidden.
+Run OpenCode **1.14.19+** or **OpenCode 2.0.18+** in CCode. Install OpenCode on the server machine, enable it in **Settings → Providers** (see [provider setup](./install.md#providers)), then connect a model provider from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. CCode runs `opencode auth login` on the server and shows its terminal in the app. With an external **Server URL**, authenticate on that server instead; **Sign in** is hidden.
 
-OpenCode instances share one set of connected providers unless an instance sets its own `XDG_DATA_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
+OpenCode instances share one set of connected providers unless an instance sets its own `XDG_DATA_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; CCode has no sign-out for it.
 
 ## OpenCode 1.x vs. 2.x
 
-T3 Code detects your installed version automatically. OpenCode 1.x has **Limited support**.
+CCode detects your installed version automatically. OpenCode 1.x has **Limited support**.
 
-- OpenCode 2 ships as a separate package (`@opencode/cli`, e.g. `npm install -g @opencode/cli`). T3 Code's update button upgrades your installed package without switching 1.x to 2.x.
+- OpenCode 2 ships as a separate package (`@opencode/cli`, e.g. `npm install -g @opencode/cli`). CCode's update button upgrades your installed package without switching 1.x to 2.x.
 - Do not run 1.x and 2.x side by side on the same machine—OpenCode 2 converts the shared database on first run. Existing 1.x threads continue on 2.x.
 
 ## Local or external server
 
 - **Managed local server** (default): Leave **Server URL** empty. Uses your configured password, `OPENCODE_SERVER_PASSWORD`, or a generated password.
 - **External server**: Set **Server URL** and password in provider settings (does not forward local `OPENCODE_SERVER_PASSWORD`).
-- **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), T3 Code upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
+- **Updating a local service**: When **Server URL** points to a local OpenCode background service (using its exact host/port—`127.0.0.1` for `0.0.0.0`, `[::1]` for `[::]`, not `localhost`), CCode upgrades the CLI and restarts the service (interrupting active turns; configure service env vars with `opencode service set env <name> <value>`). Other external servers must be restarted manually.
 
 ## Compaction, approvals, and catalog refresh
 

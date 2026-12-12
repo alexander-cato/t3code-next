@@ -202,8 +202,14 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   if (runtime === "preparing" || runtime === "queued" || runtime === "starting") {
     return { phase: runtime } as const;
   }
-  if (chat.blockedOnThreadWait === true) return { phase: "agent-wait" } as const;
+  if (chat.blockedOnThreadWait === true && (chat.runningSubagentCount ?? 0) === 0) {
+    return { phase: "agent-wait" } as const;
+  }
   if (runtime === "running") return { phase: "working" } as const;
+  // A turn that ended on its own subagent or awaited command still has work running.
+  if (runtime === "idle" && chat.pendingBackgroundTasks.some(backgroundTaskRuns)) {
+    return { phase: "working" } as const;
+  }
   if (runtime === "failed") return { phase: "failed", detail: chat.runtime?.lastError } as const;
   if (ci !== undefined) return { phase: "ci", pr: ci } as const;
   if (pr?.snapshot?.mergeability === "conflicting" || pr?.watch?.conflicting === true) {
@@ -230,6 +236,12 @@ export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   if (runtime === "waiting" || isThreadWorking(chat)) return { phase: "waiting" } as const;
   if (chat.latestRun?.status === "completed") return { phase: "complete" } as const;
   return { phase: "idle" } as const;
+}
+
+// A subagent's child thread is never listed, so the parent stands for its run. Watches and
+// monitors wait on something outside.
+function backgroundTaskRuns(task: EnvironmentThreadShell["pendingBackgroundTasks"][number]) {
+  return task.kind === "subagent" || (task.kind === "command" && task.awaited === true);
 }
 
 export function liveThreadTaskStatus(chat: EnvironmentThreadShell | null | undefined) {
@@ -505,9 +517,14 @@ export function orchestratorProjectActivityOverflowLabel(count: number, m: M) {
   return m(msg`Show ${{ count }} more`);
 }
 
-export function orchestratorNeedsYouCount(count: number, m: M) {
+/** "2 chats need you" while each holds one request, else "3 requests need you". */
+export function orchestratorNeedsYouCount(count: number, m: M, chatCount = count) {
   return m(
-    msg`${plural({ count }, { one: part`${{ count }} chat needs you`, other: part`${{ count }} chats need you` })}`,
+    count === chatCount
+      ? msg`${plural({ count }, { one: part`${{ count }} chat needs you`, other: part`${{ count }} chats need you` })}`
+      : msg({
+          context: "requests waiting on the user across one or more chats",
+        })`${plural({ count }, { one: part`${{ count }} request needs you`, other: part`${{ count }} requests need you` })}`,
   );
 }
 
@@ -677,8 +694,14 @@ export function createOrchestratorRequestRowsAtom(input: {
             ? get(input.pendingRequestsAtom(target))
             : null;
         const runtimeRequest = source.source.pendingRuntimeRequest;
-        const privateRequest = runtimeRequest?.userOnly === true ? runtimeRequest : null;
-        const providerCount = (pending?.approvals.length ?? 0) + (pending?.userInputs.length ?? 0);
+        const privateRequest =
+          runtimeRequest?.userOnly === true && runtimeRequest.orchestratorDecision !== true
+            ? runtimeRequest
+            : null;
+        const decisions = pending?.userInputs.filter((request) => request.decisionCard) ?? [];
+        const decisionCount = Math.max(decisions.length, source.pendingDecisionCount ?? 0);
+        const providerCount =
+          (pending?.approvals.length ?? 0) + (pending?.userInputs.length ?? 0) - decisions.length;
         const first = pending?.approvals.length ? { phase: "approval" as const } : status;
         const userOnly = first.phase === "question" && privateRequest !== null;
         const hasSeparatePrivateCard =
@@ -697,7 +720,7 @@ export function createOrchestratorRequestRowsAtom(input: {
             first.phase === "plan"
               ? actionablePlanItemId(get(input.quietThreadAtom(target)))
               : (privateItem?.id ?? null),
-          requestCount: Math.max(1, providerCount + Number(hasSeparatePrivateCard)),
+          requestCount: Math.max(1, providerCount + decisionCount + Number(hasSeparatePrivateCard)),
           userOnly,
         });
       };
@@ -792,6 +815,8 @@ export function orchestratorHubChats(
       chats["needs-you"].push(host);
     } else if (state === "working" && ("pr" in status || status.phase === "agent-wait")) {
       chats.working.push(host);
+    } else if (status.phase === "checks-failed") {
+      chats.failed.push(host);
     }
   }
   if (standing) {
@@ -804,6 +829,35 @@ export function orchestratorHubChats(
   }
   return chats;
 }
+
+export type NeedsYouRequestShell = Pick<
+  EnvironmentThreadShell,
+  "hasPendingApprovals" | "pendingDecisionCount" | "pendingSubagentRequest"
+> & {
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+};
+
+/**
+ * The requests one chat holds for the user, as far as its shell tells: its decision cards, the
+ * approval or question the server surfaces besides them, and an agent's request it relays. A chat
+ * that needs the user for something else, such as a plan, counts once.
+ */
+export function chatNeedsYouRequestCount(chat: NeedsYouRequestShell): number {
+  const first = chat.source?.pendingRuntimeRequest;
+  // The server surfaces an approval before any question, so a decision card hides only a question.
+  const provider =
+    chat.hasPendingApprovals ||
+    (first?.kind === "user_input" && first.orchestratorDecision !== true);
+  return Math.max(
+    1,
+    (chat.pendingDecisionCount ?? 0) +
+      Number(provider) +
+      Number(chat.pendingSubagentRequest != null),
+  );
+}
+
+export const orchestratorNeedsYouRequestCount = (chats: ReadonlyArray<NeedsYouRequestShell>) =>
+  chats.reduce((total, chat) => total + chatNeedsYouRequestCount(chat), 0);
 
 /** One thing that wakes an orchestrator without the user: a schedule, webhook or watched PR. */
 export type OrchestratorSubscription =
@@ -846,7 +900,11 @@ export function orchestratorSubscriptions(input: {
 }
 
 export interface ProjectStanding {
-  /** Open chats by state. Settled and snoozed ones and the orchestrator's own chat are left out. */
+  /**
+   * Open chats by state. Settled and snoozed ones and the orchestrator's own chat are left out.
+   * `working` holds chats whose agent is still engaged, parked on a pull request watch included:
+   * see `isChatRunning`.
+   */
   readonly chats: Readonly<
     Record<Exclude<OrchestratorAgentState, "settled">, ReadonlyArray<EnvironmentThreadShell>>
   >;
@@ -858,6 +916,50 @@ export const projectStandingKey = (ref: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
 }) => `${ref.environmentId}:${ref.projectId}`;
+
+export function orchestratorCatchUpLabel(
+  host: EnvironmentThreadShell,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  owners: OrchestratorArrangement["ownerByThreadKey"],
+  previousVisit: string | null | undefined,
+  resolve: M,
+) {
+  if (previousVisit == null) return null;
+  const since = Date.parse(previousVisit);
+  let running = 0;
+  let failed = 0;
+  const merged = new Set<string>();
+  for (const thread of threads) {
+    const { environmentId, id } = thread;
+    if (
+      environmentId !== host.environmentId ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    )
+      continue;
+    const owner = owners.get(threadKey({ environmentId, threadId: id }));
+    if (
+      id !== host.id &&
+      (isOrchestratorThreadId(id) ||
+        !isListedThreadLineage(thread.lineage) ||
+        (owner?.projectId ?? thread.projectId) !== host.projectId)
+    )
+      continue;
+    if (id !== host.id && isChatRunning(thread)) running++;
+    if (
+      thread.latestRun?.status === "failed" &&
+      Date.parse(thread.latestRun.completedAt ?? "") > since
+    )
+      failed++;
+    for (const pr of visibleThreadPullRequests(thread.pullRequests ?? [])) {
+      if (pr.snapshot?.state === "merged" && Date.parse(pr.snapshot.mergedAt ?? "") > since)
+        merged.add(pr.url);
+    }
+  }
+  return resolve(
+    msg`Since you last read: ${{ merged: merged.size }} merged · ${{ running }} running · ${{ failed }} failed`,
+  );
+}
 
 /**
  * Where every project stands, from all of its chats and not only its orchestrator's agents. An
@@ -908,4 +1010,240 @@ export function projectStandings(
       standing.chats[state].push(thread);
   }
   return standings;
+}
+
+// Matches the card id in apps/server/src/peer/PeerLinkRequests.ts: the link tool returns at once.
+const LINK_REQUEST_ID_PREFIX = "turn-item:link-request:";
+
+/**
+ * Whether a provider turn runs for the chat now, rather than it waiting on something else. Its
+ * subagents count, as their threads are never listed; a linked environment lists its own run.
+ */
+export function isChatRunning(chat: EnvironmentThreadShell): boolean {
+  // A turn held on the user's approval or answer waits; an async question lets it work on.
+  const request = chat.source.pendingRuntimeRequest;
+  if (
+    chat.hasPendingApprovals ||
+    (request?.kind === "user_input" &&
+      request.blocking !== false &&
+      !request.id.startsWith(LINK_REQUEST_ID_PREFIX))
+  ) {
+    return false;
+  }
+  if (chat.blockedOnThreadWait === true) return (chat.runningSubagentCount ?? 0) > 0;
+  const runtime = chat.runtime?.status;
+  if (runtime === "idle") return chat.pendingBackgroundTasks.some(backgroundTaskRuns);
+  return (
+    runtime === "running" ||
+    runtime === "preparing" ||
+    runtime === "queued" ||
+    runtime === "starting"
+  );
+}
+
+/**
+ * What a project waits on while nothing runs; a number is a pull request's, and `wakeAt` the next
+ * run of a scheduled task bound to its orchestrator.
+ */
+export type ProjectWait = "ci" | "agent" | "other" | number | { readonly wakeAt: string };
+
+function projectWait(chat: EnvironmentThreadShell): ProjectWait {
+  const status = orchestratorChatStatus(chat);
+  if (status.phase === "ci") return "ci";
+  if ("pr" in status && status.pr !== undefined) return status.pr.number;
+  if (status.phase === "agent-wait") return "agent";
+  // The orchestrator watches its agents' pull requests, which are not its own.
+  for (const task of chat.pendingBackgroundTasks) {
+    if (task.kind === "monitor" && task.pullRequest !== undefined) {
+      return task.pullRequest.number;
+    }
+  }
+  return "other";
+}
+
+/**
+ * The one status a project's row shows, most pressing first. `idle` counts finished chats still
+ * open for the user to check. Waiting on a pull request, CI or another agent is never working.
+ */
+export type ProjectRowStatus =
+  | {
+      readonly kind: Exclude<OrchestratorAgentState, "settled">;
+      readonly count: number;
+    }
+  | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
+  | { readonly kind: "quiet"; readonly activeAt: string };
+
+const PROJECT_ROW_COUNTED_STATES = ["needs-you", "failed", "working", "idle"] as const;
+
+/**
+ * The orchestrator's own chat is not in the standing, so it is passed here; its finished turn
+ * counts only until it is read. The row sums up the Hub: each chat counts where the Hub lists it,
+ * and a snoozed orchestrator chat, which the Hub leaves out, counts for nothing.
+ */
+export function projectRowStatus(
+  standing: ProjectStanding | undefined,
+  own: { readonly shell: EnvironmentThreadShell; readonly unread: boolean } | null,
+  viewer: {
+    readonly canWriteSourceControl: boolean;
+    /** The orchestrator's next scheduled wake, which alone makes the project wait. */
+    readonly nextWakeAt?: string | undefined;
+  },
+): ProjectRowStatus | null {
+  const hubBucket = (chat: EnvironmentThreadShell) =>
+    orchestratorHubBucket(orchestratorChatStatus(chat), viewer.canWriteSourceControl);
+  const chats: Record<keyof ProjectStanding["chats"], EnvironmentThreadShell[]> = {
+    "needs-you": [],
+    working: [],
+    failed: [],
+    idle: [],
+  };
+  for (const rows of Object.values(standing?.chats ?? {})) {
+    for (const chat of rows) chats[hubBucket(chat)].push(chat);
+  }
+  const host = own === null ? null : orchestratorHubHost(own.shell);
+  const hostStatus = host === null ? null : orchestratorChatStatus(host);
+  const hostBucket =
+    hostStatus === null ? null : orchestratorHubBucket(hostStatus, viewer.canWriteSourceControl);
+  let ownState = host === null ? null : orchestratorAgentState({ settled: false }, host);
+  // The Hub's own reading of the orchestrator's chat wins: a request for the user, or its pull
+  // request's failed checks, even while it watches that pull request.
+  if (hostBucket === "needs-you") ownState = "needs-you";
+  else if (hostStatus?.phase === "checks-failed") ownState = "failed";
+  // A chat whose agent stopped but whose pull request still waits on CI, review or a merge is in
+  // progress for the Hub; it waits rather than runs. The Hub lists the orchestrator itself only
+  // for such a wait on its own pull request or another agent.
+  const inProgress = [...chats.working];
+  if (
+    host !== null &&
+    (ownState === "working" ||
+      (ownState === "idle" &&
+        hostBucket === "working" &&
+        hostStatus !== null &&
+        ("pr" in hostStatus || hostStatus.phase === "agent-wait")))
+  ) {
+    inProgress.push(host);
+  }
+  const running = inProgress.filter(isChatRunning);
+  const counts = {
+    "needs-you":
+      orchestratorNeedsYouRequestCount(chats["needs-you"]) +
+      (host !== null && ownState === "needs-you" ? chatNeedsYouRequestCount(host) : 0),
+    failed: chats.failed.length + Number(ownState === "failed"),
+    working: running.length,
+    // Its unread finished turn comes first, whether or not it then watches a pull request.
+    idle:
+      chats.idle.length +
+      Number(
+        host !== null &&
+          own?.unread === true &&
+          (ownState === "idle" || (ownState === "working" && !isChatRunning(host))),
+      ),
+  };
+  for (const kind of PROJECT_ROW_COUNTED_STATES) {
+    if (counts[kind] > 0) return { kind, count: counts[kind] };
+  }
+  const waiting = inProgress.filter((chat) => !running.includes(chat));
+  if (waiting[0] !== undefined) {
+    return { kind: "waiting", count: waiting.length, wait: projectWait(waiting[0]) };
+  }
+  // A wake that already passed is a run in flight or a stale list, not something to wait for.
+  if (
+    viewer.nextWakeAt !== undefined &&
+    !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))
+  ) {
+    return { kind: "waiting", count: 1, wait: { wakeAt: viewer.nextWakeAt } };
+  }
+  const activeAt = [standing?.lastActiveAt, host?.latestRun?.completedAt]
+    .filter((at) => at != null)
+    .sort()
+    .at(-1);
+  return activeAt === undefined ? null : { kind: "quiet", activeAt };
+}
+
+// Intl formatters are slow to build on Hermes, so each is made once.
+const wakeFormats: Partial<Record<WakeLabelForm | "today", Intl.DateTimeFormat>> = {};
+const WAKE_FORMAT_OPTIONS = {
+  today: { hour: "numeric", minute: "2-digit" },
+  short: { month: "short", day: "numeric" },
+  dated: { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+  exact: { dateStyle: "full", timeStyle: "short" },
+} as const satisfies Record<WakeLabelForm | "today", Intl.DateTimeFormatOptions>;
+
+/**
+ * How a wake on a later day reads: `short` names the day for a narrow row, `dated` adds the time
+ * where the row has room, and `exact` spells out both for a tooltip and screen readers.
+ */
+export type WakeLabelForm = "short" | "dated" | "exact";
+
+const wakeFormat = (form: WakeLabelForm | "today") =>
+  (wakeFormats[form] ??= new Intl.DateTimeFormat(undefined, WAKE_FORMAT_OPTIONS[form]));
+
+const isToday = (at: Date) =>
+  at.toDateString() === DateTime.toDate(DateTime.nowUnsafe()).toDateString();
+
+function projectWakeLabel(wakeAt: string, m: M, form: WakeLabelForm): string {
+  const at = DateTime.toDate(DateTime.makeUnsafe(wakeAt));
+  if (form !== "exact" && isToday(at)) {
+    return m(
+      msg({
+        context: "a project waits for its orchestrator's scheduled wake today, at a time",
+      })`Wakes ${{
+        time: wakeFormat("today").format(at),
+      }}`,
+    );
+  }
+  return m(
+    msg({
+      context: "a project waits for its orchestrator's scheduled wake on a later day",
+    })`Wakes ${{
+      date: wakeFormat(form).format(at),
+    }}`,
+  );
+}
+
+/**
+ * The full local day and time of a wake the row shortens to its day, for a tooltip and screen
+ * readers; null when the row already shows all of it.
+ */
+export function projectWaitingExactLabel(
+  status: Extract<ProjectRowStatus, { kind: "waiting" }>,
+  m: M,
+): string | null {
+  const { count, wait } = status;
+  if (count > 1 || typeof wait !== "object") return null;
+  return isToday(DateTime.toDate(DateTime.makeUnsafe(wait.wakeAt)))
+    ? null
+    : projectWakeLabel(wait.wakeAt, m, "exact");
+}
+
+/** "Waiting on CI", "Waiting on #3", "Wakes 14:30", or "2 waiting". */
+export function projectWaitingLabel(
+  status: Extract<ProjectRowStatus, { kind: "waiting" }>,
+  m: M,
+  wakeForm: Exclude<WakeLabelForm, "exact"> = "short",
+): string {
+  const { count, wait } = status;
+  if (count > 1) {
+    return m(
+      msg({
+        context: "how many of a project's chats wait on CI, a pull request or another agent",
+      })`${plural({ count }, { one: part`${{ count }} waiting`, other: part`${{ count }} waiting` })}`,
+    );
+  }
+  if (typeof wait === "object") return projectWakeLabel(wait.wakeAt, m, wakeForm);
+  if (typeof wait === "number") {
+    return m(
+      msg({ context: "a project waits on a pull request, by number" })`Waiting on #${{
+        number: wait,
+      }}`,
+    );
+  }
+  switch (wait) {
+    case "ci":
+      return m(msg({ context: "a project waits for its CI checks" })`Waiting on CI`);
+    case "agent":
+      return m(STATUS_COPY["agent-wait"]);
+    case "other":
+      return m(STATUS_COPY.waiting);
+  }
 }

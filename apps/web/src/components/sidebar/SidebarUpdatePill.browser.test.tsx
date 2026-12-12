@@ -5,6 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
+import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
@@ -155,5 +156,44 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("SidebarUpdateReleaseNotes", () => {
+  it("shows one line per merged PR grouped under type headings", async () => {
+    const update = nightlyUpdate([
+      {
+        version: "0.0.50-nightly.2",
+        items: [
+          "Add a template gallery",
+          "Repair the sidebar",
+          "Cut startup work",
+          "Record the build stamp",
+        ],
+        sections: [
+          { kind: "new", items: ["Add a template gallery"] },
+          { kind: "fixes", items: ["Repair the sidebar"] },
+          { kind: "performance", items: ["Cut startup work"] },
+          { kind: "other", items: ["Record the build stamp"] },
+        ],
+        totalItems: 4,
+      },
+    ]);
+    await using screen = await render(
+      <SidebarUpdateReleaseNotes shell={undefined} state={update} />,
+    );
+
+    for (const heading of ["New", "Fixes", "Performance", "Other"]) {
+      await expect.element(screen.getByRole("heading", { name: heading })).toBeVisible();
+    }
+    for (const item of [
+      "Add a template gallery",
+      "Repair the sidebar",
+      "Cut startup work",
+      "Record the build stamp",
+    ]) {
+      await expect.element(screen.getByText(item)).toBeVisible();
+    }
+    expect(screen.container.querySelectorAll("li")).toHaveLength(4);
   });
 });

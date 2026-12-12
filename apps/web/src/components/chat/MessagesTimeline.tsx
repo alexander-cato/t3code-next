@@ -3,6 +3,14 @@ import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
+import {
+  createMessageReadReporter,
+  isExplicitThreadUnread,
+  isUnreadHistoryMissing,
+  isUnreadMessage,
+  messageReadTarget,
+  unreadGapBefore,
+} from "@t3tools/client-runtime/state/thread-visits";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -29,9 +37,11 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
+  type CommandId,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2ThreadReadPosition,
   type RunAttemptId,
   type ServerProviderSkill,
   type RunId,
@@ -69,6 +79,7 @@ import {
   LegendList,
   type LegendListRef,
   type MaintainScrollAtEndOptions,
+  type OnViewableItemsChanged,
 } from "@legendapp/list/react";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
@@ -258,6 +269,8 @@ export interface MessagesTimelineHistoryControls {
   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
 
+const READ_VIEWABILITY_CONFIG = { viewAreaCoveragePercentThreshold: 20 };
+
 interface MessagesTimelineProps {
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
@@ -300,6 +313,12 @@ interface MessagesTimelineProps {
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
+  readWindow?: {
+    readonly since: string | null | undefined;
+    readonly position: OrchestrationV2ThreadReadPosition | undefined;
+    readonly resetId: CommandId | undefined;
+    readonly enabled: boolean;
+  };
   latestRun: TimelineLatestRun | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
@@ -437,6 +456,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   awaitingRequestId = null,
   listRef,
   timelineEntries,
+  readWindow,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -650,7 +670,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  const explicitReadAnchor = readWindow?.position?.before ? readWindow.position : undefined;
+  const readBoundaryEntry = explicitReadAnchor
+    ? timelineEntries.find(
+        (entry) =>
+          entry.kind === "message" && entry.projectedItem?.item.id === explicitReadAnchor.itemId,
+      )
+    : undefined;
+  const revealedMessageId =
+    (readBoundaryEntry?.kind === "message" ? readBoundaryEntry.message.id : null) ??
+    citationRequest?.citation.messageId ??
+    null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
@@ -728,10 +758,28 @@ const ConversationTimeline = memo(function ConversationTimeline({
       );
     }
   }
-  const visibleExpandedRunIds =
+  const findExpandedRunIds =
     !activeFindRunId || paintedExpandedRunIds.has(activeFindRunId)
       ? paintedExpandedRunIds
       : new Set(paintedExpandedRunIds).add(activeFindRunId);
+  const readBoundaryRunId = readBoundaryEntry
+    ? (
+        findFoldRunIds ??
+        timelineTurnFoldRunIdsByEntryId({
+          timelineEntries,
+          latestRun,
+          runningRunId,
+          isWorking,
+          runlessWorkActive,
+          toolCallVisibility,
+          revealedMessageId,
+        })
+      ).get(readBoundaryEntry.id)
+    : undefined;
+  const visibleExpandedRunIds =
+    readBoundaryRunId !== undefined && !findExpandedRunIds.has(readBoundaryRunId)
+      ? new Set(findExpandedRunIds).add(readBoundaryRunId)
+      : findExpandedRunIds;
 
   const activeFindAttemptId = activeFindMatch
     ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id
@@ -745,10 +793,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
       );
     }
   }
-  const visibleExpandedAttemptIds =
+  const findExpandedAttemptIds =
     activeFindAttemptId && !paintedExpandedAttemptIds.has(activeFindAttemptId)
       ? new Set(paintedExpandedAttemptIds).add(activeFindAttemptId)
       : paintedExpandedAttemptIds;
+  const readBoundaryAttemptId = readBoundaryEntry?.attempt?.id;
+  const visibleExpandedAttemptIds =
+    readBoundaryAttemptId !== undefined && !findExpandedAttemptIds.has(readBoundaryAttemptId)
+      ? new Set(findExpandedAttemptIds).add(readBoundaryAttemptId)
+      : findExpandedAttemptIds;
 
   const isVisiblePendingApproval = (approval: PendingApproval) =>
     !heldApprovalRequestIds?.has(approval.requestId);
@@ -1671,6 +1724,206 @@ const ConversationTimeline = memo(function ConversationTimeline({
             />
           ))
       : null;
+  const visit = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const markUnread = useAtomCommand(threadEnvironment.markUnread);
+  const readThreadRef = parseScopedThreadKey(listIdentityKey);
+  const submitRead = useStableCallback(
+    async (
+      threadRef: NonNullable<typeof readThreadRef>,
+      target: NonNullable<ReturnType<typeof messageReadTarget>>,
+      resetId?: CommandId,
+    ) => {
+      const result = await visit({
+        environmentId: threadRef.environmentId,
+        input: {
+          threadId: threadRef.threadId,
+          visitedAt: target.at,
+          read: { itemId: target.itemId, ...(resetId === undefined ? {} : { resetId }) },
+        },
+      });
+      return result._tag === "Success";
+    },
+  );
+  const makeReader = () => ({
+    key: listIdentityKey,
+    reporter: createMessageReadReporter((target, resetId) =>
+      readThreadRef === null ? Promise.resolve(false) : submitRead(readThreadRef, target, resetId),
+    ),
+  });
+  const [readController, setReadController] = useState(makeReader);
+  if (readController.key !== listIdentityKey) setReadController(makeReader());
+  const reader = readController.reporter;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recycled timeline can receive a different thread's read sequence
+  useEffect(() => () => reader.finish(), [reader]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard pending visibility receipts when a timeline is hidden or replaced
+  useEffect(() => {
+    if (!readWindow?.enabled) {
+      reader.pause();
+      reader.flush();
+    }
+  }, [readWindow?.enabled, reader]);
+  const explicitlyUnreadRun =
+    readWindow?.position === undefined &&
+    isExplicitThreadUnread(readWindow?.since, latestRun?.completedAt)
+      ? latestRun?.runId
+      : undefined;
+  const targets = new Map(
+    rows.flatMap((row) => {
+      const target =
+        row.kind === "message" ? messageReadTarget(row.projectedItem, row.createdAt) : undefined;
+      return target === undefined ? [] : [[row.id, target] as const];
+    }),
+  );
+  const unreadRows = rows.filter((row) => {
+    const target = targets.get(row.id);
+    return (
+      target !== undefined &&
+      readWindow !== undefined &&
+      ((explicitlyUnreadRun !== undefined &&
+        row.kind === "message" &&
+        row.message.runId === explicitlyUnreadRun) ||
+        isUnreadMessage(target, readWindow.position, readWindow.since))
+    );
+  });
+  const unreadIds = new Set(unreadRows.map((row) => row.id));
+  const unreadEntry = unreadRows[0];
+  const readAnchor = readWindow?.position;
+  const gapBeforeUnread = unreadGapBefore(
+    historyControls?.gaps,
+    readAnchor?.ordinal,
+    unreadEntry ? targets.get(unreadEntry.id) : undefined,
+  );
+  const readAnchorMissing =
+    readWindow !== undefined &&
+    isUnreadHistoryMissing(
+      historyControls?.hasMoreHistory === true,
+      readWindow,
+      targets.values().next().value,
+    );
+  const [pendingUnreadJump, setPendingUnreadJump] = useState<string | null>(null);
+  const [firstUnreadVisible, setFirstUnreadVisible] = useState<string | null>(null);
+  const viewedRows = useRef<ReadonlySet<string>>(new Set());
+  const [engaged, setEngaged] = useState(() => ({
+    key: listIdentityKey,
+    resetId: readWindow?.resetId,
+  }));
+  if (engaged.key !== listIdentityKey)
+    setEngaged({ key: listIdentityKey, resetId: readWindow?.resetId });
+  const resetBlocked = engaged.key === listIdentityKey && engaged.resetId !== readWindow?.resetId;
+  const sampleReadVisibility = useStableCallback(() => {
+    const visible = viewedRows.current;
+    const viewport = listRef.current?.getScrollableNode()?.getBoundingClientRect();
+    const state = listRef.current?.getState();
+    const rowTopVisible = (row: MessagesTimelineRow) => {
+      if (viewport === undefined || state === undefined || !visible.has(row.id)) return false;
+      const element: HTMLElement | undefined = state.elementAtIndex(rows.indexOf(row)) ?? undefined;
+      const top = element?.getBoundingClientRect().top;
+      return top !== undefined && top >= viewport.top - 1 && top < viewport.bottom;
+    };
+    const firstVisible = unreadEntry !== undefined && rowTopVisible(unreadEntry);
+    setFirstUnreadVisible(firstVisible ? unreadEntry.id : null);
+    let target: ReturnType<typeof messageReadTarget>;
+    if (
+      readWindow?.enabled &&
+      !restoringThreadPosition &&
+      !syncing &&
+      !readAnchorMissing &&
+      !resetBlocked
+    ) {
+      const earned = reader.earnedOrdinal(readWindow.resetId) ?? -Infinity;
+      for (const row of unreadRows) {
+        if ((targets.get(row.id)?.ordinal ?? Infinity) <= earned) continue;
+        if (
+          unreadGapBefore(
+            historyControls?.gaps,
+            Math.max(readAnchor?.ordinal ?? -Infinity, earned),
+            targets.get(row.id),
+          )
+        )
+          break;
+        if (!rowTopVisible(row) || (row.kind === "message" && row.message.streaming)) break;
+        target = targets.get(row.id);
+      }
+      const last = rows.find(
+        (row) =>
+          targets.get(row.id)?.itemId === readAnchor?.itemId &&
+          row.kind === "message" &&
+          row.message.runId === latestRun?.runId,
+      );
+      if (
+        target === undefined &&
+        last !== undefined &&
+        visible.has(last.id) &&
+        latestRun?.completedAt
+      ) {
+        const point = targets.get(last.id);
+        if (point !== undefined) target = { ...point, completedAt: latestRun.completedAt };
+      }
+    }
+    reader.observe(target, readWindow?.resetId);
+  });
+  const onReadViewability: OnViewableItemsChanged<MessagesTimelineRow> = useStableCallback(
+    ({ viewableItems }) => {
+      viewedRows.current = new Set(viewableItems.map((token) => token.key));
+      sampleReadVisibility();
+    },
+  );
+  const handleReadScroll = () => {
+    handleScroll();
+    if (unreadEntry !== undefined) sampleReadVisibility();
+  };
+  const unlockReadReset = () => {
+    if (resetBlocked) setEngaged({ key: listIdentityKey, resetId: readWindow?.resetId });
+  };
+  const firstUnreadId = unreadEntry?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recheck measured rows when focus, streaming or a server receipt changes without scrolling
+  useEffect(() => {
+    const frame = requestAnimationFrame(sampleReadVisibility);
+    return () => cancelAnimationFrame(frame);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the observer can stay still while the visible read boundary changes
+    firstUnreadId,
+    readWindow?.enabled,
+    readWindow?.resetId,
+    resetBlocked,
+    latestRun?.completedAt,
+    restoringThreadPosition,
+    syncing,
+    sampleReadVisibility,
+  ]);
+  const jumpToUnread = () => {
+    if (readAnchorMissing) {
+      setPendingUnreadJump(listIdentityKey);
+      historyControls?.onLoadEarlier(readAnchor?.itemId);
+      return;
+    }
+    if (gapBeforeUnread !== undefined) {
+      setPendingUnreadJump(listIdentityKey);
+      void historyControls?.onLoadGap?.(gapBeforeUnread.seamItemId);
+      return;
+    }
+    if (unreadEntry === undefined) return;
+    unlockReadReset();
+    const index = rows.indexOf(unreadEntry);
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index,
+      animated: false,
+      viewPosition: 0,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  const landUnreadJump = useEffectEvent(() => {
+    setPendingUnreadJump(null);
+    jumpToUnread();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lands a jump after its bounded history page has rendered
+  useEffect(() => {
+    if (pendingUnreadJump !== listIdentityKey || readAnchorMissing || gapBeforeUnread !== undefined)
+      return;
+    const frame = requestAnimationFrame(landUnreadJump);
+    return () => cancelAnimationFrame(frame);
+  }, [pendingUnreadJump, listIdentityKey, readAnchorMissing, gapBeforeUnread]);
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
@@ -1683,12 +1936,38 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <div
           ref={observeLaneWidth}
           // An HTML preview can run wider than this lane, which stays the chat column's width.
-          className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
+          className={cn(
+            "chat-content-lane group/read-message",
+            item.kind !== "html-render" && "overflow-x-clip",
+            unreadIds.has(item.id) && "border-l-2 border-warning/30 pl-2",
+          )}
           data-timeline-root="true"
         >
+          {item.id === unreadEntry?.id ? (
+            <div className="mb-2 border-warning/40 border-b pb-1 font-medium text-warning text-xs">
+              <T>New since you last read</T>
+            </div>
+          ) : null}
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
+          {canOperateThread && readThreadRef && targets.has(item.id) ? (
+            <button
+              type="button"
+              className="mb-1 text-muted-foreground text-xs opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/read-message:opacity-100"
+              onClick={() => {
+                const target = targets.get(item.id);
+                if (target === undefined) return;
+                reader.reset();
+                void markUnread({
+                  environmentId: readThreadRef.environmentId,
+                  input: { threadId: readThreadRef.threadId, fromItemId: target.itemId },
+                });
+              }}
+            >
+              <T>Mark unread from here</T>
+            </button>
+          ) : null}
         </div>
       </div>
     </TimelineRowCtx>
@@ -1699,6 +1978,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    unreadEntryId: unreadEntry?.id,
+    readPosition: readWindow?.position,
   };
   const timelineListFooter = (
     <TimelineListFooter
@@ -1765,6 +2046,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
             data-assistant-citation-viewport="true"
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
+            onWheelCapture={unlockReadReset}
+            onTouchMoveCapture={unlockReadReset}
+            onKeyDownCapture={(event) => {
+              if (
+                ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
+              ) {
+                unlockReadReset();
+              }
+            }}
           >
             {(onCiteAssistantText ||
               onAskAssistantTextInSideChat ||
@@ -1789,6 +2079,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}
+              viewabilityConfig={READ_VIEWABILITY_CONFIG}
+              onViewableItemsChanged={onReadViewability}
               estimatedItemSize={90}
               initialScrollAtEnd={
                 !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
@@ -1818,7 +2110,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   : maintainVisibleContentPosition
               }
               maintainScrollAtEndThreshold={1}
-              onScroll={handleScroll}
+              onScroll={handleReadScroll}
               onItemSizeChanged={scheduleMinimapRefresh}
               onMetricsChange={handleListMetricsChange}
               // Keyboard scrolling only moves the focused element; F6 and clicks land here.
@@ -1839,6 +2131,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
+            {readAnchorMissing ||
+            gapBeforeUnread !== undefined ||
+            (unreadEntry && (resetBlocked || firstUnreadVisible !== unreadEntry.id)) ? (
+              <button
+                type="button"
+                className="absolute top-2 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-background px-3 py-1 text-xs shadow-sm hover:bg-muted"
+                onClick={jumpToUnread}
+                disabled={historyLoading}
+              >
+                <T>Jump to first unread</T>
+              </button>
+            ) : null}
             <TimelineMinimap
               items={minimapItems}
               hasPersistentGutter={minimapHasPersistentGutter}

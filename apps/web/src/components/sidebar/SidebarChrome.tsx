@@ -28,9 +28,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { desktopForkIdentity } from "@t3tools/shared/desktopForkIdentity";
 import { APP_BASE_NAME } from "../../branding";
-import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -51,6 +49,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { needsYouRequestCount } from "../../needsYou";
 import { useNeedsYouQueue } from "./SidebarNeedsYou";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -186,7 +185,7 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
+        <SidebarBrandMark />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -280,29 +279,13 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
       )}
       to="/"
     >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
+      <SidebarBrandMark />
     </Link>
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
-  if (APP_BASE_NAME === desktopForkIdentity.baseName) {
-    return <span className="truncate text-sm font-medium tracking-tight">{APP_BASE_NAME}</span>;
-  }
-  return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
-    </span>
-  );
+function SidebarBrandMark() {
+  return <span className="truncate text-sm font-medium tracking-tight">{APP_BASE_NAME}</span>;
 }
 
 const NON_THREAD_DESTINATION_PATHS = new Set([
@@ -399,7 +382,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const needsYouCount = useNeedsYouQueue().length;
+  const needsYouCount = needsYouRequestCount(useNeedsYouQueue());
   const tooltipSide = isMobile ? "bottom" : "right";
 
   const closeMobileSidebar = () => {

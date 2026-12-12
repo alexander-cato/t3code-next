@@ -670,6 +670,7 @@ export function CommandPalette(props: {
           threadId: thread.id,
           visitedAt: thread.updatedAt,
           opened: true,
+          openOnly: true,
           searchQuery: pickedQuery(query),
         },
       });

@@ -705,6 +705,12 @@ function itemSummary(
     case "approval_request":
       return resolve(msg("Approval requested"));
     case "user_input_request":
+      if (item.decisionCard !== undefined) {
+        if (item.decisionCard.withdrawn) return resolve(msg("Decision withdrawn"));
+        if (item.status === "cancelled") return resolve(msg("Decision dismissed"));
+        if (item.questionAnswer) return resolve(msg("Decision answered"));
+        return resolve(msg("Decision requested"));
+      }
       return resolve(msg("Input requested"));
     case "checkpoint":
       return resolve(msg("Checkpoint captured"));
@@ -725,7 +731,7 @@ function itemSummary(
     case "secret_request":
       return item.label;
     case "feedback_request":
-      return resolve(msg("Feedback for the T3 team"));
+      return resolve(msg("Feedback about CCode"));
     case "handoff_request":
       return resolve(msg("Move this thread"));
     case "link_request":

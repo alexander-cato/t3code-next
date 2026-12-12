@@ -326,13 +326,13 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
           case "close":
             return "This thread's session on the virtual machine was closed. Call device_open again to keep using it.";
           default:
-            return "Open this virtual machine in the thread before controlling it. Sessions are per thread and end when T3 Code restarts.";
+            return "Open this virtual machine in the thread before controlling it. Sessions are per thread and end when CCode restarts.";
         }
       case "busy":
         return "A virtual machine operation is already running.";
       case "source-running":
         if (this.operation === "adopt")
-          return "Shut this VM down in Lume first. T3 gives the guest its access token when it starts the VM.";
+          return "Shut this VM down in Lume first. CCode gives the guest its access token when it starts the VM.";
         return "Suspend the source VM before cloning it. A clone copies the source's disk, which must not change during the copy.";
       case "inventory-changed":
         return "Lume could not verify the same unique VM. Refresh the VM list and select it again.";
@@ -387,7 +387,7 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
         return "Cua returned an unsupported response. Update Cua and try again.";
       case "storage":
         if (this.operation === "adopted-registry")
-          return "T3 could not read which VMs were added from Lume (virtual-machines/adopted.json in its data folder), so it deletes and adds no VMs. Fix or restore that file, then restart T3.";
+          return "CCode could not read which VMs were added from Lume (virtual-machines/adopted.json in its data folder), so it deletes and adds no VMs. Fix or restore that file, then restart CCode.";
         return "Virtual machine settings could not be saved.";
     }
   }

@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -127,7 +128,13 @@ export class Runs extends Context.Service<
   }
 >()("t3/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+export type InStep =
+  | KeyValues
+  | Signals
+  | Runs
+  | WorkflowForge
+  | StepReferences
+  | FileSystem.FileSystem;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -225,6 +232,7 @@ export const forStep = (
   keyValues: KeyValues["Service"],
   link: EngineLink["Service"],
   forge: WorkflowForge["Service"],
+  fileSystem: FileSystem.FileSystem,
   runId: string,
   name: string,
 ): Context.Context<InStep> => {
@@ -232,6 +240,7 @@ export const forStep = (
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
+    Context.add(FileSystem.FileSystem, fileSystem),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
       Signals,

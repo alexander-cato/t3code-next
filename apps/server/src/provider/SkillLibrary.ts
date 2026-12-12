@@ -618,7 +618,7 @@ const make = Effect.gen(function* () {
     if (state === "external") {
       return yield* fail(
         "not-owned",
-        `${target.displayName} has its own '${name}' at ${path.join(target.directory, name)}. T3 Code leaves it alone.`,
+        `${target.displayName} has its own '${name}' at ${path.join(target.directory, name)}. CCode leaves it alone.`,
       );
     }
     if (enabled && state === "off") {
@@ -1055,7 +1055,7 @@ const make = Effect.gen(function* () {
 
   const importSkillsManager = Effect.fnUntraced(function* (snapshot: Scan) {
     if (snapshot.hasManifest) {
-      return yield* fail("already-exists", "This catalog already has T3 Code's skill settings.");
+      return yield* fail("already-exists", "This catalog already has CCode's skill settings.");
     }
     const exported = yield* readSkillsManagerExport(snapshot.catalogDirectory, KNOWN_TARGET_IDS);
     if (Option.isNone(exported)) {

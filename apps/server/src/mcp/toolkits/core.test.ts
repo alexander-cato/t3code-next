@@ -5,7 +5,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  type ChatAttachment,
   ChatImageAttachment,
+  ChatFileAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   CommandId,
   EnvironmentId,
   NodeId,
@@ -22,9 +25,11 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Schema from "effect/Schema";
+import * as FileSystem from "effect/FileSystem";
 import { McpAttachmentInput } from "./attachment/input.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
@@ -42,6 +47,11 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import type { ProjectionRecordFilter } from "../../orchestration-v2/ProjectionStore.ts";
+import * as ResourceCleanup from "../../orchestration-v2/ResourceCleanupService.ts";
+import * as DeviceService from "../../device/DeviceService.ts";
+import * as PreviewManager from "../../preview/Manager.ts";
+import * as TerminalManager from "../../terminal/Manager.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -420,7 +430,7 @@ it("keeps MCP preference output allowlisted and Unicode-bounded", () => {
   });
 });
 
-it.effect("resolves reused attachment references from stored metadata", () =>
+it.effect("pins a target thread's attachment reference to its stored metadata", () =>
   Effect.gen(function* () {
     const stored = ChatImageAttachment.make({
       type: "image",
@@ -442,15 +452,222 @@ it.effect("resolves reused attachment references from stored metadata", () =>
       name: "changed.jpg",
       mimeType: "image/jpeg",
       sizeBytes: 99,
+      source: stored.source,
     });
-    const result = yield* AttachmentHandlers.resolveAttachmentReferences([forged], [stored]);
+    const target = ThreadId.make("target-thread");
+    const threads = {
+      getThreadShell: () => Effect.succeed(McpToolAccessTestkit.liveThreadShell(target)),
+      getThreadRecords: () =>
+        Effect.succeed({
+          thread: McpToolAccessTestkit.liveThreadShell(target),
+          messages: [{ attachments: [stored] }],
+        }),
+    } as unknown as ThreadManagement.ThreadManagementService["Service"];
+    const result = yield* AttachmentHandlers.resolveRequestedAttachments({
+      requested: [forged],
+      targetThreadId: target,
+      callerThreadId: undefined,
+      threads,
+    });
     expect(result).toEqual([stored]);
-    const failure = yield* AttachmentHandlers.resolveAttachmentReferences(
-      [{ ...forged, id: "other-image" }],
-      [stored],
-    ).pipe(Effect.flip);
-    expect(failure.code).toBe("invalid_request");
-  }),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-pin-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);
+
+const forwardedPng = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+const userScreenshot = ChatImageAttachment.make({
+  type: "image",
+  id: "mcp-core-thread-0f8fad5b-d9cb-469f-a165-70867728950e",
+  name: "checkout.png",
+  mimeType: "image/png",
+  sizeBytes: forwardedPng.byteLength,
+});
+const workerScreenshot = ChatImageAttachment.make({
+  ...userScreenshot,
+  id: "worker-thread-7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  name: "worker.png",
+});
+
+const oversizedFile = ChatFileAttachment.make({
+  type: "file",
+  id: "worker-thread-5905b738-7bbc-4f87-8c3c-a98ca57fcf78",
+  name: "large.pdf",
+  mimeType: "application/pdf",
+  sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1,
+});
+
+const sent: Array<ReadonlyArray<ChatAttachment>> = [];
+const forwardingShell = (id: ThreadId) =>
+  id === "missing-thread"
+    ? null
+    : id === "deleted-thread"
+      ? {
+          ...McpToolAccessTestkit.liveThreadShell(id),
+          deletedAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+        }
+      : McpToolAccessTestkit.liveThreadShell(id);
+const heldBy: Record<string, ReadonlyArray<ChatAttachment>> = {
+  "mcp-core-thread": [userScreenshot],
+  "worker-thread": [workerScreenshot, oversizedFile],
+  // A deleted thread's rows stay until purge. Simulate deletion between the shell and records reads.
+  "deleted-thread": [userScreenshot],
+};
+const forwardingThreadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+  getThreadShell: (id) =>
+    Effect.succeed(
+      id === "deleted-thread" ? McpToolAccessTestkit.liveThreadShell(id) : forwardingShell(id),
+    ),
+  getProjectThreadRecords: ({ threadId }) =>
+    Effect.succeed(
+      McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(threadId)),
+    ),
+  getThreadRecords: ((id: ThreadId, _fields: unknown, filter?: ProjectionRecordFilter) =>
+    Effect.succeed({
+      thread: forwardingShell(id),
+      messages: [
+        {
+          attachments: (heldBy[id] ?? []).filter((attachment) =>
+            filter?.messageAttachmentIds?.includes(attachment.id),
+          ),
+        },
+      ],
+    })) as never,
+  sendToThread: (input) =>
+    Effect.sync(() => {
+      sent.push(input.attachments);
+      return {
+        message: { attachments: input.attachments },
+        run: { id: RunId.make("run:forwarded"), status: "running" },
+      } as never;
+    }),
+});
+
+it.effect("forwards a readable thread's file as the target's own copy and refuses others", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cleanup = yield* ResourceCleanup.ResourceCleanupService;
+    const at = (id: string) => `${attachmentsDir}/${id}.png`;
+    const bytesAt = (id: string) => fileSystem.readFile(at(id)).pipe(Effect.map(Array.from));
+    yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+    yield* fileSystem.writeFile(at(userScreenshot.id), forwardedPng);
+    yield* fileSystem.writeFile(at(workerScreenshot.id), forwardedPng);
+    const send = (args: Record<string, unknown>, invocation = scope) =>
+      server
+        .callTool({
+          name: "t3_thread_send_attachments",
+          arguments: { threadId: "target-thread", ...args },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    // The orchestrator's own user screenshot needs only its id.
+    const fromCaller = yield* send({ attachments: [{ id: userScreenshot.id }] });
+    expect(fromCaller.isError).toBe(false);
+    const fromWorker = yield* send({
+      attachments: [{ id: workerScreenshot.id, sourceThreadId: "worker-thread" }],
+    });
+    expect(fromWorker.isError).toBe(false);
+    const copies = sent.splice(0).flat();
+    expect(copies.map(({ name }) => name)).toEqual(["checkout.png", "worker.png"]);
+    for (const copy of copies) {
+      expect(copy.id).toMatch(/^target-thread-/);
+      expect(yield* bytesAt(copy.id)).toEqual(Array.from(forwardedPng));
+    }
+    // Staged uploads are gone; only the sources and the target's copies remain.
+    expect((yield* fileSystem.readDirectory(attachmentsDir)).toSorted()).toEqual(
+      [userScreenshot.id, workerScreenshot.id, ...copies.map(({ id }) => id)]
+        .map((id) => `${id}.png`)
+        .toSorted(),
+    );
+
+    // Deleting either thread removes only the ids its own messages hold.
+    yield* cleanup.cleanupAttachments([workerScreenshot.id]);
+    expect(yield* bytesAt(copies[1]!.id)).toEqual(Array.from(forwardedPng));
+    yield* cleanup.cleanupAttachments([copies[0]!.id]);
+    expect(yield* fileSystem.exists(at(userScreenshot.id))).toBe(true);
+
+    for (const [sourceThreadId, code] of [
+      ["deleted-thread", "thread_not_found"],
+      ["missing-thread", "thread_not_found"],
+      ["worker-thread", "invalid_request"],
+    ] as const) {
+      const refused = yield* send({ attachments: [{ id: userScreenshot.id, sourceThreadId }] });
+      expect(declaredFailure(refused)).toMatchObject({ code });
+    }
+    const invalidUpload = yield* send({
+      attachments: [
+        {
+          id: "pending-5905b738-7bbc-4f87-8c3c-a98ca57fcf78",
+          type: "image",
+          name: "proof.png",
+          mimeType: "application/pdf",
+          sizeBytes: 10,
+        },
+      ],
+    });
+    expect(declaredFailure(invalidUpload)).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("pending upload"),
+    });
+    const tooLarge = yield* send({
+      attachments: [{ id: oversizedFile.id, sourceThreadId: "worker-thread" }],
+    });
+    expect(declaredFailure(tooLarge)).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("50 MiB"),
+    });
+    const unknown = yield* send({
+      attachments: [{ id: "elsewhere-3f2504e0-4f89-41d3-9a0c-0305e82c3301" }],
+    });
+    expect(declaredFailure(unknown)).toMatchObject({ code: "invalid_request" });
+    const readOnly = yield* send(
+      { attachments: [{ id: userScreenshot.id, sourceThreadId: "mcp-core-thread" }] },
+      clientScope("read-only"),
+    );
+    expect(declaredFailure(readOnly)).toMatchObject({ code: "capability_denied" });
+    const noOrchestration = yield* send(
+      { attachments: [{ id: userScreenshot.id }] },
+      { ...scope, capabilities: new Set<never>() },
+    );
+    expect(declaredFailure(noOrchestration)).toMatchObject({ code: "capability_denied" });
+    expect(sent).toEqual([]);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(forwardingThreadsLayer),
+        Layer.provideMerge(
+          ResourceCleanup.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.mock(TerminalManager.TerminalManager)({}),
+                Layer.mock(PreviewManager.PreviewManager)({}),
+                Layer.mock(DeviceService.DeviceService)({}),
+                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+              ),
+            ),
+          ),
+        ),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-forward-" })),
+        Layer.provideMerge(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    ),
+  ),
 );
 
 const clientScope = (

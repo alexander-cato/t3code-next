@@ -1,5 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Sign the test delivery independently of the verifier.
+import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { ProjectId } from "@t3tools/contracts";
@@ -22,6 +24,7 @@ import { expect } from "vite-plus/test";
 
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
+import { githubBot } from "./githubBot.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
   type InRun,
@@ -1124,7 +1127,7 @@ const harness = Effect.fnUntraced(function* (
       Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
       Layer.provide(database),
-      Layer.provide(NodeCrypto.layer),
+      Layer.provide(PlatformNodeCrypto.layer),
     );
   // The engine polls its message store, backs off between retries and bounds its shutdown, all
   // on the clock, so time runs for as long as a server is up, shutdown included. A test closes
@@ -2855,13 +2858,15 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
             request: request(body, delivery),
           });
 
-        assert.isTrue(Option.isNone(yield* deliver("hello", "d1", "not the token")));
-        const first = Option.getOrThrow(yield* deliver("hello", "d1"));
-        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("hello", "d1")), first);
+        assert.equal((yield* deliver("hello", "d1", "not the token"))._tag, "not_found");
+        const first = yield* deliver("hello", "d1");
+        if (first._tag !== "accepted") throw new Error("Expected an accepted hook");
+        assert.deepStrictEqual(yield* deliver("hello", "d1"), first);
         const done = yield* workflows.waitFor(first.runId, status("completed"));
         assert.equal(done.result, "hello");
 
-        const ping = Option.getOrThrow(yield* deliver("ping", "d2"));
+        const ping = yield* deliver("ping", "d2");
+        if (ping._tag !== "accepted") throw new Error("Expected an accepted hook");
         const skipped = yield* workflows.waitFor(ping.runId, status("skipped"));
         assert.equal(skipped.detail, "only a ping");
 
@@ -2873,8 +2878,9 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
           });
         // With no key from the workflow, the id the sender keeps on its retry makes it one run.
         const github = { "x-github-delivery": "g1" };
-        const sent = Option.getOrThrow(yield* send(github, "{}"));
-        assert.deepStrictEqual(Option.getOrThrow(yield* send(github, "{}")), sent);
+        const sent = yield* send(github, "{}");
+        assert.equal(sent._tag, "accepted");
+        assert.deepStrictEqual(yield* send(github, "{}"), sent);
         // A key the workflow cannot read off the request turns the request down.
         const unreadable = yield* send({}, "not json").pipe(Effect.flip);
         assert.equal(unreadable._tag, "WorkflowInputError");
@@ -2907,15 +2913,148 @@ it.effect("a hook starts sixty runs a minute; a retry of one it started still an
           });
         // Time stands still, so every request falls in the same minute.
         yield* clock.close;
-        const first = Option.getOrThrow(yield* deliver("d0"));
+        const first = yield* deliver("d0");
+        assert.equal(first._tag, "accepted");
         for (let sent = 1; sent < 60; sent++) yield* deliver(`d${sent}`);
         const refused = yield* deliver("d60").pipe(Effect.flip);
         assert.equal(refused._tag, "WorkflowHookBusyError");
-        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("d0")), first);
+        assert.deepStrictEqual(yield* deliver("d0"), first);
         yield* TestClock.adjust("1 minute");
-        assert.isTrue(Option.isSome(yield* deliver("d60")));
+        assert.equal((yield* deliver("d60"))._tag, "accepted");
         yield* clock.open;
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("GitHub bot requests and replies wait for review and use the bot's Markdown", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-github-bot-" });
+    const secret = "test-webhook-secret";
+    const secretFile = `${directory}/secret`;
+    yield* fs.writeFileString(secretFile, `${secret}\n`);
+    yield* fs.writeFileString(`${directory}/SOUL.md`, "Be concise.");
+    yield* fs.writeFileString(`${directory}/MEMORY.md`, "Old memory.");
+
+    const bot = githubBot("patch-bot", {
+      project: PROJECT,
+      repository: "me/app",
+      allowedAuthors: ["maintainer"],
+      secretFile,
+      markdownDirectory: directory,
+      baseRef: "origin/main",
+    });
+    const { boot, agents, forge } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const [hook] = yield* workflows.hooks;
+        const [hookId, token] = hook!.path.split("/").slice(-2).map(decodeURIComponent);
+        const comment = {
+          action: "created",
+          repository: { full_name: "ME/App" },
+          issue: { number: 7 },
+          comment: {
+            id: 10,
+            body: "@Patch-Bot, fix the café test.",
+            user: { login: "Maintainer", type: "User" },
+          },
+        };
+        const send = (event: object, deliveryId: string, sign = true) => {
+          const body = JSON.stringify(event);
+          const rawBody = new TextEncoder().encode(body);
+          return workflows.deliver({
+            hookId: hookId!,
+            token: token!,
+            rawBody,
+            request: {
+              method: "POST",
+              headers: {
+                "x-github-event": "issue_comment",
+                "x-github-delivery": deliveryId,
+                ...(sign
+                  ? {
+                      "x-hub-signature-256": `sha256=${NodeCrypto.createHmac("sha256", secret).update(rawBody).digest("hex")}`,
+                    }
+                  : {}),
+              },
+              query: "",
+              body,
+            },
+          });
+        };
+        assert.equal((yield* send(comment, "unsigned", false))._tag, "rejected_signature");
+        for (const event of [
+          { ...comment, action: "edited" },
+          { ...comment, repository: { full_name: "another/app" } },
+          { ...comment, comment: { ...comment.comment, body: "@patch-bot-extra change this" } },
+          {
+            ...comment,
+            comment: { ...comment.comment, user: { login: "outsider", type: "User" } },
+          },
+          {
+            ...comment,
+            comment: { ...comment.comment, user: { login: "maintainer", type: "Bot" } },
+          },
+        ]) {
+          assert.equal((yield* send(event, "ignored"))._tag, "ignored");
+        }
+        assert.deepStrictEqual(yield* workflows.list(), []);
+
+        const accepted = yield* send(comment, "first");
+        if (accepted._tag !== "accepted") throw new Error("Expected a bot run");
+        const { runId } = accepted;
+        assert.deepStrictEqual(yield* send(comment, "redelivery"), accepted);
+        yield* workflows.waitFor(runId, (run) => run.detail === "approve-request");
+        assert.deepStrictEqual(
+          (yield* workflows.questions).map(({ kind, name }) => ({ kind, name })),
+          [{ kind: "github-bot", name: "approve-request" }],
+        );
+
+        yield* fs.writeFileString(`${directory}/MEMORY.md`, "Use the café fixture.");
+        yield* workflows.answer(runId, "approve-request", { choice: "Run bot" });
+        const started = yield* agents.started(runId, "work/0");
+        assert.equal(started.launch?.runtimeMode, "approval-required");
+        assert.deepStrictEqual(started.launch?.workspace, {
+          type: "worktree",
+          baseRef: "origin/main",
+          startFromOrigin: true,
+        });
+        assert.include(started.prompt, "Be concise.");
+        assert.include(started.prompt, "Use the café fixture.");
+        assert.include(started.prompt, "fix the café test.");
+        assert.notInclude(started.prompt, "Old memory.");
+        yield* agents.end(runId, "work/0", {
+          reply: "Tests passed. https://github.com/me/app/pull/8",
+        });
+        yield* workflows.waitFor(runId, (run) => run.detail === "approve-reply");
+        assert.deepStrictEqual(forge.comments, []);
+        yield* workflows.answer(runId, "approve-reply", { choice: "Post reply" });
+        yield* workflows.waitFor(runId, status("completed"));
+        assert.deepStrictEqual(forge.comments, [
+          "https://github.com/me/app/issues/7: **patch-bot**\n\nTests passed. https://github.com/me/app/pull/8",
+        ]);
+
+        const pull = yield* send(
+          {
+            ...comment,
+            issue: { number: 8, pull_request: {} },
+            comment: { ...comment.comment, id: 11 },
+          },
+          "pull",
+        );
+        if (pull._tag !== "accepted") throw new Error("Expected a bot run for the pull request");
+        const waiting = yield* workflows.waitFor(
+          pull.runId,
+          (run) => run.detail === "approve-request",
+        );
+        assert.equal(waiting.subject?.url, "https://github.com/me/app/pull/8");
+        yield* workflows.answer(pull.runId, "approve-request", { choice: "Decline" });
+        yield* workflows.waitFor(pull.runId, status("stopped"));
+        assert.deepStrictEqual(yield* workflows.questions, []);
+      }),
+      [bot],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
