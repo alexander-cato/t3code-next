@@ -2,6 +2,8 @@ import {
   OrchestratorMcpEnvironmentTarget,
   ScheduledTaskId,
   ScheduledTask,
+  ScheduledTaskMemory,
+  ScheduledTaskRunResultDecision,
   OrchestrationSearchThreadsInput,
   OrchestrationThreadSearchMatch,
   OrchestrationV2ThreadForkSourcePoint,
@@ -280,6 +282,38 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const scheduledRunTool = {
+  ...commandTool,
+  dependencies: [...commandTool.dependencies, ScheduledTaskService.ScheduledTaskService],
+};
+const ScheduledTaskReportTool = Tool.make("t3_scheduled_task_report", {
+  ...scheduledRunTool,
+  description:
+    "Report the result of a turn a scheduled task started. Call once before ending the turn. `notify`: the user should look at it. `silent`: nothing needs them; this thread settles. `stop: true` turns the task off, such as when its stop condition holds.",
+  parameters: Schema.Struct({
+    decision: ScheduledTaskRunResultDecision,
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+    summary: Schema.String.check(Schema.isMaxLength(4000)),
+    stop: Schema.optional(Schema.Boolean),
+  }),
+  success: Schema.Struct({ scheduledTaskId: ScheduledTaskId, stopped: Schema.Boolean }),
+})
+  // It writes only the caller's own task run, so a read-only or plan-mode agent can still report.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const ScheduledTaskMemoryTool = Tool.make("t3_scheduled_task_memory", {
+  ...scheduledRunTool,
+  description:
+    'Read or replace the memory of the scheduled task that started this turn. Its next runs see it. Omit `memory` to read. `memory` replaces it whole; "" clears it.',
+  parameters: Schema.Struct({ memory: Schema.optional(ScheduledTaskMemory) }),
+  success: Schema.Struct({ scheduledTaskId: ScheduledTaskId, memory: Schema.String }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -290,4 +324,6 @@ export const ThreadToolkit = Toolkit.make(
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  ScheduledTaskReportTool,
+  ScheduledTaskMemoryTool,
 );

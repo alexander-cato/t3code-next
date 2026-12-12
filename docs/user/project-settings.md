@@ -74,6 +74,8 @@ Create and manage scheduled tasks from **Scheduled tasks** in the sidebar (web a
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
+- **Stop rules** (web/desktop setup): **Stop when** takes a plain-language condition that each run's agent checks, turning the task off once it holds. **Stop after** turns it off after that many runs in total, and **Turn off after** does so after that many failed runs in a row. The list shows why a task turned off; turning it back on resets that, though a task at its run limit needs a higher limit first.
+- **Run history** (web/desktop): Open it from a task's menu to see its last 50 runs, what started each one, its thread, and the result its agent reported. An agent reports each run as **Notified** (worth a look) or **Silent** (its thread settles). Agents can also keep notes in the task's **Memory** for the next run; clear it there.
 
 ### Webhook automations
 
