@@ -18,8 +18,31 @@ function parseRepository(repository) {
 
 const ATTRIBUTION_TAIL =
   /\s+by\s+@[-\w[\]]+\s+in\s+(?:https?:\/\/\S+\/pull\/\d+\S*|#\d+)\s*[.!]?$/i;
-const CONVENTIONAL_PREFIX = /^(?:feat|fix|perf)(?:\([^)]*\))?!?:\s*/i;
+const CONVENTIONAL_PREFIX =
+  /^(?:feat|fix|perf|refactor|docs|chore|build|ci|test|style)(?:\([^)]*\))?!?:\s*/i;
 const REVERT_PREFIX = /^revert(?:\([^)]*\))?!?:\s*/i;
+const CONVENTIONAL_TYPE = /^(\w+)(?:\([^)]*\))?!?:/;
+const MERGE_PULL_REQUEST = /^Merge (?:pull request|PR) #(\d+)\b/i;
+const SQUASH_PULL_REQUEST = /\s*\(#(\d+)\)[.!]?$/;
+
+const CHANGE_GROUPS = [
+  ["new", "New"],
+  ["fixes", "Fixes"],
+  ["performance", "Performance"],
+  ["other", "Other"],
+];
+
+// The group is read before the conventional prefix is stripped for display.
+function changeKindOf(text) {
+  const type = CONVENTIONAL_TYPE.exec(text.trim().replace(/^\*\*[^*]+\*\*:?\s*/, ""))?.[1];
+  return /^feat$/i.test(type)
+    ? "new"
+    : /^fix$/i.test(type)
+      ? "fixes"
+      : /^perf$/i.test(type)
+        ? "performance"
+        : "other";
+}
 
 function cleanHighlight(text) {
   return text
@@ -39,6 +62,14 @@ function humanizeUpstreamHighlight(text) {
     : cleaned[0].toUpperCase() + cleaned.slice(1);
 }
 
+// Merged-PR titles keep their conventional prefix so the line groups under the right heading.
+function humanizePullTitle(title) {
+  return {
+    text: humanizeUpstreamHighlight(title),
+    kind: changeKindOf(title),
+  };
+}
+
 function commitHighlights(commit) {
   const message = commit?.commit?.message;
   if (!isSha(commit?.sha) || typeof message !== "string" || !Array.isArray(commit.parents))
@@ -50,7 +81,7 @@ function commitHighlights(commit) {
     return trailers
       .map((match) => cleanHighlight(match[1]))
       .filter((text) => text && !/^(?:none|no|n\/a)\.?$/i.test(text))
-      .map((text) => ({ text, curated: true }));
+      .map((text) => ({ text, curated: true, kind: "other" }));
   }
   const conventional = /^(feat|fix|perf|revert)(?:\(([^)]*)\))?!?:\s*(.+)$/i.exec(subject);
   if (!conventional) return [];
@@ -73,8 +104,37 @@ function commitHighlights(commit) {
     {
       text: /^revert$/i.test(conventional[1]) ? `Revert ${text}` : description,
       curated: false,
+      kind: changeKindOf(subject),
     },
   ];
+}
+
+// Compare lists commits oldest-first, so the commits a merge absorbed sit right before it.
+// Each merged PR contributes its title once; its branch commits stay out of the list.
+function partitionPullRequests(commits) {
+  const partitions = [];
+  let pending = [];
+  for (const commit of commits) {
+    const subject = commit?.commit?.message?.split(/\r?\n/, 1)[0] ?? "";
+    const merged = Array.isArray(commit?.parents) && commit.parents.length > 1;
+    const pull = MERGE_PULL_REQUEST.exec(subject)?.[1];
+    if (merged && pull) {
+      partitions.push({ pull: Number(pull), commits: pending });
+      pending = [];
+      continue;
+    }
+    if (merged) continue;
+    const squashed = SQUASH_PULL_REQUEST.exec(subject);
+    if (squashed) {
+      partitions.push(...pending.map((entry) => ({ commit: entry })));
+      pending = [];
+      partitions.push({ pull: Number(squashed[1]), commits: [commit] });
+      continue;
+    }
+    pending.push(commit);
+  }
+  partitions.push(...pending.map((entry) => ({ commit: entry })));
+  return partitions;
 }
 
 function upstreamHighlights(body) {
@@ -93,18 +153,18 @@ function upstreamHighlights(body) {
     }
   }
   const highlights = raw
-    .map(humanizeUpstreamHighlight)
-    .filter((text) => text && !/^full changelog\b/i.test(text));
+    .map((line) => ({ text: humanizeUpstreamHighlight(line), kind: changeKindOf(line) }))
+    .filter(({ text }) => text && !/^full changelog\b/i.test(text));
   if (highlights.length === 0) {
     const count = /^\*\*\d+ (?:bug fixes?|performance improvements?)[^\n]*\*\*\.?$/im.exec(top);
-    if (count) highlights.push(count[0]);
+    if (count) highlights.push({ text: count[0], kind: "other" });
   }
   return highlights;
 }
 
 function uniqueHighlights(items) {
   const seen = new Set();
-  return items.filter((text) => {
+  return items.filter(({ text }) => {
     const key = text
       .replace(ATTRIBUTION_TAIL, "")
       .replace(/\s*\(#\d+\)\s*$/, "")
@@ -119,15 +179,13 @@ function uniqueHighlights(items) {
   });
 }
 
-function highlightSection(source, items) {
-  if (items.length === 0) return "";
-  // Installed updaters discard headings but preserve each item's leading bold label.
-  const bullets = items.map((text) =>
-    text.startsWith("**")
-      ? `- ${text.replace(/^\*\*/, `**${source}: `)}`
-      : `- **${source}:** ${text}`,
-  );
-  return `## ${source}\n\n${bullets.join("\n")}`;
+function highlightGroups(items) {
+  return CHANGE_GROUPS.map(([kind, heading]) => {
+    const grouped = items.filter((item) => item.kind === kind);
+    return grouped.length === 0
+      ? ""
+      : `## ${heading}\n\n${grouped.map(({ text }) => `- ${text}`).join("\n")}`;
+  }).filter(Boolean);
 }
 
 async function generateForkReleaseNotes({
@@ -238,34 +296,42 @@ async function generateForkReleaseNotes({
     );
     return commits.filter((commit) => isSha(commit?.sha));
   };
-  let forkHighlights = [];
+  let forkItems = [];
   if (newestIncluded) {
     const forkCommits = await readRange(newestIncluded.sha);
     const newShas = previousSha
       ? new Set((await readRange(previousSha)).map((commit) => commit.sha))
       : undefined;
-    forkHighlights = uniqueHighlights(
-      forkCommits
-        .filter((commit) => !newShas || newShas.has(commit.sha))
-        .reverse()
-        .flatMap(commitHighlights)
-        .sort((a, b) => Number(b.curated) - Number(a.curated))
-        .map(({ text }) => text),
+    const partitions = partitionPullRequests(
+      forkCommits.filter((commit) => !newShas || newShas.has(commit.sha)),
+    ).reverse();
+    const pullTitles = new Map();
+    for (const { pull } of partitions) {
+      if (pull === undefined || pullTitles.has(pull)) continue;
+      try {
+        const { data } = await github.rest.pulls.get({ ...fork, pull_number: pull });
+        if (data?.merged_at && typeof data.title === "string") pullTitles.set(pull, data.title);
+      } catch {}
+    }
+    forkItems = uniqueHighlights(
+      partitions
+        .flatMap(({ pull, commits, commit }) =>
+          pull !== undefined && pullTitles.has(pull)
+            ? [{ ...humanizePullTitle(pullTitles.get(pull)), curated: true }]
+            : (commits ?? [commit]).flatMap(commitHighlights),
+        )
+        .sort((a, b) => Number(b.curated) - Number(a.curated)),
     );
   }
-  const upstreamNotes = uniqueHighlights(
+  const upstreamItems = uniqueHighlights(
     incorporated.flatMap((release) => upstreamHighlights(release.body)),
   );
-  const forkLimit = upstreamNotes.length > 0 ? MAX_HIGHLIGHTS - 1 : MAX_HIGHLIGHTS;
-  const forkItems = forkHighlights.slice(0, forkLimit);
-  const upstreamItems = uniqueHighlights([...forkItems, ...upstreamNotes]).slice(
-    forkItems.length,
+  const forkLimit = upstreamItems.length > 0 ? MAX_HIGHLIGHTS - 1 : MAX_HIGHLIGHTS;
+  const items = uniqueHighlights([...forkItems.slice(0, forkLimit), ...upstreamItems]).slice(
+    0,
     MAX_HIGHLIGHTS,
   );
-  const sections = [
-    highlightSection("CCode", forkItems),
-    highlightSection("T3 Code (Upstream)", upstreamItems),
-  ].filter(Boolean);
+  const sections = highlightGroups(items);
   const introduction = previousSha ? "" : "First CCode release.\n\n";
   const summary =
     sections.length > 0

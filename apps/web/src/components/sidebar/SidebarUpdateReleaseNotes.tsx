@@ -1,4 +1,8 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type {
+  DesktopBridge,
+  DesktopUpdateReleaseNoteSection,
+  DesktopUpdateState,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
@@ -21,6 +25,43 @@ export function keyReleaseNoteItems(items: ReadonlyArray<string>) {
     occurrences.set(item, occurrence + 1);
     return { item, key: JSON.stringify([item, occurrence]) };
   });
+}
+
+function releaseNoteSectionTitle(
+  kind: DesktopUpdateReleaseNoteSection["kind"],
+  resolve: MessageResolver,
+): string {
+  switch (kind) {
+    case "new":
+      return resolve(msg("New"));
+    case "fixes":
+      return resolve(msg("Fixes"));
+    case "performance":
+      return resolve(msg("Performance"));
+    case "other":
+      return resolve(msg("Other"));
+  }
+}
+
+function ReleaseNoteItems({ items }: { readonly items: ReadonlyArray<string> }) {
+  return (
+    <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
+      {keyReleaseNoteItems(items).map(({ item, key }) => {
+        const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);
+        return (
+          <li className="list-disc break-words" key={key}>
+            {highlight ? (
+              <>
+                <strong>{highlight[1]}</strong> {highlight[2]}
+              </>
+            ) : (
+              item
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /** Feed times read "3h ago"; build days from a prerelease version read "today" or "2d ago". */
@@ -135,23 +176,17 @@ export function SidebarUpdateReleaseNotes({
                   {releaseNote.intro}
                 </p>
               ) : null}
-              {releaseNote.items.length > 0 ? (
-                <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
-                  {keyReleaseNoteItems(releaseNote.items).map(({ item, key }) => {
-                    const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);
-                    return (
-                      <li className="list-disc break-words" key={key}>
-                        {highlight ? (
-                          <>
-                            <strong>{highlight[1]}</strong> {highlight[2]}
-                          </>
-                        ) : (
-                          item
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+              {releaseNote.sections ? (
+                releaseNote.sections.map((section, sectionIndex) => (
+                  <div className={sectionIndex > 0 ? "mt-2.5" : undefined} key={section.kind}>
+                    <h4 className="mb-1 text-xs leading-4 font-medium text-muted-foreground">
+                      {releaseNoteSectionTitle(section.kind, m)}
+                    </h4>
+                    <ReleaseNoteItems items={section.items} />
+                  </div>
+                ))
+              ) : releaseNote.items.length > 0 ? (
+                <ReleaseNoteItems items={releaseNote.items} />
               ) : null}
               {releaseNote.footer && (
                 <p className="mt-2 text-xs leading-5 font-semibold">{releaseNote.footer}</p>

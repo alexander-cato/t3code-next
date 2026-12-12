@@ -97,7 +97,7 @@ describe("DesktopUpdates", () => {
         assert.equal(unchangedState.status, "downloaded");
         assert.equal(unchangedState.downloadedVersion, "1.2.4");
         assert.deepEqual(unchangedState.releaseNotes, [
-          { version: "1.2.4", items: ["queued update"], totalItems: 1 },
+          { version: "1.2.4", items: ["Queued update"], totalItems: 1 },
         ]);
         assert.equal(unchangedState.omittedReleaseCount, 0);
 
@@ -140,7 +140,7 @@ describe("DesktopUpdates", () => {
         assert.equal(state.availableVersion, "1.2.4");
         assert.equal(state.downloadedVersion, "1.2.4");
         assert.deepEqual(state.releaseNotes, [
-          { version: "1.2.4", items: ["queued update"], totalItems: 1 },
+          { version: "1.2.4", items: ["Queued update"], totalItems: 1 },
         ]);
         assert.equal(state.omittedReleaseCount, 0);
         assert.equal(state.downloadPercent, 100);
@@ -877,12 +877,55 @@ describe("DesktopUpdates under a managed policy", () => {
             },
           ]);
         }
+        if (pathname.endsWith("/pulls")) {
+          return Response.json([
+            {
+              number: 160,
+              title: "feat(web): add a template gallery",
+              merged_at: "2026-12-09T12:00:00.000Z",
+            },
+            {
+              number: 161,
+              title: "fix(web): repair the sidebar",
+              merged_at: "2026-12-09T13:00:00.000Z",
+            },
+          ]);
+        }
         if (pathname.endsWith(`${installedSource}...v${offeredVersion}`)) {
           return Response.json({
             status: "ahead",
-            total_commits: 1,
+            total_commits: 6,
             commits: [
-              { sha: "b".repeat(40), parents: [{}], commit: { message: "New stable fix" } },
+              {
+                sha: "a".repeat(40),
+                parents: [{}],
+                commit: { message: "feat(web): first gallery pass" },
+              },
+              {
+                sha: "b".repeat(40),
+                parents: [{}],
+                commit: { message: "feat(web): polish gallery cards" },
+              },
+              {
+                sha: "c".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #160 from example/gallery" },
+              },
+              {
+                sha: "d".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(web): tighten the sidebar rows" },
+              },
+              {
+                sha: "e".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #161 from example/sidebar" },
+              },
+              {
+                sha: "f".repeat(40),
+                parents: [{}],
+                commit: { message: "perf: direct housekeeping" },
+              },
             ],
           });
         }
@@ -903,7 +946,16 @@ describe("DesktopUpdates under a managed policy", () => {
             Effect.map(Option.getOrThrow),
           );
           assert.equal(finished.releaseNotesStatus, undefined);
-          assert.deepEqual(finished.releaseNotes[0]?.items, ["New stable fix"]);
+          assert.deepEqual(finished.releaseNotes[0]?.items, [
+            "Direct housekeeping",
+            "Repair the sidebar",
+            "Add a template gallery",
+          ]);
+          assert.deepEqual(finished.releaseNotes[0]?.sections, [
+            { kind: "new", items: ["Add a template gallery"] },
+            { kind: "fixes", items: ["Repair the sidebar"] },
+            { kind: "performance", items: ["Direct housekeeping"] },
+          ]);
         }),
       ).pipe(Effect.provide(harness.layer));
     },

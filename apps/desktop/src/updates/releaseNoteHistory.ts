@@ -38,6 +38,15 @@ const GitHubComparison = Schema.Struct({
     }),
   ),
 });
+const GitHubPull = Schema.Struct({
+  number: Schema.Int,
+  title: Schema.String,
+  merged_at: Schema.NullOr(Schema.String),
+});
+const GitHubPulls = Schema.Array(GitHubPull);
+
+const MERGE_PULL_REQUEST = /^Merge (?:pull request|PR) #(\d+)\b/i;
+const SQUASH_PULL_REQUEST = /\s*\(#(\d+)\)[.!]?$/;
 
 const PackageSource = Schema.fromJsonString(Schema.Struct({ t3codeCommitHash: Schema.String }));
 export const decodeInstalledSource = Schema.decodeUnknownOption(PackageSource);
@@ -119,15 +128,22 @@ const readPublishedNotes = Effect.fn("desktop.updates.readPublishedNotes")(funct
   return { releases, complete: false };
 });
 
+type PullTitleResolver = (
+  number: number,
+) => Effect.Effect<Option.Option<string>, never, HttpClient.HttpClient>;
+
 const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function* (
   apiBase: string,
+  repository: string,
   base: string,
   head: string,
   deadline: number,
+  pullTitle: PullTitleResolver,
 ) {
-  if (base === head) return { changes: [], complete: true };
-  const changes: ReleaseNoteChange[] = [];
+  if (base === head) return { changes: [] as ReleaseNoteChange[], complete: true };
+  const commits: { sha: string; subject: string; merged: boolean }[] = [];
   let verifiedAncestry = false;
+  let complete = false;
   let received = 0;
   for (let page = 1; page <= MAX_COMPARE_PAGES; page += 1) {
     const url = `${apiBase}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=${PAGE_SIZE}&page=${page}`;
@@ -138,12 +154,59 @@ const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function*
     received += result.value.commits.length;
     for (const entry of result.value.commits) {
       const subject = entry.commit.message.split("\n", 1)[0]?.trim();
-      if (subject && entry.parents.length < 2) changes.push({ text: subject, sha: entry.sha });
+      if (subject) {
+        commits.push({ sha: entry.sha, subject, merged: entry.parents.length > 1 });
+      }
     }
-    if (received === result.value.total_commits) return { changes, complete: true };
+    if (received === result.value.total_commits) {
+      complete = true;
+      break;
+    }
     if (result.value.commits.length === 0) break;
   }
-  return verifiedAncestry ? { changes, complete: false } : undefined;
+  if (!verifiedAncestry) return undefined;
+
+  // Compare lists commits oldest-first, so the commits a merge absorbed sit right before it.
+  // Resolve the merged PR once and show its title; unmerged commits stay as their subjects.
+  const changes: ReleaseNoteChange[] = [];
+  let pending: ReleaseNoteChange[] = [];
+  const repositoryKey = repository.toLowerCase();
+  for (const entry of commits) {
+    const mergedPull = MERGE_PULL_REQUEST.exec(entry.subject);
+    if (mergedPull && entry.merged) {
+      const title = yield* pullTitle(Number(mergedPull[1]));
+      if (Option.isSome(title)) {
+        pending = [];
+        changes.push({
+          text: title.value,
+          sha: entry.sha,
+          pullRequest: `pr:${repositoryKey}#${mergedPull[1]}`,
+        });
+      } else {
+        changes.push(...pending);
+      }
+      pending = [];
+      continue;
+    }
+    if (entry.merged) continue;
+    const squashedPull = SQUASH_PULL_REQUEST.exec(entry.subject);
+    const squashedTitle = squashedPull
+      ? yield* pullTitle(Number(squashedPull[1]))
+      : Option.none<string>();
+    if (Option.isSome(squashedTitle)) {
+      changes.push(...pending);
+      pending = [];
+      changes.push({
+        text: squashedTitle.value,
+        sha: entry.sha,
+        pullRequest: `pr:${repositoryKey}#${squashedPull![1]}`,
+      });
+      continue;
+    }
+    pending.push({ text: entry.subject, sha: entry.sha });
+  }
+  changes.push(...pending);
+  return { changes, complete };
 });
 
 function sourceFromNote(note: string | null | undefined, repository: string): string | undefined {
@@ -192,6 +255,31 @@ export const readReleaseNoteHistory = Effect.fn("desktop.updates.readReleaseNote
     const installedSource =
       embeddedSource && SHA.test(embeddedSource) ? embeddedSource : `v${currentVersion}`;
 
+    // One listing covers the recently merged PRs; older ones fall back to a per-number read.
+    const recentPulls = yield* Effect.cached(
+      readPage(
+        `${apiBase}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE_SIZE}`,
+        GitHubPulls,
+        deadline,
+      ),
+    );
+    const pullTitle = Effect.fn("desktop.updates.resolvePullTitle")(function* (number: number) {
+      const listed = yield* recentPulls;
+      const title = Option.flatMap(listed, (pulls) =>
+        Option.fromUndefinedOr(
+          pulls.find((pull) => pull.number === number && pull.merged_at !== null)?.title,
+        ),
+      );
+      if (Option.isSome(title)) return title;
+      return yield* readPage(`${apiBase}/pulls/${number}`, GitHubPull, deadline).pipe(
+        Effect.map(
+          Option.flatMap((pull) =>
+            pull.merged_at === null ? Option.none<string>() : Option.some(pull.title),
+          ),
+        ),
+      );
+    });
+
     const endpoints = published
       .filter(({ version }) => version !== offeredVersion)
       .map(({ tag, version, releasedAt }) => ({ source: tag, version, releasedAt }));
@@ -207,9 +295,11 @@ export const readReleaseNoteHistory = Effect.fn("desktop.updates.readReleaseNote
       (end, index) =>
         readChanges(
           apiBase,
+          repository,
           endpoints[index - 1]?.source ?? installedSource,
           end.source,
           deadline,
+          pullTitle,
         ).pipe(
           Effect.map((comparison) => ({
             version: end.version,
@@ -233,7 +323,14 @@ export const readReleaseNoteHistory = Effect.fn("desktop.updates.readReleaseNote
 
     // A withdrawn or divergent cut need not prevent an exact installed-to-offered comparison.
     if (latestSource !== undefined && endpoints.length > 1) {
-      const comparison = yield* readChanges(apiBase, installedSource, latestSource, deadline);
+      const comparison = yield* readChanges(
+        apiBase,
+        repository,
+        installedSource,
+        latestSource,
+        deadline,
+        pullTitle,
+      );
       if (comparison)
         return { notes: [{ version: offeredVersion, ...comparison }], complete: false };
     }
