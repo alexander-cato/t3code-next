@@ -892,6 +892,11 @@ describe("DesktopUpdates under a managed policy", () => {
               merged_at: "2026-12-09T13:00:00.000Z",
             },
             {
+              number: 179,
+              title: "perf(release): package nightly builds alongside main CI",
+              merged_at: "2026-12-13T13:17:18.000Z",
+            },
+            {
               number: 162,
               title: "docs: refresh the contributor guide",
               merged_at: "2026-12-09T14:00:00.000Z",
@@ -901,7 +906,7 @@ describe("DesktopUpdates under a managed policy", () => {
         if (pathname.endsWith(`${installedSource}...v${offeredVersion}`)) {
           return Response.json({
             status: "ahead",
-            total_commits: 9,
+            total_commits: 12,
             commits: [
               {
                 sha: "a".repeat(40),
@@ -943,6 +948,21 @@ describe("DesktopUpdates under a managed policy", () => {
                 sha: "8".repeat(40),
                 parents: [{}, {}],
                 commit: { message: "Merge pull request #162 from example/docs" },
+              },
+              {
+                sha: "1".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #179 from example/parallel-nightly" },
+              },
+              {
+                sha: "2".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(scripts): share the check budget" },
+              },
+              {
+                sha: "3".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(test): repair nightly fixtures" },
               },
               {
                 sha: "7".repeat(40),
