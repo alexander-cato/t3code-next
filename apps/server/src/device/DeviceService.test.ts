@@ -79,6 +79,15 @@ it.effect.each([true, false])(
         connectionProperties: { pairingState: "paired", tunnelState },
         deviceProperties: { name: "Work iPhone Duo", osVersionNumber: "27.3" },
       });
+      const idle = {
+        ...hardware("idle-id", "iOS", "physical", "disconnected"),
+        connectionProperties: {
+          pairingState: "paired",
+          tunnelState: "disconnected",
+          transportType: "localNetwork",
+        },
+      };
+      const probes: string[] = [];
       const operations = makeDeviceHubOperations({
         hostId: LOCAL_DEVICE_HOST_ID,
         origin: "http://device.test",
@@ -92,6 +101,11 @@ it.effect.each([true, false])(
         ),
         run: (command, args) => {
           expect(command).toBe("xcrun");
+          if (args[1] === "device") {
+            expect(args.slice(2, 5)).toEqual(["info", "lockState", "--device"]);
+            probes.push(args[5]!);
+            return Effect.succeed({ code: probes.length === 1 ? 1 : 0, stdout: "", stderr: "" });
+          }
           if (args[1] === "help") {
             expect(args.slice(2)).toEqual(["device", "capture", "screenshot"]);
             return Effect.succeed({
@@ -110,6 +124,15 @@ it.effect.each([true, false])(
               result: {
                 devices: [
                   hardware("hardware-id", "iOS", "physical", "connected"),
+                  idle,
+                  {
+                    ...hardware("unpaired-id", "iOS", "physical", "disconnected"),
+                    connectionProperties: {
+                      ...idle.connectionProperties,
+                      pairingState: "unpaired",
+                    },
+                  },
+                  hardware("no-transport-id", "iOS", "physical", "disconnected"),
                   hardware("offline-id", "iOS", "physical", "unavailable"),
                   hardware(simulator.id, "iOS", "simulated", "connected"),
                   hardware("watch-id", "watchOS", "physical", "connected"),
@@ -121,23 +144,30 @@ it.effect.each([true, false])(
         platformAvailable: (platform) => Effect.succeed(platform === "ios"),
       });
       const { devices } = yield* operations.list;
+      expect(probes).toEqual([]);
       if (!captureSupported) {
         expect(devices).toEqual([simulator]);
         return;
       }
+      const phone = {
+        name: "Work iPhone Duo",
+        platform: "ios",
+        version: "iOS 27.3",
+        booted: true,
+        physical: true,
+        previewMode: "screenshot",
+      };
       expect(devices).toEqual([
         simulator,
-        {
-          id: "hardware-id",
-          name: "Work iPhone Duo",
-          platform: "ios",
-          version: "iOS 27.3",
-          booted: true,
-          physical: true,
-          previewMode: "screenshot",
-        },
+        { ...phone, id: "hardware-id" },
+        { ...phone, id: "idle-id" },
       ]);
+      const failure = yield* Effect.flip(operations.attach(devices[2]!));
+      expect(failure.reason).toBe("ios_unreachable");
+      expect(probes).toEqual(["idle-id"]);
+      yield* operations.attach(devices[2]!);
       yield* operations.attach(devices[1]!);
+      expect(probes).toEqual(["idle-id", "idle-id", "hardware-id"]);
     }),
 );
 
