@@ -326,6 +326,7 @@ interface ServiceState {
 
 export interface AgentDeviceLaunchers {
   readonly bind: (input: {
+    readonly iosSimulator: boolean;
     readonly session: string;
     readonly targetArgs: ReadonlyArray<string>;
   }) => Effect.Effect<string, DeviceError>;
@@ -1630,7 +1631,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               )
             )
               return Option.none();
-            const launcher = yield* launchers.bind({ session, targetArgs });
+            const device = findDevice(state, target.hostId, target.deviceId);
+            const launcher = yield* launchers.bind({
+              session,
+              targetArgs,
+              iosSimulator: device?.platform === "ios" && !device.physical,
+            });
             boundLaunchers.set(session, launcher);
             return Option.some(launcher);
           }),

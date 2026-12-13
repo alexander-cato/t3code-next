@@ -161,7 +161,12 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
 // replace T3's connection; device status reads this machine's claims. It reports a sandboxed shell and a
 // dropped tunnel alike, so check first, at --daemon-base-url if given, as agent-device prefers it.
-const launcherSource = (node: string, entryPath: string, boundArgs: ReadonlyArray<string>) =>
+const launcherSource = (
+  node: string,
+  entryPath: string,
+  boundArgs: ReadonlyArray<string>,
+  iosSimulator = false,
+) =>
   `import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -191,6 +196,12 @@ if (!informational && name === "device") {
 }
 const skip = refused.get(name) ?? [];
 if (!informational) for (let index = 0; index + 1 < bound.length; index += 2) if (!skip.includes(bound[index]) && !options.some(arg => arg === bound[index] || arg.startsWith(bound[index] + "="))) options.push(bound[index], bound[index + 1]);
+// The AX bridge can fall back to a cold XCTest runner after a failed readiness probe.
+// agent-device adds 30s to open for the reply, but uses snapshot's timeout verbatim.
+if (${iosSimulator} && !informational && (name === "open" || name === "snapshot") &&
+    !options.some(arg => arg === "--timeout" || arg.startsWith("--timeout="))) {
+  options.push("--timeout", name === "open" ? "120000" : "150000");
+}
 const command = end < 0 ? options : [...options, ...args.slice(end)];
 const hasValue = flag => { const index = options.indexOf(flag); return options.some(arg => arg.startsWith(flag + "=") && arg.length > flag.length + 1) || (index >= 0 && !!options[index + 1] && !options[index + 1].startsWith("--")); };
 if (!informational && !skip.includes("--session") && !(hasValue("--config") && hasValue("--session"))) {
@@ -233,6 +244,7 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
 const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
   readonly dir: string;
   readonly entryPath: string;
+  readonly iosSimulator?: boolean;
   readonly boundArgs: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -241,7 +253,10 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const node = yield* resolveNodeExecutable("Device automation");
   yield* fs.makeDirectory(input.dir, { recursive: true });
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(launcherPath, launcherSource(node, input.entryPath, input.boundArgs));
+  yield* fs.writeFileString(
+    launcherPath,
+    launcherSource(node, input.entryPath, input.boundArgs, input.iosSimulator),
+  );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
     const scriptPath = path.join(input.dir, "agent-device.cmd");
@@ -274,6 +289,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly entryPath: string;
   readonly stateDir: string;
   readonly session: string;
+  readonly iosSimulator?: boolean;
   readonly targetArgs: ReadonlyArray<string>;
 }) {
   const path = yield* Path.Path;
@@ -281,6 +297,7 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
     entryPath: input.entryPath,
     boundArgs: input.targetArgs,
+    iosSimulator: input.iosSimulator ?? false,
   });
 });
 
