@@ -10745,7 +10745,6 @@
   "cf13d3cec58613fb": "Sin proyecto",
   "7ac4455553fe632a": "Continuar",
   "dbdefddd97dbdbac": "Mover hilo",
-  "2eb5dc55455e0d27": "(respuesta vacía)",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
   "f6958f38dc87c712": "Bifurcar desde esta respuesta",
@@ -24817,5 +24816,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Nombres automáticos",
+  "53dfb307577d6a86": "Usa solicitudes adicionales al proveedor para nombrar hilos nuevos y ramas de árboles de trabajo.",
+  "0597eb802c14758e": "Actualizar esta aplicación cuando esté inactiva",
+  "6dca4797adc4c89d": "Cancelar actualización en inactividad"
 }

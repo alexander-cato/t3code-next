@@ -10793,7 +10793,6 @@
   "cf13d3cec58613fb": "Nenhum projeto",
   "7ac4455553fe632a": "Continuar",
   "dbdefddd97dbdbac": "Mover thread",
-  "2eb5dc55455e0d27": "(resposta vazia)",
   "afe99176d9110617": "Criar fork a partir desta resposta",
   "11fc20f20336b19a": "Responder a esta resposta",
   "f6958f38dc87c712": "Criar fork a partir desta resposta",
@@ -24814,5 +24813,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Nomes automáticos",
+  "53dfb307577d6a86": "Use solicitações extras ao provedor para nomear novas conversas e branches de árvores de trabalho.",
+  "0597eb802c14758e": "Atualizar este aplicativo quando ocioso",
+  "6dca4797adc4c89d": "Cancelar atualização em modo ocioso"
 }

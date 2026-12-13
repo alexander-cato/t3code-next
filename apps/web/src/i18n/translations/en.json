@@ -10596,7 +10596,6 @@
   "cf13d3cec58613fb": "No project",
   "7ac4455553fe632a": "Continue",
   "dbdefddd97dbdbac": "Move thread",
-  "2eb5dc55455e0d27": "(empty response)",
   "afe99176d9110617": "Fork from this response",
   "11fc20f20336b19a": "Reply to this response",
   "f6958f38dc87c712": "Fork from this response",
@@ -24483,5 +24482,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Automatic naming",
+  "53dfb307577d6a86": "Use extra provider requests to name new threads and worktree branches.",
+  "0597eb802c14758e": "Update this app when idle",
+  "6dca4797adc4c89d": "Cancel update when idle"
 }

@@ -72,7 +72,8 @@ const decodePhysicalIosDevice = Schema.decodeUnknownOption(
     }),
     connectionProperties: Schema.Struct({
       pairingState: Schema.Literal("paired"),
-      tunnelState: Schema.Literal("connected"),
+      tunnelState: Schema.Literals(["connected", "disconnected"]),
+      transportType: Schema.optional(Schema.String),
     }),
   }),
 );
@@ -309,18 +310,24 @@ export const makeDeviceHubOperations = (options: {
       );
       const decoded = inventory.code === 0 ? decodeCoreDeviceList(inventory.stdout) : Option.none();
       if (Option.isSome(decoded)) {
-        const connected: HostDevice[] = [];
+        const phones: HostDevice[] = [];
         for (const entry of decoded.value.result.devices) {
           const phone = decodePhysicalIosDevice(entry);
           if (Option.isNone(phone)) continue;
-          const { hardwareProperties, deviceProperties } = phone.value;
+          const { hardwareProperties, deviceProperties, connectionProperties } = phone.value;
+          // An available Wi-Fi device can have an idle tunnel until the first live request.
+          if (
+            connectionProperties.tunnelState === "disconnected" &&
+            connectionProperties.transportType !== "localNetwork"
+          )
+            continue;
           if (
             devices.some(
               (device) => device.id === hardwareProperties.udid && device.platform === "ios",
             )
           )
             continue;
-          connected.push({
+          phones.push({
             id: hardwareProperties.udid,
             name: deviceProperties.name,
             version: `iOS ${deviceProperties.osVersionNumber}`,
@@ -330,7 +337,7 @@ export const makeDeviceHubOperations = (options: {
             previewMode: "screenshot",
           });
         }
-        if (connected.length > 0) {
+        if (phones.length > 0) {
           const capture = yield* run(
             "xcrun",
             ["devicectl", "help", "device", "capture", "screenshot"],
@@ -343,7 +350,7 @@ export const makeDeviceHubOperations = (options: {
             capture.code === 0 &&
             /^USAGE: devicectl device capture screenshot\b/m.test(capture.stdout)
           ) {
-            devices.push(...connected);
+            devices.push(...phones);
           }
         }
       }
@@ -692,10 +699,40 @@ export const makeDeviceHubOperations = (options: {
     return bootedId;
   });
 
-  const attach: DeviceOperations["attach"] = (device) =>
-    device.platform === "ios" && !device.physical
-      ? attachIosStream(device.id, "open").pipe(Effect.asVoid)
-      : Effect.void;
+  const attach: DeviceOperations["attach"] = Effect.fn("DeviceHubOperations.attach")(
+    function* (device) {
+      if (device.platform !== "ios") return;
+      if (!device.physical) {
+        yield* attachIosStream(device.id, "open");
+        return;
+      }
+
+      // Unlike info details, lockState needs a live device and cannot return cached details.
+      const probe = yield* run(
+        "xcrun",
+        [
+          "devicectl",
+          "device",
+          "info",
+          "lockState",
+          "--device",
+          device.id,
+          "--quiet",
+          "--timeout",
+          "10",
+        ],
+        { timeoutMs: 13_000 },
+      );
+      if (probe.code !== 0) {
+        return yield* new DeviceOperationError({
+          operation: "open",
+          reason: "ios_unreachable",
+          exitCode: probe.code,
+          cause: probe.stderr.trim(),
+        });
+      }
+    },
+  );
 
   const shutdown: DeviceOperations["shutdown"] = Effect.fn("DeviceHubOperations.shutdown")(
     function* (device) {
