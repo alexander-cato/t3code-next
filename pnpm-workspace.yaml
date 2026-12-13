@@ -91,7 +91,7 @@ catalog:
   undici: 8.12.4
   vite: npm:@voidzero-dev/vite-plus-core@8.4.0
   vite-plus: 1.9.0
-  ws: 8.23.0
+  ws: 8.23.2
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
@@ -118,6 +118,10 @@ overrides:
   "undici@>=6.0.0 <6.29.1": ^6.29.1
   "undici@>=7.0.0 <7.30.1": ^7.30.1
   "zod@>=4.0.0 <4.6.6": ^4.6.6
+  # These build tools still request tar 7, which has no patched release.
+  "@mapbox/node-pre-gyp@2.0.3>tar": 8.1.8
+  "app-builder-lib@26.16.1>tar": 8.1.8
+  "node-gyp@12.4.0>tar": 8.1.8
   # Keep patched package versions aligned when materializing staged release lockfiles.
   react-native-image-viewing: 0.2.2
   "@react-native/normalize-colors": 0.88.1
@@ -248,6 +252,9 @@ packageExtensions:
       expo-image: "*"
 
 patchedDependencies:
+  # tar 8 takes input streams and returns promises instead of accepting callbacks.
+  "@mapbox/node-pre-gyp@2.0.3": patches/@mapbox__node-pre-gyp@2.0.3.patch
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
   # give the React Native program Node's globals.
   "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch
