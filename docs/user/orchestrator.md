@@ -6,7 +6,7 @@ Every project has an orchestrator. It is the place to see where the project stan
 
 **Orchestrators**, at the top of the sidebar, lists your projects. Each row shows the most pressing thing in it: chats that need you, failures, chats at work, or chats that finished and are waiting for a check. This covers every chat in the project, including the ones you started yourself.
 
-Open a project and choose **Summary** to see what needs you, what’s in progress, and what’s finished or left undone. Follow the links to the chats it mentions. Your text generation model writes the summary when you expand it and refreshes it as chats change while you’re viewing it.
+Summaries start collapsed. Choose **Summary** (the chevron beside **Hub** on narrow screens) to see a project summary with links to the chats it mentions. While it’s expanded, your text generation model refreshes the summary as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
 
 Answer the orchestrator’s questions above the message box. Use the arrows to switch questions without losing a draft. **Needs you** lists other requests, including approvals and questions from agents. Open a chat from that list to respond.
 

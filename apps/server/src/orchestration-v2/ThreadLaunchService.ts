@@ -735,18 +735,27 @@ const make = Effect.gen(function* () {
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
         input.workspaceStrategy.type === "worktree" && requestedBranch === undefined;
+      const needsName =
+        reused === undefined &&
+        initialMessage !== undefined &&
+        (input.workspaceStrategy.type === "worktree" ||
+          input.workspaceStrategy.type === "existing_worktree");
+      const namingSettings =
+        generatedTemporaryBranch || needsName
+          ? yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
+              Effect.orElseSucceed(() => null),
+            )
+          : null;
+      const generateName = needsName && namingSettings?.automaticNamingEnabled === true;
       let branch: string | null;
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
         branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
-          Effect.orElseSucceed(() => null),
-        );
-        if (settings?.branchNamingMode === "static") {
+        if (namingSettings && (!generateName || namingSettings.branchNamingMode === "static")) {
           branch = formatGeneratedBranchName(branch.slice(-8), {
             mode: "static",
-            prefix: settings.branchNamePrefix,
+            prefix: namingSettings.branchNamePrefix,
             instructions: "",
           });
         }
@@ -759,7 +768,7 @@ const make = Effect.gen(function* () {
           : null;
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
-        reused === undefined &&
+        generateName &&
         initialMessage !== undefined &&
         (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
         branch !== null &&
@@ -1026,7 +1035,7 @@ const make = Effect.gen(function* () {
       }
 
       if (
-        reused === undefined &&
+        generateName &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&

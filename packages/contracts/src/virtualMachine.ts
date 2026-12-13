@@ -42,7 +42,7 @@ export const VirtualMachineCreateInput = Schema.Struct({
   from: Schema.optional(
     VirtualMachineName.annotate({
       description:
-        "Clone this stopped or suspended VM instead of downloading a new one. It can also be a macOS VM that device_list shows under host with managed: false, such as a macOS 27 base. The clone is a new machine with the source's disk, apps and permission grants, ready in seconds.",
+        "Clone this stopped VM instead of downloading a new one. Native Cua images may be suspended. Imported Lume images and their forks need a full shutdown without saved memory. You can use a macOS 27 base listed under host with managed: false. The clone is a new machine with the source's disk, apps and permission grants, ready in seconds.",
     }),
   ),
 });
@@ -274,6 +274,7 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
     failure: Schema.optional(
       Schema.Literals([
         "network-gateway",
+        "guest-route",
         "disk-space",
         "vm-limit",
         "image-download",
@@ -331,6 +332,8 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
       case "busy":
         return "A virtual machine operation is already running.";
       case "source-running":
+        if (this.operation === "clone-saved-state")
+          return "This Lume VM has saved memory. A fork can lose access to the guest network. Choose a fully shut down base without saved memory.";
         if (this.operation === "adopt")
           return "Shut this VM down in Lume first. CCode gives the guest its access token when it starts the VM.";
         return "Suspend the source VM before cloning it. A clone copies the source's disk, which must not change during the copy.";
@@ -344,9 +347,12 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
         return "A virtual machine with this name already exists. Choose a different name.";
       case "command-failed":
         if (this.operation === "desktop-startup")
-          return "The macOS desktop is still starting. Open the VM again to reconnect.";
+          return this.failure === "guest-route"
+            ? "Cua’s gateway reported no route to the macOS guest service on port 3211. Check guest networking on the VM host. For a fork, use a fully shut down base without saved memory."
+            : "The macOS guest service did not issue a viewer ticket within two minutes. Check guest startup and the cua-spacesd service inside the VM before reconnecting.";
         if (this.command) {
           const explanations = {
+            "guest-route": "Cua’s gateway reported no route to the guest service.",
             "network-gateway":
               "Cua could not locate its cua-netgw network gateway. Set CUA_NETGW to the matching helper on the VM host, or repair the Cua installation, then retry.",
             "disk-space":
