@@ -699,6 +699,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
+    ...(settings.automaticNamingEnabled ? [gt`Automatic naming`] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
       : []),
@@ -819,6 +820,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+      automaticNamingEnabled: DEFAULT_UNIFIED_SETTINGS.automaticNamingEnabled,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       ...RESET_THREAD_DETAILS_ITEMS,
@@ -2400,6 +2402,22 @@ export function ThreadsSettingsPanel() {
                 ) : null}
               </div>
             )
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("automatic-naming")}
+          settingKeys={["automaticNamingEnabled"]}
+          description={gt`Use extra provider requests to name new threads and worktree branches.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["automaticNamingEnabled"]}
+              checked={settings.automaticNamingEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ automaticNamingEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Automatic naming`}
+            />
           }
         />
         <AdvancedSettings

@@ -758,6 +758,7 @@ interface DevRunnerCliInput {
   readonly dryRun: boolean;
   readonly share: boolean;
   readonly seed?: boolean | undefined;
+  readonly stableServer?: boolean;
   readonly built: boolean;
   readonly memoryLimitGb?: number | undefined;
   readonly runArgs: ReadonlyArray<string>;
@@ -830,6 +831,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     devUrl: input.devUrl,
   });
 
+  if (input.stableServer) env.T3CODE_DEV_STABLE_SERVER = "1";
   const selectionSuffix =
     serverOffset !== offset || webOffset !== offset
       ? ` selectedOffset(server=${serverOffset},web=${webOffset})`
@@ -1061,6 +1063,12 @@ const devRunnerCli = Command.make("dev-runner", {
   share: Flag.Boolean("share").pipe(
     Flag.withDescription(
       "Publish the web dev server on this machine's tailnet over HTTPS (via `tailscale serve`) and print the pairing URL for it. Removed again on exit.",
+    ),
+    Flag.withDefault(false),
+  ),
+  stableServer: Flag.Boolean("stable-server").pipe(
+    Flag.withDescription(
+      "Keep the dev backend running through source edits while the web client hot reloads.",
     ),
     Flag.withDefault(false),
   ),

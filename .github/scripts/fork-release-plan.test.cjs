@@ -19,6 +19,8 @@ function fixture() {
       repository: { full_name: "alexander-cato/t3code-next" },
       head_repository: { full_name: "alexander-cato/t3code-next" },
     },
+    runs: [],
+    artifacts: new Map(),
     current: [{ tag_name: "v0.1.10-nightly.20261114.391" }],
     ancestry: "ahead",
     files: [{ filename: "apps/web/src/index.ts" }],
@@ -49,6 +51,7 @@ function fixture() {
         }),
       },
       actions: {
+        listWorkflowRunArtifacts: () => {},
         listWorkflowRuns: async () => ({
           data: {
             workflow_runs: [
@@ -69,7 +72,13 @@ function fixture() {
         }),
       },
     },
-    paginate: async () => state.current,
+    paginate: async (method, query) => {
+      if (method === github.rest.repos.listReleases) return state.current;
+      if (method === github.rest.actions.listWorkflowRunArtifacts)
+        return state.artifacts.get(query.run_id) ?? [];
+      assert.equal(query.workflow_id, "fork-nightly-desktop.yml");
+      return state.runs;
+    },
   };
   const context = {
     repo: { owner: "alexander-cato", repo: "t3code-next" },
@@ -300,4 +309,188 @@ test("a late first success recovers a timed-out build only for its original main
   assert.equal((await resolveRelease(input)).build, false);
   input.context.sha = previous;
   await assert.rejects(resolveRelease(input), /main CI push/);
+});
+
+const publicTag = "v0.1.10-nightly.20261114.391";
+const candidate = "c".repeat(40);
+const internal = [
+  ".github/scripts/fork-release-plan.cjs",
+  ".github/scripts/fork-release-plan.test.cjs",
+  ".github/scripts/fork-release-promotion.cjs",
+  ".github/scripts/verify-fork-artifacts.test.cjs",
+  ".github/workflows/fork-nightly-desktop.yml",
+  "docs/operations/03_release.md",
+  "apps/server/src/example.test.ts",
+  "apps/web/test/browserSetup.ts",
+  "scripts/check-changed.ts",
+].map((filename) => ({ filename }));
+
+function withCandidate() {
+  const input = automatic();
+  const { state, github } = input;
+  state.current = [{ tag_name: publicTag, draft: false, published_at: "2026-11-14T01:00:00Z" }];
+  const add = (id, source = candidate, baseline = publicTag) => {
+    const repository = { full_name: "alexander-cato/t3code-next" };
+    const run = {
+      id,
+      run_number: id,
+      run_attempt: 1,
+      head_sha: source,
+      head_branch: "main",
+      repository,
+      head_repository: repository,
+      event: "workflow_run",
+      status: "completed",
+      conclusion: "success",
+      path: ".github/workflows/fork-nightly-desktop.yml",
+      updated_at: "2026-11-14T03:00:00Z",
+    };
+    const artifact = {
+      id,
+      name: `fork-desktop-mac-arm64-1_v0.1.10-nightly.20261114.${id}_${baseline}_${source}`,
+      created_at: run.updated_at,
+      expires_at: "2026-11-28T03:00:00Z",
+      digest: `sha256:${"a".repeat(64)}`,
+      expired: false,
+    };
+    state.runs.push(run);
+    state.artifacts.set(id, [artifact]);
+    return { run, artifact };
+  };
+  const listCI = github.rest.actions.listWorkflowRuns;
+  github.rest.actions.listWorkflowRuns = async (query) => {
+    if (query.head_sha === sha) return listCI(query);
+    const ci = {
+      ...state.ci,
+      head_sha: query.head_sha,
+      status: "completed",
+      conclusion: state.candidateCI ?? "success",
+    };
+    return { data: { workflow_runs: [ci] } };
+  };
+  state.sinceCandidate = internal;
+  github.rest.repos.compareCommitsWithBasehead = async ({ basehead }) => ({
+    data: {
+      status: state.statuses?.[basehead] ?? "ahead",
+      files: basehead === `${previous}...${sha}` ? state.files : state.sinceCandidate,
+    },
+  });
+  return { ...input, add };
+}
+
+test("automatic packaging compares shipped inputs to the candidate but keeps public notes pinned", async () => {
+  const input = withCandidate();
+  input.add(392);
+  assert.equal((await resolveRelease(input)).build, false);
+  for (const filename of [
+    "apps/server/src/bin.ts",
+    "apps/web/src/main.tsx",
+    "packages/shared/src/semver.ts",
+    "apps/desktop/package.json",
+    "pnpm-lock.yaml",
+    "scripts/build-desktop-artifact.ts",
+    "scripts/sign-macos.ts",
+    "scripts/lib/public-config.ts",
+    "unknown",
+  ]) {
+    input.state.sinceCandidate = [...internal, { filename }];
+    const plan = await resolveRelease(input);
+    assert.equal(plan.build, true, filename);
+    assert.equal(plan.previousRef, previous);
+    assert.equal(plan.previousTag, publicTag);
+  }
+  input.state.sinceCandidate = [
+    { filename: "docs/file.md", previous_filename: "apps/server/src/bin.ts" },
+  ];
+  assert.equal((await resolveRelease(input)).build, true);
+  input.state.sinceCandidate = Array(300).fill(internal[0]);
+  assert.equal((await resolveRelease(input)).build, true);
+  input.state.files = internal;
+  Object.assign(input.state.ci, { status: "completed", conclusion: "success" });
+  assert.equal(
+    (await resolveRelease({ ...input, context: fixture().context, force: true })).build,
+    true,
+  );
+});
+
+test("a failed, skipped, expired, mismatched or unrelated build cannot hide pending changes", async () => {
+  for (const change of [
+    ({ run }) => (run.conclusion = "failure"),
+    ({ run }) => (run.conclusion = "cancelled"),
+    ({ run }) => (run.event = "workflow_dispatch"),
+    ({ run }) => (run.head_repository = { full_name: "other/repo" }),
+    ({ run }) => (run.head_sha = sha),
+    ({ run }) => run.run_attempt++,
+    ({ artifact }) => (artifact.expired = true),
+    ({ state }) => state.artifacts.clear(),
+    ({ state }) => (state.candidateCI = "failure"),
+    ({ state }) => (state.statuses = { [`${previous}...${candidate}`]: "behind" }),
+    ({ state }) => (state.statuses = { [`${candidate}...${sha}`]: "diverged" }),
+    ({ state }) =>
+      state.current.push({
+        draft: true,
+        body: "<!-- fork-nightly-withdrawn -->",
+        target_commitish: candidate,
+      }),
+  ]) {
+    const input = withCandidate();
+    change({ ...input.add(392), state: input.state });
+    assert.equal((await resolveRelease(input)).build, true);
+  }
+  const input = withCandidate();
+  input.add(392, sha);
+  input.add(393).run.conclusion = "cancelled";
+  assert.equal((await resolveRelease(input)).build, false);
+});
+
+test("promoting A after B was built requires one fresh soak unless a replacement or public already covers B", async () => {
+  const input = withCandidate();
+  input.add(392, candidate, "first").run.updated_at = "2026-11-14T00:30:00Z";
+  assert.equal((await resolveRelease(input)).build, true);
+  input.add(393, candidate, "first");
+  assert.equal((await resolveRelease(input)).build, true);
+  input.add(394);
+  assert.equal((await resolveRelease(input)).build, false);
+  input.state.artifacts.clear();
+  input.state.files = internal;
+  assert.equal((await resolveRelease(input)).build, false);
+});
+
+test("an internal-only merge during packaging waits for the older result, never for a newer or shipping change", async () => {
+  for (const outcome of [
+    "success",
+    "failure",
+    "cancelled",
+    "shipping",
+    "newer",
+    "moved",
+    "timeout",
+  ]) {
+    const input = withCandidate();
+    const { run } = input.add(392);
+    run.status = "in_progress";
+    run.conclusion = null;
+    if (outcome === "shipping")
+      input.state.sinceCandidate = [{ filename: "apps/server/src/bin.ts" }];
+    let waits = 0;
+    input.github.rest.actions.getWorkflowRun = async ({ run_id }) => {
+      assert.equal(run_id, run.id);
+      if (outcome === "timeout") return { data: run };
+      run.status = "completed";
+      run.conclusion = outcome;
+      if (outcome === "moved") input.state.ref = previous;
+      return { data: run };
+    };
+    const plan = await resolveRelease({
+      ...input,
+      runNumber: outcome === "newer" ? "391" : "393",
+      wait: () => waits++,
+    });
+    assert.equal(
+      waits,
+      outcome === "timeout" ? 40 : ["shipping", "newer"].includes(outcome) ? 0 : 1,
+      outcome,
+    );
+    assert.equal(plan.build, !["success", "moved"].includes(outcome), outcome);
+  }
 });

@@ -598,19 +598,28 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "invalid_payload",
       "settings_failed",
       "hub_rejected",
+      "ios_unreachable",
       "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
+    timeoutMs: Schema.optional(Schema.Number),
+    httpStatus: Schema.optional(Schema.Number),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
+    if (this.timeoutMs !== undefined)
+      return `Device ${this.operation} timed out after ${this.timeoutMs / 1000} seconds. The hub may still be working. Refresh devices before retrying.`;
+    if (this.httpStatus !== undefined)
+      return `Device ${this.operation} failed. The device hub returned HTTP ${this.httpStatus}.`;
     const explanation = {
       command_failed: `The device command failed${this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`}.`,
       request_failed: "Could not communicate with device support. Try refreshing devices.",
       invalid_payload: "The device request could not be encoded.",
       settings_failed: "Could not read or save device settings.",
       hub_rejected: "The device hub could not complete the request.",
+      ios_unreachable:
+        "Could not reach the selected iPhone or iPad. Unlock it, check its Wi-Fi or USB connection to the host, then retry.",
       package_manager_missing:
         "Device support needs npm, which is not on the CCode server's PATH. Install npm (it comes with Node.js from nodejs.org), restart CCode, then retry.",
     }[this.reason];
