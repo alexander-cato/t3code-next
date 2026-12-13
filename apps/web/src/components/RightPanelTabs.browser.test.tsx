@@ -135,6 +135,44 @@ async function pressModT() {
 }
 
 describe("add surface launcher", () => {
+  it("offers one Agents action for the available scopes and keeps both direct shortcuts", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const chat = vi.fn();
+    const project = vi.fn();
+    const launcher = (hasChat: boolean, hasProject: boolean) => (
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+        onAddSubagents={chat}
+        subagentsAvailable={hasChat}
+        onAddHub={hasProject ? project : undefined}
+      >
+        {null}
+      </RightPanelTabs>
+    );
+    await using screen = await render(launcher(false, false));
+    const agents = screen.getByRole("button", { name: /^Agents/ });
+    await expect.element(agents).not.toBeInTheDocument();
+    await screen.rerender(launcher(false, true));
+    await agents.click();
+    expect(project).toHaveBeenCalledTimes(1);
+    await screen.rerender(launcher(true, false));
+    await agents.click();
+    expect(chat).toHaveBeenCalledTimes(1);
+    await screen.rerender(launcher(true, true));
+    await expect.element(agents).toHaveAttribute("aria-keyshortcuts", "A H");
+    await userEvent.keyboard("a");
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(await pressModT()).toBe(true);
+    await expect.element(page.getByRole("menuitem", { name: /^Agents/ })).toBeVisible();
+    await userEvent.keyboard("h");
+    expect(project).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();

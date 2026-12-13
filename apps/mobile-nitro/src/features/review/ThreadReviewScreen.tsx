@@ -12,7 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import {
@@ -36,7 +36,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
-import { ListMessage } from "../forge/ForgeUI.tsx";
+import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
 import { ChangedFilesInspectorPane } from "./ChangedFilesInspectorPane.tsx";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter.ts";
@@ -371,13 +371,20 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
         };
 
+  const previewAtom =
+    section?.kind === "turn"
+      ? null
+      : section === null
+        ? branch.atom
+        : previewFor(section.kind).atom;
+  const canRefresh =
+    section?.kind === "turn" ? turnAtom !== null : access.canReadFiles && previewAtom !== null;
   const refresh = () => {
     if (section?.kind === "turn") {
       if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
-      return;
+    } else if (previewAtom !== null && access.canReadFiles) {
+      appAtomRegistry.refresh(previewAtom);
     }
-    const { atom } = section === null ? branch : previewFor(section.kind);
-    if (atom !== null) appAtomRegistry.refresh(atom);
   };
 
   const commentCount = pending.length;
@@ -447,7 +454,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {empty ? (
-        <ListMessage {...empty} />
+        <ScrollView layout={{ flex: 1 }}>
+          <ScrollViewContent layout={{ paddingBottom: insets.bottom + 16 }}>
+            <ListMessage {...empty} />
+            {canRefresh && !loading ? (
+              <TextButton label={error ? m(msg("Retry")) : m(msg("Refresh"))} onPress={refresh} />
+            ) : null}
+          </ScrollViewContent>
+        </ScrollView>
       ) : (
         <ReviewDiffView
           data={data}

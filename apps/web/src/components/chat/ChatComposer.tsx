@@ -2315,6 +2315,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : null;
   });
   // A compact footer gives the dictation capsule the whole row beside the send button.
+  const mobileAnswerFooter = showMobilePendingAnswerActions && speechInput.state.phase === "idle";
   const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
@@ -4773,6 +4774,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-mobile-pending-actions="true"
                     className="absolute bottom-0 right-0 flex items-center justify-end gap-1"
                   >
+                    {mobileAnswerFooter ? composerAttachButton : null}
                     <ComposerPrimaryActions
                       compact
                       canOperateThread={canOperateThread}
@@ -4816,12 +4818,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",
-                  showMobilePendingAnswerActions &&
-                    speechInput.state.phase === "idle" &&
-                    "hidden sm:flex",
+                  mobileAnswerFooter && "hidden sm:flex",
                 )}
               >
-                {composerAttachButton && !dictationTakesFooter ? (
+                {composerAttachButton && !mobileAnswerFooter && !dictationTakesFooter ? (
                   <div className="me-2">{composerAttachButton}</div>
                 ) : null}
                 <div

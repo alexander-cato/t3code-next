@@ -12,6 +12,8 @@ The summary is written by your text generation model when you open the orchestra
 
 The orchestrator conversation shows project activity, such as chats working or CI checks pending, even while the orchestrator is idle or the summary is collapsed. Open the Hub’s **Chats** view for each chat’s current phase. **Needs you** lists questions, approvals, and other requests that need your input. Open a chat from that section to respond.
 
+On web and desktop, open **+ → Agents** beside the orchestrator. **This chat** shows work delegated by the current conversation. **Project** opens the Hub with project chats, queued work and shared files. When only one section is available it opens directly. In the picker, press **A** for this chat or **H** for the project. Choose **Side chat** to ask a separate question.
+
 ## Direct the work
 
 Tell the orchestrator what you want done, or ask it a question such as "what should I pick up first?". It answers questions itself and starts an agent for each piece of work. In a Git project, each agent gets its own worktree from the default branch.

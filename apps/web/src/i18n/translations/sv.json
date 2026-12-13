@@ -22622,11 +22622,7 @@
   "d5955ff43dc976f4": "Fristående trådfönster",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "1157f537c401b4c1": "Visa subagenter",
-  "812a2837be6f89a7": "Den här tråden har inga subagenter ännu.",
-  "af78759c2937cec5": "Inga subagenter i den här tråden ännu.",
   "9a471246c0b75e69": "Subagenter",
-  "87c43dba480dd8e0": "Följ och öppna subagenter som körs för den här tråden.",
-  "37369a29116b293b": "Tillbaka till subagenter",
   "8d085c9ed0273724": "Stoppa hela arbetsflödet",
   "e7f34f4a3a1ad8ad": "Stoppa subagent",
   "06dea1c0b1c820eb": "Öppna subagenter i panelen",
@@ -22989,8 +22985,6 @@
   "ed5ca609ba8a0303": "Skapa skript automatiskt",
   "3cfcd1708e5e7721": "Dina agenter körs på din dator. Starta CCode där först.",
   "cf76f15526131b60": "Webbläsarförhandsvisningar finns bara i skrivbordsappen CCode.",
-  "ffd6035fcab694c4": "Orkestrerare",
-  "21e5e54f307fff0f": "Se projektets chattar och filerna som agenterna delar.",
   "d5f1a5db0d83cf6d": "Anteckningar",
   "38064176c611ed29": "Spara anteckningar, fästa meddelanden och [[länkar]] till andra trådar.",
   "eb61a3b5f74c6a29": [
@@ -24642,5 +24636,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "256c13ce072cd267": "Den här chatten",
+  "28911012ce383be6": "Tillbaka till agenter",
+  "7396d44bd1e6a2d7": "Rensa sökning",
+  "a33622b911f05719": "Anslut en miljö"
 }

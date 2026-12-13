@@ -9,6 +9,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
+import type { DraftAttachment } from "./composerAttachments.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**
@@ -154,9 +155,28 @@ export function composerDraftContext(
 }
 
 export function clearComposerDraft(key: string): void {
-  const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
-  update(key, () => EMPTY_DRAFT);
+  // Each send needs a distinct snapshot even when a newer send has also emptied the editor.
+  update(key, () => ({ text: "", records: [] }));
+}
+
+export interface FailedDraft extends ComposerDraft {
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+}
+
+export const failedDraftsAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<FailedDraft>>([]).pipe(Atom.keepAlive),
+);
+
+export function deferFailedDraft(
+  key: string,
+  cleared: ComposerDraft,
+  failed: FailedDraft,
+  hasNewAttachments: boolean,
+): boolean {
+  if (readComposerDraft(key) === cleared && !hasNewAttachments) return false;
+  const queue = failedDraftsAtom(key);
+  appAtomRegistry.set(queue, [...appAtomRegistry.get(queue), failed]);
+  return true;
 }
 
 /** Puts a failed send's text and records back, keeping records added since. */

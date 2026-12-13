@@ -24414,11 +24414,7 @@
   "d5955ff43dc976f4": "Osobne okna wątków",
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "1157f537c401b4c1": "Pokaż subagentów",
-  "812a2837be6f89a7": "Ten wątek nie ma jeszcze żadnych subagentów.",
-  "af78759c2937cec5": "W tym wątku nie ma jeszcze subagentów.",
   "9a471246c0b75e69": "Subagenci",
-  "87c43dba480dd8e0": "Obserwuj i otwieraj subagentów działających dla tego wątku.",
-  "37369a29116b293b": "Wróć do subagentów",
   "8d085c9ed0273724": "Zatrzymaj cały przepływ pracy",
   "e7f34f4a3a1ad8ad": "Zatrzymaj subagenta",
   "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
@@ -24798,8 +24794,6 @@
   "ed5ca609ba8a0303": "Utwórz skrypty automatycznie",
   "3cfcd1708e5e7721": "Twoi agenci działają na Twoim komputerze. Najpierw uruchom CCode tam.",
   "cf76f15526131b60": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej CCode.",
-  "ffd6035fcab694c4": "Orkiestrator",
-  "21e5e54f307fff0f": "Zobacz czaty projektu i pliki udostępniane przez agentów.",
   "d5f1a5db0d83cf6d": "Notatki",
   "38064176c611ed29": "Przechowuj notatki, przypięte wiadomości i [[linki]] do innych wątków.",
   "eb61a3b5f74c6a29": [
@@ -26521,5 +26515,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "256c13ce072cd267": "Ten czat",
+  "28911012ce383be6": "Wróć do agentów",
+  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+  "a33622b911f05719": "Połącz środowisko"
 }

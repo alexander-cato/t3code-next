@@ -17,7 +17,7 @@ import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
-import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
+import { InputGroup, InputGroupClearSearch, InputGroupInput } from "~/components/ui/input-group";
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -134,6 +134,7 @@ function FileSearchField({
           event.currentTarget.blur();
         }}
       />
+      {props.value ? <InputGroupClearSearch onClear={props.onClose} /> : null}
     </InputGroup>
   );
 }

@@ -14602,5 +14602,7 @@
         "other": [["count"], " Anfragen warten auf dich"]
       }
     ]
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Nicht gesendet · ", ["message"]],
+  "477eeb7b1217b18e": "Entwurf wiederherstellen"
 }

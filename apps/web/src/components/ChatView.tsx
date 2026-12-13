@@ -4071,7 +4071,14 @@ export default function ChatView(props: ChatViewProps) {
         onSendAnnotation: sendPreviewAnnotationStable,
         onCloseSurface: closeRightPanelSurface,
         sideChatParentPanel,
-        onBackToSubagents: subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined,
+        hasChatAgents: subagentsSurfaceAvailable,
+        hasProjectAgents: isOrchestratorChat,
+        onBackToSubagents:
+          isOrchestratorChat && rightPanelState.surfaces.some((item) => item.kind === "hub")
+            ? openHubStable
+            : subagentsSurfaceAvailable
+              ? addSubagentsSurfaceStable
+              : undefined,
         onOpenInMainView: openSurfaceInMainView,
         terminal: rightPanelTerminal,
         pullRequest: {

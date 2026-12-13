@@ -31,7 +31,12 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupClearSearch,
+  InputGroupInput,
+} from "../ui/input-group";
 import { Button } from "../ui/button";
 
 import {
@@ -118,6 +123,10 @@ export function PullRequestSearchInput({
   onSubmit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const clearSearch = () => {
+    setDraft("");
+    onChange("");
+  };
   return (
     <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
       <InputGroupAddon>
@@ -146,12 +155,12 @@ export function PullRequestSearchInput({
           // The pull requests page leaves on an Escape that reaches it.
           event.stopPropagation();
           if (composing) return;
-          setDraft("");
-          onChange("");
+          clearSearch();
         }}
         placeholder={placeholder}
         aria-label={label}
       />
+      {(draft ?? value) ? <InputGroupClearSearch onClear={clearSearch} /> : null}
     </InputGroup>
   );
 }

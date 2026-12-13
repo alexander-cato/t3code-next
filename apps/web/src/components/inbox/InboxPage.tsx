@@ -5,7 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
 import type { DailyRecap, EnvironmentId } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -171,12 +171,35 @@ function InboxSection(props: {
 }
 
 function InboxRecaps() {
-  const { environments } = useEnvironments();
-  const supported = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities.threadNotes === true,
+  const { environments, isReady } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
   );
+  if (!isReady)
+    return (
+      <p role="status">
+        <T>Loading…</T>
+      </p>
+    );
+  if (connected.length === 0) {
+    return (
+      <div className="flex justify-center py-12">
+        <Button render={<Link to="/settings/connections" />} size="sm">
+          <T>Connect an environment</T>
+        </Button>
+      </div>
+    );
+  }
+  const supported = connected.filter(
+    (environment) => environment.serverConfig?.environment.capabilities.threadNotes === true,
+  );
+  if (supported.length === 0 && connected.some((environment) => !environment.serverConfig)) {
+    return (
+      <p role="status">
+        <T>Loading…</T>
+      </p>
+    );
+  }
   if (supported.length === 0) {
     return (
       <p className="py-12 text-center text-sm text-muted-foreground">
@@ -242,14 +265,33 @@ function EnvironmentRecaps(props: {
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
           {props.label ?? gt`Daily recaps`}
         </h2>
-        <Button size="xs" variant="outline" onClick={() => void saveToday()}>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={recaps.data === null}
+          onClick={() => void saveToday()}
+        >
           {list.some((recap) => recap.day === today)
             ? gt`Update today's recap`
             : gt`Save today's recap`}
         </Button>
       </div>
       {recaps.error !== null && recaps.data === null ? (
-        <p className="text-sm text-destructive-foreground">{recaps.error}</p>
+        <div className="flex items-center gap-2">
+          <p
+            role="alert"
+            className="min-w-0 flex-1 wrap-anywhere text-sm text-destructive-foreground"
+          >
+            {recaps.error}
+          </p>
+          <Button size="xs" variant="outline" disabled={recaps.isPending} onClick={recaps.refresh}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : recaps.data === null ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          <T>Loading…</T>
+        </p>
       ) : list.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>Save a recap at the end of the day to keep what happened across your threads.</T>

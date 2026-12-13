@@ -54,7 +54,12 @@ import { Badge } from "../ui/badge";
 import { Skeleton } from "../ui/skeleton";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupClearSearch,
+  InputGroupInput,
+} from "../ui/input-group";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -153,6 +158,7 @@ function KeybindingsSearchInput({
         aria-label={gt`Search keybindings`}
         size="sm"
       />
+      {query ? <InputGroupClearSearch onClear={() => onChange("")} /> : null}
     </InputGroup>
   );
 }

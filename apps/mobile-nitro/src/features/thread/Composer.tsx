@@ -20,7 +20,6 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
-  type ComposerContextRecord,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
@@ -73,6 +72,7 @@ import {
   discardAttachmentFiles,
   pickDraftAttachments,
   previewDraftAttachments,
+  readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -83,6 +83,9 @@ import {
 import {
   clearComposerDraft,
   composerDraftContext,
+  deferFailedDraft,
+  failedDraftsAtom,
+  type FailedDraft,
   freshSessionAtom,
   readComposerDraft,
   restoreComposerDraft,
@@ -113,6 +116,7 @@ import {
 } from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -478,6 +482,8 @@ export function Composer(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
+  const failedDrafts = failedDraftsAtom(composerKey);
+  const [failedDraft] = useAtomValue(failedDrafts);
   const [draft, setDraft] = useState(() => readComposerDraft(composerKey).text);
   const draftRef = useRef(draft);
   const selection = useRef<Selection | null>(null);
@@ -566,9 +572,10 @@ export function Composer(props: {
     clearComposerDraft(composerKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
-  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
-    restoreComposerDraft(composerKey, text, records);
-    replaceDraft(text);
+  const restoreDraft = (failed: FailedDraft) => {
+    restoreComposerDraft(composerKey, failed.text, failed.records);
+    draftLoaders.get(composerKey)?.(failed.text);
+    restoreDraftAttachments(composerKey, environmentId, failed.attachments);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
@@ -710,7 +717,8 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = trimMessageText(draftRef.current);
+    const original = draftRef.current;
+    const text = trimMessageText(original);
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -783,25 +791,42 @@ export function Composer(props: {
       references = uploaded.references;
     }
     const release = takeDraftAttachments(composerKey, environmentId, sending);
-    const settle = (failure: string | null, restoreText = true) => {
+    if (queuedEdit !== null) {
+      const failure = await saveQueuedRunEdit(props.threadRef, text, references);
+      release();
+      if (failure === null) {
+        clearDraft();
+        discardAttachmentFiles(sending);
+      } else {
+        setError(failure);
+        restoreDraftAttachments(composerKey, environmentId, sending);
+      }
+      return;
+    }
+    clearDraft();
+    const cleared = readComposerDraft(composerKey);
+    const recover = () => {
+      const failed = { text: original, records, attachments: sending };
+      if (
+        !deferFailedDraft(
+          composerKey,
+          cleared,
+          failed,
+          readDraftAttachments(composerKey).length > 0,
+        )
+      ) {
+        restoreDraft(failed);
+      }
+    };
+    const settle = (failure: string | null) => {
       release();
       if (failure === null) {
         discardAttachmentFiles(sending);
         return;
       }
       setError(failure);
-      if (restoreText) {
-        restoreDraft(text, records);
-      }
-      restoreDraftAttachments(composerKey, environmentId, sending);
+      recover();
     };
-    if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references);
-      if (failure === null) clearDraft();
-      settle(failure, false);
-      return;
-    }
-    clearDraft();
     editor.current?.blur();
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
@@ -843,8 +868,7 @@ export function Composer(props: {
       }
       if (!declined) {
         release();
-        restoreDraft(text, records);
-        restoreDraftAttachments(composerKey, environmentId, sending);
+        recover();
         return;
       }
     }
@@ -1147,6 +1171,36 @@ export function Composer(props: {
         onEdit={menuEdit}
       />
       {props.accessory}
+      {failedDraft && queuedEdit === null ? (
+        <View
+          layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8 }}
+          style={{ background: theme.cardAlt, cornerRadius: 16 }}
+        >
+          <Text fontSize={13} numberOfLines={2} color={theme.foreground} layout={{ flex: 1 }}>
+            {m(
+              msg`Not sent · ${{ message: failedDraft.text || failedDraft.attachments[0]?.name || "" }}`,
+            )}
+          </Text>
+          <Button
+            label={m(msg("Restore draft"))}
+            disabled={
+              !editable || capturing || transcribing || draft !== "" || attachments.length > 0
+            }
+            onPress={() => {
+              const queue = appAtomRegistry.get(failedDrafts);
+              if (
+                queue[0] !== failedDraft ||
+                readComposerDraft(composerKey).text !== "" ||
+                readDraftAttachments(composerKey).length > 0
+              )
+                return;
+              restoreDraft(failedDraft);
+              appAtomRegistry.set(failedDrafts, queue.slice(1));
+              setError(null);
+            }}
+          />
+        </View>
+      ) : null}
       {queuedEdit === null ? null : (
         <View
           layout={{

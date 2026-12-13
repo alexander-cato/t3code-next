@@ -22882,11 +22882,7 @@
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "1157f537c401b4c1": "Afficher les sous-agents",
-  "812a2837be6f89a7": "Ce fil n’a pas encore de sous-agents.",
-  "af78759c2937cec5": "Aucun sous-agent dans ce fil pour le moment.",
   "9a471246c0b75e69": "Sous-agents",
-  "87c43dba480dd8e0": "Suivez et ouvrez les sous-agents en cours pour ce fil.",
-  "37369a29116b293b": "Retour aux sous-agents",
   "8d085c9ed0273724": "Arrêter tout le flux de travail",
   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
@@ -23253,8 +23249,6 @@
   "ed5ca609ba8a0303": "Créer les scripts automatiquement",
   "3cfcd1708e5e7721": "Vos agents tournent sur votre ordinateur. Lancez d’abord CCode dessus.",
   "cf76f15526131b60": "Les aperçus du navigateur ne sont disponibles que dans l’app desktop CCode.",
-  "ffd6035fcab694c4": "Orchestrateur",
-  "21e5e54f307fff0f": "Voir les discussions du projet et les fichiers partagés par les agents.",
   "d5f1a5db0d83cf6d": "Notes",
   "38064176c611ed29": "Gardez des notes, des messages épinglés et des [[liens]] vers d’autres fils.",
   "eb61a3b5f74c6a29": [
@@ -24926,5 +24920,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "256c13ce072cd267": "Cette discussion",
+  "28911012ce383be6": "Retour aux agents",
+  "7396d44bd1e6a2d7": "Effacer la recherche",
+  "a33622b911f05719": "Connecter un environnement"
 }

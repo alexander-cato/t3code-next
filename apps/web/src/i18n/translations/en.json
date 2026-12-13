@@ -22490,11 +22490,7 @@
   "d5955ff43dc976f4": "Thread pop-out windows",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "1157f537c401b4c1": "Show subagents",
-  "812a2837be6f89a7": "This thread has no subagents yet.",
-  "af78759c2937cec5": "No subagents in this thread yet.",
   "9a471246c0b75e69": "Subagents",
-  "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
-  "37369a29116b293b": "Back to subagents",
   "8d085c9ed0273724": "Stop entire workflow",
   "e7f34f4a3a1ad8ad": "Stop subagent",
   "06dea1c0b1c820eb": "Open subagents in panel",
@@ -22836,8 +22832,6 @@
   "ed5ca609ba8a0303": "Auto-create scripts",
   "3cfcd1708e5e7721": "Your agents run on your computer. Start CCode there first.",
   "cf76f15526131b60": "Browser previews are only available in the CCode desktop app.",
-  "ffd6035fcab694c4": "Orchestrator",
-  "21e5e54f307fff0f": "See the project's chats and the files agents share.",
   "d5f1a5db0d83cf6d": "Notes",
   "38064176c611ed29": "Keep notes, pinned messages and [[links]] to other threads.",
   "eb61a3b5f74c6a29": [
@@ -24482,5 +24476,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "256c13ce072cd267": "This chat",
+  "28911012ce383be6": "Back to Agents",
+  "7396d44bd1e6a2d7": "Clear search",
+  "a33622b911f05719": "Connect an environment"
 }

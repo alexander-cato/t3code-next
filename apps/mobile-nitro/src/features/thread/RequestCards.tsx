@@ -17,7 +17,14 @@ import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pend
 import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import {
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  TextInput,
+  useKeyboardInset,
+  View,
+} from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import {
@@ -33,6 +40,8 @@ import {
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useScreenSize } from "./embedWidth.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -40,11 +49,11 @@ const NO_LONGER_AVAILABLE = msg(
   "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
 );
 
-export function Card(props: { readonly children: React.ReactNode }) {
+export function Card(props: { readonly children: React.ReactNode; readonly maxHeight?: number }) {
   const theme = useTheme();
   return (
     <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1 }}
+      layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight: props.maxHeight }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
       {props.children}
@@ -379,6 +388,12 @@ export function PendingUserInputCard(props: {
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
   const count = request.questions.length;
+  const screen = useScreenSize();
+  const safe = useSafeArea("top", "bottom");
+  const keyboard = useKeyboardInset();
+  // KeyboardInset moves the entire composer. Reserve the editor and the gap below this card.
+  const available = screen.height - safe.top - safe.bottom - keyboard - 88;
+  const pinActions = available >= 340;
   const stop =
     props.onStop === null ? null : (
       <Pressable
@@ -425,119 +440,8 @@ export function PendingUserInputCard(props: {
     );
   }
 
-  return (
-    <Card>
-      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <Pressable
-          onPress={() => setCollapsed(true)}
-          layout={{ flex: 1, flexDirection: "row", alignItems: "flex-start", gap: 8 }}
-        >
-          <View layout={{ flex: 1, gap: 10 }}>
-            <Eyebrow>{m(msg("User input needed"))}</Eyebrow>
-            <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
-              {m(msg("Fill in the pending answers"))}
-            </Text>
-          </View>
-          <View
-            layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
-            style={{ background: theme.subtleStrong, cornerRadius: 16 }}
-          >
-            <Icon name="chevron.down" size={13} color={theme.iconSubtle} />
-          </View>
-        </Pressable>
-        {stop}
-      </View>
-      {canRespond ? null : (
-        <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {m(NO_LONGER_AVAILABLE)}
-        </Text>
-      )}
-      {request.questions.map((question) => {
-        const draft = drafts[question.id];
-        return (
-          <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
-            <Text fontSize={12} fontWeight="bold" color={theme.muted}>
-              {question.header.toUpperCase()}
-            </Text>
-            <MessageMarkdown threadRef={props.threadRef} text={question.question} />
-            <View layout={{ gap: 8 }}>
-              {question.options.map((option) => {
-                const value = option.value ?? option.label.trim();
-                const selected = isPendingUserInputOptionSelected(question, draft, value);
-                const description =
-                  option.description !== option.label ? option.description : undefined;
-                return (
-                  <View key={value} layout={{ gap: 6 }}>
-                    <Pressable
-                      onPress={() => {
-                        if (!disabled)
-                          selectUserInputOption(props.threadRef, request, question, value);
-                      }}
-                      layout={{
-                        minHeight: 48,
-                        gap: 2,
-                        paddingLeft: 14,
-                        paddingRight: 14,
-                        paddingTop: 12,
-                        paddingBottom: 12,
-                        borderWidth: 1,
-                      }}
-                      style={{
-                        background: selected ? `${theme.primary}1a` : theme.inputBackground,
-                        cornerRadius: 16,
-                        borderColor: selected ? theme.primary : theme.border,
-                      }}
-                    >
-                      <Text
-                        fontSize={14}
-                        fontWeight="bold"
-                        color={selected ? theme.foreground : theme.secondary}
-                      >
-                        {option.label}
-                      </Text>
-                      {description ? (
-                        <Text fontSize={14} lineHeight={20} color={theme.muted}>
-                          {description}
-                        </Text>
-                      ) : null}
-                    </Pressable>
-                    {option.preview ? (
-                      <View layout={{ paddingLeft: 14, paddingRight: 14 }}>
-                        <MessageMarkdown threadRef={props.threadRef} text={option.preview} />
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-            {question.allowCustomAnswer !== false ? (
-              <TextInput
-                multiline
-                defaultValue={draft?.customAnswer ?? ""}
-                placeholder={m(msg("Or type a custom answer"))}
-                onTextChanged={(change) =>
-                  setUserInputCustomAnswer(props.threadRef, request, question, change.text)
-                }
-                layout={{
-                  minHeight: 48,
-                  maxHeight: 140,
-                  height: undefined,
-                  paddingLeft: 14,
-                  paddingRight: 14,
-                  paddingTop: 12,
-                  paddingBottom: 12,
-                  borderWidth: 1,
-                }}
-                style={{
-                  background: theme.inputBackground,
-                  cornerRadius: 16,
-                  borderColor: theme.inputBorder,
-                }}
-              />
-            ) : null}
-          </View>
-        );
-      })}
+  const actions = (
+    <>
       <Button
         label={m(msg("Submit answers"))}
         fullWidth
@@ -550,7 +454,7 @@ export function PendingUserInputCard(props: {
           label={m(msg("Dismiss without answering"))}
           tone="text"
           fullWidth
-          disabled={responding}
+          disabled={!props.canOperate || responding}
           onPress={() => void dismissUserInput(props.threadRef, request)}
         />
       ) : null}
@@ -559,6 +463,130 @@ export function PendingUserInputCard(props: {
           {m(msg("This connection cannot submit answers."))}
         </Text>
       )}
+    </>
+  );
+
+  return (
+    <Card maxHeight={Math.max(152, available)}>
+      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+        <Pressable
+          onPress={() => setCollapsed(true)}
+          layout={{ flex: 1, flexDirection: "row", alignItems: "flex-start", gap: 8 }}
+        >
+          <View layout={{ flex: 1, gap: 10 }}>
+            <Eyebrow>{m(msg("User input needed"))}</Eyebrow>
+            {pinActions ? (
+              <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
+                {m(msg("Fill in the pending answers"))}
+              </Text>
+            ) : null}
+          </View>
+          <View
+            layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+            style={{ background: theme.subtleStrong, cornerRadius: 16 }}
+          >
+            <Icon name="chevron.down" size={13} color={theme.iconSubtle} />
+          </View>
+        </Pressable>
+        {stop}
+      </View>
+      <ScrollView layout={{ flex: undefined, flexShrink: 1 }}>
+        <ScrollViewContent layout={{ gap: 10 }}>
+          {canRespond ? null : (
+            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+              {m(NO_LONGER_AVAILABLE)}
+            </Text>
+          )}
+          {request.questions.map((question) => {
+            const draft = drafts[question.id];
+            return (
+              <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
+                <Text fontSize={12} fontWeight="bold" color={theme.muted}>
+                  {question.header.toUpperCase()}
+                </Text>
+                <MessageMarkdown threadRef={props.threadRef} text={question.question} />
+                <View layout={{ gap: 8 }}>
+                  {question.options.map((option) => {
+                    const value = option.value ?? option.label.trim();
+                    const selected = isPendingUserInputOptionSelected(question, draft, value);
+                    const description =
+                      option.description !== option.label ? option.description : undefined;
+                    return (
+                      <View key={value} layout={{ gap: 6 }}>
+                        <Pressable
+                          onPress={() => {
+                            if (!disabled)
+                              selectUserInputOption(props.threadRef, request, question, value);
+                          }}
+                          layout={{
+                            minHeight: 48,
+                            gap: 2,
+                            paddingLeft: 14,
+                            paddingRight: 14,
+                            paddingTop: 12,
+                            paddingBottom: 12,
+                            borderWidth: 1,
+                          }}
+                          style={{
+                            background: selected ? `${theme.primary}1a` : theme.inputBackground,
+                            cornerRadius: 16,
+                            borderColor: selected ? theme.primary : theme.border,
+                          }}
+                        >
+                          <Text
+                            fontSize={14}
+                            fontWeight="bold"
+                            color={selected ? theme.foreground : theme.secondary}
+                          >
+                            {option.label}
+                          </Text>
+                          {description ? (
+                            <Text fontSize={14} lineHeight={20} color={theme.muted}>
+                              {description}
+                            </Text>
+                          ) : null}
+                        </Pressable>
+                        {option.preview ? (
+                          <View layout={{ paddingLeft: 14, paddingRight: 14 }}>
+                            <MessageMarkdown threadRef={props.threadRef} text={option.preview} />
+                          </View>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </View>
+                {question.allowCustomAnswer !== false ? (
+                  <TextInput
+                    multiline
+                    defaultValue={draft?.customAnswer ?? ""}
+                    placeholder={m(msg("Or type a custom answer"))}
+                    onTextChanged={(change) =>
+                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
+                    }
+                    layout={{
+                      minHeight: 48,
+                      maxHeight: 140,
+                      height: undefined,
+                      paddingLeft: 14,
+                      paddingRight: 14,
+                      paddingTop: 12,
+                      paddingBottom: 12,
+                      borderWidth: 1,
+                    }}
+                    style={{
+                      background: theme.inputBackground,
+                      cornerRadius: 16,
+                      borderColor: theme.inputBorder,
+                    }}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+          {!pinActions ? actions : null}
+        </ScrollViewContent>
+      </ScrollView>
+      {pinActions ? actions : null}
     </Card>
   );
 }

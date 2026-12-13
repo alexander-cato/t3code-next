@@ -447,7 +447,12 @@ export function ServerSettingsScreen() {
   const [pendingTargets, setPendingTargets] = useState<
     readonly ScopedMobileSettingsTarget<SettingsTarget>[] | null
   >(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(new Map());
+  const failureKey = (key: string) => JSON.stringify([targetsKey, key]);
+  const failureFor = (...keys: string[]) => {
+    const messages = keys.flatMap((key) => failures.get(failureKey(key)) ?? []);
+    return messages.length ? <Note tone="danger">{[...new Set(messages)].join("\n")}</Note> : null;
+  };
   const writeInFlight = useRef(false);
   const queuedPatch = useRef<{ readonly key: string; readonly patch: ServerSettingsPatch } | null>(
     null,
@@ -467,13 +472,13 @@ export function ServerSettingsScreen() {
       readonly environmentId: EnvironmentId;
       readonly patch: ServerSettingsPatch;
     }>,
+    keys: readonly string[],
     after?: () => void,
   ) => {
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    setError(null);
     void Promise.all(
       writes.map((entry) =>
         runAtomCommand(
@@ -485,11 +490,25 @@ export function ServerSettingsScreen() {
       ),
     )
       .then((results) => {
-        const failed = results.find((result) => result._tag === "Failure");
-        if (failed?._tag === "Failure") {
-          const cause = squashAtomCommandFailure(failed);
-          setError(cause instanceof Error ? cause.message : mNow(msg("Could not save settings")));
-        }
+        const messages = results.flatMap((result, index) => {
+          if (result._tag !== "Failure") return [];
+          const id = writes[index]?.environmentId;
+          const label =
+            targets.find((target) => target.environment.environmentId === id)?.environment.label ??
+            id;
+          const cause = squashAtomCommandFailure(result);
+          const message =
+            cause instanceof Error ? cause.message : mNow(msg("Could not save settings"));
+          return [`${label} · ${message}`];
+        });
+        setFailures((previous) => {
+          const next = new Map(previous);
+          for (const key of keys) {
+            if (messages.length) next.set(failureKey(key), messages.join("\n"));
+            else next.delete(failureKey(key));
+          }
+          return next;
+        });
       })
       .finally(() => {
         writeInFlight.current = false;
@@ -517,7 +536,7 @@ export function ServerSettingsScreen() {
       return;
     }
     const writes = planServerSettingsWrites(targets, projectSelected, patch);
-    executeWrites(writes, () => {
+    executeWrites(writes, Object.keys(patch), () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
@@ -527,7 +546,7 @@ export function ServerSettingsScreen() {
   const clearProjectOverrides = () => {
     if (writeInFlight.current || !canWrite) return;
     const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[page]);
-    executeWrites(writes, () => {
+    executeWrites(writes, ["defaults"], () => {
       queuedPatch.current = null;
     });
   };
@@ -631,6 +650,7 @@ export function ServerSettingsScreen() {
             onPress={() => write({ [key]: option.value } as ServerSettingsPatch)}
           />
         ))}
+        {failureFor(key)}
       </GroupedSection>
     );
   };
@@ -643,13 +663,16 @@ export function ServerSettingsScreen() {
         ? m(msg("Environment-wide setting. Select All projects to change it."))
         : description;
     return (
-      <ToggleRow
-        title={title}
-        description={lockedReason ?? envOnlyNote}
-        value={uniform(key)}
-        disabled={disabledFor(key)}
-        onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
-      />
+      <>
+        <ToggleRow
+          title={title}
+          description={lockedReason ?? envOnlyNote}
+          value={uniform(key)}
+          disabled={disabledFor(key)}
+          onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
+        />
+        {failureFor(key)}
+      </>
     );
   };
 
@@ -700,6 +723,7 @@ export function ServerSettingsScreen() {
                 />
               ) : null}
             </View>
+            {failureFor("defaults")}
           </GroupedSection>
         ) : null}
 
@@ -754,6 +778,7 @@ export function ServerSettingsScreen() {
                   disabled={disabledFor("sidebarAutoSettleOnMerge")}
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
+                {failureFor("sidebarAutoSettleOnMerge")}
                 <ToggleRow
                   title={m(msg("Auto-settle inactive threads"))}
                   value={afterDays !== null}
@@ -785,6 +810,7 @@ export function ServerSettingsScreen() {
                     />
                   </View>
                 ) : null}
+                {failureFor("sidebarAutoSettleAfterDays")}
               </GroupedSection>
             ) : null}
             {!pending && autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (
@@ -875,6 +901,7 @@ export function ServerSettingsScreen() {
               )}
               onChange={write}
             />
+            {failureFor("branchNamingMode", "branchNamePrefix", "branchNameInstructions")}
           </>
         ) : null}
 
@@ -886,8 +913,6 @@ export function ServerSettingsScreen() {
             targets={selectedTargets}
           />
         ) : null}
-
-        {error === null ? null : <Note tone="danger">{error}</Note>}
       </SettingsPage>
     </View>
   );
