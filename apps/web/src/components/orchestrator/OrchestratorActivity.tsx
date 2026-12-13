@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   orchestratorChatStatusLabel,
@@ -9,12 +8,10 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 
-import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useOrchestratorArrangement } from "../../state/orchestrators";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { AgentElapsed } from "../chat/AgentElapsed";
 import { restoreComposerActivityFocusOnRemoval } from "../chat/ComposerActivity";
+import { useOrchestratorChatTrigger } from "./OrchestratorChats";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
 import { ChatTaskStage } from "./TaskStage";
 
@@ -66,23 +63,13 @@ function ActivityRow({
   readonly isAgent: boolean;
 }) {
   const messages = useMessages();
-  const navigate = useNavigate();
-  const trigger = useSideThreadTrigger();
+  const chatTrigger = useOrchestratorChatTrigger(hostRef, threadRef, isAgent);
   const ownership = useOrchestratorOwnership(ownerTitle);
   return (
     <button
       type="button"
       className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-start text-xs outline-none hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      {...trigger((intent) => {
-        if (intent === "alternate" || intent === "panel") {
-          useRightPanelStore.getState().openThread(hostRef, threadRef.threadId);
-          return;
-        }
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(threadRef),
-        });
-      })}
+      {...chatTrigger}
     >
       {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
       <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">

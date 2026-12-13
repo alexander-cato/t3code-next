@@ -20,6 +20,7 @@ import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useThreadActions } from "../../hooks/useThreadActions";
+import { openSideThreadLink } from "../../lib/sideChatPane";
 import { setOrchestratorAgents } from "../../orchestratorActions";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import {
@@ -398,6 +399,13 @@ function SettledAgents({
                 params={buildThreadRouteParams(
                   scopeThreadRef(threadRef.environmentId, agent.threadId),
                 )}
+                onClick={(event) =>
+                  openSideThreadLink(
+                    event,
+                    threadRef,
+                    scopeThreadRef(threadRef.environmentId, agent.threadId),
+                  )
+                }
                 className="block truncate rounded-sm px-1 py-1.5 text-sm hover:bg-accent/50"
                 dir="auto"
               >

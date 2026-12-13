@@ -567,6 +567,19 @@ interface SubagentChild {
   readonly title: string | null | undefined;
 }
 
+/** Idle children can be missing from the shell while the parent still lists their tasks. */
+export function readThreadHasSubagent(ref: ScopedThreadRef, threadId: ThreadId): boolean {
+  const tasks = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection
+    .subagents;
+  return (
+    tasks?.some(
+      (task) =>
+        task.childThreadId === threadId ||
+        task.workflow?.agents.some((agent) => agent.childThreadId === threadId),
+    ) ?? false
+  );
+}
+
 /**
  * The subagents a response reported on, read once on demand so a timeline row does not subscribe
  * to the thread for it. A result reaches the thread as a message from the subagent's thread or as

@@ -10795,7 +10795,6 @@
   ],
   "31c8f30f37ec949b": "Delegiert von einer verknüpften Umgebung. Verbinde dich damit, um den übergeordneten Thread zu öffnen.",
   "a11ac76703e592b9": ["Übergeordneten Agenten auf ", ["label"], " öffnen"],
-  "2f1833ad03b2c8e2": "Frühere Agenten",
   "a5e8accd9ab1ecdd": "Zurückführen fehlgeschlagen",
   "23d9cb78e50a71b5": "Agentensitzung konnte nicht getrennt werden",
   "4366cec76d6e7174": "Subagent konnte nicht gestoppt werden",
@@ -10811,13 +10810,6 @@
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
   "f3867dc4375508d8": "Nebenchats",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " fehlgeschlagen"
-  ],
   "df5fdc7a4d8c2be3": [
     "auf ",
     {

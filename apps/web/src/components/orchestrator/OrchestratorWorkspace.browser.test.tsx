@@ -27,7 +27,7 @@ import {
 import { useSyncExternalStore } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   selectActiveRightPanel,
@@ -368,6 +368,7 @@ describe("OrchestratorWorkspace", () => {
   it.each([false, true])(
     "reveals a plan in its desktop window (via panel: %s)",
     async (viaPanel) => {
+      await page.viewport(1280, 800);
       setup();
       const { waitingAgent } = seedProjectChats();
       const threadRef = scopeThreadRef(environmentId, waitingAgent.id);
@@ -395,13 +396,7 @@ describe("OrchestratorWorkspace", () => {
         await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
         const action = screen.getByRole("button", { name: `Open plan in ${waitingAgent.title}` });
         if (viaPanel) {
-          await act(() => {
-            action
-              .element()
-              .dispatchEvent(
-                new MouseEvent("click", { bubbles: true, ctrlKey: true, metaKey: true }),
-              );
-          });
+          await userEvent.click(action);
           expect(revealThreadPopout).not.toHaveBeenCalled();
           expect(useRequestTimelineJump.getState().pending).toMatchObject({
             itemId,
@@ -418,7 +413,13 @@ describe("OrchestratorWorkspace", () => {
           );
           await userEvent.click(screen.getByRole("button", { name: "Show window" }));
         } else {
-          await userEvent.click(action);
+          await act(() => {
+            action
+              .element()
+              .dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true, metaKey: true }),
+              );
+          });
         }
         expect(revealThreadPopout).toHaveBeenCalledWith("plan-window");
         expect(useRequestTimelineJump.getState().pending).toMatchObject({
@@ -436,6 +437,7 @@ describe("OrchestratorWorkspace", () => {
   );
 
   it("switches composer activity without hiding requests and preserves worker and Hub navigation", async () => {
+    await page.viewport(1280, 800);
     setup();
     const { idleAgent } = seedProjectChats();
     const current = mockState.standings.get(projectStandingKey(projectRef))!;
@@ -637,7 +639,7 @@ describe("OrchestratorWorkspace", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
     worker.element().focus();
-    await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+    await userEvent.keyboard("{Enter}");
     expect(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
     ).toMatchObject({ kind: "thread", threadId: idleAgent.id });

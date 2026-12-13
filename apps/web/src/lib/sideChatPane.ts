@@ -11,11 +11,13 @@ import type {
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import type { MouseEvent } from "react";
 import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
@@ -71,20 +73,37 @@ export function openSideThread(input: {
   readonly threadRef: ScopedThreadRef;
   readonly panelRef: ScopedThreadRef | null;
   readonly intent: SideThreadOpenIntent;
-  readonly navigate: (threadRef: ScopedThreadRef) => void;
+  /** Links keep their native navigation when the main view wins. */
+  readonly navigate?: (threadRef: ScopedThreadRef) => void;
 }): SideThreadOpenTarget {
   const { threadRef, panelRef } = input;
   const target = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: canOpenThreadInPanel(threadRef, panelRef),
+    panelAvailable:
+      canOpenThreadInPanel(threadRef, panelRef) &&
+      (input.intent !== "primary" ||
+        typeof window === "undefined" ||
+        !window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches),
   });
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
   } else {
-    input.navigate(threadRef);
+    input.navigate?.(threadRef);
   }
   return target;
+}
+
+export function openSideThreadLink(
+  event: MouseEvent,
+  panelRef: ScopedThreadRef,
+  threadRef: ScopedThreadRef,
+) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return;
+  if (openSideThread({ panelRef, threadRef, intent: "primary" }) === "panel") {
+    event.preventDefault();
+  }
 }
 
 /**

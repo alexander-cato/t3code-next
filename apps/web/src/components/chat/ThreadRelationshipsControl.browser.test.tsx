@@ -63,6 +63,8 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
   useAtomValue: (() => false) as never,
 }));
 
+vi.mock(import("../../state/orchestrators"), () => ({ useOrchestratorShells: () => null }));
+
 vi.mock(import("../../state/entities"), () => ({
   useReopenedRemoteTasks: () => new Set(),
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
@@ -222,6 +224,7 @@ it("waits for the title lookup before showing a transfer whose thread has no she
 });
 
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {
+  await page.viewport(1280, 800);
   setup();
   const projection = makeThreadProjectionFixture();
   const childId = ThreadId.make("omitted-child");
@@ -260,7 +263,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       showSideChats
     />,
   );
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await expect.element(screen.getByRole("list", { name: "Subagents" })).toBeVisible();
   const child = screen.getByRole("button", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();
   const panelRef = scopeThreadRef(environmentId, projection.thread.id);

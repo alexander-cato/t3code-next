@@ -582,7 +582,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   );
   const openStuckWorkerStable = useStableCallback(
     (attention: (typeof stuckWorkers)[number]) =>
-      void onOpenRelatedThread(attention.worker.threadId, attention.worker.environmentId),
+      void onOpenRelatedThread(
+        attention.worker.threadId,
+        attention.worker.environmentId,
+        "primary",
+      ),
   );
   const ownAttention =
     activeThreadShell === null ? null : delegatedWorkerAttentionOf(activeThreadShell);
