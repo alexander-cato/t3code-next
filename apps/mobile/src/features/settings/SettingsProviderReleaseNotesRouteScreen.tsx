@@ -34,7 +34,7 @@ function statusText(
     case "partial":
       return gt`Some release notes for this update are unavailable.`;
     case "unsupported":
-      return gt`This provider does not publish release notes T3 Code can show here.`;
+      return gt`This provider does not publish release notes CCode can show here.`;
     case "rate-limited":
       return gt`GitHub is limiting requests from this machine. Try again in a few minutes.`;
     case "unavailable":

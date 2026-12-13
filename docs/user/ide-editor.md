@@ -14,7 +14,7 @@ On a connection without write access, files open read-only. You can still read p
 
 TypeScript, JavaScript, JSON, CSS, and HTML get diagnostics, completions, hover information, and quick fixes (the light bulb, or `Cmd+.` / `Ctrl+.`). The status bar under the editor counts errors and warnings; click it to list them and jump to one.
 
-For TypeScript and JavaScript, the editor also loads the workspace files the open file imports with relative paths. This lets go to definition (`F12`, or `Cmd`/`Ctrl`+click) open the other file in T3 Code, and lets rename (`F2`) update both files. Some things are out of its view:
+For TypeScript and JavaScript, the editor also loads the workspace files the open file imports with relative paths. This lets go to definition (`F12`, or `Cmd`/`Ctrl`+click) open the other file in CCode, and lets rename (`F2`) update both files. Some things are out of its view:
 
 - Packages in `node_modules` and your `tsconfig.json` are not read, so "cannot find module" errors for packages are hidden rather than shown.
 - Only direct imports load. A symbol defined two imports away resolves as unknown.

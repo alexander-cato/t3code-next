@@ -495,6 +495,7 @@ const make = Effect.gen(function* () {
     const orchestrator = yield* liveShell(id);
     if (orchestrator === null) return;
     const now = yield* Clock.currentTimeMillis;
+    let siblingWorking = false;
     const reports: Parameters<typeof tell>[1][number][] = [];
     for (const row of rows) {
       const shell = yield* liveShell(row.threadId);
@@ -503,6 +504,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       const busy = isAgentBusy(shell);
+      siblingWorking ||= busy;
       const news = yield* newsOf(shell, now);
       if (row.reported === BASELINE) {
         yield* store.setReported(row, news?.key ?? null);
@@ -528,6 +530,17 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
+    // A short window lets siblings finish together. The oldest completion bounds the wait.
+    if (
+      siblingWorking &&
+      reports.every(
+        ({ news, shell }) =>
+          news.outcome === "completed" &&
+          shell.latestRunCompletedAt != null &&
+          now - DateTime.toEpochMillis(shell.latestRunCompletedAt) < 45_000,
+      )
+    )
+      return;
     // Give each question its own command identity and a link to its original prompt.
     const question = reports.find(({ news }) => news.sourceQuestion !== undefined);
     yield* tell(orchestrator, question === undefined ? reports : [question]);

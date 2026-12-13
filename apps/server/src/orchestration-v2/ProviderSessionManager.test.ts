@@ -3193,7 +3193,7 @@ it.effect(
         Effect.provide(
           layerTest({
             state,
-            serverSettingsLayer: ServerSettings.layerTest(),
+            serverSettingsLayer: ServerSettings.layerTest({ promptSuggestionsEnabled: true }),
             predictNextPrompt: () =>
               Queue.offer(started, undefined).pipe(
                 Effect.andThen(Queue.take(replies)),

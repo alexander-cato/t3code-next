@@ -1,6 +1,6 @@
 # fx
 
-Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on your server machine. Requires **fx 0.0.13+** (macOS 15+ for releases after 0.0.13).
+Run [fx](https://fx.sh) in CCode using the fx login and backends configured on your server machine. Requires **fx 0.0.13+** (macOS 15+ for releases after 0.0.13).
 
 ## Set up and update
 
@@ -9,9 +9,9 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
    curl -fsSL https://fx.sh/setup.sh | bash
    ```
 2. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
-3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile, choosing Vercel AI Gateway, Codex, or Grok. T3 Code runs the matching `fx login` command on the server and shows its terminal in the app.
+3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile, choosing Vercel AI Gateway, Codex, or Grok. CCode runs the matching `fx login` command on the server and shows its terminal in the app.
 
-fx instances on a machine share its fx login unless an instance sets its own `FX_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
+fx instances on a machine share its fx login unless an instance sets its own `FX_HOME` in its **Environment** settings. To sign out, use the CLI on the server machine; CCode has no sign-out for it.
 
 - **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 
@@ -30,10 +30,10 @@ fx instances on a machine share its fx login unless an instance sets its own `FX
 | **Full access** | Runs all actions without asking (requires **fx 0.0.14+**; refresh provider after upgrading). |
 
 - **Auto-accept edits** is not supported (falls back to Supervised). Changing modes reloads the fx session.
-- On fx 0.0.14+, setting a mode in T3 Code also updates fx's saved default permission mode.
+- On fx 0.0.14+, setting a mode in CCode also updates fx's saved default permission mode.
 - Steering into a running turn stops that turn and answers the new message in the same session.
 
 ## Sub-agents and limitations
 
 - **Sub-agents**: Shown as child threads with their task and summarized reply (individual steps are hidden). fx does not forward sub-agent permission prompts—use **Auto** or **Full access** so sub-agents don't stall waiting for approval.
-- **Not supported**: **Auto-accept edits**, and T3 Code text generation (titles, commit messages, PR descriptions, branch names)—pick another provider for those.
+- **Not supported**: **Auto-accept edits**, and CCode text generation (titles, commit messages, PR descriptions, branch names)—pick another provider for those.

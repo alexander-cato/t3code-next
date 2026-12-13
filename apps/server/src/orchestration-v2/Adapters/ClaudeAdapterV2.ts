@@ -474,7 +474,7 @@ export function spawnClaudeProcessGroup(
   onExit?: () => void,
   onStderr: (text: string) => void = () => {},
   onStderrClose: () => void = () => {},
-  register?: (pid: number) => () => void,
+  register?: (pid: number) => (() => void) | undefined,
   spawn: LaunchedChild.Spawn = LaunchedChild.spawnNative,
 ): ClaudeSpawnedProcess & Pick<NodeChildProcess.ChildProcess, "pid" | "once"> {
   // Relative to the server's cwd, as a native cwd is; the `./` keeps CDPATH out of it.
@@ -1820,7 +1820,9 @@ export const layerQueryRunner: Layer.Layer<
     const agentScope = yield* AgentScope;
     const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
     const platform = yield* HostProcess.Platform;
-    const runFork = Effect.runForkWith(yield* Effect.context<never>());
+    const context = yield* Effect.context<never>();
+    const runFork = Effect.runForkWith(context);
+    const runSync = Effect.runSyncWith(context);
     // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
     const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
     const hostEnvironment = yield* HostProcess.Environment;
@@ -2054,7 +2056,10 @@ export const layerQueryRunner: Layer.Layer<
               stopScope,
               appendStderr,
               stderrDone,
-              providerProcesses.register,
+              (pid) => {
+                if (platform === "darwin") runSync(agentScope.hold(unit, pid));
+                return providerProcesses.register?.(pid);
+              },
               launchChild,
             );
             if (unit === undefined) {
@@ -12929,7 +12934,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               failure: makeProviderFailure({
                 class: "provider_error",
                 code: "claude_mod_ui_unsupported",
-                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which T3 Code cannot show. Disable the mod for sessions run from T3 Code, or run the task in the Claude Code terminal.`,
+                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which CCode cannot show. Disable the mod for sessions run from CCode, or run the task in the Claude Code terminal.`,
               }),
             });
             // Closing ends the CLI process and abandons the held tool call
@@ -16447,7 +16452,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
                 const nativeItemId = `bypass-policy-downgrade:${context.providerTurnId}`;
                 const notice =
-                  "T3 could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
+                  "CCode could not confirm Claude bypass permissions here, so Full access is running with approval checks.";
                 yield* emitProviderEvent({
                   type: "turn_item.updated",
                   driver: CLAUDE_PROVIDER,

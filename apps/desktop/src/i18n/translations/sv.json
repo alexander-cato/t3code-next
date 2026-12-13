@@ -1,6 +1,6 @@
 {
-  "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
-  "64e0499bb84f2dbc": "Ange rotadressen till en aktiv T3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
+  "8bbe6290e13ea349": "Den här CCode-hemkatalogen är inte tillgänglig",
+  "7ea4a17da91205b4": "Ange rotadressen till en aktiv CCode-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
   "e65bbe9fcd576a10": "OK",
@@ -131,7 +131,7 @@
   "212f81a832f97856": "Lägg alla överst",
   "b6cdad5a66a21f36": "Hjälp",
   "cfbdf75fdb0c8102": "Anpassat gränssnitt",
-  "a2177e063575e325": "T3 Code läser in gränssnittet vid start. Du kan byta tillbaka när som helst via Visa.",
+  "6bba0506bf74943a": "CCode läser in gränssnittet vid start. Du kan byta tillbaka när som helst via Visa.",
   "8186594f19285dea": "Utvecklingsserverns URL eller byggmapp",
   "d0e24bc088b596e9": "Bläddra…",
   "823f1de841139edb": "Använd bara kod du litar på.",
@@ -172,25 +172,25 @@
   ],
   "c85e252e021c7054": "CCode använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "58f579a04335a3bb": "Faller tillbaka på Windows-backend så att CCode kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "bd3991531cf2ed7b": "En annan CCode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "582abc76e7c8c3c9": [
-    "CCodes bakgrundstjänst använder den här T3-hemkatalogen (PID ",
+  "17b4102eb17e9937": "En annan CCode-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens CCode-hemkatalog till varje kommando. Öppna sedan CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
+  "05ef1129972ca2dc": [
+    "CCodes bakgrundstjänst använder den här CCode-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här CCode-hemkatalogen, och öppna CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "6cfae90927066f3d": [
-    "CCodes bakgrundstjänst använder den här T3-hemkatalogen (PID ",
+  "6ad52a026506a439": [
+    "CCodes bakgrundstjänst använder den här CCode-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här T3-hemkatalogen, och öppna CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+    "). Stoppa den med `t3 service uninstall`, med `--base-dir` satt till den här CCode-hemkatalogen, och öppna CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "f0eeb069218a07e6": [
-    "En annan CCode-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "faba19e06f35f2e3": [
+    "En annan CCode-server (till exempel `t3 serve` eller en som startats över SSH) använder den här CCode-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -198,8 +198,8 @@
     ["version"],
     "). Om en CCode-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "5fe6dd67db6818cd": [
-    "En annan CCode-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+  "1fb0476668aef3e6": [
+    "En annan CCode-server (till exempel `t3 serve` eller en som startats över SSH) använder den här CCode-hemkatalogen (PID ",
     ["pid"],
     ", port ",
     ["port"],

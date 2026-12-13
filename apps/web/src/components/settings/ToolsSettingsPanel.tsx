@@ -190,7 +190,7 @@ function ToolsSections({
         title={projectId === undefined ? gt`Environment MCP servers` : gt`Project MCP servers`}
         description={
           projectId === undefined ? (
-            <T>Manage the servers T3 Code supplies to agents on this environment.</T>
+            <T>Manage the servers CCode supplies to agents on this environment.</T>
           ) : (
             <T>
               Manage servers defined for this project. Environment servers are managed under All
@@ -436,8 +436,7 @@ function McpGatewayOffRow({
           <T>The MCP gateway is off, so agents don't use these sign-ins.</T>
         ) : (
           <T>
-            The MCP gateway is off. Turn it on in Labs to route eligible HTTP servers through T3
-            Code.
+            The MCP gateway is off. Turn it on in Labs to route eligible HTTP servers through CCode.
           </T>
         )}
       </p>
@@ -747,9 +746,9 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <T>Agents stop getting it from CCode, and CCode signs out of it.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>Agents stop getting it from CCode.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -815,17 +814,17 @@ function mcpServerNoteCopy(
     case "signed-in-turned-off":
       return {
         label: gt({ context: "MCP server status" })`Turned off`,
-        detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,
+        detail: gt`Turned off in settings. CCode still holds its sign-in.`,
       };
     case "signed-in-local":
       return {
         label: gt({ context: "MCP server runs locally as a command" })`Local`,
-        detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,
+        detail: gt`Runs on this machine. CCode still holds its sign-in.`,
       };
     case "signed-in-insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,
+        detail: gt`Plain HTTP to another machine; CCode won't send it a sign-in. CCode still holds its sign-in.`,
       };
     case "unreachable":
       return {
@@ -850,7 +849,7 @@ function mcpServerNoteCopy(
     case "insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,
+        detail: gt`Plain HTTP to another machine; CCode won't send it a sign-in.`,
       };
     case "turned-off":
       return {
@@ -950,7 +949,7 @@ function AgentMcpServerRows({
       <Button
         size="sm"
         variant="outline"
-        aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
+        aria-label={gt`Turn ${{ server: name }} back on for agents in CCode`}
         disabled={!canSwitch}
         onClick={() =>
           void writeAgentMcpServerOff(
@@ -1214,7 +1213,7 @@ function AgentMcpServerRows({
                     {added ? (
                       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                         <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                        <T>In T3</T>
+                        <T>In CCode</T>
                       </span>
                     ) : (
                       <EditControl
@@ -1224,7 +1223,7 @@ function AgentMcpServerRows({
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={gt`Add ${{ server: server.name }} directly to T3 Code`}
+                          aria-label={gt`Add ${{ server: server.name }} directly to CCode`}
                           disabled={!canAdd}
                           onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                         >

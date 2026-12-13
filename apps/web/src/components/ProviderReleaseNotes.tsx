@@ -111,7 +111,7 @@ function StatusNote({ notes }: { readonly notes: ServerProviderReleaseNotes }) {
     case "partial":
       return <T>Some release notes for this update are unavailable.</T>;
     case "unsupported":
-      return <T>This provider does not publish release notes T3 Code can show here.</T>;
+      return <T>This provider does not publish release notes CCode can show here.</T>;
     case "rate-limited":
       return <T>GitHub is limiting requests from this machine. Try again in a few minutes.</T>;
     case "unavailable":

@@ -20,6 +20,6 @@ History import supports Chromium-based browsers, Firefox and Zen where their pro
 
 ## Platform notes
 
-- **macOS (Safari)**: Requires temporary **Full Disk Access** (grant in System Settings, quit/reopen T3 Code if macOS requires it, then reopen the import wizard). You can revoke Full Disk Access afterward.
+- **macOS (Safari)**: Requires temporary **Full Disk Access** (grant in System Settings, quit/reopen CCode if macOS requires it, then reopen the import wizard). You can revoke Full Disk Access afterward.
 - **Windows cookie import**: Supports Firefox, Zen, and Helium profiles using standard encryption. Other Chromium browsers use app-bound encryption.
 - Partitioned cookies are skipped on all platforms. Administrators can disable cookie import via [managed policy](./managed-policy.md#other-capabilities).

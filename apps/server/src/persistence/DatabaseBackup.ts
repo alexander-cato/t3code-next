@@ -31,7 +31,7 @@ export class DatabaseRestoreError extends Schema.TaggedError<DatabaseRestoreErro
   { path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message() {
-    return `Could not restore the database from ${this.path}. Check that the gzip archive is intact and no other T3 Code process has the database open.`;
+    return `Could not restore the database from ${this.path}. Check that the gzip archive is intact and no other CCode process has the database open.`;
   }
 }
 

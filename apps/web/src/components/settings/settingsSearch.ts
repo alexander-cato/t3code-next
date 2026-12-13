@@ -1055,6 +1055,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
+    id: "automatic-naming",
+    title: msg("Automatic naming"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+  },
+  {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
     to: "/settings/threads",
@@ -1144,7 +1150,7 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     agentFeedbackOnly: true,
     searchTerms: [
-      msg("report bug problem t3 team send feedback agents tools automatic when i ask"),
+      msg("report bug problem send feedback receiver agents tools automatic when i ask"),
     ],
   },
   {

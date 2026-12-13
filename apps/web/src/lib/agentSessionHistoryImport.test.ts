@@ -89,7 +89,7 @@ describe("describeHistoryImport", () => {
       type: "warning",
       title: "Imported 4 threads",
       description:
-        "1 thread has agent history that could not be safely matched with its T3 turns; that history was not imported.",
+        "1 thread has agent history that could not be safely matched with its CCode turns; that history was not imported.",
     });
   });
 

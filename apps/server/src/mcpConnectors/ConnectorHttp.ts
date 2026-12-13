@@ -130,7 +130,7 @@ export async function withConnectorSession<A>(
   const initialized = await post("initialize", {
     protocolVersion: PROTOCOL_VERSION,
     capabilities: {},
-    clientInfo: { name: "T3 Code", version: "1" },
+    clientInfo: { name: "CCode", version: "1" },
   });
   const { protocolVersion } = decodeInitializeResult(initialized?.result);
   if (!COMPATIBLE_VERSIONS.has(protocolVersion)) throw upstreamFailed();

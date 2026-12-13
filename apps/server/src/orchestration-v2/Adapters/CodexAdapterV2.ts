@@ -2239,7 +2239,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
-        if (unit !== undefined) yield* agentScope.hold(unit, handle.pid);
+        yield* agentScope.hold(unit, handle.pid);
         // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
@@ -10336,7 +10336,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   catch: () =>
                     new ProviderMcpSignInError({
                       server,
-                      detail: `Codex returned a sign-in page for ${server} that T3 Code can't open.`,
+                      detail: `Codex returned a sign-in page for ${server} that CCode can't open.`,
                     }),
                 });
                 const redirectUri = params.get("redirect_uri");

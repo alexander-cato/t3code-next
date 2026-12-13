@@ -114,6 +114,12 @@ rustup target add x86_64-pc-windows-msvc   # or aarch64-pc-windows-msvc
 
 WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see [release runbook](./03_release.md#windows-payload-topology-and-update-validation). For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).
 
+## Iterate without restarting agents
+
+Use `vp run dev --stable-server --no-seed` in a worktree for a local backend that stays on the code it started with while Vite hot reloads the frontend. Restart it between turns for backend or wire changes. Omit `--stable-server` to restore file watching. For UI-only edits against the installed app, use [a custom frontend](../user/custom-frontends.md) instead.
+
+Run `node scripts/quota-report.ts --home "$HOME/.t3-fork" --days 7` with the SQLite CLI installed to read local run counts by trigger, provider and model. Context samples measure context size, not billable tokens. Auxiliary generation counts cover only retained traces from versions that record them. The report needs no running provider.
+
 ## Personal distribution workflow
 
 In `alexander-cato/t3code-next`, `main` contains the application source and is the integration branch.
@@ -174,6 +180,12 @@ run `vp i`.
 The fork drops upstream's request for model and harness attribution. When a nightly conflicts in
 the Pull requests section of `AGENTS.md`, `.github/pull_request_template.md`, or step 8 of
 `.github/triage/PLAYBOOK.md`, keep the fork's version of that line.
+
+The fork is called CCode, so new upstream copy that says "T3" or "T3 Code" fails the lint rule
+`t3code/no-t3-product-name` and `vp run i18n:check`. On `sync/upstream-nightly`, change those
+strings to CCode, then run `vp run i18n:generate` and carry each translation to its new key. Keep
+upstream service names (T3 Connect, T3 Chat) and internal identifiers (`t3_*` tools, `t3-thread://`,
+`~/.t3`, the `t3` command).
 
 Installed clients update from this repository's releases; the earlier `alexander-cato/t3code` fork
 is retired.

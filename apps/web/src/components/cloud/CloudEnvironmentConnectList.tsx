@@ -283,7 +283,7 @@ export function CloudEnvironmentConnectRows({
     toastManager.add({
       type: "success",
       title: gt`Enrollment template copied`,
-      description: gt`Save it as connect-tls.json in your T3 home folder, readable only by you. Replace the paths with this device's certificate files, restart CCode, then add the environment with its pairing link.`,
+      description: gt`Save it as connect-tls.json in your CCode home folder, readable only by you. Replace the paths with this device's certificate files, restart CCode, then add the environment with its pairing link.`,
     });
   };
 
@@ -334,7 +334,7 @@ export function CloudEnvironmentConnectRows({
       savedEnvironment?.connection.phase === "unsupported";
     const unsupportedDetail = pinnedTls
       ? isElectron
-        ? gt`This environment uses pinned TLS. Add it to connect-tls.json in your T3 home folder with this device's certificate files, restart CCode, then add the environment with its pairing link.`
+        ? gt`This environment uses pinned TLS. Add it to connect-tls.json in your CCode home folder with this device's certificate files, restart CCode, then add the environment with its pairing link.`
         : gt`This environment uses pinned TLS. Enroll it in the CCode desktop or mobile app with the certificate files its operator gave you.`
       : (thrownErrorMessage(compatibilityError, m) ??
         (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null));

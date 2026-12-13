@@ -1,10 +1,10 @@
 # ACP providers
 
-T3 Code can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, and Antigravity directly in **Settings → Providers**.
+CCode can run any coding agent from the official [ACP Registry](https://agentclientprotocol.com/get-started/registry) or any local ACP-compatible command. Enable built-in providers such as Codex, Claude, Grok Build, OpenCode, Pi, and Antigravity directly in **Settings → Providers**.
 
 Choose **Cursor** from the ACP Registry when you want to run the Cursor CLI. The built-in Cursor provider uses the Cursor SDK.
 
-T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automatically. For `claude-agent-acp`, set `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2=0` in the instance's environment overrides if you need ACP v1.
+CCode negotiates ACP v2 preview when supported and falls back to ACP v1 automatically. For `claude-agent-acp`, set `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2=0` in the instance's environment overrides if you need ACP v1.
 
 ## Add an agent
 
@@ -13,12 +13,12 @@ T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automa
 
 ## Factory Droid and Oh My Pi
 
-- **Factory Droid**: Search the registry for **Factory Droid** and click **Add** (it installs through npm, so `npm` must be on the T3 Code server's `PATH`). Sign in with **Login** (a pairing code you confirm in your browser), or choose **Factory API Key** and add `FACTORY_API_KEY` to the instance's **Environment**.
-- **Oh My Pi**: Install `omp` on the machine running T3 Code, then click **Add** next to **Oh My Pi** in the same list. It fills in the local command `omp acp`; enter a full path instead if `omp` is not on that machine's `PATH`. Oh My Pi uses the provider logins and API keys already set up in `omp`.
+- **Factory Droid**: Search the registry for **Factory Droid** and click **Add** (it installs through npm, so `npm` must be on the CCode server's `PATH`). Sign in with **Login** (a pairing code you confirm in your browser), or choose **Factory API Key** and add `FACTORY_API_KEY` to the instance's **Environment**.
+- **Oh My Pi**: Install `omp` on the machine running CCode, then click **Add** next to **Oh My Pi** in the same list. It fills in the local command `omp acp`; enter a full path instead if `omp` is not on that machine's `PATH`. Oh My Pi uses the provider logins and API keys already set up in `omp`.
 
 ## Installation and updates
 
-Registry agents run on your T3 Code server (including when accessed remotely) and install under `<t3-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. T3 Code checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
+Registry agents run on your CCode server (including when accessed remotely) and install under `<t3-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. CCode checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
 
 Enabled registry agents prepare automatically when the environment starts, including after importing settings. If a download fails, choose **Prepare agent** in the provider's settings to retry without removing its saved configuration. If an installed agent stops working, **Repair installation** downloads and installs it again.
 
@@ -36,18 +36,18 @@ Credentials stay in the agent's own store; changing a shared login stops running
 
 - **Models & options**: Reported automatically by the agent in the model picker. Add unlisted model IDs under **Custom models**.
 - **Commands & skills**: Agent slash commands appear under **Provider** in `/`; `$`-prefixed commands appear in the `$` skill menu.
-- **Native sessions**: When supported by the agent, expand its provider card, choose a project, and select **List sessions** to import existing sessions into T3 Code threads.
+- **Native sessions**: When supported by the agent, expand its provider card, choose a project, and select **List sessions** to import existing sessions into CCode threads.
 - **Text generation**: Select an ACP model in **Settings → Threads → Text generation model** to generate titles, commit messages, and PR descriptions.
 
 ## Permissions and terminals
 
-Registry agents enforce their own sandbox and approval rules (switchable via their mode picker in model options). When an agent asks for approval, T3 Code answers according to the thread's [permission mode](./permission-modes.md):
+Registry agents enforce their own sandbox and approval rules (switchable via their mode picker in model options). When an agent asks for approval, CCode answers according to the thread's [permission mode](./permission-modes.md):
 
 - **Supervised**: Shows approval requests in chat.
 - **Auto-accept edits**: Auto-approves edits inside the thread's folders; asks for everything else.
 - **Auto** and **Full access**: Approves automatically.
 
-File reads and searches never wait for approval. A Devin instance added from the Registry runs commands in T3 Code terminals that follow the thread's permission mode; new Devin setups use the [Devin provider](./providers-devin.md). Other agents run their own terminals and report output/exit status.
+File reads and searches never wait for approval. A Devin instance added from the Registry runs commands in CCode terminals that follow the thread's permission mode; new Devin setups use the [Devin provider](./providers-devin.md). Other agents run their own terminals and report output/exit status.
 
 ## Checkpoints
 

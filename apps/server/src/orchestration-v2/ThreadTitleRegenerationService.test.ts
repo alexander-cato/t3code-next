@@ -15,7 +15,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -62,7 +61,7 @@ function makeHarness(
     layerRegistry,
     { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerServerSettings = ServerSettings.layerTest({});
+  const layerServerSettings = ServerSettings.layerTest({ automaticNamingEnabled: true });
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerServerSettings),
@@ -583,7 +582,7 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("retries an initial title after a transient failure", () =>
+  it.effect("keeps the local title without retrying a timed-out generation", () =>
     Effect.gen(function* () {
       const harness = makeHarness({
         generateTitle: () =>
@@ -608,13 +607,8 @@ describe("ThreadTitleRegenerationService", () => {
         const requestId = yield* armRegeneration({ command: "command:title:timeout", threadId });
         const messageId = MessageId.make("command:title:timeout:message:message");
 
-        const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-        );
-        yield* TestClock.adjust("1 minute");
-        yield* Fiber.join(fiber);
-
-        assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+        yield* service.execute({ threadId, requestId, kind: { type: "initial", messageId } });
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

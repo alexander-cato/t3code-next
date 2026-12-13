@@ -289,7 +289,7 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
           ]);
           expect(runtimeMock.state.sessionCreateInputs).toEqual([
             {
-              title: "T3 Code predictNextPrompt",
+              title: "CCode predictNextPrompt",
               permission: [{ permission: "*", pattern: "*", action: "deny" }],
             },
           ]);
