@@ -1,8 +1,35 @@
 const { REPOSITORY } = require("./verify-fork-artifacts.cjs");
+const {
+  isTrustedRun,
+  isCandidateRun,
+  isWithdrawn,
+  listAutomaticRuns,
+  readCandidateArtifact,
+} = require("./fork-release-candidates.cjs");
 const SHA = /^[a-f0-9]{40}$/;
-const UNSHIPPED = /^(?:\.github|docs)\/|\.md$/;
-// The compare API lists at most 300 files, so a full page may hide shipped changes.
-const MAX_COMPARE_FILES = 300;
+// Unknown inputs, including build scripts and dependency files, must still build.
+const UNSHIPPED = [
+  /^(?:\.github|\.agents|\.repos|docs|evals)\//,
+  /\.md$/,
+  /(?:^|\/)(?:tests?|__tests__|__snapshots__)\//,
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/,
+  /^scripts\/(?:check-changed(?:-command)?|test-cached|knip-check|i18n-check|prove-scenario|dev-runner|setup-worktree)\.ts$/,
+  /^scripts\/(?:metrics|scenarios)\//,
+];
+
+function onlyUnshipped(files) {
+  const ignored = (path) => UNSHIPPED.some((pattern) => pattern.test(path));
+  // The compare API lists at most 300 files, so a full page may hide shipped changes.
+  return (
+    Array.isArray(files) &&
+    files.length < 300 &&
+    files.every(
+      ({ filename, previous_filename }) =>
+        ignored(filename) && (!previous_filename || ignored(previous_filename)),
+    )
+  );
+}
+
 const NIGHTLY = /^v?(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)$/;
 
 function parseNightly(value) {
@@ -65,7 +92,7 @@ function publishedNightlies(releases) {
     .sort((a, b) => compareVersion(parseNightly(b.tag_name), parseNightly(a.tag_name)));
 }
 
-async function latestPushCI({ github, repository, ref, runId }) {
+async function readPushCI({ github, repository, ref, runId }) {
   if (!SHA.test(ref)) throw new Error("Invalid CI source SHA.");
   const { data } = await github.rest.actions.listWorkflowRuns({
     ...repository,
@@ -90,6 +117,14 @@ async function latestPushCI({ github, repository, ref, runId }) {
     latest.repository?.full_name !== REPOSITORY ||
     latest.head_repository?.full_name !== REPOSITORY
   ) {
+    return undefined;
+  }
+  return latest;
+}
+
+async function latestPushCI(options) {
+  const latest = await readPushCI(options);
+  if (!latest) {
     throw new Error("Missing or mismatched latest CI push for the pinned main commit.");
   }
   if (latest.status === "completed" && latest.conclusion === "success") return latest;
@@ -120,7 +155,97 @@ async function requireSuccessfulCI({ github, context, ref, wait }) {
   }
 }
 
-async function resolveRelease({ github, context, force = false, now = new Date(), runNumber }) {
+function matchesReleaseBaseline(routing, latest, matches) {
+  return (
+    routing.previousTag === (latest?.tag_name ?? null) &&
+    matches.length <= 1 &&
+    matches.every(
+      (release) =>
+        release.draft &&
+        release.prerelease &&
+        !isWithdrawn(release) &&
+        release.target_commitish === routing.source,
+    ) &&
+    (!latest || compareVersion(parseNightly(routing.tag), parseNightly(latest.tag_name)) > 0)
+  );
+}
+
+async function automaticDecision({
+  github,
+  repository,
+  ref,
+  releases,
+  previous,
+  previousRef,
+  now,
+  runNumber,
+}) {
+  const runs = await listAutomaticRuns({ github, repository, now, includeActive: true });
+  for (const run of runs.sort((a, b) => b.run_number - a.run_number)) {
+    if (!isTrustedRun(run, ["workflow_run"]) || !SHA.test(run.head_sha)) continue;
+    // Waiting only on lower run numbers prevents cycles. Same-SHA runs already share a lock.
+    if (
+      ["in_progress", "queued", "waiting"].includes(run.status) &&
+      run.run_number < Number(runNumber) &&
+      run.head_sha !== ref
+    ) {
+      const { data } = await github.rest.repos.compareCommitsWithBasehead({
+        ...repository,
+        basehead: `${run.head_sha}...${ref}`,
+      });
+      if (data.status === "ahead" && onlyUnshipped(data.files)) return { waitFor: run.id };
+    }
+    if (
+      !isCandidateRun(run, ["workflow_run"]) ||
+      (previous && Date.parse(run.updated_at) <= Date.parse(previous.published_at))
+    )
+      continue;
+    const { routing } = await readCandidateArtifact({
+      github,
+      repository,
+      run,
+      now,
+      allowLegacy: false,
+    });
+    // An early build against an older tag cannot reach the public feed after another promotion.
+    if (
+      !routing ||
+      routing.source !== run.head_sha ||
+      releases.some(
+        (release) => isWithdrawn(release) && release.target_commitish === routing.source,
+      ) ||
+      !matchesReleaseBaseline(
+        routing,
+        previous,
+        releases.filter((release) => release.tag_name === routing.tag),
+      )
+    )
+      continue;
+    if (routing.source === ref)
+      return { build: false, reason: "This commit already has a successful automatic candidate." };
+    if (previousRef) {
+      const { data } = await github.rest.repos.compareCommitsWithBasehead({
+        ...repository,
+        basehead: `${previousRef}...${routing.source}`,
+        per_page: 1,
+      });
+      if (data.status !== "ahead") continue;
+    }
+    const { data } = await github.rest.repos.compareCommitsWithBasehead({
+      ...repository,
+      basehead: `${routing.source}...${ref}`,
+    });
+    if (data.status !== "ahead") continue;
+    if (!onlyUnshipped(data.files)) return undefined;
+    // Promotion rechecks CI after soak. A later failed rerun leaves this source unpublished.
+    const ci = await readPushCI({ github, repository, ref: routing.source });
+    if (ci?.status !== "completed" || ci.conclusion !== "success") continue;
+    return { build: false, reason: `No shipped changes since candidate ${routing.tag}.` };
+  }
+}
+
+async function resolveRelease(options) {
+  const { github, context, force = false, now = new Date(), runNumber, wait } = options;
   const repository = context.repo;
   if (
     `${repository.owner}/${repository.repo}` !== REPOSITORY ||
@@ -195,21 +320,37 @@ async function resolveRelease({ github, context, force = false, now = new Date()
       throw new Error(
         "Refusing to release source older than or divergent from the previous release.",
       );
-    const files = comparison.files;
-    if (
-      !force &&
-      Array.isArray(files) &&
-      files.length < MAX_COMPARE_FILES &&
-      files.every(
-        (file) =>
-          UNSHIPPED.test(file.filename) &&
-          (!file.previous_filename || UNSHIPPED.test(file.previous_filename)),
-      )
-    )
-      return {
-        build: false,
-        reason: "Only CI, docs, or notes changed since the previous release.",
-      };
+    if (!force && onlyUnshipped(comparison.files)) {
+      return { build: false, reason: "No shipped changes since the previous release." };
+    }
+  }
+  if (run && !force) {
+    const decision = await automaticDecision({
+      github,
+      repository,
+      ref,
+      releases: current,
+      previous,
+      previousRef,
+      now: now.getTime(),
+      runNumber: wait ? runNumber : undefined,
+    });
+    if (decision?.waitFor) {
+      console.log(
+        `Only internal changes since active nightly run ${decision.waitFor}. Waiting for its result.`,
+      );
+      for (let remaining = 40; remaining > 0; remaining--) {
+        await wait(30_000);
+        const { data } = await github.rest.actions.getWorkflowRun({
+          ...repository,
+          run_id: decision.waitFor,
+        });
+        if (data.status === "completed") break;
+      }
+      // Main, CI and the public baseline can all move while a previous Mac build finishes.
+      return resolveRelease({ ...options, wait: undefined });
+    }
+    if (decision) return decision;
   }
   const { data: manifest } = await github.rest.repos.getContent({
     ...repository,
@@ -239,6 +380,7 @@ module.exports = {
   parseNightly,
   compareVersion,
   publishedNightlies,
+  matchesReleaseBaseline,
   resolveRelease,
   requireSuccessfulCI,
 };

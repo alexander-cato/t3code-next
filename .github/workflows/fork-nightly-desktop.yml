@@ -49,7 +49,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 27
     permissions:
       contents: read
       actions: read
@@ -81,14 +81,7 @@ jobs:
           script: |
             const { resolveRelease } = require('./.github/scripts/fork-release-plan.cjs');
             const plan = await resolveRelease({ github, context, force: process.env.FORCE_BUILD === 'true',
-              runNumber: process.env.GITHUB_RUN_NUMBER });
-            if (plan.build && context.eventName === 'workflow_run') {
-              const { hasAutomaticCandidate } = require('./.github/scripts/fork-release-promotion.cjs');
-              if (await hasAutomaticCandidate({ github, context, ref: plan.ref })) {
-                core.info('This commit already has a successful automatic candidate.');
-                return;
-              }
-            }
+              runNumber: process.env.GITHUB_RUN_NUMBER, wait: require('node:timers/promises').setTimeout });
             for (const key of ['build', 'ref', 'version']) core.setOutput(key, plan[key] ?? '');
             core.setOutput('previous_ref', plan.previousRef ?? '');
             core.setOutput('previous_tag', plan.previousTag ?? '');
