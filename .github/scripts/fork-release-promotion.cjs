@@ -1,22 +1,25 @@
+const {
+  ARTIFACT_RETENTION_MS,
+  ROLLBACK_MARKER,
+  TAG,
+  isWithdrawn,
+  isCandidateRun,
+  readCandidateArtifact,
+  listAutomaticRuns,
+} = require("./fork-release-candidates.cjs");
 const { createHash } = require("node:crypto");
 const { join } = require("node:path");
-const { compareVersion, parseNightly, publishedNightlies } = require("./fork-release-plan.cjs");
 const {
-  REPOSITORY,
-  WORKFLOW,
-  VERSION,
-  readManifest,
-  checkCandidate,
-} = require("./verify-fork-artifacts.cjs");
+  compareVersion,
+  parseNightly,
+  publishedNightlies,
+  matchesReleaseBaseline,
+} = require("./fork-release-plan.cjs");
+const { REPOSITORY, readManifest, checkCandidate } = require("./verify-fork-artifacts.cjs");
 
-const SOAK_MS = 6 * 60 * 60 * 1000;
-const ARTIFACT_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
-const ROLLBACK_MARKER = "<!-- fork-nightly-withdrawn -->";
 const FEED_RECORD =
   /\n\n<!-- fork-nightly-feed (pending|verified) ([a-f0-9]{40}) ([1-9]\d*) ([1-9]\d*) ([a-f0-9]{64}) -->\n$/;
 const BASE = `https://github.com/${REPOSITORY}`;
-const TAG = new RegExp(`^v${VERSION.source.slice(1)}`);
-const CANDIDATE_NAME = /^fork-desktop-mac-arm64-([1-9]\d*)_(v[^_]+)_([^_]+)_([a-f0-9]{40})$/;
 
 function assertRepository(context, eventNames = ["workflow_dispatch"]) {
   if (
@@ -28,89 +31,6 @@ function assertRepository(context, eventNames = ["workflow_dispatch"]) {
       "Fork release operations require an authorized event on the fork's protected main.",
     );
   }
-}
-
-function isCandidateRun(run, events) {
-  return (
-    Number.isSafeInteger(run.id) &&
-    run.id > 0 &&
-    [WORKFLOW, `${WORKFLOW}@refs/heads/main`].includes(run.path) &&
-    run.head_branch === "main" &&
-    run.repository?.full_name === REPOSITORY &&
-    run.head_repository?.full_name === REPOSITORY &&
-    run.status === "completed" &&
-    run.conclusion === "success" &&
-    events.includes(run.event) &&
-    Number.isSafeInteger(run.run_attempt) &&
-    run.run_attempt > 0
-  );
-}
-
-function readCandidateName(name, attempt) {
-  const match = CANDIDATE_NAME.exec(name);
-  if (!match || match[1] !== attempt) return undefined;
-  const [, , tag, baseline, source] = match;
-  if (!TAG.test(tag) || (baseline !== "first" && !TAG.test(baseline))) return undefined;
-  return { tag, previousTag: baseline === "first" ? null : baseline, source };
-}
-
-async function readCandidateArtifact({ github, repository, run, now, allowLegacy }) {
-  const attempt = String(run.run_attempt);
-  const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-    ...repository,
-    run_id: run.id,
-    per_page: 100,
-  });
-  const matching = artifacts.flatMap((artifact) => {
-    const routing = readCandidateName(artifact.name, attempt);
-    return routing || (allowLegacy && artifact.name === `fork-desktop-mac-arm64-${attempt}`)
-      ? [{ artifact, routing }]
-      : [];
-  });
-  if (matching.length === 0) return {};
-  if (matching.length !== 1)
-    throw new Error(`Multiple candidate artifacts for run ${run.id} attempt ${attempt}.`);
-  const [{ artifact, routing }] = matching;
-  if (artifact.expired || !(Date.parse(artifact.expires_at) > now)) return {};
-  if (
-    !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) ||
-    !Number.isSafeInteger(artifact.id) ||
-    artifact.id < 1 ||
-    !Number.isFinite(Date.parse(artifact.created_at))
-  ) {
-    throw new Error(`Invalid candidate artifact metadata for run ${run.id}.`);
-  }
-  return {
-    artifactId: artifact.id,
-    attempt,
-    routing,
-    promoteAfter: Date.parse(artifact.created_at) + SOAK_MS,
-  };
-}
-
-async function hasAutomaticCandidate({ github, context, ref, now = Date.now() }) {
-  const repository = context.repo;
-  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-    ...repository,
-    workflow_id: "fork-nightly-desktop.yml",
-    head_sha: ref,
-    branch: "main",
-    event: "workflow_run",
-    status: "success",
-    per_page: 100,
-  });
-  for (const run of runs) {
-    if (run.head_sha !== ref || !isCandidateRun(run, ["workflow_run"])) continue;
-    const { routing } = await readCandidateArtifact({
-      github,
-      repository,
-      run,
-      now,
-      allowLegacy: false,
-    });
-    if (routing?.source === ref) return true;
-  }
-  return false;
 }
 
 async function getCandidateRun({ github, context, runId, now = Date.now(), skipSoak = false }) {
@@ -139,8 +59,6 @@ async function getCandidateRun({ github, context, runId, now = Date.now(), skipS
   }
   return routing ? { ...candidate, routing } : candidate;
 }
-
-const isWithdrawn = (release) => release.draft && release.body?.startsWith(ROLLBACK_MARKER);
 
 function feedFingerprint(release, notes, { source, runId, runAttempt }) {
   const assets = release.assets
@@ -211,17 +129,7 @@ async function selectScheduledCandidate({ github, context, now = Date.now() }) {
       ({ name, state, digest }) =>
         name === "source.json" && state === "uploaded" && /^sha256:[a-f0-9]{64}$/.test(digest),
     );
-  const actions = github.rest.actions;
-  const oldest = new Date(now - ARTIFACT_RETENTION_MS).toISOString();
-  const runs = await github.paginate(actions.listWorkflowRuns, {
-    ...repository,
-    workflow_id: "fork-nightly-desktop.yml",
-    branch: "main",
-    event: "workflow_run",
-    status: "success",
-    created: `>=${oldest}`,
-    per_page: 100,
-  });
+  const runs = await listAutomaticRuns({ github, repository, now });
   for (const run of runs.sort((a, b) => b.run_number - a.run_number)) {
     if (
       !isCandidateRun(run, ["workflow_run"]) ||
@@ -245,19 +153,7 @@ async function selectScheduledCandidate({ github, context, now = Date.now() }) {
     ) {
       return { ...candidate, runId: String(run.id), routing };
     }
-    if (
-      routing.previousTag !== (latest?.tag_name ?? null) ||
-      matches.length > 1 ||
-      matches.some(
-        (release) =>
-          !release.draft ||
-          !release.prerelease ||
-          isWithdrawn(release) ||
-          release.target_commitish !== routing.source,
-      ) ||
-      (latest && compareVersion(parseNightly(routing.tag), parseNightly(latest.tag_name)) <= 0)
-    )
-      continue;
+    if (!matchesReleaseBaseline(routing, latest, matches)) continue;
     return { ...candidate, runId: String(run.id), routing };
   }
   return undefined;
@@ -654,7 +550,6 @@ async function rollbackNightly({
 }
 
 module.exports = {
-  hasAutomaticCandidate,
   getCandidateRun,
   selectScheduledCandidate,
   promoteCandidate,
