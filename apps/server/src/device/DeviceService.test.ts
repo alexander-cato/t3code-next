@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   DeviceId,
+  DeviceHostId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
   ThreadId,
@@ -19,6 +20,7 @@ import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Logger from "effect/Logger";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
@@ -61,6 +63,184 @@ const minimalPng = Uint8Array.from([
   ...pngChunk("IHDR", 13),
   ...pngChunk("IEND", 0),
 ]);
+
+describe("local simulator screenshot recovery", () => {
+  const simulator = {
+    id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+    name: "Test simulator",
+    platform: "ios",
+    version: "iOS 27.2",
+    physical: false,
+    booted: true,
+  } satisfies DeviceHost.HostDevice;
+
+  const capture = (
+    http: HttpClient.HttpClient,
+    run: DeviceHost.DeviceHostReady["run"],
+    hostId = LOCAL_DEVICE_HOST_ID,
+  ) =>
+    makeDeviceHubOperations({
+      hostId,
+      origin: "http://device.test",
+      http,
+      run,
+      platformAvailable: () => Effect.succeed(true),
+    }).screenshot;
+
+  const rejected = (status: number) =>
+    HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(request, new Response("private response", { status })),
+      ),
+    );
+
+  it.effect(
+    "recaptures the requested simulator after each hub failure without reusing frames",
+    () =>
+      Effect.gen(function* () {
+        const other = { ...simulator, id: DeviceId.make("22222222-2222-4222-8222-222222222222") };
+        let frame = 0;
+        const screenshot = capture(rejected(500), (command, args) => {
+          expect(command).toBe("sh");
+          expect(args[1]).toContain('simctl io "$1" screenshot');
+          const png = Buffer.from(minimalPng);
+          png[19] = args.at(-1) === simulator.id ? 1 : 2;
+          png[23] = ++frame;
+          return Effect.succeed({ code: 0, stdout: png.toString("base64"), stderr: "" });
+        });
+        for (const [device, width, height] of [
+          [simulator, 1, 1],
+          [other, 2, 2],
+          [simulator, 1, 3],
+        ] as const) {
+          const png = yield* screenshot(device);
+          expect([png[19], png[23]]).toEqual([width, height]);
+        }
+      }),
+  );
+
+  it.effect("preserves the hub rejection and logs only safe diagnostics if recovery fails", () => {
+    const messages: unknown[] = [];
+    return Effect.gen(function* () {
+      const screenshot = capture(rejected(500), () =>
+        Effect.succeed({ code: 1, stdout: "private image", stderr: "private error" }),
+      );
+      const error = yield* Effect.flip(screenshot(simulator));
+      expect(error.reason).toBe("hub_rejected");
+      expect(error.cause).toMatchObject({
+        reason: { _tag: "StatusCodeError", response: { status: 500 } },
+      });
+      expect(messages).toEqual([
+        [
+          "Device hub screenshot failed",
+          { stage: "http", status: 500, timeout: false, elapsedMs: 0 },
+        ],
+        [
+          "Simulator screenshot recovery failed",
+          { stage: "command", timeout: false, elapsedMs: 0 },
+        ],
+      ]);
+    }).pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              messages.push(message);
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
+    );
+  });
+
+  it.effect("never bypasses a client rejection or resolves a generic booted selector", () =>
+    Effect.gen(function* () {
+      const unexpected = () => Effect.die("unexpected direct capture");
+      yield* Effect.flip(capture(rejected(403), unexpected)(simulator));
+      yield* Effect.flip(
+        capture(rejected(500), unexpected, DeviceHostId.make("remote"))(simulator),
+      );
+      yield* Effect.flip(
+        capture(rejected(500), unexpected)({ ...simulator, id: DeviceId.make("booted") }),
+      );
+    }),
+  );
+
+  it.effect("keeps the body read failure when a direct capture returns a partial image", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.error(new Error("private body error"));
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+      let attempts = 0;
+      const screenshot = capture(http, () => {
+        attempts++;
+        return Effect.succeed({
+          code: 0,
+          stdout: Buffer.from(minimalPng.slice(0, -1)).toString("base64"),
+          stderr: "",
+        });
+      });
+      const error = yield* Effect.flip(screenshot(simulator));
+      expect(attempts).toBe(1);
+      expect(error.reason).toBe("request_failed");
+      expect(error.cause).toMatchObject({ reason: { response: { status: 200 } } });
+    }),
+  );
+
+  it.effect("interrupts stalled hub and fallback work inside one screenshot deadline", () =>
+    Effect.gen(function* () {
+      const stopped: string[] = [];
+      const stall = (stage: string) =>
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              stopped.push(stage);
+            }),
+          ),
+        );
+      const screenshot = capture(
+        HttpClient.make(() => stall("hub")),
+        () => stall("command"),
+      );
+      const fiber = yield* Effect.forkChild(Effect.flip(screenshot(simulator)));
+      yield* TestClock.adjust("20 seconds");
+      expect(stopped).toEqual(["hub", "command"]);
+      expect((yield* Fiber.join(fiber)).reason).toBe("request_failed");
+    }),
+  );
+
+  it.effect("cancelling an in-flight hub request never starts recovery", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let attempts = 0;
+      const screenshot = capture(
+        HttpClient.make(() =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+        () => {
+          attempts++;
+          return Effect.never;
+        },
+      );
+      const fiber = yield* Effect.forkChild(screenshot(simulator));
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(fiber);
+      expect(attempts).toBe(0);
+    }),
+  );
+});
 
 it.effect.each([true, false])(
   "discovers physical iOS devices when screenshot support is present (supported: %s)",
