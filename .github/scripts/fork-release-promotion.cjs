@@ -88,6 +88,31 @@ async function readCandidateArtifact({ github, repository, run, now, allowLegacy
   };
 }
 
+async function hasAutomaticCandidate({ github, context, ref, now = Date.now() }) {
+  const repository = context.repo;
+  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+    ...repository,
+    workflow_id: "fork-nightly-desktop.yml",
+    head_sha: ref,
+    branch: "main",
+    event: "workflow_run",
+    status: "success",
+    per_page: 100,
+  });
+  for (const run of runs) {
+    if (run.head_sha !== ref || !isCandidateRun(run, ["workflow_run"])) continue;
+    const { routing } = await readCandidateArtifact({
+      github,
+      repository,
+      run,
+      now,
+      allowLegacy: false,
+    });
+    if (routing?.source === ref) return true;
+  }
+  return false;
+}
+
 async function getCandidateRun({ github, context, runId, now = Date.now(), skipSoak = false }) {
   assertRepository(context);
   if (!/^[1-9]\d*$/.test(runId) || !Number.isSafeInteger(Number(runId))) {
@@ -629,6 +654,7 @@ async function rollbackNightly({
 }
 
 module.exports = {
+  hasAutomaticCandidate,
   getCandidateRun,
   selectScheduledCandidate,
   promoteCandidate,

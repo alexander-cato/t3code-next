@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { nextVersion, resolveRelease } = require("./fork-release-plan.cjs");
+const { nextVersion, resolveRelease, requireSuccessfulCI } = require("./fork-release-plan.cjs");
 const sha = "a".repeat(40);
 const previous = "b".repeat(40);
 function fixture() {
@@ -9,6 +9,16 @@ function fixture() {
     protected: true,
     verified: true,
     latest: "success",
+    ci: {
+      id: 2,
+      run_attempt: 1,
+      event: "push",
+      head_branch: "main",
+      head_sha: sha,
+      path: ".github/workflows/ci.yml",
+      repository: { full_name: "alexander-cato/t3code-next" },
+      head_repository: { full_name: "alexander-cato/t3code-next" },
+    },
     current: [{ tag_name: "v0.1.10-nightly.20261114.391" }],
     ancestry: "ahead",
     files: [{ filename: "apps/web/src/index.ts" }],
@@ -43,11 +53,9 @@ function fixture() {
           data: {
             workflow_runs: [
               {
-                id: 2,
                 status: "completed",
                 conclusion: state.latest,
-                head_sha: sha,
-                head_repository: { full_name: "alexander-cato/t3code-next" },
+                ...state.ci,
               },
               {
                 id: 1,
@@ -191,4 +199,90 @@ test("refuses release rollback and fails closed when release history cannot be r
     throw new Error("API unavailable");
   };
   await assert.rejects(resolveRelease(input), /API unavailable/);
+});
+
+function automatic() {
+  const input = fixture();
+  input.context.eventName = "workflow_run";
+  input.context.payload = { action: "requested", workflow_run: { ...input.state.ci } };
+  input.state.ci.status = "in_progress";
+  input.state.latest = null;
+  return { ...input, ref: sha };
+}
+
+test("either completion order gates delivery on the pinned CI run even as main advances", async () => {
+  for (const ciFirst of [true, false]) {
+    const input = automatic();
+    assert.equal((await resolveRelease(input)).ref, sha);
+    input.state.ref = previous;
+    const finish = () => {
+      input.state.ci.status = "completed";
+      input.state.latest = "success";
+    };
+    if (ciFirst) finish();
+    let waits = 0;
+    const ci = await requireSuccessfulCI({
+      ...input,
+      wait: () => {
+        waits++;
+        finish();
+      },
+    });
+    assert.equal(waits, ciFirst ? 0 : 1);
+    assert.equal(ci.id, 2);
+    assert.equal((await resolveRelease(input)).build, false);
+  }
+});
+
+test("untrusted triggers and different CI runs cannot start signing or approve delivery", async () => {
+  for (const change of [
+    { id: 3 },
+    { head_sha: previous },
+    { head_branch: "feature" },
+    { event: "pull_request" },
+    { event: "workflow_dispatch" },
+    { path: ".github/workflows/other.yml" },
+    { repository: { full_name: "other/repo" } },
+    { head_repository: { full_name: "other/repo" } },
+  ]) {
+    const input = automatic();
+    Object.assign(input.state.ci, change, { status: "completed", conclusion: "success" });
+    await assert.rejects(resolveRelease(input), /mismatched/);
+    await assert.rejects(requireSuccessfulCI(input), /mismatched/);
+  }
+  const input = automatic();
+  input.context.payload.action = "completed";
+  await assert.rejects(resolveRelease(input), /requested main CI/);
+});
+
+test("CI failures, cancellations, pending reruns and timeout withhold the candidate", async () => {
+  const input = automatic();
+  let waits = 0;
+  await assert.rejects(requireSuccessfulCI({ ...input, wait: () => waits++ }), /in_progress/);
+  assert.equal(waits, 30);
+  for (const conclusion of ["failure", "cancelled", "timed_out", "skipped", "neutral"]) {
+    Object.assign(input.state.ci, { status: "completed", conclusion });
+    await assert.rejects(resolveRelease(input), /did not pass/);
+    await assert.rejects(requireSuccessfulCI(input), /did not pass/);
+  }
+  Object.assign(input.state.ci, { run_attempt: 2, status: "queued", conclusion: null });
+  await assert.rejects(requireSuccessfulCI(input), /queued/);
+  Object.assign(input.state.ci, { status: "completed", conclusion: "success" });
+  assert.equal((await requireSuccessfulCI(input)).run_attempt, 2);
+  Object.assign(input.state.ci, { run_attempt: 3, status: "in_progress", conclusion: null });
+  const manual = fixture().context;
+  await assert.rejects(resolveRelease({ ...input, context: manual, force: true }), /latest CI/);
+  await assert.rejects(requireSuccessfulCI({ ...input, context: manual }), /in_progress/);
+});
+
+test("only the successful current CI retry can recover a failed first attempt", async () => {
+  const input = automatic();
+  input.context.payload.action = "completed";
+  Object.assign(input.context.payload.workflow_run, { run_attempt: 2, conclusion: "success" });
+  Object.assign(input.state.ci, { run_attempt: 2, status: "completed", conclusion: "success" });
+  assert.equal((await resolveRelease(input)).build, true);
+  input.state.ci.run_attempt = 3;
+  assert.equal((await resolveRelease(input)).build, false);
+  input.state.ci.conclusion = "cancelled";
+  await assert.rejects(resolveRelease(input), /cancelled/);
 });
