@@ -170,7 +170,10 @@ function makeHarness(options: HarnessOptions = {}) {
     layerRegistry,
     { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
+  const layerServerSettings = ServerSettings.layerTest({
+    automaticNamingEnabled: true,
+    ...options.serverSettings,
+  });
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
@@ -1101,6 +1104,7 @@ const preparationSettled = (threadId: ThreadId) =>
   });
 
 it.effect.each([
+  { prefix: "local", collision: null, disabled: true, expected: /^local\/[0-9a-f]{8}$/ },
   { prefix: "my-prefix", collision: null, expected: /^my-prefix\/[0-9a-f]{8}$/ },
   { prefix: "my-prefix", collision: "my-prefix", expected: /^my-prefix-[0-9a-f]{8}$/ },
 ])("keeps prefix '$prefix' with collision '$collision' when naming fails", (scenario) =>
@@ -1108,6 +1112,7 @@ it.effect.each([
     const namingAttempted = yield* Deferred.make<void>();
     const harness = makeHarness({
       serverSettings: {
+        automaticNamingEnabled: !scenario.disabled,
         branchNamePrefix: "global-prefix",
         projectSettingsOverrides: {
           [projectId]: { branchNamingMode: "static", branchNamePrefix: scenario.prefix },
@@ -1135,7 +1140,8 @@ it.effect.each([
       );
       const projection = yield* preparationSettled(launched.threadId);
       assert.match(projection.thread.branch!, scenario.expected);
-      yield* Deferred.await(namingAttempted);
+      if (scenario.disabled) assert.equal(harness.generateBranchName.mock.calls.length, 0);
+      else yield* Deferred.await(namingAttempted);
       assert.equal(projection.runs[0]?.status, "starting");
       assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
       assert.equal(harness.renameBranch.mock.calls.length, 0);

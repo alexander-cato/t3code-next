@@ -84,10 +84,16 @@ export const make = Effect.gen(function* () {
       modelSelection: ModelSelection,
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
+    const generateWith = (service: ProviderTextGeneration, model: ModelSelection) =>
+      invoke(service, model).pipe(
+        Effect.withSpan("provider.auxiliary", {
+          attributes: { operation, instance: model.instanceId, model: model.model },
+        }),
+      );
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
     const rejectedId = selection.instanceId;
     if (textGenerator !== undefined && operation !== "generateReviewGuide") {
-      return yield* invoke(
+      return yield* generateWith(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
       );
@@ -170,7 +176,7 @@ export const make = Effect.gen(function* () {
     return yield* installationGate.execute(
       selection.instanceId,
       resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
+        Effect.flatMap((service) => generateWith(service, selection)),
       ),
     );
   });

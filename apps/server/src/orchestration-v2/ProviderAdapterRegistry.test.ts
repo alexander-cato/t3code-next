@@ -1,5 +1,3 @@
-import * as Fiber from "effect/Fiber";
-import * as Deferred from "effect/Deferred";
 import { assert, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
@@ -13,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import type { ProviderAuthController } from "../provider/ProviderAuthService.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ModelManifest from "../provider/ModelManifest.ts";
@@ -68,9 +65,8 @@ const layerRegistry = ProviderAdapterRegistry.layerFromProviderInstanceRegistry.
   Layer.provide(ModelManifest.layerTest),
 );
 
-it.effect("retries a prediction using a small model on the selected account", () =>
+it.effect("uses a small model on the selected account without retrying failed predictions", () =>
   Effect.gen(function* () {
-    const firstAttempt = yield* Deferred.make<void>();
     const selected: Array<{ readonly instanceId: ProviderInstanceId; readonly model: string }> = [];
     const instance: ProviderInstance = {
       ...instances[1],
@@ -93,7 +89,6 @@ it.effect("retries a prediction using a small model on the selected account", ()
           Effect.gen(function* () {
             selected.push(modelSelection);
             if (selected.length === 1) {
-              yield* Deferred.succeed(firstAttempt, undefined);
               return yield* new TextGenerationError({
                 operation: "predictNextPrompt",
                 detail: "Temporary generation failure.",
@@ -121,10 +116,9 @@ it.effect("retries a prediction using a small model on the selected account", ()
       assistantText: "Implemented it.",
       modelSelection: { instanceId: workId, model: "chosen/large" },
     };
-    const prediction = yield* predict(input).pipe(Effect.forkChild);
-    yield* Deferred.await(firstAttempt);
-    yield* TestClock.adjust("500 millis");
-    assert.equal(yield* Fiber.join(prediction), "Run the tests.");
+    assert.equal(yield* predict(input), "");
+    assert.equal(selected.length, 1);
+    assert.equal(yield* predict(input), "Run the tests.");
     assert.deepEqual(selected, [
       { instanceId: workId, model: "chosen/mini" },
       { instanceId: workId, model: "chosen/mini" },
