@@ -24270,10 +24270,6 @@
   "14553b1ed5d29e15": [["count"], " öppna"],
   "9f6c523d5c8281ea": "Pågår",
   "72267bb9f452bc76": "Andra öppna chattar",
-  "bcb216330e993827": "Avklarade agenter",
-  "92d173d8315814db": "Inga avklarade agenter ännu.",
-  "b847eb8dfc1d8bf0": "Chattar kan markeras som klara automatiskt efter inaktivitet eller när en pull request stängs eller slås ihop. Välj ”Markera som ej klar” i chatten för att lägga tillbaka den i listan över öppna chattar.",
-  "2b448d067cea2d63": "Leta efter äldre chattar under ”Klara” i sidofältet. Sidofältets filter gäller där.",
   "cafe9e02fde581a7": "Omgång klar",
   "ac5b7003b1638ef3": "Öppna agenter i Hub",
   "da9c5812f6e05f0b": [["listed"], " av ", ["total"]],
@@ -24640,5 +24636,8 @@
   "256c13ce072cd267": "Den här chatten",
   "28911012ce383be6": "Tillbaka till agenter",
   "7396d44bd1e6a2d7": "Rensa sökning",
-  "a33622b911f05719": "Anslut en miljö"
+  "a33622b911f05719": "Anslut en miljö",
+  "1d01b3a189807992": "Chattar kan avslutas automatiskt efter inaktivitet eller när en pull request stängs eller slås samman. Du kan öppna en chatt igen från konversationen.",
+  "b3d058c8c35307cb": "Avslutade agenter",
+  "f3ec667e49c2795b": "Leta efter äldre chattar i sidofältet. Sidofältets filter gäller där."
 }

@@ -24444,10 +24444,6 @@
   "14553b1ed5d29e15": [["count"], " abertos"],
   "9f6c523d5c8281ea": "Em andamento",
   "72267bb9f452bc76": "Outros chats abertos",
-  "bcb216330e993827": "Agentes resolvidos",
-  "92d173d8315814db": "Ainda não há agentes resolvidos.",
-  "b847eb8dfc1d8bf0": "Um chat pode ser concluído automaticamente após um período de inatividade ou quando um pull request é fechado ou mesclado. Selecione «Reabrir» no chat para voltar a exibi-lo na lista de chats abertos.",
-  "2b448d067cea2d63": "Procure os chats mais antigos na seção Concluídas da barra lateral. Os filtros da barra lateral se aplicam ali.",
   "cafe9e02fde581a7": "Turno concluído",
   "ac5b7003b1638ef3": "Abrir agentes no Hub",
   "da9c5812f6e05f0b": [["listed"], " de ", ["total"]],
@@ -24811,5 +24807,8 @@
   "256c13ce072cd267": "Este chat",
   "28911012ce383be6": "Voltar aos agentes",
   "7396d44bd1e6a2d7": "Limpar pesquisa",
-  "a33622b911f05719": "Conectar um ambiente"
+  "a33622b911f05719": "Conectar um ambiente",
+  "1d01b3a189807992": "Os chats podem terminar automaticamente após um período de inatividade ou quando um pull request é fechado ou mesclado. Você pode reabrir o chat na conversa.",
+  "b3d058c8c35307cb": "Agentes finalizados",
+  "f3ec667e49c2795b": "Procure chats antigos na barra lateral. Os filtros da barra lateral se aplicam."
 }

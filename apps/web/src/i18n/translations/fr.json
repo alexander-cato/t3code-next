@@ -24557,10 +24557,6 @@
   "14553b1ed5d29e15": [["count"], " ouverts"],
   "9f6c523d5c8281ea": "En cours",
   "72267bb9f452bc76": "Autres chats ouverts",
-  "bcb216330e993827": "Agents clôturés",
-  "92d173d8315814db": "Aucun agent clôturé pour le moment.",
-  "b847eb8dfc1d8bf0": "Un chat peut se clore automatiquement après une période d’inactivité ou à la fermeture ou à la fusion d’une pull request. Choisissez « Rouvrir » dans le chat pour le remettre dans la liste des chats ouverts.",
-  "2b448d067cea2d63": "Retrouvez les anciens chats dans la section « Clos » de la barre latérale. Les filtres de la barre latérale s’y appliquent.",
   "cafe9e02fde581a7": "Tour terminé",
   "ac5b7003b1638ef3": "Ouvrir les agents dans le Hub",
   "da9c5812f6e05f0b": [["listed"], " sur ", ["total"]],
@@ -24924,5 +24920,8 @@
   "256c13ce072cd267": "Cette discussion",
   "28911012ce383be6": "Retour aux agents",
   "7396d44bd1e6a2d7": "Effacer la recherche",
-  "a33622b911f05719": "Connecter un environnement"
+  "a33622b911f05719": "Connecter un environnement",
+  "1d01b3a189807992": "Les discussions peuvent se terminer automatiquement après une période d’inactivité ou à la fermeture ou à la fusion d’une pull request. Vous pouvez les rouvrir depuis la conversation.",
+  "b3d058c8c35307cb": "Agents terminés",
+  "f3ec667e49c2795b": "Retrouvez les anciennes discussions dans la barre latérale. Ses filtres s’appliquent aussi à ces discussions."
 }

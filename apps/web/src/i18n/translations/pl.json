@@ -26143,10 +26143,6 @@
   "14553b1ed5d29e15": [["count"], " otwartych"],
   "9f6c523d5c8281ea": "W toku",
   "72267bb9f452bc76": "Pozostałe otwarte czaty",
-  "bcb216330e993827": "Rozliczeni agenci",
-  "92d173d8315814db": "Nie ma jeszcze rozliczonych agentów.",
-  "b847eb8dfc1d8bf0": "Czat może zostać automatycznie dokończony po okresie bezczynności albo po zamknięciu lub scaleniu pull requesta. Wybierz w czacie „Cofnij dokończenie”, aby przywrócić go na listę otwartych czatów.",
-  "2b448d067cea2d63": "Starsze czaty znajdziesz w sekcji „Dokończone” na pasku bocznym. Obowiązują tam filtry paska bocznego.",
   "cafe9e02fde581a7": "Tura zakończona",
   "ac5b7003b1638ef3": "Otwórz agentów w Hubie",
   "da9c5812f6e05f0b": [["listed"], " z ", ["total"]],
@@ -26519,5 +26515,8 @@
   "256c13ce072cd267": "Ten czat",
   "28911012ce383be6": "Wróć do agentów",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
-  "a33622b911f05719": "Połącz środowisko"
+  "a33622b911f05719": "Połącz środowisko",
+  "1d01b3a189807992": "Czaty mogą kończyć się automatycznie po okresie bezczynności lub po zamknięciu albo scaleniu pull requestu. Czat można ponownie otworzyć z poziomu rozmowy.",
+  "b3d058c8c35307cb": "Zakończeni agenci",
+  "f3ec667e49c2795b": "Starsze czaty znajdziesz na pasku bocznym. Obowiązują tam filtry paska bocznego."
 }

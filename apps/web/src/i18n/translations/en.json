@@ -24103,11 +24103,7 @@
   "14553b1ed5d29e15": [["count"], " open"],
   "9f6c523d5c8281ea": "In progress",
   "72267bb9f452bc76": "Other open chats",
-  "bcb216330e993827": "Settled agents",
   "da9c5812f6e05f0b": [["listed"], " of ", ["total"]],
-  "92d173d8315814db": "No settled agents yet.",
-  "b847eb8dfc1d8bf0": "Chats can settle automatically after inactivity or when a pull request closes or merges. Use Un-settle in a chat to put it back in the open list.",
-  "2b448d067cea2d63": "Look in the sidebar's Settled shelf for older chats. Sidebar filters apply there.",
   "cafe9e02fde581a7": "Turn done",
   "ac5b7003b1638ef3": "Open agents in Hub",
   "9490c04b2acceb8e": "Loading release notes…",
@@ -24480,5 +24476,8 @@
   "256c13ce072cd267": "This chat",
   "28911012ce383be6": "Back to Agents",
   "7396d44bd1e6a2d7": "Clear search",
-  "a33622b911f05719": "Connect an environment"
+  "a33622b911f05719": "Connect an environment",
+  "1d01b3a189807992": "Chats can finish automatically after inactivity or when a pull request closes or merges. You can reopen a chat from its conversation.",
+  "b3d058c8c35307cb": "Finished agents",
+  "f3ec667e49c2795b": "Look for older chats in the sidebar. Sidebar filters apply there."
 }

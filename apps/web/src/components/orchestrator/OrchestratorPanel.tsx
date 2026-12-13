@@ -145,7 +145,9 @@ function ProjectChats({
   const canSetAgent = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
   const canSettle = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const key = threadKey(threadRef);
-  const filter = useOrchestratorPanelStore((state) => state.filterByThreadKey[key] ?? "all");
+  const selectedFilter = useOrchestratorPanelStore(
+    (state) => state.filterByThreadKey[key] ?? "all",
+  );
 
   const handleSettle = async (ref: ScopedThreadRef) => {
     const result = await settleThread(ref);
@@ -161,7 +163,7 @@ function ProjectChats({
   };
 
   if (
-    filter !== "needs-you" &&
+    selectedFilter !== "needs-you" &&
     !hasAgents &&
     OPEN_CHAT_STATES.every((state) => chats[state].length === 0) &&
     !host?.latestRun
@@ -182,8 +184,14 @@ function ProjectChats({
     ownerByThreadKey.get(threadKey(scopeThreadRef(environmentId, chat.id)))?.threadId ===
     threadRef.threadId;
 
-  const { agentGroups, otherChats, counts } = partitionOrchestratorChats(chats, isAgent, filter);
-  const showFilterBar = counts.agents > 0 || counts.needsYou > 0;
+  const { agentGroups, otherChats, counts } = partitionOrchestratorChats(
+    chats,
+    isAgent,
+    selectedFilter,
+  );
+  const filter =
+    selectedFilter === "agents" && counts.agents === counts.all ? "all" : selectedFilter;
+  const showAgentsFilter = counts.agents < counts.all && (counts.agents > 0 || filter === "agents");
   const showNeedsYouFilter = counts.needsYou > 0 || filter === "needs-you";
   const attention = [
     ...otherChats.filter(
@@ -240,7 +248,7 @@ function ProjectChats({
     !chats.failed.includes(host);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-2.5">
-      {showFilterBar ? (
+      {showAgentsFilter || showNeedsYouFilter ? (
         <ToggleGroup
           aria-label={gt`Filter chats`}
           variant="default"
@@ -256,12 +264,14 @@ function ProjectChats({
             <span>{gt({ context: "filter showing all orchestrator and project chats" })`All`}</span>
             <span className="text-muted-foreground text-xs tabular-nums">{counts.all}</span>
           </Toggle>
-          <Toggle variant="pill" size="xs" value="agents">
-            <span>
-              {gt({ context: "filter showing chats managed by the orchestrator" })`Agents`}
-            </span>
-            <span className="text-muted-foreground text-xs tabular-nums">{counts.agents}</span>
-          </Toggle>
+          {showAgentsFilter ? (
+            <Toggle variant="pill" size="xs" value="agents">
+              <span>
+                {gt({ context: "filter showing chats managed by the orchestrator" })`Agents`}
+              </span>
+              <span className="text-muted-foreground text-xs tabular-nums">{counts.agents}</span>
+            </Toggle>
+          ) : null}
           {showNeedsYouFilter ? (
             <Toggle variant="pill" size="xs" value="needs-you">
               <span className="tabular-nums">
@@ -362,7 +372,7 @@ function ProjectChats({
           <ul className="grid gap-1">{otherWork.map(renderChat)}</ul>
         </section>
       ) : null}
-      {filter !== "needs-you" && hasAgents ? (
+      {filter !== "needs-you" && (settled.length > 0 || olderAgentCount > 0) ? (
         <SettledAgents threadRef={threadRef} agents={settled} olderAgentCount={olderAgentCount} />
       ) : null}
     </div>
@@ -382,7 +392,7 @@ function SettledAgents({
   return (
     <details className="border-border/50 border-t px-1 pt-2 text-xs">
       <summary className="cursor-pointer text-muted-foreground">
-        <T>Settled agents</T>{" "}
+        <T>Finished agents</T>{" "}
         <span className="tabular-nums">
           {olderAgentCount > 0
             ? gt`${{ listed: agents.length }} of ${{ total: agents.length + olderAgentCount }}`
@@ -406,20 +416,16 @@ function SettledAgents({
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="mt-2 text-muted-foreground">
-          <T>No settled agents yet.</T>
-        </p>
-      )}
+      ) : null}
       <p className="mt-2 text-muted-foreground">
         <T>
-          Chats can settle automatically after inactivity or when a pull request closes or merges.
-          Use Un-settle in a chat to put it back in the open list.
+          Chats can finish automatically after inactivity or when a pull request closes or merges.
+          You can reopen a chat from its conversation.
         </T>
       </p>
       {olderAgentCount > 0 ? (
         <p className="mt-2 text-muted-foreground">
-          <T>Look in the sidebar's Settled shelf for older chats. Sidebar filters apply there.</T>
+          <T>Look for older chats in the sidebar. Sidebar filters apply there.</T>
         </p>
       ) : null}
     </details>

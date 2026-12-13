@@ -24509,10 +24509,6 @@
   "14553b1ed5d29e15": [["count"], " offen"],
   "9f6c523d5c8281ea": "In Arbeit",
   "72267bb9f452bc76": "Weitere offene Chats",
-  "bcb216330e993827": "Erledigte Agenten",
-  "92d173d8315814db": "Noch keine erledigten Agenten.",
-  "b847eb8dfc1d8bf0": "Chats können nach Inaktivität oder beim Schließen oder Mergen eines Pull Requests automatisch als erledigt markiert werden. Wähle im Chat „Erledigt aufheben“, um ihn wieder in der Liste offener Chats anzuzeigen.",
-  "2b448d067cea2d63": "Ältere Chats findest du in der Seitenleiste unter „Erledigt“. Dort gelten die Seitenleistenfilter.",
   "cafe9e02fde581a7": "Durchlauf fertig",
   "ac5b7003b1638ef3": "Agenten im Hub öffnen",
   "da9c5812f6e05f0b": [["listed"], " von ", ["total"]],
@@ -24876,5 +24872,8 @@
   "256c13ce072cd267": "Dieser Chat",
   "28911012ce383be6": "Zurück zu den Agenten",
   "7396d44bd1e6a2d7": "Suche löschen",
-  "a33622b911f05719": "Umgebung verbinden"
+  "a33622b911f05719": "Umgebung verbinden",
+  "1d01b3a189807992": "Chats können nach Inaktivität oder beim Schließen oder Mergen eines Pull Requests automatisch enden. Du kannst sie im Gespräch wieder öffnen.",
+  "b3d058c8c35307cb": "Abgeschlossene Agenten",
+  "f3ec667e49c2795b": "Ältere Chats findest du in der Seitenleiste. Die dortigen Filter gelten auch für sie."
 }
