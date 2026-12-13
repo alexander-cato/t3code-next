@@ -99,7 +99,12 @@ function verifyNotes(notes, { source, previousRef }) {
     !notes.includes(`[Source](${base}/tree/${source})\n`) ||
     (previousRef && !notes.includes(`](${base}/compare/${previousRef}...${source})\n`)) ||
     // Promotion checks candidates built by earlier commits, so label wording is not matched.
-    !/^(?:- \*\*|No user-facing )/m.test(notes)
+    // Accept the grouped notes format (a fixed `##` section heading followed by plain
+    // bullets), the older bold-bullet format, or an explicit empty summary.
+    !(
+      /^## (?:New|Fixes|Performance|Other)\n\n- /m.test(notes) ||
+      /^(?:- \*\*|No user-facing )/m.test(notes)
+    )
   ) {
     throw new Error(
       "Release notes must include highlights or an explicit empty summary and link the pinned source and baseline.",

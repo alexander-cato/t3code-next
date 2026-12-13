@@ -48,14 +48,24 @@ const GitHubPulls = Schema.Array(GitHubPull);
 const MERGE_PULL_REQUEST = /^Merge (?:pull request|PR) #(\d+)\b/i;
 // Commits ending in "(#N)" inside a release range are upstream squash merges — N is an
 // upstream number, so resolving it here would collide with unrelated fork PRs.
-const CONVENTIONAL_TYPE = /^(\w+)(?:\([^)]*\))?!?:/;
+const CONVENTIONAL_TYPE = /^(\w+)(?:\(([^)]*)\))?!?:/;
 const USER_FACING_TYPE = /^(?:feat|fix|perf|revert)$/i;
 
 // Internal-only work (chore/ci/docs/test/build/style/refactor) stays out of the notes.
 // Titles without a conventional prefix still show.
-function isInternalPullTitle(title: string): boolean {
-  const type = CONVENTIONAL_TYPE.exec(title.trim())?.[1];
-  return type !== undefined && !USER_FACING_TYPE.test(type);
+function isInternalChange(title: string): boolean {
+  const match = CONVENTIONAL_TYPE.exec(title.trim());
+  if (!match) return false;
+  if (!USER_FACING_TYPE.test(match[1] ?? "")) return true;
+  return (
+    match[2]
+      ?.split(/[,/]/)
+      .every((scope) =>
+        /^(?:ci|build|docs?|tests?|chore|deps?|dependencies|release|scripts?|tooling|infra|evals?)$/i.test(
+          scope.trim(),
+        ),
+      ) ?? false
+  );
 }
 
 const PackageSource = Schema.fromJsonString(Schema.Struct({ t3codeCommitHash: Schema.String }));
@@ -189,7 +199,7 @@ const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function*
       const title = yield* pullTitle(Number(mergedPull[1]));
       if (Option.isSome(title)) {
         pending = [];
-        if (!isInternalPullTitle(title.value)) {
+        if (!isInternalChange(title.value)) {
           changes.push({
             text: title.value,
             sha: entry.sha,
@@ -202,7 +212,7 @@ const readChanges = Effect.fn("desktop.updates.compareReleaseSources")(function*
       pending = [];
       continue;
     }
-    if (entry.merged) continue;
+    if (entry.merged || isInternalChange(entry.subject)) continue;
     pending.push({ text: entry.subject, sha: entry.sha });
   }
   changes.push(...pending);
