@@ -26521,5 +26521,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Automatyczne nazwy",
+  "53dfb307577d6a86": "Wysyłaj dodatkowe żądania do dostawcy, aby nazywać nowe wątki i gałęzie drzew roboczych.",
+  "0597eb802c14758e": "Zaktualizuj tę aplikację po zakończeniu pracy",
+  "6dca4797adc4c89d": "Anuluj aktualizację po zakończeniu pracy"
 }

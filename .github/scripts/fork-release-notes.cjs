@@ -21,7 +21,7 @@ const ATTRIBUTION_TAIL =
 const CONVENTIONAL_PREFIX =
   /^(?:feat|fix|perf|refactor|docs|chore|build|ci|test|style)(?:\([^)]*\))?!?:\s*/i;
 const REVERT_PREFIX = /^revert(?:\([^)]*\))?!?:\s*/i;
-const CONVENTIONAL_TYPE = /^(\w+)(?:\([^)]*\))?!?:/;
+const CONVENTIONAL_TYPE = /^(\w+)(?:\(([^)]*)\))?!?:/;
 const MERGE_PULL_REQUEST = /^Merge (?:pull request|PR) #(\d+)\b/i;
 // Commits ending in "(#N)" are upstream squash merges inside this compare range —
 // N is an upstream number, so resolving it here would collide with fork PRs.
@@ -74,9 +74,19 @@ function humanizePullTitle(title) {
 
 // Internal-only work (chore/ci/docs/test/build/style/refactor) stays out of the notes,
 // matching the commitHighlights filter. Titles without a conventional prefix still show.
-function isInternalPullTitle(title) {
-  const type = CONVENTIONAL_TYPE.exec(title.trim())?.[1];
-  return type !== undefined && !USER_FACING_TYPE.test(type);
+function isInternalChange(title) {
+  const match = CONVENTIONAL_TYPE.exec(title.trim());
+  if (!match) return false;
+  if (!USER_FACING_TYPE.test(match[1] ?? "")) return true;
+  return (
+    match[2]
+      ?.split(/[,/]/)
+      .every((scope) =>
+        /^(?:ci|build|docs?|tests?|chore|deps?|dependencies|release|scripts?|tooling|infra|evals?)$/i.test(
+          scope.trim(),
+        ),
+      ) ?? false
+  );
 }
 
 function commitHighlights(commit) {
@@ -94,12 +104,7 @@ function commitHighlights(commit) {
   }
   const conventional = /^(feat|fix|perf|revert)(?:\(([^)]*)\))?!?:\s*(.+)$/i.exec(subject);
   if (!conventional) return [];
-  if (
-    conventional[2]
-      ?.split(/[,/]/)
-      .some((scope) => /^(?:ci|build|docs?|tests?|chore|deps?|dependencies)$/i.test(scope.trim()))
-  )
-    return [];
+  if (isInternalChange(subject)) return [];
   if (
     /^(?:bump|upgrade|update|pin)\b.*\b(?:dep(?:endency|endencies)?|packages?|lockfiles?)\b/i.test(
       conventional[3],
@@ -157,6 +162,7 @@ function upstreamHighlights(body) {
     }
   }
   const highlights = raw
+    .filter((line) => !isInternalChange(line))
     .map((line) => ({ text: humanizeUpstreamHighlight(line), kind: changeKindOf(line) }))
     .filter(({ text }) => text && !/^full changelog\b/i.test(text));
   if (highlights.length === 0) {
@@ -325,9 +331,10 @@ async function generateForkReleaseNotes({
       partitions
         .flatMap(({ pull, commits, commit }) => {
           const title = pull === undefined ? undefined : pullTitles.get(pull);
-          if (title !== undefined && !isInternalPullTitle(title))
+          if (title !== undefined && !isInternalChange(title))
             return [{ ...humanizePullTitle(title), curated: true }];
-          return (commits ?? [commit]).toReversed().flatMap(commitHighlights);
+          const highlights = (commits ?? [commit]).toReversed().flatMap(commitHighlights);
+          return title === undefined ? highlights : highlights.filter((item) => item.curated);
         })
         .sort((a, b) => Number(b.curated) - Number(a.curated)),
     );
