@@ -101,6 +101,8 @@ it.effect(
       // swapped places change it.
       chats = chats.toReversed();
       yield* Effect.gen(function* () {
+        const service = yield* Briefs.OrchestratorBriefs;
+        yield* service.watch(projectId).pipe(Stream.runDrain, Effect.forkChild);
         expect((yield* next(() => true))?.text).toContain("Login is fixed");
         yield* TestClock.adjust("20 seconds");
         expect(yield* Queue.size(prompts)).toBe(0);
@@ -109,6 +111,8 @@ it.effect(
           new TextGenerationError({ operation: "generateBrief", detail: "busy" }),
         );
         yield* TestClock.adjust("20 seconds");
+        expect(yield* Queue.size(prompts)).toBe(0);
+        yield* TestClock.adjust("15 minutes");
         const failed = yield* next((brief) => brief.status === "failed");
         expect(failed?.text).toContain("Login is fixed");
         expect(yield* Queue.size(prompts)).toBe(1);
@@ -117,7 +121,7 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         expect(yield* Queue.size(prompts)).toBe(1);
         yield* next(() => true);
-        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust("15 minutes");
         expect((yield* next((brief) => brief.text === "Login shipped."))?.status).toBe("current");
       }).pipe(Effect.provide(layer(), { local: true }));
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(Sqlite.layerMemory, NodeServices.layer))),

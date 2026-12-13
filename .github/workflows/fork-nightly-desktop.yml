@@ -160,6 +160,17 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
           }
           NODE
+      - name: Curate the release highlights against the pinned sources
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { generateForkReleaseNotes } = require('./.github/scripts/fork-release-notes.cjs');
+            const notes = await generateForkReleaseNotes({ github, repository: context.repo,
+              ref: process.env.SOURCE_SHA, previousRef: process.env.PREVIOUS_REF || undefined });
+            const { verifyNotes } = require('./.github/scripts/verify-fork-artifacts.cjs');
+            verifyNotes(notes, { source: process.env.SOURCE_SHA, previousRef: process.env.PREVIOUS_REF });
+            fs.writeFileSync(process.env.RUNNER_TEMP + '/fork-release-notes.md', notes);
       - name: Build desktop bundle
         run: vp run build:desktop
       - name: Sign, notarize, staple, and validate the macOS payload
@@ -213,18 +224,10 @@ jobs:
           name: fork-launch-check-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fork-launch-check
           if-no-files-found: ignore
-      - name: Curate the release highlights against the pinned sources
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        with:
-          script: |
-            const fs = require('node:fs');
-            const { generateForkReleaseNotes } = require('./.github/scripts/fork-release-notes.cjs');
-            const notes = await generateForkReleaseNotes({ github, repository: context.repo,
-              ref: process.env.SOURCE_SHA, previousRef: process.env.PREVIOUS_REF || undefined });
-            fs.writeFileSync('release/release-notes.md', notes);
       - name: Verify the updater hashes and record build provenance
         run: |
           set -euo pipefail
+          cp "$RUNNER_TEMP/fork-release-notes.md" release/release-notes.md
           node .github/scripts/verify-fork-artifacts.cjs release > "$RUNNER_TEMP/fork-assets.txt"
           mkdir release-publish
           while IFS= read -r asset; do cp "release/$asset" release-publish/; done < "$RUNNER_TEMP/fork-assets.txt"

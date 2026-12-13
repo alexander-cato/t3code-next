@@ -9,7 +9,6 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -198,12 +197,19 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
               instanceId: instance.instanceId,
               model: smallModel.slug,
             },
-          });
+          }).pipe(
+            Effect.withSpan("provider.auxiliary", {
+              attributes: {
+                operation: "predictNextPrompt",
+                instance: instance.instanceId,
+                model: smallModel.slug,
+              },
+            }),
+          );
           const auth = instance.auth;
           return yield* Effect.scoped(
             auth?.withAccess ? auth.withAccess(prediction) : prediction,
           ).pipe(
-            Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 1 }),
             Effect.timeout("12 seconds"),
             Effect.orElseSucceed(() => ""),
           );
