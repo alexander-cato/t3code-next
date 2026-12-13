@@ -252,7 +252,7 @@ test("untrusted triggers and different CI runs cannot start signing or approve d
   }
   const input = automatic();
   input.context.payload.action = "completed";
-  await assert.rejects(resolveRelease(input), /requested main CI/);
+  await assert.rejects(resolveRelease(input), /main CI push/);
 });
 
 test("CI failures, cancellations, pending reruns and timeout withhold the candidate", async () => {
@@ -285,4 +285,19 @@ test("only the successful current CI retry can recover a failed first attempt", 
   assert.equal((await resolveRelease(input)).build, false);
   input.state.ci.conclusion = "cancelled";
   await assert.rejects(resolveRelease(input), /cancelled/);
+});
+
+test("a late first success recovers a timed-out build only for its original main tip", async () => {
+  const input = automatic();
+  assert.equal((await resolveRelease(input)).build, true);
+  await assert.rejects(requireSuccessfulCI({ ...input, wait: () => {} }), /in_progress/);
+  input.context.payload.action = "completed";
+  input.context.payload.workflow_run.conclusion = "success";
+  Object.assign(input.state.ci, { status: "completed", conclusion: "success" });
+  assert.equal((await resolveRelease(input)).ref, sha);
+  assert.equal((await requireSuccessfulCI(input)).run_attempt, 1);
+  input.state.ref = previous;
+  assert.equal((await resolveRelease(input)).build, false);
+  input.context.sha = previous;
+  await assert.rejects(resolveRelease(input), /main CI push/);
 });

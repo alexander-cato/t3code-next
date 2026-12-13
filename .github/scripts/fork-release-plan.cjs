@@ -137,7 +137,8 @@ async function resolveRelease({ github, context, force = false, now = new Date()
       run?.head_branch === "main" &&
       (context.payload.action === "requested" ||
         (context.payload.action === "completed" &&
-          run.run_attempt > 1 &&
+          Number.isSafeInteger(run.run_attempt) &&
+          run.run_attempt > 0 &&
           run.conclusion === "success")) &&
       Number.isSafeInteger(run.id) &&
       run.id > 0 &&
@@ -145,7 +146,7 @@ async function resolveRelease({ github, context, force = false, now = new Date()
       run?.head_repository?.full_name === REPOSITORY
     )
   ) {
-    throw new Error("Expected a manual main dispatch or requested main CI push.");
+    throw new Error("Expected a manual main dispatch or a requested or successful main CI push.");
   }
   const ref = run?.head_sha ?? context.sha;
   if (!SHA.test(ref)) throw new Error("Invalid release source SHA.");
@@ -163,7 +164,10 @@ async function resolveRelease({ github, context, force = false, now = new Date()
     context.payload.action === "completed" &&
     (ci.run_attempt !== run.run_attempt || ci.status !== "completed")
   ) {
-    return { build: false, reason: "A newer CI attempt supersedes this retry." };
+    return {
+      build: false,
+      reason: "This completion does not match the latest finished CI attempt.",
+    };
   }
   if (!run && ci.status !== "completed") {
     throw new Error("The latest CI push run for this exact main SHA must succeed before release.");

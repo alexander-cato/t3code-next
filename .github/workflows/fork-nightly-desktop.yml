@@ -44,8 +44,7 @@ jobs:
       github.repository == 'alexander-cato/t3code-next' && github.ref == 'refs/heads/main' &&
       ((github.event_name == 'workflow_dispatch' && inputs.operation == 'candidate') ||
       (github.event_name == 'workflow_run' && vars.FORK_RELEASE_ENABLED == 'true' &&
-      (github.event.action == 'requested' ||
-      (github.event.workflow_run.run_attempt > 1 && github.event.workflow_run.conclusion == 'success')) &&
+      (github.event.action == 'requested' || github.event.workflow_run.conclusion == 'success') &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_sha == github.sha))
