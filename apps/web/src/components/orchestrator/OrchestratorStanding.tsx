@@ -78,7 +78,7 @@ export function OrchestratorStanding({
     useQuietThreadShell(threadRef),
     canWriteSourceControl,
   );
-  const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, false, Schema.Boolean);
+  const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, true, Schema.Boolean);
   const brief = useBrief(projectRef, !collapsed);
   const isHubOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "hub",

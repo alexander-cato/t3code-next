@@ -228,6 +228,7 @@ module.exports = {
   REPOSITORY,
   WORKFLOW,
   VERSION,
+  verifyNotes,
   readManifest,
   prepareCandidate,
   checkCandidate,

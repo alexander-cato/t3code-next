@@ -85,7 +85,7 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, a predicted next message appears in the empty composer. It's on by default; turn it off in **Settings → Chat → Suggest next prompt** (a per-environment setting that applies right away).
+Turn on **Settings → Chat → Suggest next prompt** to predict a follow-up after a turn on Claude, Codex, Cursor, OpenCode, or Antigravity. This is off by default. Changing it applies immediately to that environment.
 
 - Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. Typing replaces it.
 - CCode asks a small model from the same provider account for the prediction, such as a Haiku, Mini, or Flash model. Each one is a short extra request on that account, and it sends only an excerpt of your last message and the reply. A provider with no small model, or for OpenCode none from the same provider as the thread's model, shows no suggestion.
