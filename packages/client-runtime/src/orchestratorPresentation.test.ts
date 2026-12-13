@@ -160,9 +160,7 @@ it("counts recently merged pull requests once and includes settled work in the c
   expect(
     orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mFallback),
   ).toBe("Since you last read: 1 merged · 0 running · 0 failed");
-  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mFallback)).toBe(
-    "Since you last read: 0 merged · 0 running · 0 failed",
-  );
+  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mFallback)).toBeNull();
 });
 
 it("keeps review and running CI out of the Hub's user attention list", () => {
@@ -354,7 +352,8 @@ it("previews the first question from the side chat that asked it", () => {
       ),
     quietVisibleTurnItemsAtom: () => Atom.make([]),
   });
-  expect(AtomRegistry.make().get(reason(parent))).toMatchObject([
+  const inlineDecisionIds = new Set([RuntimeRequestId.make("When should we release?")]);
+  expect(AtomRegistry.make().get(reason({ ...parent, inlineDecisionIds }))).toMatchObject([
     {
       source: { id: child.id },
       status: { phase: "question" },
@@ -397,6 +396,21 @@ it("counts open decisions in the Hub while request details are incomplete", () =
         dismissible: true,
         decisionCard: { recommended: "Wait" },
       },
+      {
+        requestId: RuntimeRequestId.make("reviewer"),
+        createdAt: "2026-12-08T14:30:00.000Z",
+        questions: [
+          {
+            id: "reviewer",
+            header: "Review",
+            question: "Who should review?",
+            options: [],
+            multiSelect: false,
+          },
+        ],
+        responseCapability: "live" as const,
+        dismissible: false,
+      },
     ],
   });
   const rows = createOrchestratorRequestRowsAtom({
@@ -410,10 +424,14 @@ it("counts open decisions in the Hub while request details are incomplete", () =
     {
       status: { phase: "question" },
       detail: "Wait for the release check?",
-      requestCount: 3,
+      requestCount: 4,
       timelineItemId: null,
       userOnly: false,
     },
+  ]);
+  const popoverHost = { ...host, pendingDecisionCount: 0, inlineDecisionIds: new Set([requestId]) };
+  expect(AtomRegistry.make().get(rows(popoverHost))).toMatchObject([
+    { detail: "Who should review?", requestCount: 1 },
   ]);
 });
 

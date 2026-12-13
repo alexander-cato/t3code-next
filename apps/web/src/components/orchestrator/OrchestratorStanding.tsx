@@ -1,6 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  type OrchestratorRequestChat,
   type ProjectStanding,
+  orchestratorCatchUpLabel,
   orchestratorHubChatCount,
   orchestratorHubChats,
   orchestratorNeedsYouCount,
@@ -33,11 +36,12 @@ import {
 } from "../../state/orchestrators";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import ChatMarkdown from "../ChatMarkdown";
 import { preloadProjectPullRequestsPanel } from "../chat/rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
-import { Button, type ButtonVariant } from "../ui/button";
+import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -49,23 +53,17 @@ import {
 } from "./OrchestratorChats";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
-const COLLAPSED_KEY = "t3code:orchestrator-summary-collapsed";
-
 type StandingChatState = Exclude<OpenChatState, "working">;
-
-const STATUS_PILL_VARIANT: Record<StandingChatState, ButtonVariant> = {
-  "needs-you": "warning-outline",
-  failed: "destructive-outline",
-  idle: "ghost-muted",
-};
 
 /** Where the project stands, above its orchestrator's messages. */
 export function OrchestratorStanding({
   threadRef,
   projectRef,
+  previousVisit,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly projectRef: ScopedProjectRef;
+  readonly previousVisit?: string | null | undefined;
 }) {
   const gt = useGT();
   const standing = useProjectStandings().get(projectStandingKey(projectRef));
@@ -73,13 +71,36 @@ export function OrchestratorStanding({
     threadRef.environmentId,
     AuthSourceControlWriteScope,
   );
-  const chats = orchestratorHubChats(
-    standing,
-    useQuietThreadShell(threadRef),
-    canWriteSourceControl,
+  const host = useQuietThreadShell(threadRef);
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const inlineDecisionIds = new Set(
+    pending?.userInputs
+      .filter((request) => request.decisionCard && request.questions.length)
+      .map((request) => request.requestId),
   );
-  const [collapsed, setCollapsed] = useLocalStorage(COLLAPSED_KEY, false, Schema.Boolean);
-  const brief = useBrief(projectRef, !collapsed);
+  const displayed = inlineDecisionIds.size;
+  const remaining = Math.max(0, (host?.pendingDecisionCount ?? 0) - displayed);
+  // Decisions above the composer have their own navigation. Keep other requests on the host reachable.
+  const standingHost: OrchestratorRequestChat | null =
+    host && displayed > 0
+      ? {
+          ...host,
+          inlineDecisionIds,
+          pendingDecisionCount: remaining,
+          hasPendingUserInput:
+            remaining > 0 ||
+            (pending?.userInputs.length ?? 0) > displayed ||
+            (host.source.pendingRuntimeRequest?.kind === "user_input" &&
+              !host.source.pendingRuntimeRequest.orchestratorDecision),
+        }
+      : host;
+  const chats = orchestratorHubChats(standing, standingHost, canWriteSourceControl);
+  const [expanded, setExpanded] = useLocalStorage(
+    `t3code:orchestrator-summary-expanded:${projectStandingKey(projectRef)}`,
+    false,
+    Schema.Boolean,
+  );
+  const brief = useBrief(projectRef, expanded);
   const isHubOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "hub",
   );
@@ -87,21 +108,27 @@ export function OrchestratorStanding({
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "project-pull-requests",
   );
   const totalOpenCount = OPEN_CHAT_STATES.reduce((sum, state) => sum + chats[state].length, 0);
-  const toggleLabel = collapsed ? gt`Show summary` : gt`Hide summary`;
+  const toggleLabel = expanded ? gt`Hide summary` : gt`Show summary`;
   const hubLabel = isHubOpen ? gt`Close orchestrator hub` : gt`Open orchestrator hub`;
 
   return (
     <section
       aria-label={gt`Where things stand`}
-      className="chat-composer-lane shrink-0 border-border/60 border-b bg-workspace"
+      className="chat-composer-lane shrink-0 bg-workspace"
     >
       <div className="@container mx-auto w-full max-w-(--chat-content-max-width)">
-        <div className="flex min-h-9 flex-wrap items-center gap-1 py-1.5">
-          {standing || totalOpenCount > 0 ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <ChatCounts threadRef={threadRef} chats={chats} />
-            </div>
-          ) : null}
+        <div className="flex min-h-9 flex-wrap items-center gap-1 py-1">
+          {OPEN_CHAT_STATES.map((state) =>
+            state !== "working" && chats[state].length > 0 ? (
+              <ChatCount
+                key={state}
+                threadRef={threadRef}
+                chats={chats[state]}
+                state={state}
+                hasDecision={displayed > 0}
+              />
+            ) : null,
+          )}
           <div className="ms-auto flex items-center gap-1">
             <SharedTooltipTrigger
               render={
@@ -120,19 +147,10 @@ export function OrchestratorStanding({
               label={gt`Project pull requests`}
             >
               <PullRequestGlyph.pullRequest aria-hidden />
-              <span>
+              <span className="hidden @lg:inline">
                 <T>Pull requests</T>
               </span>
             </SharedTooltipTrigger>
-            {collapsed || brief === null ? null : (
-              <span className="px-1 text-muted-foreground text-xs">
-                {brief.status === "updating" ? (
-                  <T>Updating…</T>
-                ) : brief.updatedAt ? (
-                  <RelativeTime at={brief.updatedAt} updated />
-                ) : null}
-              </span>
-            )}
             <SharedTooltipTrigger
               render={
                 <Button
@@ -151,31 +169,45 @@ export function OrchestratorStanding({
                   context: "button toggling the orchestrator agents and shared context panel",
                 })`Hub`}
               </span>
-              {totalOpenCount > 0 ? (
-                <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
-              ) : null}
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="xs"
                   variant="ghost-muted"
-                  aria-expanded={!collapsed}
+                  aria-expanded={expanded}
                   aria-label={toggleLabel}
-                  onClick={() => setCollapsed(!collapsed)}
+                  onClick={() => setExpanded(!expanded)}
                 />
               }
               label={toggleLabel}
             >
+              <span className="hidden @md:inline">{gt`Summary`}</span>
               <ChevronUpIcon
                 aria-hidden
-                className={cn("transition-transform duration-150", collapsed && "rotate-180")}
+                className={cn("transition-transform duration-150", !expanded && "rotate-180")}
               />
             </SharedTooltipTrigger>
           </div>
         </div>
-        {collapsed ? null : (
-          <BriefText threadRef={threadRef} brief={brief} hasChats={totalOpenCount > 0} />
+        {!expanded ? null : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 pb-1 text-xs text-muted-foreground">
+              {previousVisit ? (
+                <CatchUp threadRef={threadRef} previousVisit={previousVisit} />
+              ) : null}
+              {brief === null ? null : (
+                <span className="ms-auto">
+                  {brief.status === "updating" ? (
+                    <T>Updating…</T>
+                  ) : brief.updatedAt ? (
+                    <RelativeTime at={brief.updatedAt} updated />
+                  ) : null}
+                </span>
+              )}
+            </div>
+            <BriefText threadRef={threadRef} brief={brief} hasChats={totalOpenCount > 0} />
+          </>
         )}
       </div>
     </section>
@@ -208,6 +240,22 @@ function useBrief(projectRef: ScopedProjectRef, shown: boolean): OrchestratorBri
   const [last, setLast] = useState({ key, brief: data });
   if (last.key !== key || (data !== null && data !== last.brief)) setLast({ key, brief: data });
   return data ?? (last.key === key ? last.brief : null);
+}
+
+function CatchUp({
+  threadRef,
+  previousVisit,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly previousVisit: string;
+}) {
+  const host = useQuietThreadShell(threadRef);
+  const threads = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const { ownerByThreadKey } = useOrchestratorArrangement();
+  const messages = useMessages();
+  const label =
+    host && orchestratorCatchUpLabel(host, threads, ownerByThreadKey, previousVisit, messages);
+  return label ? <p>{label}</p> : null;
 }
 
 function BriefText({
@@ -250,34 +298,15 @@ function BriefText({
   );
 }
 
-function ChatCounts({
-  threadRef,
-  chats,
-}: {
-  readonly threadRef: ScopedThreadRef;
-  readonly chats: ProjectStanding["chats"];
-}) {
-  if (OPEN_CHAT_STATES.every((state) => chats[state].length === 0)) {
-    return (
-      <span className="px-1 text-muted-foreground text-xs">
-        <T>No open chats</T>
-      </span>
-    );
-  }
-  return OPEN_CHAT_STATES.flatMap((state) =>
-    state !== "working" && chats[state].length > 0
-      ? [<ChatCount key={state} threadRef={threadRef} chats={chats[state]} state={state} />]
-      : [],
-  );
-}
-
 function ChatCount({
+  hasDecision,
   threadRef,
   chats,
   state,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly chats: ProjectStanding["chats"][StandingChatState];
+  readonly hasDecision: boolean;
   readonly state: StandingChatState;
 }) {
   const messages = useMessages();
@@ -292,7 +321,13 @@ function ChatCount({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        render={<Button size="xs" variant={STATUS_PILL_VARIANT[state]} className="max-w-full" />}
+        render={
+          <Button
+            size="xs"
+            variant={needsYou && !hasDecision ? "warning-outline" : "ghost-muted"}
+            className="max-w-full"
+          />
+        }
       >
         {needsYou ? <CircleAlertIcon aria-hidden /> : <ChatStateDot state={state} />}
         {state === "idle" ? (

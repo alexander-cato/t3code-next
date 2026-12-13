@@ -24,7 +24,7 @@ function preserveEditorFocus(event: MouseEvent<HTMLButtonElement>) {
   if (
     event.button === 0 &&
     editor instanceof HTMLElement &&
-    editor.isContentEditable &&
+    (editor.isContentEditable || editor.matches("[data-orchestrator-decision] input")) &&
     editor.closest("[data-chat-composer-overlay]") ===
       event.currentTarget.closest("[data-chat-composer-overlay]")
   ) {
@@ -37,6 +37,7 @@ export function restoreComposerActivityFocusOnRemoval(control: HTMLElement | nul
   return () => {
     const { ownerDocument } = control;
     if (!control.contains(ownerDocument.activeElement)) return;
+    const decision = control.closest("[data-orchestrator-decision]");
     const activity = control.closest("[data-composer-activity]");
     const composer = control.closest("[data-chat-composer-overlay]");
     const pillId = control
@@ -46,6 +47,9 @@ export function restoreComposerActivityFocusOnRemoval(control: HTMLElement | nul
     queueMicrotask(() => {
       if (control.isConnected || ownerDocument.activeElement !== ownerDocument.body) return;
       const next =
+        (decision?.isConnected
+          ? decision.querySelector<HTMLElement>("[data-decision-answers] button:enabled")
+          : null) ??
         (pillId ? ownerDocument.getElementById(pillId) : null) ??
         (activity?.isConnected
           ? activity.querySelector<HTMLElement>("[data-composer-activity-pill]")
@@ -59,9 +63,11 @@ export function ComposerActivity({
   items,
   goal,
   announcement,
+  compact = false,
 }: {
   readonly items: ReadonlyArray<ComposerActivityItem>;
   readonly goal: ThreadNowItem | null;
+  readonly compact?: boolean;
   readonly announcement?: string | null;
 }) {
   const gt = useGT();
@@ -93,14 +99,18 @@ export function ComposerActivity({
         aria-label={label}
         className="mb-2 flex min-w-0 flex-col-reverse gap-2"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          className={
+            compact ? "flex flex-wrap items-center gap-1.5" : "flex flex-wrap items-center gap-2"
+          }
+        >
           {entries.map((item) => (
             <Button
               key={item.id}
               ref={restoreComposerActivityFocusOnRemoval}
               id={`${baseId}-${item.id}`}
               size="sm-pill"
-              variant="outline"
+              variant={compact && active === item ? "default" : "outline"}
               data-composer-activity-pill
               data-pressed={active === item ? "" : undefined}
               aria-expanded={active === item}
@@ -110,7 +120,13 @@ export function ComposerActivity({
             >
               {item.label}
               {item.count === undefined ? null : (
-                <span className="text-muted-foreground tabular-nums">{item.count}</span>
+                <span
+                  className={
+                    compact ? "tabular-nums opacity-80" : "text-muted-foreground tabular-nums"
+                  }
+                >
+                  {item.count}
+                </span>
               )}
             </Button>
           ))}

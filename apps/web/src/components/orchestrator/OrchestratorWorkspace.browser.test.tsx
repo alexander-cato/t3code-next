@@ -21,6 +21,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -46,6 +47,8 @@ import { OrchestratorComposerActivity } from "./OrchestratorComposerActivity";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { environmentThreadDetails } from "../../state/threads";
+import { NextActions } from "./NextActions";
 import { OrchestratorStanding } from "./OrchestratorStanding";
 import { ThreadOrchestratorButton } from "./ThreadOrchestratorButton";
 
@@ -435,6 +438,69 @@ describe("OrchestratorWorkspace", () => {
     },
   );
 
+  it("shows one inline decision at a time without counting it again or losing its draft", async () => {
+    setup();
+    mockState.quietShell = {
+      ...mockState.quietShell!,
+      hasPendingUserInput: true,
+      pendingDecisionCount: 2,
+    };
+    const decisions = ["Release now?", "Update notes?"].map((question) => ({
+      requestId: RuntimeRequestId.make(question),
+      createdAt: "2026-12-08T14:30:00.000Z",
+      questions: [
+        {
+          id: "choice",
+          header: "Release",
+          question,
+          multiSelect: false,
+          options: [{ label: "Wait", description: "Check again later" }],
+        },
+      ],
+      responseCapability: "live" as const,
+      dismissible: true,
+      decisionCard: { recommended: "Wait" },
+    }));
+    const pending = Atom.make({ approvals: [], userInputs: decisions });
+    using _pending = vi
+      .spyOn(environmentThreadDetails, "pendingRequestsAtom")
+      .mockReturnValue(pending);
+    const view = () => (
+      <AppAtomRegistryProvider>
+        <NextActions threadRef={orchestratorRef} />
+        <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />
+      </AppAtomRegistryProvider>
+    );
+    await using screen = await render(view());
+    await expect
+      .element(screen.getByRole("button", { name: /needs? you/i }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("heading", { name: "Release now?" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Update notes?" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Other…" }));
+    await userEvent.fill(screen.getByRole("textbox"), "After review");
+    await userEvent.click(screen.getByRole("button", { name: "Next question" }));
+    await expect.element(screen.getByRole("heading", { name: "Update notes?" })).toBeVisible();
+    await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Previous question" }));
+    await expect.element(screen.getByRole("textbox")).toHaveValue("After review");
+    const pager = screen.getByRole("button", { name: "Previous question" });
+    pager.element().focus();
+    await act(() =>
+      appAtomRegistry.set(pending, { approvals: [], userInputs: decisions.slice(0, 1) }),
+    );
+    await expect.element(pager).not.toBeInTheDocument();
+    mockState.quietShell = { ...mockState.quietShell!, pendingDecisionCount: 1 };
+    await screen.rerender(view());
+    await expect.element(screen.getByRole("button", { name: /Wait .*recommended/i })).toHaveFocus();
+    await expect.element(screen.getByRole("textbox")).toHaveValue("After review");
+    seedProjectChats();
+    await screen.rerender(view());
+    await expect.element(screen.getByRole("button", { name: "1 chat needs you" })).toBeVisible();
+  });
+
   it("switches composer activity without hiding requests and preserves worker and Hub navigation", async () => {
     setup();
     const { idleAgent } = seedProjectChats();
@@ -643,7 +709,7 @@ describe("OrchestratorWorkspace", () => {
     ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
     const overflowWorkers = [
       active,
-      ...[2, 3, 4].map((n) => ({
+      ...[2, 3, 4, 5, 6].map((n) => ({
         ...active,
         id: ThreadId.make(`worker-${n}`),
         title: `Worker ${n}`,
@@ -651,11 +717,14 @@ describe("OrchestratorWorkspace", () => {
     ];
     setWorking(overflowWorkers);
     await screen.rerender(workspace());
-    await expect
-      .element(screen.getByRole("button", { name: /^Worker 4\b/ }))
-      .not.toBeInTheDocument();
-    const more = screen.getByRole("button", { name: "Show 1 more" });
-    more.element().focus();
+    const activity = screen.getByRole("list", { name: "Project activity" });
+    const list = activity.element();
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    await expect.element(screen.getByRole("button", { name: "Agents 6" })).toBeVisible();
+    worker.element().focus();
+    for (let i = 2; i <= 6; i++) await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: /^Worker 6\b/ })).toHaveFocus();
+    expect(list.scrollTop).toBeGreaterThan(0);
     setWorking(overflowWorkers.slice(0, 3));
     await screen.rerender(workspace());
     await expect.element(screen.getByRole("button", { name: "Agents 3" })).toHaveFocus();
@@ -665,10 +734,6 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(screen.getByRole("button", { name: "Agents 2" })).toHaveFocus();
     setWorking(overflowWorkers);
     await screen.rerender(workspace());
-    await userEvent.click(more);
-    const { viewByThreadKey, filterByThreadKey } = useOrchestratorPanelStore.getState();
-    expect(viewByThreadKey[threadKey(orchestratorRef)]).toBe("chats");
-    expect(filterByThreadKey[threadKey(orchestratorRef)]).toBe("all");
     await act(() => appAtomRegistry.set(listedOrchestrator, false));
     await screen.rerender(workspace(false));
     prPill.element().focus();
