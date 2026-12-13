@@ -714,6 +714,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@keyframes sidebar-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@utility sidebar-status-hidden {
+  opacity: 0;
+  --sidebar-motion: paused;
+}
+
+@utility sidebar-working {
+  animation: sidebar-turn 1.2s steps(12) infinite;
+  animation-play-state: var(--sidebar-motion, var(--visible-animation-state, paused));
+}
+
 @utility visible-animate-spin {
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);

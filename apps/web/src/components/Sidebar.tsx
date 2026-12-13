@@ -2101,6 +2101,9 @@ export default function Sidebar({
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  // A collapsed Working shelf unmounts the row. Its ref attaches before the layout effect
+  // publishes the new section, so a returning row can still distinguish a finish from a reload.
+  const wasWorking = (key: string) => sectionByThreadKeyRef.current.get(key) === "working";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -3906,6 +3909,7 @@ export default function Sidebar({
                               activeGroup={outline?.active}
                               layout={outline?.differences.layout ?? rowLayout}
                               section={section}
+                              wasWorking={wasWorking}
                               navigationParent={
                                 outline?.id ??
                                 (section === "working" ||

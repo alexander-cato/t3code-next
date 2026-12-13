@@ -3,7 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
-import { RunningTaskGlyph, useTaskStatusChanges } from "../TaskStatusBadge";
+import { animateSidebarResult, RunningTaskGlyph, useTaskStatusChanges } from "../TaskStatusBadge";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import {
   OrchestratorOwnershipMark,
@@ -669,16 +669,29 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: {
+function TopStatusIcon({
+  icon,
+  className,
+  running,
+  onDoneMount,
+}: {
   icon: keyof typeof TOP_STATUS_ICONS;
   className: string;
   running: boolean;
+  onDoneMount: (element: HTMLSpanElement | null) => void;
 }) {
-  if (props.running && props.icon === "working") {
-    return <RunningTaskGlyph className={props.className} />;
+  if (running && icon === "working") {
+    return <RunningTaskGlyph rotate className={className} />;
   }
-  const Icon = TOP_STATUS_ICONS[props.icon];
-  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+  const Icon = TOP_STATUS_ICONS[icon];
+  if (icon === "done") {
+    return (
+      <span aria-hidden ref={onDoneMount} className={cn("inline-flex shrink-0", className)}>
+        <Icon className="size-full" />
+      </span>
+    );
+  }
+  return <Icon aria-hidden className={cn("shrink-0", className)} />;
 }
 
 type SidebarThreadRowProps = {
@@ -699,6 +712,7 @@ type SidebarThreadRowProps = {
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
+  wasWorking?: (key: string) => boolean;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1019,9 +1033,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           className: "text-muted-foreground",
         }
       : runStatus;
-  const statusChanges = useTaskStatusChanges(topStatus?.label ?? null);
+  const statusChanges = useTaskStatusChanges(topStatus?.icon ?? null);
+  const { section, wasWorking, preview } = props;
+  const lastDone = useRef(-1);
+  const onDoneMount = (element: HTMLSpanElement | null) => {
+    if (!element || preview || section === "working" || lastDone.current === statusChanges) return;
+    if (statusChanges === 0 && !wasWorking?.(threadKey)) return;
+    lastDone.current = statusChanges;
+    animateSidebarResult(element);
+  };
   const actuallyRunning =
-    status === "working" && thread.runtime?.status === "running" && !thread.remoteWorking;
+    !preview &&
+    status === "working" &&
+    thread.runtime?.status === "running" &&
+    !thread.remoteWorking;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1549,13 +1574,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : (
       <span
         key={statusChanges}
-        className={cn(
-          "inline-flex items-center gap-1 font-medium",
-          statusChanges > 0 && "motion-safe:animate-task-status-change",
-          topStatus.className,
-        )}
+        className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
       >
-        <TopStatusIcon icon={topStatus.icon} running={actuallyRunning} className="size-4" />
+        <TopStatusIcon
+          onDoneMount={onDoneMount}
+          icon={topStatus.icon}
+          running={actuallyRunning}
+          className="size-4"
+        />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
@@ -1894,12 +1920,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   !outline && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                  jumpHintLabel && "[--sidebar-motion:paused]",
                 )}
               >
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    !isWoke && "group-any-hover/sidebar-row:sidebar-status-hidden",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     ((variantAction === "settle" && showSnoozeButton) || outline) &&
@@ -1907,7 +1934,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     // A Woke label stays in the layout, or the buttons slide from under the pointer.
-                    snoozeMenuOpen && !isWoke && "pointer-events-none absolute right-0 opacity-0",
+                    snoozeMenuOpen &&
+                      !isWoke &&
+                      "pointer-events-none absolute right-0 sidebar-status-hidden",
                   )}
                 >
                   {pendingSync ? (
@@ -1948,11 +1977,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       key={statusChanges}
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
-                        statusChanges > 0 && "motion-safe:animate-task-status-change",
                         topStatus.className,
                       )}
                     >
                       <TopStatusIcon
+                        onDoneMount={onDoneMount}
                         icon={topStatus.icon}
                         running={actuallyRunning}
                         className="size-3"
@@ -2146,6 +2175,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   statusInSlot && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                  jumpHintLabel && "[--sidebar-motion:paused]",
                 )}
               >
                 <span
@@ -2153,11 +2183,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     isWokeStatus && statusInSlot && !pendingSync
                       ? "pointer-events-auto"
                       : cn(
-                          "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                          "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:sidebar-status-hidden group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:sidebar-status-hidden",
                           // The open menu takes the row's hover, so it holds the label where hover
                           // put it. A Woke label stays in the layout, or the buttons slide from
                           // under the pointer.
-                          snoozeMenuOpen && "absolute right-0 opacity-0",
+                          snoozeMenuOpen && "absolute right-0 sidebar-status-hidden",
                         ),
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}

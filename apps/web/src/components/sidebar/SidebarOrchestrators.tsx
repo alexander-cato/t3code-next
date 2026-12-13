@@ -1,4 +1,4 @@
-import { TaskStatusBadge } from "../TaskStatusBadge";
+import { TaskStatusBadge, useTaskStatusChanges } from "../TaskStatusBadge";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -197,7 +197,7 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
           onClick={section.toggleCollapsed}
           accessory={
             section.collapsed && section.needsYouCount > 0 ? (
-              <ChatStateCount state="needs-you" count={section.needsYouCount} />
+              <ChatStateCount motion="sidebar" state="needs-you" count={section.needsYouCount} />
             ) : undefined
           }
         >
@@ -238,6 +238,7 @@ function ActiveProjectRow({
   const messages = useMessages();
   const [opening, setOpening] = useState(false);
   const { agents, listedAgents, expanded, status, threadRef } = row;
+  const statusChanges = useTaskStatusChanges(status?.kind ?? null);
   const { title } = row.project;
   const hiddenCount = agents.length - listedAgents.length;
   const canToggleAgents = agents.length > 0;
@@ -296,6 +297,7 @@ function ActiveProjectRow({
             ) : status.kind === "waiting" ? (
               <>
                 <TaskStatusBadge
+                  motion="sidebar"
                   status={{
                     label: projectWaitingLabel(status, messages),
                     color: "idle",
@@ -307,7 +309,11 @@ function ActiveProjectRow({
                 {exactWait === null ? null : <span className="sr-only">{exactWait}</span>}
               </>
             ) : (
-              <ChatStateCount state={status.kind} count={status.count} />
+              <ChatStateCount
+                motion={status.kind === "idle" && statusChanges > 0 ? "sidebar-result" : "sidebar"}
+                state={status.kind}
+                count={status.count}
+              />
             )}
           </span>
         </ThreadRow>
@@ -420,6 +426,7 @@ function OrchestratorAgentRows({
               ) : null}
               {wait !== null ? (
                 <TaskStatusBadge
+                  motion="sidebar"
                   status={{
                     label: status,
                     color: orchestratorChatStatusColor(wait),
@@ -429,6 +436,7 @@ function OrchestratorAgentRows({
                 />
               ) : phase === "working" || phase === "needs-you" ? (
                 <TaskStatusBadge
+                  motion="sidebar"
                   status={{
                     label: status,
                     color: phase === "working" ? "working" : "needs-input",

@@ -99,11 +99,13 @@ export function ChatStateDot({
 
 /** "2 need you", in the state's color. */
 export function ChatStateCount({
+  motion,
   state,
   count,
 }: {
   readonly state: OpenChatState;
   readonly count: number;
+  readonly motion?: "sidebar" | "sidebar-result" | undefined;
 }) {
   const gt = useGT();
   const label =
@@ -116,7 +118,12 @@ export function ChatStateCount({
           : gt`${plural({ count }, { one: part`${{ count }} to check`, other: part`${{ count }} to check` })}`;
   return (
     <TaskStatusBadge
-      status={{ label, color: COUNT_COLOR[state], running: false }}
+      motion={motion}
+      status={{
+        label,
+        color: COUNT_COLOR[state],
+        running: motion === "sidebar" && state === "working",
+      }}
       icon={state === "idle" ? "review" : undefined}
     />
   );

@@ -63,28 +63,61 @@ const TASK_STATUS_PRESENTATION = {
   idle: { Icon: CircleIcon, className: "text-task-idle font-normal" },
 } as const satisfies Record<TaskStatusColor, { Icon: LucideIcon; className: string }>;
 
-// Continuous rotation keeps the compositor active on high-refresh displays.
-const continuousTaskMotion = false;
-
 const observeRunningGlyph = (element: HTMLSpanElement | null) =>
   observeVisibleAnimation(element, { pauseWhileBlurred: true });
 
 // A transform on an HTML wrapper can composite without animating the SVG itself.
-export function RunningTaskGlyph({ className }: { readonly className?: string }) {
+export function RunningTaskGlyph({
+  className,
+  rotate = false,
+}: {
+  readonly className?: string;
+  readonly rotate?: boolean;
+}) {
   return (
     <span
       aria-hidden
       data-slot="running-task-glyph"
-      ref={continuousTaskMotion ? observeRunningGlyph : undefined}
-      className={cn(
-        "inline-flex shrink-0",
-        continuousTaskMotion && "motion-safe:visible-animate-spin",
-        className,
-      )}
+      ref={rotate ? observeRunningGlyph : undefined}
+      className={cn("inline-flex shrink-0", rotate && "motion-safe:sidebar-working", className)}
     >
       <LoaderCircleIcon className="size-full" />
     </span>
   );
+}
+
+export function animateSidebarResult(element: HTMLSpanElement | null) {
+  if (!element || document.hidden || typeof IntersectionObserver === "undefined") return;
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  if (motion.matches) return;
+
+  // Only the first intersection can start the cue. Scrolling back must not replay it.
+  let animation: Animation | undefined;
+  const stop = () => {
+    observer.disconnect();
+    animation?.cancel();
+    motion.removeEventListener("change", stop);
+    document.removeEventListener("visibilitychange", stop);
+  };
+  const observer = new IntersectionObserver(([entry]) => {
+    if (
+      !entry?.isIntersecting ||
+      animation ||
+      !element.isConnected ||
+      getComputedStyle(element).getPropertyValue("--sidebar-motion").trim() === "paused"
+    )
+      return stop();
+    animation = element.animate(
+      [{ transform: "scale(0.8)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
+      { duration: 280, easing: "ease-out" },
+    );
+    animation.onfinish = stop;
+    animation.oncancel = stop;
+  });
+  motion.addEventListener("change", stop);
+  document.addEventListener("visibilitychange", stop);
+  observer.observe(element);
+  return stop;
 }
 
 export interface TaskStatus {
@@ -107,6 +140,7 @@ export function TaskStatusBadge({
   status,
   icon,
   stage,
+  motion,
   decorative = false,
   size = "default",
   className,
@@ -114,13 +148,15 @@ export function TaskStatusBadge({
   readonly status: TaskStatus;
   readonly icon?: TaskStatusColor | undefined;
   readonly stage?: Pick<TaskStatus, "label" | "color"> | null;
+  readonly motion?: "sidebar" | "sidebar-result" | undefined;
   readonly decorative?: boolean;
   readonly size?: "default" | "small" | "inline";
   readonly className?: string;
 }) {
   const { Icon } = TASK_STATUS_PRESENTATION[icon ?? status.color];
   const colorClassName = TASK_STATUS_PRESENTATION[status.color].className;
-  const changes = useTaskStatusChanges(`${status.color}:${status.label}`);
+  const changes = useTaskStatusChanges(motion ? null : `${status.color}:${status.label}`);
+  const transition = !motion && changes > 0;
   return (
     <span
       key={changes}
@@ -132,24 +168,23 @@ export function TaskStatusBadge({
         decorative && "select-none",
         size === "small" && "text-xs",
         size === "inline" && "text-inline-status",
-        changes > 0 && "motion-safe:animate-task-status-change",
+        transition && "motion-safe:animate-task-status-change",
         colorClassName,
         className,
       )}
     >
       {status.running ? (
         <RunningTaskGlyph
-          className={cn(
-            "size-[1em]",
-            changes > 0 && !continuousTaskMotion && "motion-safe:animate-task-chip-pop",
-          )}
+          rotate={motion === "sidebar"}
+          className={cn("size-[1em]", transition && "motion-safe:animate-task-chip-pop")}
         />
       ) : (
         <span
           aria-hidden
+          ref={motion === "sidebar-result" ? animateSidebarResult : undefined}
           className={cn(
             "inline-flex size-[1em]",
-            changes > 0 && "motion-safe:animate-task-chip-pop",
+            transition && "motion-safe:animate-task-chip-pop",
           )}
         >
           <Icon className="size-full" />
