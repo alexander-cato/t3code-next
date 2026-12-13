@@ -115,6 +115,7 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  timelineReadTargets,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -1767,38 +1768,29 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isExplicitThreadUnread(readWindow?.since, latestRun?.completedAt)
       ? latestRun?.runId
       : undefined;
-  const targets = new Map(
-    rows.flatMap((row) => {
-      const target =
-        row.kind === "message" ? messageReadTarget(row.projectedItem, row.createdAt) : undefined;
-      return target === undefined ? [] : [[row.id, target] as const];
-    }),
-  );
+  const targets = timelineReadTargets(timelineEntries, rows);
   const unreadRows = rows.filter((row) => {
     const target = targets.get(row.id);
     return (
       target !== undefined &&
       readWindow !== undefined &&
-      ((explicitlyUnreadRun !== undefined &&
-        row.kind === "message" &&
-        row.message.runId === explicitlyUnreadRun) ||
-        isUnreadMessage(target, readWindow.position, readWindow.since))
+      ((explicitlyUnreadRun !== undefined && target.runId === explicitlyUnreadRun) ||
+        isUnreadMessage(target.receipt, readWindow.position, readWindow.since))
     );
   });
-  const unreadIds = new Set(unreadRows.map((row) => row.id));
   const unreadEntry = unreadRows[0];
   const readAnchor = readWindow?.position;
   const gapBeforeUnread = unreadGapBefore(
     historyControls?.gaps,
     readAnchor?.ordinal,
-    unreadEntry ? targets.get(unreadEntry.id) : undefined,
+    unreadEntry ? targets.get(unreadEntry.id)?.receipt : undefined,
   );
   const readAnchorMissing =
     readWindow !== undefined &&
     isUnreadHistoryMissing(
       historyControls?.hasMoreHistory === true,
       readWindow,
-      targets.values().next().value,
+      targets.values().next().value?.start,
     );
   const [pendingUnreadJump, setPendingUnreadJump] = useState<string | null>(null);
   const [firstUnreadVisible, setFirstUnreadVisible] = useState<string | null>(null);
@@ -1832,23 +1824,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ) {
       const earned = reader.earnedOrdinal(readWindow.resetId) ?? -Infinity;
       for (const row of unreadRows) {
-        if ((targets.get(row.id)?.ordinal ?? Infinity) <= earned) continue;
+        if ((targets.get(row.id)?.receipt.ordinal ?? Infinity) <= earned) continue;
         if (
           unreadGapBefore(
             historyControls?.gaps,
             Math.max(readAnchor?.ordinal ?? -Infinity, earned),
-            targets.get(row.id),
+            targets.get(row.id)?.receipt,
           )
         )
           break;
         if (!rowTopVisible(row) || (row.kind === "message" && row.message.streaming)) break;
-        target = targets.get(row.id);
+        target = targets.get(row.id)?.receipt;
       }
       const last = rows.find(
         (row) =>
-          targets.get(row.id)?.itemId === readAnchor?.itemId &&
-          row.kind === "message" &&
-          row.message.runId === latestRun?.runId,
+          readAnchor !== undefined &&
+          targets.get(row.id)?.receipt.itemId === readAnchor.itemId &&
+          targets.get(row.id)?.runId === latestRun?.runId,
       );
       if (
         target === undefined &&
@@ -1856,7 +1848,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         visible.has(last.id) &&
         latestRun?.completedAt
       ) {
-        const point = targets.get(last.id);
+        const point = targets.get(last.id)?.receipt;
         if (point !== undefined) target = { ...point, completedAt: latestRun.completedAt };
       }
     }
@@ -1939,12 +1931,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           className={cn(
             "chat-content-lane group/read-message",
             item.kind !== "html-render" && "overflow-x-clip",
-            unreadIds.has(item.id) && "border-l-2 border-warning/30 pl-2",
           )}
           data-timeline-root="true"
         >
           {item.id === unreadEntry?.id ? (
-            <div className="mb-2 border-warning/40 border-b pb-1 font-medium text-warning text-xs">
+            <div className="mb-2 border-border border-b pb-1 font-medium text-muted-foreground text-xs">
               <T>New since you last read</T>
             </div>
           ) : null}
@@ -1954,14 +1945,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
           {canOperateThread && readThreadRef && targets.has(item.id) ? (
             <button
               type="button"
-              className="mb-1 text-muted-foreground text-xs opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/read-message:opacity-100"
+              className="block text-muted-foreground text-xs opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/read-message:opacity-100"
               onClick={() => {
                 const target = targets.get(item.id);
                 if (target === undefined) return;
                 reader.reset();
                 void markUnread({
                   environmentId: readThreadRef.environmentId,
-                  input: { threadId: readThreadRef.threadId, fromItemId: target.itemId },
+                  input: {
+                    threadId: readThreadRef.threadId,
+                    fromItemId: target.start.itemId,
+                  },
                 });
               }}
             >
