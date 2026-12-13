@@ -229,6 +229,9 @@ const fixture = Effect.fn("fixture")(function* (
     readonly endsDevices?: boolean;
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
+    readonly launchers?: DeviceService.AgentDeviceLaunchers;
+    readonly onAttach?: Effect.Effect<Response>;
+    readonly helper?: Effect.Effect<Response>;
     readonly onPlatformAvailability?: Effect.Effect<void>;
   } = {},
 ) {
@@ -319,8 +322,14 @@ const fixture = Effect.fn("fixture")(function* (
           ),
         );
       }
+      if (request.url.includes("/vendor/serve-sim/api?device=") && options.helper) {
+        return HttpClientResponse.fromWeb(request, yield* options.helper);
+      }
       if (request.url.endsWith("/grid/api/start")) {
-        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+        return HttpClientResponse.fromWeb(
+          request,
+          options.onAttach ? yield* options.onAttach : Response.json({ ok: true }),
+        );
       }
       if (request.url.includes("/vendor/serve-emu/health")) {
         return HttpClientResponse.fromWeb(
@@ -373,6 +382,7 @@ const fixture = Effect.fn("fixture")(function* (
           ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
           : Ref.get(encoderResult);
   const hubDevices = makeDeviceHubOperations({
+    ...(options.helper ? { localHubPid: 123 } : {}),
     hostId: LOCAL_DEVICE_HOST_ID,
     origin: "http://device.test",
     http,
@@ -471,6 +481,7 @@ const fixture = Effect.fn("fixture")(function* (
     undefined,
     () => Effect.succeed("/host.json"),
     installTool,
+    options.launchers,
   ).pipe(
     Effect.provide(NodeCrypto.layer),
     Effect.provideService(DeviceHost.DeviceHost, host),
@@ -555,6 +566,143 @@ describe("device setup consent", () => {
         expect(yield* service.readinessIfSupported()).toBeNull();
         expect(starts).toEqual(["start", "stop"]);
       }),
+  );
+
+  it.effect(
+    "interrupts stalled local discovery and lets the next listing refresh stale devices",
+    () =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        let stalled = false;
+        const { service, devices } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          {
+            onPlatformAvailability: Effect.suspend(() =>
+              stalled
+                ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+            ),
+          },
+        );
+        const before = yield* service.configure({ enabled: true });
+        stalled = true;
+        const listing = yield* Effect.forkChild(service.list);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("15 seconds");
+        const failed = yield* Fiber.join(listing);
+        expect(failed.hostStatuses.local).toMatchObject({
+          status: "failed",
+          detail: expect.stringContaining("timed out"),
+        });
+        expect(failed.devices).toEqual(before.devices);
+        stalled = false;
+        devices.push({
+          id: DeviceId.make("sim"),
+          name: "iPhone",
+          version: "27",
+          platform: "ios",
+          physical: false,
+          booted: true,
+        });
+        const recovered = yield* service.list;
+        expect(recovered.hostStatuses.local?.status).toBe("ready");
+        expect(recovered.devices.some((device) => device.id === "sim")).toBe(true);
+      }),
+  );
+
+  it.effect("a stalled inventory cannot mark a newer successful listing stale", () =>
+    Effect.gen(function* () {
+      const { service, listing } = yield* fixture();
+      yield* service.configure({ enabled: true });
+      const entered = yield* Deferred.make<void>();
+      listing.afterNextResult = Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Effect.never),
+      );
+      const first = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(entered);
+      const latest = yield* service.list;
+      yield* TestClock.adjust("60 seconds");
+      const recovered = yield* Fiber.join(first);
+      expect(recovered.hostStatuses.local?.status).toBe("ready");
+      expect(recovered.revision).toBe(latest.revision);
+      expect(yield* service.locateDevice({ deviceId: DeviceId.make("absent") })).toEqual(
+        Option.none(),
+      );
+    }),
+  );
+
+  it.effect("reconciles a stalled simulator attach only with the current hub and device", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const retryEntered = yield* Deferred.make<void>();
+      let canceled = 0;
+      let helper = { pid: 999, device: "sim" };
+      let attempt = 0;
+      const { service, devices } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          helper: Effect.sync(() => Response.json(helper)),
+          onAttach: Effect.suspend(() => {
+            attempt++;
+            if (attempt === 2) return Effect.succeed(new Response(null, { status: 503 }));
+            if (attempt === 3) return Effect.succeed(Response.json({ ok: false }));
+            return Deferred.succeed(attempt === 1 ? entered : retryEntered, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  canceled++;
+                }),
+              ),
+            );
+          }),
+        },
+      );
+      devices.push({
+        id: DeviceId.make("sim"),
+        name: "iPhone",
+        version: "27",
+        platform: "ios",
+        physical: false,
+        booted: true,
+      });
+      yield* service.configure({ enabled: true });
+      const open = service.open({
+        threadId: ThreadId.make("attach"),
+        deviceId: "sim",
+        platform: "ios",
+      });
+      const stalled = yield* Effect.forkChild(open.pipe(Effect.flip));
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust("45 seconds");
+      expect(yield* Fiber.join(stalled)).toMatchObject({
+        operation: "attach stream",
+        timeoutMs: 45000,
+      });
+      expect(canceled).toBe(1);
+      helper = { pid: 123, device: "other" };
+      expect((yield* Effect.flip(open)).message).toContain("HTTP 503");
+      expect(yield* Effect.flip(open)).toMatchObject({ reason: "hub_rejected" });
+      expect((yield* service.state).sessions).toEqual([]);
+      const recovered = yield* Effect.forkChild(open);
+      yield* Deferred.await(retryEntered);
+      helper = { pid: 123, device: "sim" };
+      yield* TestClock.adjust("45 seconds");
+      expect((yield* Fiber.join(recovered)).deviceId).toBe("sim");
+      yield* open;
+      expect(attempt).toBe(4);
+      expect(canceled).toBe(2);
+      expect((yield* service.state).sessions).toHaveLength(1);
+    }),
   );
 
   it.effect("boots a stopped Android AVD and uses its emulator serial without duplicating it", () =>
@@ -1494,6 +1642,46 @@ describe("agent session release on close", () => {
     threadId: ThreadId,
     deviceId = "Pixel_API_35",
   ) => service.open({ threadId, deviceId, platform: "android" });
+
+  it.effect.each(["close", "shutdown", "idle"] as const)(
+    "does not close a released daemon session again via the launcher on %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const fallback: string[] = [];
+        const { service, closedSessions } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          {
+            launchers: {
+              bind: ({ session }) => Effect.succeed(session),
+              prune: () => Effect.void,
+              release: (launcher) =>
+                Effect.sync(() => {
+                  fallback.push(launcher);
+                }),
+            },
+          },
+        );
+        yield* service.configure({ enabled: true, agentAccessEnabled: true });
+        const threadId = ThreadId.make("bound");
+        const claim = yield* openClaim(service, threadId);
+        yield* service.agentLauncher({ ...claim, targetArgs: [] });
+        if (mode === "idle") {
+          const [current] = yield* service.agentClaims({
+            ...claim,
+            threadId: ThreadId.make("other"),
+          });
+          expect(yield* service.releaseIdleClaim(current!, Effect.succeed(true))).toBe(true);
+        } else yield* service.close({ threadId, shutdown: mode === "shutdown" });
+        expect(closedSessions).toHaveLength(1);
+        expect(fallback).toEqual([]);
+        expect((yield* service.state).sessions).toEqual([]);
+      }),
+  );
 
   it.effect("releases only the caller's session, keeps the device booted, and is idempotent", () =>
     Effect.gen(function* () {

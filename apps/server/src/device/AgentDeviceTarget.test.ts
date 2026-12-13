@@ -215,6 +215,10 @@ appendFileSync(new URL("calls", import.meta.url), JSON.stringify(args) + "\n");
 if (args[0] === "open") {
   console.error("Daemon request timed out. May have reached the device.");
   process.exitCode = 1;
+} else if (args.includes("--timeout=10000")) {
+  console.error("Error (COMMAND_FAILED): Daemon request timed out. Not dispatched. Next: Verify the remote daemon URL.");
+  console.error("Log: snapshot.ndjson");
+  process.exitCode = 1;
 }`,
       );
       const targetArgs = [
@@ -246,7 +250,12 @@ if (args[0] === "open") {
         });
         await run("snapshot", "-i");
         await run("snapshot", "-i");
-        await run("snapshot", "--timeout=10000");
+        await expect(run("snapshot", "--timeout=10000")).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringMatching(
+            /Snapshot timed out.*may still be processing.*\nLog: snapshot.ndjson/,
+          ),
+        });
         await run("snapshot", "--timeout", "5000");
         await run("press", "@e1");
       });

@@ -170,6 +170,7 @@ const launcherSource = (
   `import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
+import { createInterface } from "node:readline";
 const entry = ${JSON.stringify(entryPath)};
 const bound = ${JSON.stringify(boundArgs)};
 const refused = new Map([["cdp", ["--platform", "--udid", "--config", "--session"]], ["connection", ["--platform", "--udid"]]]);
@@ -235,7 +236,20 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
 delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
-const child = spawn(${JSON.stringify(node)}, [entry, ...command], { stdio: "inherit", env });
+// agent-device 0.21.41 classifies every read-only snapshot as "Not dispatched"
+// even when the HTTP request was sent and the runner is still cleaning up.
+const explainSnapshot = ${iosSimulator} && name === "snapshot" && !informational && !options.includes("--json");
+const child = spawn(${JSON.stringify(node)}, [entry, ...command], {
+  stdio: explainSnapshot ? ["inherit", "inherit", "pipe"] : "inherit", env
+});
+if (explainSnapshot) {
+  const lines = createInterface({ input: child.stderr });
+  lines.on("line", line => {
+    if (line.startsWith("Error (COMMAND_FAILED): Daemon request timed out. Not dispatched.")) {
+      console.error("Error (COMMAND_FAILED): Snapshot timed out. The daemon may still be processing the read-only request. Check the request log before retrying. Do not replay earlier actions.");
+    } else console.error(line);
+  });
+}
 child.on("error", error => { console.error(error.message); process.exitCode = 1; });
 child.on("exit", code => { process.exitCode = code ?? 1; });
 `;

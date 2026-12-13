@@ -601,10 +601,16 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
+    timeoutMs: Schema.optional(Schema.Number),
+    httpStatus: Schema.optional(Schema.Number),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
+    if (this.timeoutMs !== undefined)
+      return `Device ${this.operation} timed out after ${this.timeoutMs / 1000} seconds. The hub may still be working. Refresh devices before retrying.`;
+    if (this.httpStatus !== undefined)
+      return `Device ${this.operation} failed. The device hub returned HTTP ${this.httpStatus}.`;
     const explanation = {
       command_failed: `The device command failed${this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`}.`,
       request_failed: "Could not communicate with device support. Try refreshing devices.",

@@ -14,6 +14,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
+const ATTACH_TIMEOUT = Duration.seconds(45);
 const BOOT_TIMEOUT = Duration.minutes(3);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
 // Poll every 1.5 s once adb is online so boot completion is noticed quickly without hammering SSH hosts.
@@ -128,6 +129,7 @@ const vendorPrefix = (platform: DevicePlatform) =>
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
   readonly origin: string;
+  readonly localHubPid?: number;
   readonly token?: string | undefined;
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
@@ -178,12 +180,51 @@ export const makeDeviceHubOperations = (options: {
       ),
     );
 
-  // Booting alone does not attach a serve-sim helper; the grid start does both
-  // and is idempotent for a booted simulator.
-  const attachIosStream = (udid: string, operation: string) =>
-    postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation).pipe(
-      Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
+  // serve-sim publishes this registration after bootstatus and helper setup. A timed-out
+  // grid start can still finish, and other hub processes can publish the same UDID.
+  const hasLocalStream = (udid: string) =>
+    options.localHubPid === undefined
+      ? Effect.succeed(false)
+      : fetchJson(
+          HttpClientRequest.get(
+            `${origin}${vendorPrefix("ios")}/api?device=${encodeURIComponent(udid)}`,
+          ),
+          Schema.NullOr(Schema.Struct({ device: Schema.String, pid: Schema.Int })),
+        ).pipe(
+          Effect.map((helper) => helper?.pid === options.localHubPid && helper?.device === udid),
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => false),
+        );
+
+  const attachIosStream = Effect.fn("DeviceHubOperations.attachIosStream")(function* (
+    udid: string,
+    operation: "open" | "boot",
+  ) {
+    if (operation === "open" && (yield* hasLocalStream(udid))) return;
+    const request = yield* postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation);
+    const timeout =
+      operation === "open" && options.localHubPid !== undefined ? ATTACH_TIMEOUT : BOOT_TIMEOUT;
+    const result = yield* fetchJson(request, HubActionResult).pipe(
+      Effect.timeout(timeout),
+      Effect.result,
     );
+    if (result._tag === "Success" && result.success.ok) return;
+    const cause = result._tag === "Failure" ? result.failure : result.success;
+    const timedOut = Cause.isTimeoutError(cause);
+    const httpStatus =
+      HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+        ? cause.reason.response.status
+        : undefined;
+    if (timedOut && (yield* hasLocalStream(udid))) return;
+    return yield* new DeviceOperationError({
+      operation: "attach stream",
+      reason:
+        httpStatus !== undefined || result._tag === "Success" ? "hub_rejected" : "request_failed",
+      ...(timedOut ? { timeoutMs: Duration.toMillis(timeout) } : {}),
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      cause,
+    });
+  });
 
   // Mirrors the hub's own adb discovery for when it skips it.
   const listAdbDevices = Effect.gen(function* () {
