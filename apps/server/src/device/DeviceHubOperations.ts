@@ -1,9 +1,11 @@
 import {
   DeviceBootError,
+  LOCAL_DEVICE_HOST_ID,
   type DeviceHostId,
   DeviceOperationError,
   type DevicePlatform,
 } from "@t3tools/contracts";
+import { extractPng } from "@t3tools/shared/png";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -14,6 +16,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
+const ATTACH_TIMEOUT = Duration.seconds(45);
 const BOOT_TIMEOUT = Duration.minutes(3);
 const ANDROID_BOOT_COMPLETED_TIMEOUT = Duration.minutes(2);
 // Poll every 1.5 s once adb is online so boot completion is noticed quickly without hammering SSH hosts.
@@ -40,13 +43,16 @@ const LIST_TIMEOUT_SECONDS = 40;
 // expo-device-hub 0.19.1 reports a failed simulator listing only as text; its error ids are hashes.
 const SIMULATOR_LIST_FAILED =
   /^\[apple-utils\] (?:Failed to (?:run `xcrun simctl list devices|parse JSON output:|list devices:)|`xcrun simctl list devices --json` did not respond within )/;
-// The hub passes numeric display IDs that Xcode 26 rejects; iOS 27 needs them for multiple displays.
 // expo-device-hub 0.22.1 returns no Android devices when avdmanager fails, before it runs adb.
 const AVDMANAGER_LIST_FAILED = "[android-utils] Failed to run `avdmanager list avd`";
 // expo-device-hub 0.26.1 starts its boot error with this when the emulator process already ended.
 const HUB_EMULATOR_PROCESS_ENDED = "The emulator process for ";
 const GETPROP_LINE = /^\[([^\]]+)\]: \[(.*)\]$/;
+// Older runtimes reject the numeric display IDs passed by serve-sim.
 const runsOnXcode26Runtime = (version: string) => Number(/^iOS (\d+)/.exec(version)?.[1]) <= 26;
+const isSimulatorUdid = Schema.is(Schema.String.check(Schema.isUUID()));
+// Allow serve-sim two 5s capture attempts plus overhead, reserving 8s for direct capture.
+const SIMULATOR_CAPTURE_MS = 8_000;
 const DEFAULT_DISPLAY_SCREENSHOT = `f=$(mktemp -t t3-screenshot) || exit 1
 trap 'rm -f "$f"' 0
 xcrun simctl io "$1" screenshot --type=png "$f" >/dev/null && base64 -i "$f"`;
@@ -129,6 +135,7 @@ const vendorPrefix = (platform: DevicePlatform) =>
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
   readonly origin: string;
+  readonly localHubPid?: number;
   readonly token?: string | undefined;
   readonly http: HttpClient.HttpClient;
   readonly run: DeviceHostReady["run"];
@@ -179,12 +186,51 @@ export const makeDeviceHubOperations = (options: {
       ),
     );
 
-  // Booting alone does not attach a serve-sim helper; the grid start does both
-  // and is idempotent for a booted simulator.
-  const attachIosStream = (udid: string, operation: string) =>
-    postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation).pipe(
-      Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
+  // serve-sim publishes this registration after bootstatus and helper setup. A timed-out
+  // grid start can still finish, and other hub processes can publish the same UDID.
+  const hasLocalStream = (udid: string) =>
+    options.localHubPid === undefined
+      ? Effect.succeed(false)
+      : fetchJson(
+          HttpClientRequest.get(
+            `${origin}${vendorPrefix("ios")}/api?device=${encodeURIComponent(udid)}`,
+          ),
+          Schema.NullOr(Schema.Struct({ device: Schema.String, pid: Schema.Int })),
+        ).pipe(
+          Effect.map((helper) => helper?.pid === options.localHubPid && helper?.device === udid),
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => false),
+        );
+
+  const attachIosStream = Effect.fn("DeviceHubOperations.attachIosStream")(function* (
+    udid: string,
+    operation: "open" | "boot",
+  ) {
+    if (operation === "open" && (yield* hasLocalStream(udid))) return;
+    const request = yield* postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation);
+    const timeout =
+      operation === "open" && options.localHubPid !== undefined ? ATTACH_TIMEOUT : BOOT_TIMEOUT;
+    const result = yield* fetchJson(request, HubActionResult).pipe(
+      Effect.timeout(timeout),
+      Effect.result,
     );
+    if (result._tag === "Success" && result.success.ok) return;
+    const cause = result._tag === "Failure" ? result.failure : result.success;
+    const timedOut = Cause.isTimeoutError(cause);
+    const httpStatus =
+      HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+        ? cause.reason.response.status
+        : undefined;
+    if (timedOut && (yield* hasLocalStream(udid))) return;
+    return yield* new DeviceOperationError({
+      operation: "attach stream",
+      reason:
+        httpStatus !== undefined || result._tag === "Success" ? "hub_rejected" : "request_failed",
+      ...(timedOut ? { timeoutMs: Duration.toMillis(timeout) } : {}),
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      cause,
+    });
+  });
 
   // Mirrors the hub's own adb discovery for when it skips it.
   const listAdbDevices = Effect.gen(function* () {
@@ -749,9 +795,10 @@ export const makeDeviceHubOperations = (options: {
   const captureIosScreenshot = Effect.fn("DeviceHubOperations.captureIosScreenshot")(function* (
     udid: string,
     script: string,
+    timeoutMs = Duration.toMillis(SCREENSHOT_TIMEOUT),
   ) {
     const capture = yield* run("sh", ["-c", script, "sh", udid], {
-      timeoutMs: Duration.toMillis(SCREENSHOT_TIMEOUT),
+      timeoutMs,
       maxOutputBytes: 64 * 1024 * 1024,
     });
     if (capture.code !== 0) {
@@ -765,42 +812,97 @@ export const makeDeviceHubOperations = (options: {
     return new Uint8Array(Buffer.from(capture.stdout, "base64"));
   });
 
-  const screenshot: DeviceOperations["screenshot"] = (device) =>
-    device.previewMode === "screenshot"
-      ? captureIosScreenshot(device.id, PHYSICAL_IOS_SCREENSHOT)
-      : httpClient
-          .execute(
-            HttpClientRequest.post(
-              `${origin}${vendorPrefix(device.platform)}/api/screenshot?device=${encodeURIComponent(device.id)}`,
-            ),
-          )
-          .pipe(
-            Effect.flatMap(HttpClientResponse.filterStatusOk),
-            Effect.flatMap((response) => response.arrayBuffer),
-            Effect.map((buffer) => new Uint8Array(buffer)),
-            Effect.scoped,
-            Effect.timeout(SCREENSHOT_TIMEOUT),
-            Effect.mapError(
-              (cause) =>
-                new DeviceOperationError({
-                  operation: "screenshot",
-                  reason:
-                    HttpClientError.isHttpClientError(cause) &&
-                    cause.reason._tag === "StatusCodeError"
-                      ? "hub_rejected"
-                      : "request_failed",
-                  cause,
-                }),
-            ),
-            Effect.catchIf(
-              (error) =>
-                device.platform === "ios" &&
-                runsOnXcode26Runtime(device.version) &&
-                error.reason === "hub_rejected",
-              () => captureIosScreenshot(device.id, DEFAULT_DISPLAY_SCREENSHOT),
-            ),
-            Effect.withSpan("DeviceHubOperations.screenshot"),
-          );
+  const screenshot = Effect.fn("DeviceHubOperations.screenshot")(function* (device: HostDevice) {
+    if (device.previewMode === "screenshot") {
+      return yield* captureIosScreenshot(device.id, PHYSICAL_IOS_SCREENSHOT);
+    }
+
+    const localSimulator =
+      hostId === LOCAL_DEVICE_HOST_ID &&
+      device.platform === "ios" &&
+      !device.physical &&
+      device.booted &&
+      isSimulatorUdid(device.id);
+    const started = yield* Clock.currentTimeMillis;
+    let status: number | undefined;
+    const attempt = yield* httpClient
+      .execute(
+        HttpClientRequest.post(
+          `${origin}${vendorPrefix(device.platform)}/api/screenshot?device=${encodeURIComponent(device.id)}`,
+        ),
+      )
+      .pipe(
+        Effect.flatMap((response) => {
+          status = response.status;
+          return HttpClientResponse.filterStatusOk(response);
+        }),
+        Effect.flatMap((response) => response.arrayBuffer),
+        Effect.scoped,
+        Effect.timeout(
+          localSimulator
+            ? Duration.millis(Duration.toMillis(SCREENSHOT_TIMEOUT) - SIMULATOR_CAPTURE_MS)
+            : SCREENSHOT_TIMEOUT,
+        ),
+        Effect.result,
+      );
+    if (attempt._tag === "Success") return new Uint8Array(attempt.success);
+
+    const responseStatus = status;
+    const rejected =
+      responseStatus !== undefined && (responseStatus < 200 || responseStatus >= 300);
+    const original = new DeviceOperationError({
+      operation: "screenshot",
+      reason: rejected ? "hub_rejected" : "request_failed",
+      cause: attempt.failure,
+    });
+    const elapsedMs = (yield* Clock.currentTimeMillis) - started;
+    yield* Effect.logWarning("Device hub screenshot failed", {
+      stage: rejected ? "http" : status === undefined ? "transport" : "body",
+      status,
+      timeout: Cause.isTimeoutError(attempt.failure),
+      elapsedMs,
+    });
+
+    if (!localSimulator) {
+      if (
+        hostId !== LOCAL_DEVICE_HOST_ID &&
+        device.platform === "ios" &&
+        !device.physical &&
+        runsOnXcode26Runtime(device.version) &&
+        rejected
+      ) {
+        return yield* captureIosScreenshot(device.id, DEFAULT_DISPLAY_SCREENSHOT);
+      }
+      return yield* original;
+    }
+    if (rejected && responseStatus < 500) return yield* original;
+
+    const budget = Math.min(
+      SIMULATOR_CAPTURE_MS,
+      Duration.toMillis(SCREENSHOT_TIMEOUT) - elapsedMs,
+    );
+    if (budget <= 0) return yield* original;
+    const fallback = yield* captureIosScreenshot(
+      device.id,
+      DEFAULT_DISPLAY_SCREENSHOT,
+      budget,
+    ).pipe(Effect.timeout(Duration.millis(budget)), Effect.result);
+    const png = fallback._tag === "Success" ? extractPng(fallback.success) : undefined;
+    if (png) {
+      yield* Effect.logInfo("Simulator screenshot recovered", {
+        elapsedMs: (yield* Clock.currentTimeMillis) - started,
+      });
+      return png;
+    }
+    yield* Effect.logWarning("Simulator screenshot recovery failed", {
+      stage: fallback._tag === "Success" ? "png" : "command",
+      timeout:
+        fallback._tag === "Failure" &&
+        (Cause.isTimeoutError(fallback.failure) || fallback.failure.exitCode === 124),
+      elapsedMs: (yield* Clock.currentTimeMillis) - started,
+    });
+    return yield* original;
+  });
 
   return { list, boot, attach, shutdown, screenshot };
 };
