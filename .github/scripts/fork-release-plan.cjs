@@ -1,3 +1,4 @@
+const { REPOSITORY } = require("./verify-fork-artifacts.cjs");
 const SHA = /^[a-f0-9]{40}$/;
 const UNSHIPPED = /^(?:\.github|docs)\/|\.md$/;
 // The compare API lists at most 300 files, so a full page may hide shipped changes.
@@ -64,26 +65,88 @@ function publishedNightlies(releases) {
     .sort((a, b) => compareVersion(parseNightly(b.tag_name), parseNightly(a.tag_name)));
 }
 
+async function latestPushCI({ github, repository, ref, runId }) {
+  if (!SHA.test(ref)) throw new Error("Invalid CI source SHA.");
+  const { data } = await github.rest.actions.listWorkflowRuns({
+    ...repository,
+    workflow_id: "ci.yml",
+    head_sha: ref,
+    branch: "main",
+    event: "push",
+    per_page: 100,
+  });
+  const latest = data.workflow_runs.sort((a, b) => b.id - a.id)[0];
+  if (
+    !latest ||
+    !Number.isSafeInteger(latest.id) ||
+    latest.id <= 0 ||
+    !Number.isSafeInteger(latest.run_attempt) ||
+    latest.run_attempt <= 0 ||
+    (runId !== undefined && latest.id !== runId) ||
+    latest.head_sha !== ref ||
+    latest.head_branch !== "main" ||
+    latest.event !== "push" ||
+    latest.path !== ".github/workflows/ci.yml" ||
+    latest.repository?.full_name !== REPOSITORY ||
+    latest.head_repository?.full_name !== REPOSITORY
+  ) {
+    throw new Error("Missing or mismatched latest CI push for the pinned main commit.");
+  }
+  if (latest.status === "completed" && latest.conclusion === "success") return latest;
+  if (
+    ["requested", "queued", "waiting", "pending", "in_progress"].includes(latest.status) &&
+    latest.conclusion === null
+  )
+    return latest;
+  throw new Error(
+    `The latest CI push run ${latest.id} attempt ${latest.run_attempt} did not pass: ${latest.conclusion ?? latest.status}`,
+  );
+}
+
+async function requireSuccessfulCI({ github, context, ref, wait }) {
+  const run = context.payload.workflow_run;
+  if (run && (run.head_sha !== ref || !Number.isSafeInteger(run.id))) {
+    throw new Error("CI trigger does not match the candidate.");
+  }
+  for (let remaining = 30; ; remaining--) {
+    const ci = await latestPushCI({ github, repository: context.repo, ref, runId: run?.id });
+    if (ci.status === "completed") return ci;
+    if (!wait || !remaining) {
+      throw new Error(
+        `CI run ${ci.id} attempt ${ci.run_attempt} did not pass: ${ci.conclusion ?? ci.status}`,
+      );
+    }
+    await wait(20_000);
+  }
+}
+
 async function resolveRelease({ github, context, force = false, now = new Date(), runNumber }) {
   const repository = context.repo;
   if (
-    `${repository.owner}/${repository.repo}` !== "alexander-cato/t3code-next" ||
+    `${repository.owner}/${repository.repo}` !== REPOSITORY ||
     context.ref !== "refs/heads/main"
   ) {
     throw new Error("Fork releases only run from the successor's protected main branch.");
   }
-  const run = context.payload.workflow_run;
+  const run = context.eventName === "workflow_run" ? context.payload.workflow_run : undefined;
   if (
     context.eventName !== "workflow_dispatch" &&
     !(
       context.eventName === "workflow_run" &&
       run?.event === "push" &&
       run?.head_branch === "main" &&
-      run?.conclusion === "success" &&
-      run?.head_repository?.full_name === "alexander-cato/t3code-next"
+      (context.payload.action === "requested" ||
+        (context.payload.action === "completed" &&
+          Number.isSafeInteger(run.run_attempt) &&
+          run.run_attempt > 0 &&
+          run.conclusion === "success")) &&
+      Number.isSafeInteger(run.id) &&
+      run.id > 0 &&
+      run.head_sha === context.sha &&
+      run?.head_repository?.full_name === REPOSITORY
     )
   ) {
-    throw new Error("Expected a manual main dispatch or successful main CI push.");
+    throw new Error("Expected a manual main dispatch or a requested or successful main CI push.");
   }
   const ref = run?.head_sha ?? context.sha;
   if (!SHA.test(ref)) throw new Error("Invalid release source SHA.");
@@ -95,21 +158,18 @@ async function resolveRelease({ github, context, force = false, now = new Date()
   if (source.sha !== ref || source.commit?.verification?.verified !== true) {
     throw new Error("The pinned source must be a GitHub-verified commit on protected main.");
   }
-  const { data: checks } = await github.rest.actions.listWorkflowRuns({
-    ...repository,
-    workflow_id: "ci.yml",
-    head_sha: ref,
-    branch: "main",
-    event: "push",
-    per_page: 100,
-  });
-  const latest = checks.workflow_runs
-    .filter(
-      (check) =>
-        check.head_sha === ref && check.head_repository?.full_name === "alexander-cato/t3code-next",
-    )
-    .sort((a, b) => b.id - a.id)[0];
-  if (latest?.status !== "completed" || latest.conclusion !== "success") {
+  const ci = await latestPushCI({ github, repository, ref, runId: run?.id });
+  if (
+    run &&
+    context.payload.action === "completed" &&
+    (ci.run_attempt !== run.run_attempt || ci.status !== "completed")
+  ) {
+    return {
+      build: false,
+      reason: "This completion does not match the latest finished CI attempt.",
+    };
+  }
+  if (!run && ci.status !== "completed") {
     throw new Error("The latest CI push run for this exact main SHA must succeed before release.");
   }
   const current = await github.paginate(github.rest.repos.listReleases, {
@@ -174,4 +234,11 @@ async function resolveRelease({ github, context, force = false, now = new Date()
   };
 }
 
-module.exports = { nextVersion, parseNightly, compareVersion, publishedNightlies, resolveRelease };
+module.exports = {
+  nextVersion,
+  parseNightly,
+  compareVersion,
+  publishedNightlies,
+  resolveRelease,
+  requireSuccessfulCI,
+};

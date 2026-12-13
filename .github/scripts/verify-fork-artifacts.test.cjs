@@ -11,6 +11,7 @@ const {
   checkCandidate,
 } = require("./verify-fork-artifacts.cjs");
 const {
+  hasAutomaticCandidate,
   getCandidateRun,
   selectScheduledCandidate,
   promoteCandidate,
@@ -256,6 +257,7 @@ function schedulerFixture() {
     runs.push({
       id,
       run_number: id,
+      head_sha: sha,
       run_attempt: 2,
       path: WORKFLOW,
       head_branch: "main",
@@ -289,6 +291,20 @@ function schedulerFixture() {
     lookups,
   };
 }
+
+test("CI recovery ignores skipped builds and obsolete attempts but never repeats a delivered candidate", async () => {
+  const { input, add, artifacts } = schedulerFixture();
+  const check = () => hasAutomaticCandidate({ ...input, ref: source });
+  add(392, { workflow: { conclusion: "cancelled" } });
+  add(393, { workflow: { run_attempt: 3 } });
+  add(394, { sha: "b".repeat(40) });
+  add(395, { workflow: { event: "workflow_dispatch" } });
+  add(396);
+  artifacts.set(396, []);
+  assert.equal(await check(), false);
+  add(397);
+  assert.equal(await check(), true);
+});
 
 test("scheduled promotion chooses the newest eligible CI candidate and skips competing baselines", async () => {
   const { input, add, releases, latest, lookups } = schedulerFixture();
