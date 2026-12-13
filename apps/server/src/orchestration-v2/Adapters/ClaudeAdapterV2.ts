@@ -474,7 +474,7 @@ export function spawnClaudeProcessGroup(
   onExit?: () => void,
   onStderr: (text: string) => void = () => {},
   onStderrClose: () => void = () => {},
-  register?: (pid: number) => () => void,
+  register?: (pid: number) => (() => void) | undefined,
   spawn: LaunchedChild.Spawn = LaunchedChild.spawnNative,
 ): ClaudeSpawnedProcess & Pick<NodeChildProcess.ChildProcess, "pid" | "once"> {
   // Relative to the server's cwd, as a native cwd is; the `./` keeps CDPATH out of it.
@@ -1820,7 +1820,9 @@ export const layerQueryRunner: Layer.Layer<
     const agentScope = yield* AgentScope;
     const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
     const platform = yield* HostProcess.Platform;
-    const runFork = Effect.runForkWith(yield* Effect.context<never>());
+    const context = yield* Effect.context<never>();
+    const runFork = Effect.runForkWith(context);
+    const runSync = Effect.runSyncWith(context);
     // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
     const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
     const hostEnvironment = yield* HostProcess.Environment;
@@ -2054,7 +2056,10 @@ export const layerQueryRunner: Layer.Layer<
               stopScope,
               appendStderr,
               stderrDone,
-              providerProcesses.register,
+              (pid) => {
+                if (platform === "darwin") runSync(agentScope.hold(unit, pid));
+                return providerProcesses.register?.(pid);
+              },
               launchChild,
             );
             if (unit === undefined) {
