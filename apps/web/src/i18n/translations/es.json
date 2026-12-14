@@ -23454,7 +23454,6 @@
   "66ec1df58e7cdf05": "Te necesitan",
   "bf1e217051f5acb0": "Falló",
   "94bcf720c8d2b91d": "Trabajando",
-  "74b22aec99f78cfe": "Listo para revisar",
   "981cb47b93cc6bda": [
     [
       "count",
@@ -23462,16 +23461,6 @@
       {
         "one": [["count"], " trabajando"],
         "other": [["count"], " trabajando"]
-      }
-    ]
-  ],
-  "81eb4a89c125ad27": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " por revisar"],
-        "other": [["count"], " por revisar"]
       }
     ]
   ],
@@ -24820,5 +24809,7 @@
   "260a2aa1c14bfe1a": "Nombres automáticos",
   "53dfb307577d6a86": "Usa solicitudes adicionales al proveedor para nombrar hilos nuevos y ramas de árboles de trabajo.",
   "0597eb802c14758e": "Actualizar esta aplicación cuando esté inactiva",
-  "6dca4797adc4c89d": "Cancelar actualización en inactividad"
+  "6dca4797adc4c89d": "Cancelar actualización en inactividad",
+  "4b4347a583a51a97": "Requiere tu atención",
+  "d7fd5405856262ab": "Bandeja de entrada"
 }
