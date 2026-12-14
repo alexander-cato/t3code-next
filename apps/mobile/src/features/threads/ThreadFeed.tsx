@@ -241,6 +241,7 @@ import {
   isUnreadHistoryMissing,
   isUnreadMessage,
   messageReadTarget,
+  orchestratorReadThrough,
   unreadGapBefore,
   type MessageReadTarget,
   type MessageReadWindow,
@@ -4305,6 +4306,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const unreadEntry = unreadRows[0];
   const oldestLocal = targets.values().next().value;
   const readAnchor = readWindow?.position;
+  const lastUnread = unreadRows.at(-1);
+  const summary = orchestratorReadThrough(
+    props.threadId,
+    props.latestRun,
+    readAnchor,
+    lastUnread?.type === "message" ? lastUnread.message : undefined,
+    lastUnread && targets.get(lastUnread.id),
+  );
   const gapBeforeUnread = unreadGapBefore(
     props.historyControls?.gaps,
     readAnchor?.ordinal,
@@ -4374,6 +4383,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
       }
     }
+    if (
+      readWindow?.enabled &&
+      !settling &&
+      !props.syncing &&
+      !resetBlocked &&
+      summary &&
+      lastUnread &&
+      visible.has(lastUnread.id)
+    )
+      target = summary;
     reader.observe(target, readWindow?.resetId);
   };
   const onReadViewability: OnViewableItemsChanged<GroupedThreadFeedRow> = ({ viewableItems }) => {
@@ -4389,6 +4408,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the observer can stay still while the visible read boundary changes
     firstUnreadId,
+    summary?.itemId,
     readWindow?.enabled,
     readWindow?.resetId,
     resetBlocked,
