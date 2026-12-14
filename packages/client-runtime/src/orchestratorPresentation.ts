@@ -1109,7 +1109,7 @@ function inboxPreview(host: EnvironmentThreadShell) {
   if (reply?.role !== "assistant") return "";
   return (
     reply.text
-      .replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/gu, "$1")
+      .replace(/\[([^[\]]+)\]\([^)]*(?:\)|$)/gu, "$1")
       .replace(/^(?:#+|[-*])\s+/u, "")
       .replace(/\*\*|__|`/gu, "")
       .split(/\r?\n/u, 1)[0]
