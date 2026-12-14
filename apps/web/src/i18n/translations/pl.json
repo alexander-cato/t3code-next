@@ -25119,7 +25119,6 @@
   "66ec1df58e7cdf05": "Potrzebuje Ciebie",
   "bf1e217051f5acb0": "Niepowodzenie",
   "94bcf720c8d2b91d": "Pracuje",
-  "74b22aec99f78cfe": "Do sprawdzenia",
   "981cb47b93cc6bda": [
     [
       "count",
@@ -25129,18 +25128,6 @@
         "few": [["count"], " pracują"],
         "many": [["count"], " pracuje"],
         "other": [["count"], " pracuje"]
-      }
-    ]
-  ],
-  "81eb4a89c125ad27": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " do sprawdzenia"],
-        "few": [["count"], " do sprawdzenia"],
-        "many": [["count"], " do sprawdzenia"],
-        "other": [["count"], " do sprawdzenia"]
       }
     ]
   ],
@@ -26525,5 +26512,7 @@
   "260a2aa1c14bfe1a": "Automatyczne nazwy",
   "53dfb307577d6a86": "Wysyłaj dodatkowe żądania do dostawcy, aby nazywać nowe wątki i gałęzie drzew roboczych.",
   "0597eb802c14758e": "Zaktualizuj tę aplikację po zakończeniu pracy",
-  "6dca4797adc4c89d": "Anuluj aktualizację po zakończeniu pracy"
+  "6dca4797adc4c89d": "Anuluj aktualizację po zakończeniu pracy",
+  "4b4347a583a51a97": "Wymaga uwagi",
+  "d7fd5405856262ab": "Skrzynka odbiorcza"
 }
