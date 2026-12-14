@@ -85,7 +85,7 @@ export function describeHistoryImport(
   const notes = [
     conflictedCount > 0
       ? resolve(
-          msg`${plural({ count: conflictedCount }, { one: part`${{ count: conflictedCount }} thread has agent history that could not be safely matched with its T3 turns; that history was not imported.`, other: part`${{ count: conflictedCount }} threads have agent history that could not be safely matched with their T3 turns; that history was not imported.` })}`,
+          msg`${plural({ count: conflictedCount }, { one: part`${{ count: conflictedCount }} thread has agent history that could not be safely matched with its CCode turns; that history was not imported.`, other: part`${{ count: conflictedCount }} threads have agent history that could not be safely matched with their CCode turns; that history was not imported.` })}`,
         )
       : null,
     skippedCount > 0

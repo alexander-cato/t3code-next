@@ -160,7 +160,14 @@ export const cases: ReadonlyArray<Case> = [
                       body,
                     },
                   })
-                  .pipe(Effect.map(Option.getOrThrow));
+                  .pipe(
+                    Effect.map((result) => {
+                      if (result._tag !== "accepted") {
+                        throw new Error(`The deploy webhook returned ${result._tag}.`);
+                      }
+                      return result;
+                    }),
+                  );
               const problems: Array<string> = [];
 
               const fine = yield* deliver("d1", SUCCEEDED);

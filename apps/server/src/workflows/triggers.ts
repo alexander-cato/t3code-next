@@ -2,6 +2,7 @@
 // a trigger takes that value as its payload: `Tick` for a schedule, `WebhookRequest` for a hook.
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
+import type { ScheduledTaskWebhookSignature } from "@t3tools/contracts";
 
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
@@ -36,6 +37,13 @@ export interface WebhookTrigger {
   readonly kind: "webhook";
   readonly name: string;
   readonly key: ((request: WebhookRequest) => string | undefined) | undefined;
+  readonly intake?: {
+    readonly secretFile: string;
+    readonly signature: ScheduledTaskWebhookSignature;
+    readonly select: (
+      request: WebhookRequest,
+    ) => { readonly key: string; readonly payload: unknown } | undefined;
+  };
 }
 /** New issues or pull requests of a project, which the engine looks for by itself. */
 export interface OpenedTrigger {

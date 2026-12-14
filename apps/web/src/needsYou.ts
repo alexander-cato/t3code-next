@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { chatNeedsYouRequestCount } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   effectiveSnoozed,
@@ -32,7 +33,8 @@ export interface NeedsYouEntry {
   readonly reason: NeedsYouReason;
   /** When it started waiting, as near as the shell tells; older waits rank first. */
   readonly since: string;
-  readonly pendingDecisionCount?: number;
+  /** How many requests it holds for the user; see `chatNeedsYouRequestCount`. */
+  readonly requestCount: number;
   /** The longest-stuck delegated worker under this thread, which opening the entry shows. */
   readonly worker?: DelegatedWorkerAttention;
 }
@@ -82,6 +84,9 @@ function needsYouReason(thread: NeedsYouShell): NeedsYouReason | null {
  * thread stays parked until it raises its hand, and a subagent's ask is listed once, on the
  * parent that shows it.
  */
+export const needsYouRequestCount = (queue: ReadonlyArray<NeedsYouEntry>) =>
+  queue.reduce((total, entry) => total + entry.requestCount, 0);
+
 export function rankNeedsYou(
   threads: ReadonlyArray<NeedsYouShell>,
   options: {
@@ -114,7 +119,7 @@ export function rankNeedsYou(
       title: thread.title,
       reason,
       since,
-      ...(thread.pendingDecisionCount ? { pendingDecisionCount: thread.pendingDecisionCount } : {}),
+      requestCount: chatNeedsYouRequestCount(thread),
       ...(worker ? { worker } : {}),
     });
   }

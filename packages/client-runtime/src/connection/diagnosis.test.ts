@@ -164,7 +164,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
       "direct",
     );
-    expect(missing?.headline).toBe("T3 Code on Mac mini did not receive this device's sign-in");
+    expect(missing?.headline).toBe("CCode on Mac mini did not receive this device's sign-in");
     expect(missing?.steps.join(" ")).toContain("Authorization header");
     expect(missing?.steps.join(" ")).toContain("pair this device again");
 
@@ -182,7 +182,7 @@ describe("presentConnectionDiagnosis", () => {
       "relay",
     );
     expect(missingViaRelay?.headline).toBe(
-      "T3 Code on Mac mini did not receive this device's sign-in",
+      "CCode on Mac mini did not receive this device's sign-in",
     );
     expect(missingViaRelay?.steps.join(" ")).toContain("sign out of T3 Connect and sign in again");
     expect(missingViaRelay?.steps.join(" ")).not.toContain("pair");
@@ -201,9 +201,7 @@ describe("presentConnectionDiagnosis", () => {
       ),
       "direct",
     );
-    expect(proofRejected?.headline).toBe(
-      "T3 Code on Mac mini rejected this device's sign-in proof",
-    );
+    expect(proofRejected?.headline).toBe("CCode on Mac mini rejected this device's sign-in proof");
     expect(proofRejected?.steps.join(" ")).not.toContain("expired or was revoked");
     expect(proofRejected?.steps.join(" ")).toContain("pair this device again");
 
@@ -222,7 +220,7 @@ describe("presentConnectionDiagnosis", () => {
       "relay",
     );
     expect(proofRejectedViaRelay?.headline).toBe(
-      "T3 Code on Mac mini rejected this device's sign-in proof",
+      "CCode on Mac mini rejected this device's sign-in proof",
     );
     expect(proofRejectedViaRelay?.steps.join(" ")).toContain(
       "sign out of T3 Connect and sign in again",

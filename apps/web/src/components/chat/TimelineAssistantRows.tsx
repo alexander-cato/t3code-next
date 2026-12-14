@@ -44,9 +44,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
-  const showEmptyResponse =
-    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0;
-  const messageText = showEmptyResponse ? gt`(empty response)` : text;
 
   return (
     <>
@@ -70,31 +67,27 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             request={ctx.citationRequest}
             listRef={ctx.listRef}
           >
-            {showEmptyResponse ? (
-              <p className="text-sm italic leading-relaxed text-muted-foreground">{messageText}</p>
-            ) : (
-              <ChatMarkdown
-                text={messageText}
-                renderInsights
-                liveTaskLinks
-                previewMarkdownFences
-                cwd={ctx.markdownCwd}
-                agentDirectories={() =>
-                  ctx.threadRef && row.projectedItem
-                    ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                    : []
-                }
-                threadRef={ctx.threadRef ?? undefined}
-                isStreaming={Boolean(row.message.streaming)}
-                streamingId={row.message.id}
-                lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-                skills={ctx.skills}
-                headingLevelOffset={MESSAGE_HEADING_LEVEL}
-                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-                onRunShellCommand={ctx.onRunShellCommand}
-                onImageExpand={ctx.onImageExpand}
-              />
-            )}
+            <ChatMarkdown
+              text={text}
+              renderInsights
+              liveTaskLinks
+              previewMarkdownFences
+              cwd={ctx.markdownCwd}
+              agentDirectories={() =>
+                ctx.threadRef && row.projectedItem
+                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                  : []
+              }
+              threadRef={ctx.threadRef ?? undefined}
+              isStreaming={Boolean(row.message.streaming)}
+              streamingId={row.message.id}
+              lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onRunShellCommand={ctx.onRunShellCommand}
+              onImageExpand={ctx.onImageExpand}
+            />
           </AssistantCitationSource>
         </div>
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (

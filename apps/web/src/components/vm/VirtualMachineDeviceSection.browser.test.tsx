@@ -328,7 +328,7 @@ it("cancels a saved cleanup even when the inventory target is ambiguous", async 
   await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
   await expect.element(screen.getByText(/Name matches multiple VMs/)).toBeVisible();
   await expect
-    .element(screen.getByRole("button", { name: `Open ${ordinary.name} in T3` }))
+    .element(screen.getByRole("button", { name: `Open ${ordinary.name} in CCode` }))
     .toBeDisabled();
   await screen.getByRole("button", { name: "Keep VM" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Keep VM" }).click();

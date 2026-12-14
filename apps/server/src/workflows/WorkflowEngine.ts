@@ -11,12 +11,14 @@ import {
   SingleRunner,
 } from "effect/cluster";
 import * as Digest from "effect/crypto/Digest";
+import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Option from "effect/Option";
@@ -45,7 +47,10 @@ import {
   nextScheduledRunAt,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
-import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
+import {
+  constantTimeEquals,
+  verifyWebhookSignature,
+} from "../scheduledTasks/webhookVerification.ts";
 import {
   answerStamped,
   END_STEP,
@@ -162,6 +167,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const stopTurn = plain(agents.interrupt);
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const mac = yield* Mac.Mac;
+  const fileSystem = yield* FileSystem.FileSystem;
   const context = yield* Effect.context<WorkflowEngine.WorkflowEngine>();
   // The engine keeps 64-bit ids, which this SQLite client only reads when asked for BigInts.
   // Callers keep their own span annotations, so a user's start or cancel is not marked routine.
@@ -712,7 +719,30 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           Effect.provideService(Digest.Digest, digest),
           Effect.orElseSucceed(() => false),
         ));
-      if (!known) return Option.none();
+      if (!known) return { _tag: "not_found" } as const;
+      const intake = hook.trigger.intake;
+      const verify = Effect.fnUntraced(function* () {
+        if (intake === undefined || delivery.rawBody === undefined) return false;
+        const secret = yield* fileSystem.readFileString(intake.secretFile).pipe(
+          Effect.map((value) => value.trim()),
+          Effect.option,
+        );
+        if (Option.isNone(secret) || secret.value === "") return false;
+        return yield* verifyWebhookSignature({
+          signature: intake.signature,
+          headers: delivery.request.headers,
+          body: delivery.rawBody,
+          secret: secret.value,
+        }).pipe(Effect.provideService(Mac.Mac, mac));
+      });
+      if (intake !== undefined && !(yield* verify())) {
+        return { _tag: "rejected_signature" } as const;
+      }
+      const selected = intake?.select({
+        ...delivery.request,
+        body: new TextDecoder().decode(delivery.rawBody),
+      });
+      if (intake !== undefined && selected === undefined) return { _tag: "ignored" } as const;
       const authored = yield* Effect.try({
         try: () => hook.trigger.key?.(delivery.request),
         catch: (error) =>
@@ -723,6 +753,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // A sender's own delivery id is kept on its retry, so the retry is the same run.
       const sent = DELIVERY_HEADERS.find((header) => delivery.request.headers[header]);
       const key =
+        selected?.key ??
         authored ??
         (sent === undefined ? undefined : `${sent}:${delivery.request.headers[sent]}`) ??
         delivery.deliveryId ??
@@ -737,7 +768,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }
         hookStarts.set(hook.hookId, [...recent, now]);
       }
-      return Option.some(yield* start(hook.workflow, delivery.request, { idempotencyKey }));
+      const run = yield* start(
+        hook.workflow,
+        selected === undefined ? delivery.request : selected.payload,
+        {
+          idempotencyKey,
+        },
+      );
+      return { _tag: "accepted", runId: run.runId } as const;
     },
   );
 
@@ -874,7 +912,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             }),
           ),
         ),
-        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
+        Effect.provideContext(
+          forStep(store, keyValues, link, forge, fileSystem, row.run_id, END_STEP),
+        ),
         // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
         Effect.provideService(SqlClient.SafeIntegers, false),
         Effect.matchCauseEffect({

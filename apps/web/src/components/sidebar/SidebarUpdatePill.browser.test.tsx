@@ -1,10 +1,11 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
+import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
 const mocks = vi.hoisted(() => {
@@ -50,7 +51,14 @@ vi.mock("./useUpdateEverything", async () => {
         version: null,
         providerCount: 0,
         rows: mocks.rows,
-        machines: [],
+        machines: mocks.rows
+          .filter((row) => row.app === "this-app")
+          .map((row) => ({
+            environmentId: row.environmentId,
+            hostedByThisApp: true,
+            connected: false,
+            serverConfig: null,
+          })),
         restarts: [],
       };
     },
@@ -97,6 +105,36 @@ function setup(
 }
 
 describe("SidebarUpdatePill update everything", () => {
+  it("queues and cancels a downloaded local update without installing on an unsynced host", async () => {
+    const local = nightlyUpdate([]);
+    const installUpdate = vi.fn();
+    using _bridge = stubGlobal("desktopBridge", { installUpdate });
+    setup(
+      { ...local, status: "downloaded", downloadedVersion: local.availableVersion },
+      {
+        rows: [
+          {
+            environmentId: EnvironmentId.make("local"),
+            label: "This Mac",
+            app: "this-app",
+            skipped: null,
+            providers: [],
+          },
+        ],
+      },
+    );
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button"));
+    const whenIdle = page.getByRole("button", { name: "Update this app when idle" });
+    await expect.element(whenIdle).toBeVisible();
+    await userEvent.click(whenIdle);
+    const cancel = screen.getByRole("button", { name: "Cancel update when idle" });
+    await expect.element(cancel).toBeVisible();
+    await userEvent.click(cancel);
+    await expect.element(cancel).not.toBeInTheDocument();
+    expect(installUpdate).not.toHaveBeenCalled();
+  });
+
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
       ...nightlyUpdate([]),
@@ -155,5 +193,44 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("SidebarUpdateReleaseNotes", () => {
+  it("shows one line per merged PR grouped under type headings", async () => {
+    const update = nightlyUpdate([
+      {
+        version: "0.0.50-nightly.2",
+        items: [
+          "Add a template gallery",
+          "Repair the sidebar",
+          "Cut startup work",
+          "Record the build stamp",
+        ],
+        sections: [
+          { kind: "new", items: ["Add a template gallery"] },
+          { kind: "fixes", items: ["Repair the sidebar"] },
+          { kind: "performance", items: ["Cut startup work"] },
+          { kind: "other", items: ["Record the build stamp"] },
+        ],
+        totalItems: 4,
+      },
+    ]);
+    await using screen = await render(
+      <SidebarUpdateReleaseNotes shell={undefined} state={update} />,
+    );
+
+    for (const heading of ["New", "Fixes", "Performance", "Other"]) {
+      await expect.element(screen.getByRole("heading", { name: heading })).toBeVisible();
+    }
+    for (const item of [
+      "Add a template gallery",
+      "Repair the sidebar",
+      "Cut startup work",
+      "Record the build stamp",
+    ]) {
+      await expect.element(screen.getByText(item)).toBeVisible();
+    }
+    expect(screen.container.querySelectorAll("li")).toHaveLength(4);
   });
 });

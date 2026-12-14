@@ -3014,9 +3014,14 @@ html[data-window-translucency="true"] [data-slot="composer-context-strip"] {
   background: transparent;
 }
 
-/* The transcript scrolls behind the composer. Fade it out before the measured
-   overlay so the card and context strip only show the native material behind them. */
-html[data-window-translucency="true"] .messages-timeline-scroll[data-composer-inset] {
+/* Fade the transcript before the measured composer overlay so text stays clear
+   of the activity controls and translucent window material. */
+:is(
+  html[data-window-translucency="true"] .messages-timeline-scroll,
+  [data-chat-workspace-drop-target]:has(> [data-chat-composer-overlay] [data-composer-activity])
+    > [data-workspace-area="conversation"]
+    .messages-timeline-scroll
+)[data-composer-inset] {
   --timeline-bottom-fade: calc(var(--timeline-bottom-clear) + 0.75rem);
   --timeline-mask-gradient: linear-gradient(
     to bottom,
@@ -3037,28 +3042,26 @@ html[data-window-translucency="true"] .messages-timeline-scroll[data-composer-in
   mask-size:
     calc(100% - var(--app-scrollbar-width)) 100%,
     var(--app-scrollbar-width) 100%;
-}
-
-html[data-window-translucency="true"]
-  .messages-timeline-scroll.topbar-scroll-fade[data-composer-inset] {
-  --timeline-top-fade: clamp(
-    0px,
-    100% - var(--timeline-bottom-fade),
-    var(--workspace-titlebar-scroll-fade-height)
-  );
-  --timeline-mask-gradient: linear-gradient(
-    to bottom,
-    transparent 0%,
-    rgb(0 0 0 / 10%) calc(var(--timeline-top-fade) * 0.1),
-    rgb(0 0 0 / 30%) calc(var(--timeline-top-fade) * 0.24),
-    rgb(0 0 0 / 58%) calc(var(--timeline-top-fade) * 0.42),
-    rgb(0 0 0 / 82%) calc(var(--timeline-top-fade) * 0.62),
-    rgb(0 0 0 / 96%) calc(var(--timeline-top-fade) * 0.82),
-    black var(--timeline-top-fade),
-    black calc(100% - var(--timeline-bottom-fade)),
-    transparent calc(100% - var(--timeline-bottom-clear)),
-    transparent 100%
-  );
+  &.topbar-scroll-fade {
+    --timeline-top-fade: clamp(
+      0px,
+      100% - var(--timeline-bottom-fade),
+      var(--workspace-titlebar-scroll-fade-height)
+    );
+    --timeline-mask-gradient: linear-gradient(
+      to bottom,
+      transparent 0%,
+      rgb(0 0 0 / 10%) calc(var(--timeline-top-fade) * 0.1),
+      rgb(0 0 0 / 30%) calc(var(--timeline-top-fade) * 0.24),
+      rgb(0 0 0 / 58%) calc(var(--timeline-top-fade) * 0.42),
+      rgb(0 0 0 / 82%) calc(var(--timeline-top-fade) * 0.62),
+      rgb(0 0 0 / 96%) calc(var(--timeline-top-fade) * 0.82),
+      black var(--timeline-top-fade),
+      black calc(100% - var(--timeline-bottom-fade)),
+      transparent calc(100% - var(--timeline-bottom-clear)),
+      transparent 100%
+    );
+  }
 }
 
 html[data-window-translucency="true"] .alert-glass {

@@ -26,7 +26,7 @@ function statusText(notes: ServerProviderReleaseNotes, m: MessageResolver): stri
     case "partial":
       return m(msg("Some release notes for this update are unavailable."));
     case "unsupported":
-      return m(msg("This provider does not publish release notes T3 Code can show here."));
+      return m(msg("This provider does not publish release notes CCode can show here."));
     case "rate-limited":
       return m(msg("GitHub is limiting requests from this machine. Try again in a few minutes."));
     case "unavailable":

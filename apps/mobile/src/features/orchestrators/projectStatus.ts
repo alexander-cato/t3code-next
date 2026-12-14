@@ -4,6 +4,7 @@ import {
   type ProjectWait,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { msg, part, plural, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -64,15 +65,17 @@ export interface ProjectStatus {
 
 /**
  * The one status a project's row shows. The orchestrator's own chat is not in the standing, but it
- * is only listed here, so its own question, failure or run counts too.
+ * is only listed here, so its own question, failure, run or unread turn counts too.
  */
 export function projectStatus(
   standing: ProjectStanding | undefined,
   orchestrator: EnvironmentThreadShell | undefined,
+  viewer: { readonly canWriteSourceControl: boolean; readonly nextWakeAt?: string | undefined },
 ): ProjectStatus {
   const status = projectRowStatus(
     standing,
-    orchestrator ? { shell: orchestrator, unread: false } : null,
+    orchestrator ? { shell: orchestrator, unread: hasUnseenCompletion(orchestrator) } : null,
+    viewer,
   );
   if (status === null || status.kind === "quiet") return { state: null, count: 0, wait: null };
   return {

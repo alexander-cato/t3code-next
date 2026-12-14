@@ -1,9 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { TriangleAlertIcon } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { environmentShell } from "~/state/shell";
+import { environmentThreadShells } from "~/state/threads";
+import {
+  EnvironmentId,
+  isLiveSubagentShell,
+  type DesktopBridge,
+  type DesktopUpdateState,
+} from "@t3tools/contracts";
+import { ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
@@ -207,6 +216,22 @@ export function SidebarUpdatePill({
   return <SidebarUpdateControl placement={placement} />;
 }
 
+const hostedIdleAtom = Atom.family((hosts: string) =>
+  Atom.make(
+    (get) =>
+      hosts !== "" &&
+      hosts.split("\n").every((host) => {
+        const id = EnvironmentId.make(host);
+        return (
+          get(environmentShell.statusAtom(id)) === "live" &&
+          !get(environmentThreadShells.environmentThreadsAtom(id)).some(
+            (thread) => isLiveSubagentShell(thread) || (thread.runningSubagentCount ?? 0) > 0,
+          )
+        );
+      }),
+  ),
+);
+
 function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "rail" }) {
   const popupSide = placement === "rail" ? "right" : "top";
   const state = useDesktopUpdateState();
@@ -247,10 +272,33 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
+  const [pendingInstall, setPendingInstall] = useState<{ version: string; hosts: string } | null>(
+    null,
+  );
+  const hosts = everything.machines
+    .filter((machine) => machine.hostedByThisApp && !machine.turnedOff)
+    .map((machine) => machine.environmentId)
+    .sort()
+    .join("\n");
+  const allHostsConnected = everything.machines.every(
+    (machine) =>
+      !machine.hostedByThisApp ||
+      machine.turnedOff ||
+      (machine.connected && machine.serverConfig !== null),
+  );
+  const queued =
+    pendingInstall !== null &&
+    pendingInstall.version === localUpdateVersion &&
+    action === "install" &&
+    pendingInstall.hosts === hosts &&
+    !updatesDenial;
+  if (pendingInstall && !queued) setPendingInstall(null);
+  const idle = useAtomValue(hostedIdleAtom(queued ? hosts : ""));
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
-  // A local update alone still confirms through the dialog when it would leave servers behind.
+  // Local installs also offer to wait for the hosted threads.
   const confirmsEverything =
+    (action === "install" && hosts !== "") ||
     runsEverything ||
     (localUpdateVersion !== null &&
       !isDownloading &&
@@ -273,15 +321,43 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
     !showUpdateDetails && !showCheckIcon
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
-  const tooltip = runsEverything
-    ? everything.summary
-    : showUpdateDetails
-      ? state
-        ? getDesktopUpdateButtonTooltip(state, messages)
-        : gt`Update available`
-      : showCheckIcon
-        ? gt`Checking for updates…`
-        : (idleTooltip?.title ?? gt`Check for updates`);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the desktop restart timer whenever a hosted server loses sync or accepts work.
+  useEffect(() => {
+    const bridge = window.desktopBridge;
+    if (
+      !bridge ||
+      !queued ||
+      !idle ||
+      !allHostsConnected ||
+      !pendingInstall ||
+      isRunningEverything ||
+      isActionPending
+    )
+      return;
+    const timer = window.setTimeout(() => {
+      if (bridge.getLocalEnvironmentBootstraps().length > pendingInstall.hosts.split("\n").length) {
+        setPendingInstall(null);
+        return;
+      }
+      setPendingInstall(null);
+      setIsActionPending(true);
+      void installLocalUpdate(bridge, undefined, pendingInstall.version).finally(() =>
+        setIsActionPending(false),
+      );
+    }, 10_000);
+    return () => window.clearTimeout(timer);
+  }, [queued, idle, allHostsConnected, pendingInstall, isRunningEverything, isActionPending]);
+  const tooltip = queued
+    ? gt`Cancel update when idle`
+    : runsEverything
+      ? everything.summary
+      : showUpdateDetails
+        ? state
+          ? getDesktopUpdateButtonTooltip(state, messages)
+          : gt`Update available`
+        : showCheckIcon
+          ? gt`Checking for updates…`
+          : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled = showCheckIcon
     ? true
     : runsEverything
@@ -291,7 +367,9 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
         : !canCheckForUpdate(state);
   const isInteractionDisabled = disabled || isActionPending || isRunningEverything;
   const showReleaseNotesPopover =
-    !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
+    !queued &&
+    !isRunningEverything &&
+    shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
 
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const [releaseNotesTriggerFocusVisible, setReleaseNotesTriggerFocusVisible] = useState(false);
@@ -305,6 +383,10 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
 
   const handleAction = async () => {
     const bridge = window.desktopBridge;
+    if (queued) {
+      setPendingInstall(null);
+      return;
+    }
     if (isInteractionDisabled) return;
 
     if (confirmsEverything) {
@@ -441,6 +523,14 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
       rows={everything.rows}
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
+      {...(action === "install" && localUpdateVersion && hosts !== "" && !updatesDenial
+        ? {
+            onIdleInstall: () => {
+              setPendingInstall({ version: localUpdateVersion, hosts });
+              setIsConfirmingEverything(false);
+            },
+          }
+        : {})}
       onConfirm={() => void runEverything()}
     />
   );
@@ -452,7 +542,9 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "r
 
   let control: ReactNode = null;
   if (canShowIdleDesktopUpdate || showUpdateDetails || showCheckIcon) {
-    const statusIcon = (
+    const statusIcon = queued ? (
+      <ClockIcon className="size-4" />
+    ) : (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}
         downloadPercent={state?.downloadPercent ?? null}

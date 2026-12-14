@@ -4292,7 +4292,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         isUnreadMessage(target, readWindow.position, readWindow.since))
     );
   });
-  const unreadIds = new Set(unreadRows.map((row) => row.id));
   const unreadEntry = unreadRows[0];
   const oldestLocal = targets.values().next().value;
   const readAnchor = readWindow?.position;
@@ -5105,12 +5104,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <Text className="mx-4 mb-2 border-border border-b pb-1 font-t3-medium text-foreground-secondary text-xs">
               {gt`New since you last read`}
             </Text>
-          ) : null}
-          {unreadIds.has(info.item.id) ? (
-            <View
-              className="absolute top-0 bottom-0 left-1 w-0.5 bg-foreground opacity-20"
-              pointerEvents="none"
-            />
           ) : null}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&

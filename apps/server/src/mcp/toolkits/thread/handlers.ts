@@ -142,6 +142,16 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
+const notScheduledRun = () =>
+  Effect.fail(
+    new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "This turn was not started by a scheduled task.",
+    }),
+  );
+const scheduledRunFailure = (error: { readonly message: string }) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
+
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
@@ -365,6 +375,39 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               : unavailable(),
           ),
         );
+    }),
+  ),
+  t3_scheduled_task_report: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope } = yield* readCaller();
+      if (scope.thread === undefined) return yield* unavailable();
+      const scheduler = yield* ScheduledTasks.ScheduledTaskService;
+      const run = yield* scheduler
+        .reportRunResult({
+          threadId: scope.thread.threadId,
+          decision: input.decision,
+          title: input.title,
+          summary: input.summary,
+          stop: input.stop === true,
+        })
+        .pipe(Effect.mapError(scheduledRunFailure));
+      return { scheduledTaskId: run.taskId, stopped: input.stop === true };
+    }),
+  ),
+  t3_scheduled_task_memory: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { scope } = yield* readCaller();
+      if (scope.thread === undefined) return yield* unavailable();
+      const scheduler = yield* ScheduledTasks.ScheduledTaskService;
+      const run = yield* scheduler
+        .currentRun(scope.thread.threadId)
+        .pipe(Effect.mapError(scheduledRunFailure));
+      if (run === null) return yield* notScheduledRun();
+      if (input.memory === undefined) return { scheduledTaskId: run.taskId, memory: run.memory };
+      yield* scheduler
+        .setMemory({ id: run.taskId, memory: input.memory })
+        .pipe(Effect.mapError(scheduledRunFailure));
+      return { scheduledTaskId: run.taskId, memory: input.memory };
     }),
   ),
   t3_queue: McpToolAccess.either(

@@ -1,7 +1,10 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { projectWaitingLabel } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  projectWaitingExactLabel,
+  projectWaitingLabel,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -203,10 +206,14 @@ function OrchestratorRow(
     : appearance.tertiaryForegroundClassName;
   const copy =
     item.state === null || item.state === "waiting" ? null : PROJECT_CHAT_STATE_COPY[item.state];
-  const status =
+  const wait =
     item.state === "waiting" && item.wait !== null
-      ? projectWaitingLabel({ kind: "waiting", count: item.count, wait: item.wait }, m)
-      : copy && m(copy.count(item.count));
+      ? ({ kind: "waiting", count: item.count, wait: item.wait } as const)
+      : null;
+  // A phone row has room for a later wake's time, so touch users see it without a tooltip.
+  const status =
+    wait === null ? copy && m(copy.count(item.count)) : projectWaitingLabel(wait, m, "dated");
+  const exactWait = wait === null ? null : projectWaitingExactLabel(wait, m);
   const statusClassName =
     copy === null
       ? mutedClassName
@@ -278,7 +285,9 @@ function OrchestratorRow(
       ) : null}
     </View>
   );
-  const accessibilityLabel = [project.title, environmentLabel, status].filter(Boolean).join(", ");
+  const accessibilityLabel = [project.title, environmentLabel, exactWait ?? status]
+    .filter(Boolean)
+    .join(", ");
   const row = (
     <RowPressable
       // A recycled cell must not keep another row's press state.

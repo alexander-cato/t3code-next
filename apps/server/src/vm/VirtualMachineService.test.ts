@@ -83,6 +83,7 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
   readonly list?: (
     count: number,
   ) => ProcessRunner.ProcessRunOutput | Effect.Effect<ProcessRunner.ProcessRunOutput> | undefined;
+  readonly guestOrigin?: () => string;
   readonly view?: (count: number) => Effect.Effect<ProcessRunner.ProcessRunOutput>;
   // Contents of virtual-machines/adopted.json when the service starts.
   readonly adoptedRegistry?: string;
@@ -200,7 +201,8 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
           : (options?.lume ?? output("[]"));
       const args = input.args.slice(4);
       const origin =
-        args[2] === "local:second-vm" ? "http://192.168.64.3:3211" : "http://192.168.64.2:3211";
+        options?.guestOrigin?.() ??
+        (args[2] === "local:second-vm" ? "http://192.168.64.3:3211" : "http://192.168.64.2:3211");
       switch (args[1]) {
         case "ls": {
           const response = options?.list?.(++listCount);
@@ -619,7 +621,7 @@ it.effect("bounds desktop startup waiting and leaves no viewer session on timeou
       yield* TestClock.adjust("2 minutes");
       const error = yield* Fiber.join(opening);
       expect(error.reason).toBe("command-failed");
-      expect(error.message).toContain("The macOS desktop is still starting");
+      expect(error.message).toContain("did not issue a viewer ticket");
       expect(error.message).toContain("reconnect");
       expect(error.message).not.toContain("Update Cua");
       expect((yield* vms.state).sessions).toEqual([]);
@@ -640,6 +642,54 @@ it.effect("rejects malformed viewer responses without retrying", () =>
       expect(viewerCalls(calls)).toHaveLength(1);
     }),
   ),
+);
+
+it.effect(
+  "attributes only current gateway failures and reconnects with a fresh guest address",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        let reachable = false;
+        let started = yield* Deferred.make<void>();
+        const { vms, root, fs, path, calls } = yield* fixture({
+          guestOrigin: () => (reachable ? "http://127.0.0.1:45552" : "http://127.0.0.1:45551"),
+          view: () =>
+            reachable
+              ? Effect.succeed(ticket("/viewer/#ticket=recovered"))
+              : Deferred.succeed(started, undefined).pipe(
+                  Effect.as(output("EOF private-detail", 1)),
+                ),
+        });
+        const directory = path.join(root, ".cua", "vmm", "lume", "native-tile");
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const log = path.join(directory, "netgw.log");
+        const line =
+          'tcpproxy: error dialing "10.0.3.15:3211": connect tcp 10.0.3.15:3211: no route to host\n';
+        yield* fs.writeFileString(log, line);
+        const open = vms.open({ name: "native-tile", threadId });
+        const failed = yield* open.pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* fs.writeFileString(log, line, { flag: "a" });
+        yield* TestClock.adjust("2 minutes");
+        const error = yield* Fiber.join(failed);
+        expect(error.failure).toBe("guest-route");
+        expect(error.message).toContain("no route");
+        expect(json(error)).not.toMatch(/private-detail|10\.0\.3|guest-root-secret/);
+        expect((yield* vms.state).sessions).toEqual([]);
+        yield* vms.stop("native-tile");
+        started = yield* Deferred.make<void>();
+        const stale = yield* open.pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* fs.writeFileString(log, line.replaceAll("3211", "22"), { flag: "a" });
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* Fiber.join(stale)).failure).toBe("timeout");
+        expect(viewerCalls(calls).at(-1)?.args).toContain("http://127.0.0.1:45551/");
+        reachable = true;
+        expect((yield* open).viewerPath).toContain("ticket=recovered");
+        expect(viewerCalls(calls).at(-1)?.args).toContain("http://127.0.0.1:45552/");
+        expect((yield* vms.state).sessions).toEqual([{ name: "native-tile", threadId }]);
+      }),
+    ),
 );
 
 it.effect("still rejects HTTP viewers without a ticket", () =>
@@ -2087,6 +2137,23 @@ it.effect("clones only a stopped VM, through a fork or Lume rather than a downlo
           .pipe(Effect.flip)).reason,
       ).toBe("not-found");
       expect(running.calls.some((call) => call.args.includes("fork"))).toBe(false);
+
+      const suspended = yield* fixture({
+        machines: ["base"],
+        lume: output(json([inventoryHost("base", { savedState: true })])),
+      });
+      const recordsDir = suspended.path.join(suspended.root, "userdata", "virtual-machines", "cua");
+      yield* suspended.fs.makeDirectory(recordsDir, { recursive: true });
+      yield* suspended.fs.writeFileString(
+        suspended.path.join(recordsDir, "base.json"),
+        json({ image_info: { variant: "lume" }, forked_from: "original" }),
+      );
+      const error = yield* suspended.vms
+        .create({ name: "copy", cpu: 4, memoryGb: 8, from: "base" })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("saved memory");
+      expect(suspended.calls.some((call) => call.args.includes("fork"))).toBe(false);
+      expect((yield* suspended.vms.state).operations).toEqual([]);
 
       const { vms, calls } = yield* fixture({ machines: ["base"] });
       // The first refresh publishes availability; subscribing after it leaves only the clone's states.

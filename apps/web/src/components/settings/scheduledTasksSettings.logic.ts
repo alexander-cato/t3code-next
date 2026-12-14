@@ -8,6 +8,7 @@ import {
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
+  SCHEDULED_TASK_RUN_HISTORY_LIMIT,
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
@@ -70,10 +71,22 @@ export function scheduleLabel(
     );
   }
   if (schedule.type === "interval") {
+    const hours = schedule.everyMs / 3_600_000;
+    if (Number.isInteger(hours)) {
+      const interval = new Intl.NumberFormat(locale, {
+        style: "unit",
+        unit: "hour",
+        unitDisplay: "long",
+      }).format(hours);
+      return resolve(msg`Every ${{ interval }}`);
+    }
     const minutes = schedule.everyMs / 60_000;
-    return Number.isInteger(minutes)
-      ? resolve(msg`Every ${{ minutes }} min`)
-      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
+    if (Number.isInteger(minutes)) return resolve(msg`Every ${{ minutes }} min`);
+    const seconds = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: 3,
+      useGrouping: false,
+    }).format(schedule.everyMs / 1_000);
+    return resolve(msg`Every ${{ seconds }} sec`);
   }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
@@ -170,6 +183,50 @@ export interface DraftState {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
+  readonly stopWhen: string;
+  readonly maxRuns: string;
+  readonly maxConsecutiveFailures: string;
+}
+
+const MAX_RUNS_LIMIT = 100_000;
+
+/** A blank field is no limit (null); anything but a whole number in range is undefined. */
+function parseLimit(value: string, max: number): number | null | undefined {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : undefined;
+}
+
+export function stopRulesFromDraft(
+  draft: Pick<DraftState, "stopWhen" | "maxRuns" | "maxConsecutiveFailures">,
+  resolve: MessageResolver = m,
+):
+  | {
+      readonly stopWhen: string | null;
+      readonly maxRuns: number | null;
+      readonly maxConsecutiveFailures: number | null;
+    }
+  | { readonly error: string } {
+  const maxRuns = parseLimit(draft.maxRuns, MAX_RUNS_LIMIT);
+  if (maxRuns === undefined)
+    return {
+      error: resolve(
+        msg`Run limit must be a whole number from 1 to ${{ max: MAX_RUNS_LIMIT }}, or blank.`,
+      ),
+    };
+  const maxConsecutiveFailures = parseLimit(
+    draft.maxConsecutiveFailures,
+    SCHEDULED_TASK_RUN_HISTORY_LIMIT,
+  );
+  if (maxConsecutiveFailures === undefined)
+    return {
+      error: resolve(
+        msg`Failure limit must be a whole number from 1 to ${{ max: SCHEDULED_TASK_RUN_HISTORY_LIMIT }}, or blank.`,
+      ),
+    };
+  const stopWhen = draft.stopWhen.trim();
+  return { stopWhen: stopWhen === "" ? null : stopWhen, maxRuns, maxConsecutiveFailures };
 }
 
 export const WEBHOOK_SIGNATURE_DEFAULTS = {
@@ -382,6 +439,10 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         : "",
     filters,
     savedFilters: filters,
+    stopWhen: task.stopWhen ?? "",
+    maxRuns: task.maxRuns == null ? "" : String(task.maxRuns),
+    maxConsecutiveFailures:
+      task.maxConsecutiveFailures == null ? "" : String(task.maxConsecutiveFailures),
   };
 }
 

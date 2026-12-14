@@ -578,6 +578,12 @@ describe("evaluatePullRequestWatch", () => {
     const gated = evaluatePullRequestWatch(first.next, promoted, noRemarks);
     assert.deepEqual(gated.changes, [{ kind: "checks-passed", count: 2, required: true }]);
     assert.deepEqual(evaluatePullRequestWatch(gated.next, promoted, noRemarks).changes, []);
+    const partial = evaluatePullRequestWatch(
+      gated.next,
+      detail({ checks: [required("test", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(evaluatePullRequestWatch(partial.next, promoted, noRemarks).changes, []);
 
     // Nothing else was pending when the required ones passed, so nothing more is owed.
     const green = evaluatePullRequestWatch(watch(), done, noRemarks);

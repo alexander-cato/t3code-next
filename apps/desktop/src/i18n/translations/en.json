@@ -1,6 +1,6 @@
 {
-  "eb7a98801da6a8d7": "This T3 home is unavailable",
-  "64e0499bb84f2dbc": "Enter the root URL of a running T3 Code development server on this device, your LAN or your tailnet.",
+  "8bbe6290e13ea349": "This CCode home is unavailable",
+  "7ea4a17da91205b4": "Enter the root URL of a running CCode development server on this device, your LAN or your tailnet.",
   "be9c862bf6362cf6": "Enter the full path to a build folder containing index.html.",
   "2fcf62b16083c240": "Could not save the frontend preference",
   "e65bbe9fcd576a10": "OK",
@@ -127,7 +127,7 @@
   "212f81a832f97856": "Bring All to Front",
   "b6cdad5a66a21f36": "Help",
   "cfbdf75fdb0c8102": "Custom frontend",
-  "a2177e063575e325": "T3 Code will load this frontend at startup. Switch back anytime from View.",
+  "6bba0506bf74943a": "CCode will load this frontend at startup. Switch back anytime from View.",
   "8186594f19285dea": "Development server URL or build folder",
   "d0e24bc088b596e9": "Browse…",
   "823f1de841139edb": "Only use code you trust.",
@@ -168,25 +168,25 @@
   ],
   "c85e252e021c7054": "CCode will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "58f579a04335a3bb": "Falling back to the Windows backend so CCode can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "bd3991531cf2ed7b": "Another CCode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server.",
-  "582abc76e7c8c3c9": [
-    "The CCode background service is using this T3 home (PID ",
+  "17b4102eb17e9937": "Another CCode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's CCode home to each command. Then reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server.",
+  "05ef1129972ca2dc": [
+    "The CCode background service is using this CCode home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
+    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this CCode home, and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "6cfae90927066f3d": [
-    "The CCode background service is using this T3 home (PID ",
+  "6ad52a026506a439": [
+    "The CCode background service is using this CCode home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
+    "). Stop it with `t3 service uninstall`, passing `--base-dir` with this CCode home, and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "f0eeb069218a07e6": [
-    "Another CCode server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
+  "faba19e06f35f2e3": [
+    "Another CCode server (for example `t3 serve`, or one started over SSH) is using this CCode home (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -194,8 +194,8 @@
     ["version"],
     "). If a CCode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
-  "5fe6dd67db6818cd": [
-    "Another CCode server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID ",
+  "1fb0476668aef3e6": [
+    "Another CCode server (for example `t3 serve`, or one started over SSH) is using this CCode home (PID ",
     ["pid"],
     ", port ",
     ["port"],

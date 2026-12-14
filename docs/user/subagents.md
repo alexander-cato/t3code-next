@@ -1,12 +1,12 @@
 # Subagents and delegation
 
-T3 Code supports running parallel agents—either spawned natively by a provider or delegated through T3 Code's orchestration tools—so a parent thread can split up research, implementation, or reviews across models, worktrees, or machines.
+CCode supports running parallel agents—either spawned natively by a provider or delegated through CCode's orchestration tools—so a parent thread can split up research, implementation, or reviews across models, worktrees, or machines.
 
 ## Two kinds of subagents
 
 | Type                         | How it starts                                                                                                                                                        | Interactive?                 | Where approvals go                                       |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------- |
-| **T3-delegated subagent**    | Agent calls `delegate_task` (supports choosing another provider/model, an isolated git worktree, or a [linked machine](./remote-access.md#link-another-environment)) | Yes—has its own composer     | In the child thread (and surfaced via parent)            |
+| **CCode-delegated subagent** | Agent calls `delegate_task` (supports choosing another provider/model, an isolated git worktree, or a [linked machine](./remote-access.md#link-another-environment)) | Yes—has its own composer     | In the child thread (and surfaced via parent)            |
 | **Provider-native subagent** | Spawned internally by Claude, Codex, Grok Build, Antigravity, fx, or Pi                                                                                              | Mostly read-only (see below) | Bubbles up to the parent thread with the subagent's name |
 
 > Tip: Type `@` and part of a model name (such as `@opus` or `@opus:opencode`) in your prompt to tell the agent which model to delegate to without changing the current thread's model.
@@ -22,7 +22,7 @@ The status under the box reports what Claude has confirmed: **Queued**, **Receiv
 - **Inspect**: Click a subagent card in the conversation or open **Agents** in the thread to view its timeline.
 - **Side panel vs. main view**: On web and desktop, subagents open as a tab in the right panel by default (`Cmd`/`Ctrl`-click or middle-click opens in the main view). Change the default in **Settings → Chat → Open subagents and side chats in**.
 - **Stopping & archiving**: Pressing **Stop** on a parent thread also stops its delegated subagents. Wait for or cancel active delegated tasks before archiving the parent thread.
-- **Quiet local workers**: After ten minutes of inactivity, T3 Code asks a delegated worker for status when its provider supports safe steering. If the worker stays quiet for another five minutes, T3 Code can restart the same turn up to twice. A worker awaiting approval, running a tool, or handling a user message is left alone. If startup remains unconfirmed after three minutes or a safe restart is unavailable, open the child to review it or use its Stop control.
+- **Quiet local workers**: After ten minutes of inactivity, CCode asks a delegated worker for status when its provider supports safe steering. If the worker stays quiet for another five minutes, CCode can restart the same turn up to twice. A worker awaiting approval, running a tool, or handling a user message is left alone. If startup remains unconfirmed after three minutes or a safe restart is unavailable, open the child to review it or use its Stop control.
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done. Automatic worker checks run for local delegations. You can watch a linked task live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
