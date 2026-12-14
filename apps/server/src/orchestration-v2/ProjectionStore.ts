@@ -485,6 +485,8 @@ export interface ProjectionRecordFilter {
   readonly delegatedTaskMessagesOnly?: true;
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
+  /** Messages that hold any of these attachments. */
+  readonly messageAttachmentIds?: ReadonlyArray<string>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
@@ -5519,7 +5521,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (fields !== undefined && !fields.includes("messages")) ||
           pruneWindowMessages ||
           (window === undefined &&
-            matchesNothing(filter?.messageIds, filter?.messageRoles, filter?.messageRunIds))
+            matchesNothing(
+              filter?.messageIds,
+              filter?.messageAttachmentIds,
+              filter?.messageRoles,
+              filter?.messageRunIds,
+            ))
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
@@ -5528,6 +5535,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE ${recentRunIds === null ? threadColumn(filter?.messageIds) : sql.literal("thread_id")} = ${threadId}
                   ${inRecentRuns("run_id")}
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
+                  ${filter?.messageAttachmentIds === undefined ? sql`` : sql`AND EXISTS (SELECT 1 FROM json_each(payload_json, '$.attachments') AS attachment WHERE json_extract(attachment.value, '$.id') IN (SELECT value FROM json_each(${encodeIdList(filter.messageAttachmentIds)})))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
@@ -5889,6 +5897,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           // Broad role reads keep the original query to avoid per-ID lookup overhead.
           const loadedMessageIds =
             filter?.messageIds === undefined &&
+            filter?.messageAttachmentIds === undefined &&
             filter?.messageRunIds === undefined &&
             (filter?.messageRoles === undefined ||
               (filter.messageRoles.includes("user") && filter.messageRoles.includes("assistant")))

@@ -4,6 +4,7 @@ import {
   CommandId,
   ForwardCompatibleArray,
   IsoDateTime,
+  MessageId,
   ProjectId,
   ScheduledTaskId,
   SecretRef,
@@ -251,6 +252,23 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+export const MAX_SCHEDULED_TASK_MEMORY_LENGTH = 32_000;
+
+export const ScheduledTaskMemory = Schema.String.check(
+  Schema.isMaxLength(MAX_SCHEDULED_TASK_MEMORY_LENGTH),
+);
+
+const ScheduledTaskStopWhen = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000)).annotate({
+  description: "Plain-language condition. The agent stops the task when it holds.",
+});
+const ScheduledTaskMaxRuns = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100_000 }));
+/** Failure streaks are counted from kept history, so the limit cannot exceed it. */
+export const SCHEDULED_TASK_RUN_HISTORY_LIMIT = 50;
+
+const ScheduledTaskMaxConsecutiveFailures = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: SCHEDULED_TASK_RUN_HISTORY_LIMIT }),
+);
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -276,6 +294,11 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  stopWhen: Schema.optional(Schema.NullOr(ScheduledTaskStopWhen)),
+  maxRuns: Schema.optional(Schema.NullOr(ScheduledTaskMaxRuns)),
+  maxConsecutiveFailures: Schema.optional(Schema.NullOr(ScheduledTaskMaxConsecutiveFailures)),
+  /** Why the server turned the task off: its stop condition, run limit, or failures. */
+  stoppedReason: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -313,6 +336,17 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Omitted: keep stored. Null clears. */
+  stopWhen: Schema.optional(Schema.NullOr(ScheduledTaskStopWhen)),
+  maxRuns: Schema.optional(Schema.NullOr(ScheduledTaskMaxRuns)).annotate({
+    description: "Turn off after this many runs in total. Omitted: keep stored. Null clears.",
+  }),
+  maxConsecutiveFailures: Schema.optional(
+    Schema.NullOr(ScheduledTaskMaxConsecutiveFailures),
+  ).annotate({
+    description:
+      "Turn off after this many failed runs in a row. Omitted: keep stored. Null clears.",
+  }),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 
@@ -411,6 +445,51 @@ export const ScheduledTaskGetWebhookDeliveryResult = Schema.Struct({
 });
 export type ScheduledTaskGetWebhookDeliveryResult =
   typeof ScheduledTaskGetWebhookDeliveryResult.Type;
+
+export const ScheduledTaskRunTrigger = Schema.Literals(["scheduled", "manual", "webhook"]);
+export type ScheduledTaskRunTrigger = typeof ScheduledTaskRunTrigger.Type;
+
+export const ScheduledTaskRunResultDecision = Schema.Literals(["notify", "silent"]);
+export type ScheduledTaskRunResultDecision = typeof ScheduledTaskRunResultDecision.Type;
+
+export const ScheduledTaskRunResult = Schema.Struct({
+  decision: ScheduledTaskRunResultDecision,
+  title: Schema.String,
+  summary: Schema.String,
+  stop: Schema.Boolean,
+  reportedAt: IsoDateTime,
+});
+export type ScheduledTaskRunResult = typeof ScheduledTaskRunResult.Type;
+
+export const ScheduledTaskRun = Schema.Struct({
+  messageId: MessageId,
+  startedAt: IsoDateTime,
+  // Any string, so a value added later doesn't break a client's whole list.
+  trigger: Schema.Union([ScheduledTaskRunTrigger, Schema.String]),
+  status: Schema.Union([ScheduledTaskRunStatus, Schema.String]),
+  threadId: Schema.NullOr(ThreadId),
+  error: Schema.NullOr(Schema.String),
+  result: Schema.NullOr(ScheduledTaskRunResult),
+});
+export type ScheduledTaskRun = typeof ScheduledTaskRun.Type;
+
+export const ScheduledTaskListRunsInput = Schema.Struct({
+  id: ScheduledTaskId,
+});
+export type ScheduledTaskListRunsInput = typeof ScheduledTaskListRunsInput.Type;
+
+export const ScheduledTaskListRunsResult = Schema.Struct({
+  /** Newest first. */
+  runs: Schema.Array(ScheduledTaskRun),
+  memory: Schema.String,
+});
+export type ScheduledTaskListRunsResult = typeof ScheduledTaskListRunsResult.Type;
+
+export const ScheduledTaskSetMemoryInput = Schema.Struct({
+  id: ScheduledTaskId,
+  memory: ScheduledTaskMemory,
+});
+export type ScheduledTaskSetMemoryInput = typeof ScheduledTaskSetMemoryInput.Type;
 
 export const ScheduledTaskMutationResult = Schema.Struct({
   task: ScheduledTask,

@@ -19,6 +19,7 @@ import {
   type OrchestratorBrief,
   type OrchestratorContextFile,
   ProjectId,
+  ProviderDriverKind,
   RunId,
   ThreadId,
   TurnItemId,
@@ -38,7 +39,10 @@ import { makeThreadFixture } from "../../test-fixtures";
 import { act, render, stubGlobal } from "../../../test/render";
 import { useThreadPopoutStore } from "../../threadPopoutStore";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { useRequestTimelineJump } from "../chat/requestTimelineJump";
+import { goalNowItem } from "../chat/ThreadActivityBanners";
+import { OrchestratorComposerActivity } from "./OrchestratorComposerActivity";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
@@ -50,6 +54,7 @@ const projectId = ProjectId.make("project-1");
 const orchestratorThreadId = ThreadId.make("orchestrator:1");
 const orchestratorRef = scopeThreadRef(environmentId, orchestratorThreadId);
 const projectRef = scopeProjectRef(environmentId, projectId);
+const listedOrchestrator = Atom.make(true);
 
 const mockState = vi.hoisted(() => ({
   standings: new Map<string, ProjectStanding>(),
@@ -91,7 +96,11 @@ vi.mock("../ChatMarkdown", () => ({
 }));
 
 vi.mock("./OrchestratorListening", () => ({
-  OrchestratorListening: () => null,
+  useOrchestratorListening: () => ({
+    shells: mockState.shells,
+    subscriptions: [],
+    timeZone: undefined,
+  }),
 }));
 
 vi.mock("../../state/orchestrators", () => {
@@ -99,7 +108,7 @@ vi.mock("../../state/orchestrators", () => {
   const permissionFalse = Atom.make(false);
   return {
     orchestratorEnvironment: {
-      isListedOrchestratorAtom: () => permissionTrue,
+      isListedOrchestratorAtom: () => listedOrchestrator,
       brief: (args: unknown) => ({ kind: "brief", args }),
       context: (args: unknown) => ({ kind: "context", args }),
       readFile: (args: unknown) => ({ kind: "readFile", args }),
@@ -198,6 +207,8 @@ vi.mock("../../state/session", async (importOriginal) => ({
   useEnvironmentScope: () => mockState.canOperate,
 }));
 
+vi.mock("../../lib/openPullRequestLink", () => ({ useOpenPrLink: () => () => false }));
+
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mockState.writeFileMock,
 }));
@@ -254,6 +265,7 @@ function setup() {
   mockState.fileError = null;
   mockState.refreshFile = vi.fn();
   mockState.canWrite = true;
+  appAtomRegistry.set(listedOrchestrator, true);
   mockState.canSetAgent = true;
   mockState.canOperate = true;
   mockState.owner = null;
@@ -423,22 +435,44 @@ describe("OrchestratorWorkspace", () => {
     },
   );
 
-  it("links to active chats beside requests and opens overflow without replacing the Hub toggle", async () => {
+  it("switches composer activity without hiding requests and preserves worker and Hub navigation", async () => {
     setup();
     const { idleAgent } = seedProjectChats();
     const current = mockState.standings.get(projectStandingKey(projectRef))!;
     const active = {
       ...idleAgent,
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "example/app",
+          number: 42,
+          url: "https://github.com/example/app/pull/42",
+          source: "manual",
+          linkedAt: idleAgent.createdAt,
+          snapshot: null,
+          stack: null,
+        },
+      ],
+      pendingBackgroundTasks: [{ kind: "subagent", taskId: "active-background" }],
+      runtime: {
+        status: "idle",
+        activeRunId: null,
+        providerInstanceId: idleAgent.modelSelection.instanceId,
+        providerName: null,
+        lastError: null,
+        updatedAt: idleAgent.updatedAt,
+      },
       latestRun: {
         runId: RunId.make("active"),
-        status: "running",
+        status: "completed",
         requestedAt: null,
-        startedAt: null,
-        completedAt: null,
+        startedAt: idleAgent.createdAt,
+        completedAt: idleAgent.updatedAt,
         assistantMessageId: null,
       },
     } as const;
     function setWorking(working: EnvironmentThreadShell[]) {
+      mockState.standings = new Map(mockState.standings);
       mockState.standings.set(projectStandingKey(projectRef), {
         ...current,
         chats: {
@@ -448,18 +482,151 @@ describe("OrchestratorWorkspace", () => {
         },
       });
     }
-    setWorking([active]);
+    const duplicate = {
+      ...active,
+      id: ThreadId.make("second-worker"),
+      title: "Review wording",
+      pullRequests: [
+        {
+          ...active.pullRequests[0],
+          host: "GitHub.com",
+          repository: "Example/App",
+          url: "https://GitHub.com/Example/App/pull/42",
+        },
+      ],
+    };
+    mockState.quietShell = {
+      ...mockState.quietShell!,
+      snoozedUntil: "9999-12-31T23:59:59.000Z",
+      snoozedAt: "2026-12-08T15:00:00.000Z",
+      pullRequests: [
+        {
+          ...active.pullRequests[0],
+          number: 99,
+          url: "https://github.com/example/app/pull/99",
+        },
+      ],
+    };
+    setWorking([]);
     useOrchestratorPanelStore.getState().setView(orchestratorRef, "context");
     useOrchestratorPanelStore.getState().setFilter(orchestratorRef, "needs-you");
-    await using screen = await render(
-      <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
+    const onGoalCommand = vi.fn(async () => {});
+    const objective =
+      "Refine the active work experience with a clearly labeled summary and preserve each action for people using a keyboard or a narrow window.";
+    const goal = goalNowItem({
+      threadId: orchestratorThreadId,
+      goal: {
+        objective,
+        status: "paused",
+        timeUsedSeconds: 37,
+        tokensUsed: 1200,
+        tokenBudget: 5000,
+        checks: 3,
+      },
+      driver: ProviderDriverKind.make("codex"),
+      isWorking: false,
+      onSendCommand: onGoalCommand,
+    });
+    const workspace = (showGoal = true) => (
+      <AppAtomRegistryProvider>
+        <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />
+        <div data-chat-composer-overlay>
+          <OrchestratorComposerActivity
+            threadRef={orchestratorRef}
+            projectRef={projectRef}
+            goal={showGoal ? goal : null}
+          />
+          <div contentEditable data-testid="composer-editor" role="textbox" />
+        </div>
+      </AppAtomRegistryProvider>
     );
+    await using screen = await render(workspace(false));
 
-    await expect.element(screen.getByRole("status")).toHaveTextContent("1 chat working");
+    const status = screen.getByRole("status");
+    await expect.element(status).toBeEmptyDOMElement();
+    await expect
+      .element(screen.getByRole("region", { name: "Active work" }))
+      .not.toBeInTheDocument();
+    const announcement = status.element();
+    setWorking([active]);
+    await act(() => appAtomRegistry.set(listedOrchestrator, false));
+    await screen.rerender(workspace());
+    await expect.element(status).toBeEmptyDOMElement();
+    await expect.element(screen.getByRole("button", { name: "Agents 1" })).not.toBeInTheDocument();
+    await act(() => appAtomRegistry.set(listedOrchestrator, true));
+    await screen.rerender(workspace());
+    await expect.element(status).toHaveTextContent("1 chat working");
+    expect(status.element()).toBe(announcement);
     await expect.element(screen.getByRole("button", { name: /1 chat needs you/i })).toBeVisible();
     const worker = screen.getByRole("button", {
       name: `${idleAgent.title} Stage: In review, step 5 of 7 Working`,
     });
+    await expect.element(worker).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Goal", exact: true }));
+    await expect.element(screen.getByText("37s", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Goal paused" }));
+    const fullGoal = screen.getByRole("dialog", { name: "Goal objective" });
+    await expect.element(fullGoal.getByText(objective, { exact: true })).toBeVisible();
+    await expect
+      .element(fullGoal.getByText("1k / 5k tokens · 3 checks", { exact: true }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    const collapse = screen.getByRole("button", { name: "Collapse activity details" });
+    collapse.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("button", { name: "Goal", exact: true })).toHaveFocus();
+    expect(onGoalCommand).not.toHaveBeenCalled();
+    setWorking([active, duplicate]);
+    await screen.rerender(workspace());
+    const prPill = screen.getByRole("button", { name: "PRs 1" });
+    await userEvent.click(prPill);
+    await expect.element(screen.getByText("Linked pull requests", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "#42" })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "#99" })).not.toBeInTheDocument();
+    const otherPullRequest = {
+      ...active.pullRequests[0],
+      number: 43,
+      url: "https://github.com/example/app/pull/43",
+    };
+    const merged = {
+      ...duplicate,
+      pullRequests: [
+        {
+          ...duplicate.pullRequests[0]!,
+          snapshot: {
+            state: "merged",
+            title: "Review wording",
+            headBranch: "feature",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: "2026-12-09T14:00:00.000Z",
+            syncedAt: "2026-12-09T14:00:00.000Z",
+          },
+        },
+      ],
+    } as const;
+    const withBoth = { ...active, pullRequests: [...active.pullRequests, otherPullRequest] };
+    setWorking([withBoth, duplicate]);
+    await screen.rerender(workspace());
+    screen.getByRole("link", { name: "#42" }).element().focus();
+    setWorking([withBoth, merged]);
+    await screen.rerender(workspace());
+    await expect.element(prPill).toHaveFocus();
+    await expect.element(screen.getByRole("link", { name: "#43" })).toBeVisible();
+    setWorking([active, merged]);
+    await screen.rerender(workspace());
+    await expect.element(prPill).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("link", { name: "#42" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Agents 2" })).toHaveFocus();
+    setWorking([active]);
+    await screen.rerender(workspace());
+    await expect.element(prPill).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(prPill);
+    await userEvent.click(screen.getByRole("button", { name: "Agents 1" }));
+    await expect.element(screen.getByRole("link", { name: "#42" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: /1 chat needs you/i })).toBeVisible();
     await expect.element(worker).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: /show \d+ more/i }))
@@ -474,24 +641,40 @@ describe("OrchestratorWorkspace", () => {
     expect(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
     ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
-    setWorking([
+    const overflowWorkers = [
       active,
       ...[2, 3, 4].map((n) => ({
         ...active,
         id: ThreadId.make(`worker-${n}`),
         title: `Worker ${n}`,
       })),
-    ]);
-    await screen.rerender(
-      <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
-    );
+    ];
+    setWorking(overflowWorkers);
+    await screen.rerender(workspace());
     await expect
       .element(screen.getByRole("button", { name: /^Worker 4\b/ }))
       .not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+    const more = screen.getByRole("button", { name: "Show 1 more" });
+    more.element().focus();
+    setWorking(overflowWorkers.slice(0, 3));
+    await screen.rerender(workspace());
+    await expect.element(screen.getByRole("button", { name: "Agents 3" })).toHaveFocus();
+    worker.element().focus();
+    setWorking(overflowWorkers.slice(1, 3));
+    await screen.rerender(workspace());
+    await expect.element(screen.getByRole("button", { name: "Agents 2" })).toHaveFocus();
+    setWorking(overflowWorkers);
+    await screen.rerender(workspace());
+    await userEvent.click(more);
     const { viewByThreadKey, filterByThreadKey } = useOrchestratorPanelStore.getState();
     expect(viewByThreadKey[threadKey(orchestratorRef)]).toBe("chats");
     expect(filterByThreadKey[threadKey(orchestratorRef)]).toBe("all");
+    await act(() => appAtomRegistry.set(listedOrchestrator, false));
+    await screen.rerender(workspace(false));
+    prPill.element().focus();
+    setWorking([]);
+    await screen.rerender(workspace(false));
+    await expect.element(screen.getByRole("textbox")).toHaveFocus();
   });
 
   it("toggles the hub panel from OrchestratorStanding and peeks an agent from the status popover", async () => {

@@ -12,7 +12,7 @@ This is separate from the MCP servers each provider sets up in its own configura
 
 ## Sign in
 
-Choose **Sign in** on the connector. Approve access in your browser. The browser then opens a page that may not load. Copy that page's address, paste it into T3 Code and choose **Finish sign-in**. This works the same from the desktop app, the web app and a remote browser.
+Choose **Sign in** on the connector. Approve access in your browser. The browser then opens a page that may not load. Copy that page's address, paste it into CCode and choose **Finish sign-in**. This works the same from the desktop app, the web app and a remote browser.
 
 The sign-in stays on the environment. Agents use the connector's tools but never see its tokens.
 
@@ -21,4 +21,4 @@ The sign-in stays on the environment. Agents use the connector's tools but never
 - **Disconnect** signs the connector out and keeps its settings, so you can sign in again later. You need to disconnect before you can change the server address or OAuth details.
 - **Remove** signs it out and deletes it.
 
-Both end agent access right away. If the service didn't confirm that it revoked access, T3 Code tells you, and you should also revoke T3 Code in the service's own settings.
+Both end agent access right away. If the service didn't confirm that it revoked access, CCode tells you, and you should also revoke CCode in the service's own settings.

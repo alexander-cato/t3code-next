@@ -1705,7 +1705,7 @@ function MarkdownDetailsFold(props: {
         accessibilityLabel={props.summary}
         accessibilityState={{ expanded }}
         hitSlop={4}
-        className="min-h-10 flex-row items-center gap-2 py-2"
+        className="min-h-[44px] flex-row items-center gap-2 py-2"
         onPress={() => {
           void Haptics.selectionAsync();
           setExpanded((value) => !value);
@@ -1717,7 +1717,10 @@ function MarkdownDetailsFold(props: {
           size={12}
           tintColor={iconSubtleColor}
         />
-        <Text className="min-w-0 shrink font-t3-medium text-sm text-foreground">
+        <Text
+          numberOfLines={expanded ? undefined : 2}
+          className="min-w-0 flex-1 font-t3-medium text-sm text-foreground"
+        >
           {props.summary}
         </Text>
       </Pressable>
@@ -1826,7 +1829,7 @@ function AgentMessageFoldHeader(props: {
       }
       accessibilityState={{ expanded: props.expanded }}
       hitSlop={4}
-      className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+      className="min-h-[44px] flex-row items-center gap-1.5 px-3.5 py-2"
       onPress={() => {
         void Haptics.selectionAsync();
         props.onToggle();
@@ -1870,7 +1873,7 @@ function OpenSenderThreadButton(props: {
   return (
     <Pressable
       accessibilityRole="link"
-      hitSlop={6}
+      className="min-h-[44px] min-w-[44px] shrink items-center justify-center"
       onPress={() =>
         openLinkedThread({
           environmentId: String(props.environmentId),
@@ -1878,7 +1881,7 @@ function OpenSenderThreadButton(props: {
         })
       }
     >
-      <Text className="font-t3-medium text-xs text-foreground-secondary">
+      <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground-secondary">
         <T>Open thread</T>
       </Text>
     </Pressable>
@@ -1933,7 +1936,7 @@ function ThreadAutomationMessageRow(props: {
           }
           accessibilityState={{ expanded: props.expanded }}
           hitSlop={4}
-          className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+          className="min-h-[44px] flex-row items-center gap-1.5 px-3.5 py-2"
           onPress={() => {
             void Haptics.selectionAsync();
             props.onToggle();
@@ -1946,7 +1949,10 @@ function ThreadAutomationMessageRow(props: {
             tintColorClassName="accent-user-bubble-foreground-muted"
             type="monochrome"
           />
-          <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
+          <Text
+            numberOfLines={1}
+            className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+          >
             <T>Automation</T>
           </Text>
           <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
@@ -1982,10 +1988,10 @@ function ThreadAutomationMessageRow(props: {
           {props.scheduledTaskId ? (
             <Pressable
               accessibilityRole="link"
-              hitSlop={6}
+              className="min-h-[44px] min-w-[44px] shrink items-center justify-center"
               onPress={() => openSettings(navigation, "SettingsScheduledTasks")}
             >
-              <Text className="font-t3-medium text-xs text-foreground-secondary">
+              <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground-secondary">
                 <T>Open automation</T>
               </Text>
             </Pressable>
@@ -2839,8 +2845,7 @@ function renderFeedEntry(
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={m(msg("Edit pending message"))}
-                  hitSlop={8}
-                  className="size-7 items-center justify-center"
+                  className="size-[44px] items-center justify-center"
                   onPress={() => {
                     if (entry.pendingMessage && props.onEditPendingMessage) {
                       props.onEditPendingMessage(entry.pendingMessage);
@@ -3211,8 +3216,13 @@ function ThreadFeedPlaceholder(props: {
       }}
     >
       <View className="max-w-[320px] items-center gap-2">
-        <Text className="text-center font-t3-bold text-lg text-foreground">{props.title}</Text>
-        <Text className="text-center text-sm leading-normal text-foreground-secondary">
+        <Text textRole="title" className="text-center font-t3-bold text-foreground">
+          {props.title}
+        </Text>
+        <Text
+          textRole="body"
+          className="text-center font-sans leading-normal text-foreground-secondary"
+        >
           {props.detail}
         </Text>
       </View>
@@ -4292,7 +4302,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         isUnreadMessage(target, readWindow.position, readWindow.since))
     );
   });
-  const unreadIds = new Set(unreadRows.map((row) => row.id));
   const unreadEntry = unreadRows[0];
   const oldestLocal = targets.values().next().value;
   const readAnchor = readWindow?.position;
@@ -5106,12 +5115,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               {gt`New since you last read`}
             </Text>
           ) : null}
-          {unreadIds.has(info.item.id) ? (
-            <View
-              className="absolute top-0 bottom-0 left-1 w-0.5 bg-foreground opacity-20"
-              pointerEvents="none"
-            />
-          ) : null}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
           info.item.message.projectedItem.item.freshContext ? (
@@ -5416,11 +5419,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             >
               <Pressable
                 accessibilityRole="button"
-                className="rounded-full border border-border bg-screen px-3 py-2"
+                className="min-h-[44px] items-center justify-center rounded-full border border-border bg-screen px-3"
                 onPress={jumpToUnread}
                 disabled={historyLoading}
               >
-                <Text className="text-foreground text-xs">{gt`Jump to first unread`}</Text>
+                <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
+                  {gt`Jump to first unread`}
+                </Text>
               </Pressable>
             </View>
           ) : null}
@@ -5498,8 +5503,6 @@ function ThreadFeedGapControl(props: { loading?: boolean; onLoad: () => Promise<
 
 function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
   const gt = useGT();
-  const theme = useUniwindTheme();
-  const mutedColor = theme["--color-icon-subtle"];
   if (!props.hasMoreHistory && props.error === null) {
     return null;
   }
@@ -5519,7 +5522,7 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
         </View>
       ) : null}
       {props.error !== null ? (
-        <Text className="text-center text-xs" style={{ color: mutedColor }}>
+        <Text className="max-w-[320px] text-center text-sm leading-normal text-danger-foreground">
           {props.error}
         </Text>
       ) : null}

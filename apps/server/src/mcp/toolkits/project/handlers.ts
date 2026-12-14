@@ -26,7 +26,7 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as AttachmentHandlers from "../attachment/handlers.ts";
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
 import { queueableLaunch } from "../../../orchestrators/OrchestratorStore.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -333,11 +333,6 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "invalid_request",
           message: schemaProblem ?? "outputSchema needs a message that asks for the result.",
         });
-      if (attachments.some((attachment) => !Claims.attachmentIsPendingUpload(attachment)))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "A new thread accepts only pending attachment uploads.",
-        });
       if (
         input.scratch === true &&
         (input.projectId !== undefined || input.workspaceStrategy !== undefined)
@@ -562,6 +557,20 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      const acceptedMessages =
+        replaying && attachments.length > 0
+          ? yield* context.threads
+              .getMessagesById(threadId, [messageId])
+              .pipe(Effect.mapError(unavailable))
+          : undefined;
+      const resolvedAttachments =
+        acceptedMessages?.get(messageId)?.attachments ??
+        (yield* AttachmentHandlers.resolveRequestedAttachments({
+          requested: attachments,
+          targetThreadId: undefined,
+          callerThreadId: caller?.id,
+          threads: context.threads,
+        }));
       const launchInput: ThreadLaunch.ThreadLaunchInput = {
         commandId,
         threadId,
@@ -583,7 +592,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 messageId,
                 ...(caller === undefined ? {} : { senderThreadId: caller.id }),
                 text: input.message ?? "",
-                attachments,
+                attachments: resolvedAttachments,
                 ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
               },
             }),
@@ -658,7 +667,7 @@ const launchesThread = McpToolAccess.startsThreads(
         runId: run?.id ?? null,
         status: run?.status ?? null,
       };
-    }),
+    }).pipe(Effect.scoped),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
 );

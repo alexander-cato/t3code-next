@@ -963,6 +963,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     } satisfies DeviceHost.DeviceHubEndpoint,
     devices: makeDeviceHubOperations({
       hostId,
+      localHubPid: Number(running.hub.child.pid),
       origin: running.hub.origin,
       token: running.hub.token,
       http: httpClient,

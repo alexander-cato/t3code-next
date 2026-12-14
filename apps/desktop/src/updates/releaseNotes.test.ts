@@ -30,16 +30,36 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         version: "0.0.36-nightly.20260828.1213",
         releasedAt: "2026-08-28",
         items: [
-          "handle child approvals, stops, and model catalogs",
-          "keep long task drawers usable on small screens",
-          "eighth change",
-          "seventh change",
-          "sixth change",
-          "fifth change",
-          "fourth change",
-          "third change",
-          "second change",
-          "first change",
+          "Handle child approvals, stops, and model catalogs",
+          "Keep long task drawers usable on small screens",
+          "Eighth change",
+          "Seventh change",
+          "Sixth change",
+          "Fifth change",
+          "Fourth change",
+          "Third change",
+          "Second change",
+          "First change",
+        ],
+        sections: [
+          {
+            kind: "new",
+            items: ["First change"],
+          },
+          {
+            kind: "fixes",
+            items: [
+              "Handle child approvals, stops, and model catalogs",
+              "Keep long task drawers usable on small screens",
+              "Eighth change",
+              "Seventh change",
+              "Sixth change",
+              "Fifth change",
+              "Fourth change",
+              "Third change",
+              "Second change",
+            ],
+          },
         ],
         totalItems: 10,
       },
@@ -152,8 +172,8 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "example/repo",
     );
     expect(notes.map(({ version, items }) => [version, items])).toEqual([
-      ["1.0.2", ["restore pane focus PR"]],
-      ["1.0.1", ["restore pane focus PR"]],
+      ["1.0.2", ["Restore pane focus PR"]],
+      ["1.0.1", ["Restore pane focus PR"]],
     ]);
   });
   it("collapses compare-sourced commits that repeat the same change", () => {
@@ -183,8 +203,8 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "latest",
     );
     expect(notes.map(({ version, items }) => [version, items])).toEqual([
-      ["1.0.2", ["add a template gallery"]],
-      ["1.0.1", ["localize needs-you request actions"]],
+      ["1.0.2", ["Add a template gallery"]],
+      ["1.0.1", ["Localize needs-you request actions"]],
     ]);
   });
   it("keeps distinct PRs after an unlinked entry and stops a rejected PR returning", () => {
@@ -208,8 +228,8 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "latest",
     );
     expect(notes.map(({ version, items }) => [version, items])).toEqual([
-      ["1.0.2", ["restore focus", "restore focus"]],
-      ["1.0.1", ["restore focus"]],
+      ["1.0.2", ["Restore focus", "Restore focus"]],
+      ["1.0.1", ["Restore focus"]],
     ]);
   });
   it("keeps non-PR attribution words and preserves reverts", () => {
@@ -234,11 +254,63 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
       "latest",
     );
     expect(notes[0]?.items).toEqual([
-      "tune link underlines",
+      "Tune link underlines",
       "Revert enable automatic updates",
-      "enable automatic updates",
-      "restore commands owned by @ops in production",
-      "restore commands owned by @ops in staging",
+      "Enable automatic updates",
+      "Restore commands owned by @ops in production",
+      "Restore commands owned by @ops in staging",
+    ]);
+  });
+  it("groups generated notes under their type headings", () => {
+    const notes = normalizeDesktopUpdateReleaseNotes(
+      "## New\n\n- Add a template gallery\n\n## Fixes\n\n- Repair the sidebar\n- Repair the tray icon",
+      "1.0.0",
+      "1.0.1",
+      "latest",
+    );
+    expect(notes[0]?.sections).toEqual([
+      { kind: "new", items: ["Add a template gallery"] },
+      { kind: "fixes", items: ["Repair the sidebar", "Repair the tray icon"] },
+    ]);
+    expect(notes[0]?.items).toEqual([
+      "Add a template gallery",
+      "Repair the sidebar",
+      "Repair the tray icon",
+    ]);
+  });
+  it("groups compare-sourced entries by conventional type and dedupes merged PRs", () => {
+    const notes = normalizeDesktopUpdateReleaseNotes(
+      [
+        {
+          version: "1.0.1",
+          changes: [
+            {
+              text: "feat(web): add a template gallery",
+              sha: "a".repeat(40),
+              pullRequest: "pr:example/repo#42",
+            },
+            {
+              text: "fix(web): repair the sidebar",
+              sha: "b".repeat(40),
+              pullRequest: "pr:example/repo#57",
+            },
+            { text: "chore: record the build stamp", sha: "c".repeat(40) },
+            {
+              text: "feat(web): add a template gallery",
+              sha: "d".repeat(40),
+              pullRequest: "pr:example/repo#42",
+            },
+          ],
+        },
+      ],
+      "1.0.0",
+      "1.0.1",
+      "latest",
+    );
+    expect(notes[0]?.sections).toEqual([
+      { kind: "new", items: ["Add a template gallery"] },
+      { kind: "fixes", items: ["Repair the sidebar"] },
+      { kind: "other", items: ["Record the build stamp"] },
     ]);
   });
   it("uses the release entry's attributed PR before a PR linked in its title", () => {

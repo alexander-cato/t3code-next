@@ -52,7 +52,9 @@ export const installUpdate = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.updates.install")(function* (expectedVersion) {
     const updates = yield* DesktopUpdates.DesktopUpdates;
     if (expectedVersion === undefined) return yield* updates.install;
-    const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion);
+    const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion, {
+      exact: true,
+    });
     return { accepted, completed, state };
   }),
 });

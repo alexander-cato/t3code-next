@@ -84,7 +84,7 @@ export async function listenForTunnel(options: {
     options.environmentPort > 65_535 ||
     options.port === options.environmentPort
   ) {
-    throw new Error("Specify a separate loopback port for the T3 Code server.");
+    throw new Error("Specify a separate loopback port for the CCode server.");
   }
   const tls = NodeTls.createServer(
     {
@@ -100,7 +100,7 @@ export async function listenForTunnel(options: {
   const closeTls = trackConnections(tls);
   const ingress = NodeHttp.createServer((_request, response) => {
     response.writeHead(426, { "cache-control": "no-store", "content-type": "text/plain" });
-    response.end("This endpoint requires a T3 Code TLS tunnel client.\n");
+    response.end("This endpoint requires a CCode TLS tunnel client.\n");
   });
   const closeIngress = trackConnections(ingress);
   const websockets = new NodeWS.WebSocketServer({

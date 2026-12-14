@@ -44,13 +44,16 @@ export function LocalEnvironmentList({
             type="monochrome"
           />
         </View>
-        <Text className="text-center text-sm leading-normal text-foreground-muted">
-          <T>No environments connected yet.</T>
-          {"\n"}
-          <T>
-            Tap <Text className="font-t3-bold text-foreground">+</Text> to add one.
-          </T>
-        </Text>
+        <View className="items-center gap-1">
+          <Text className="text-center font-t3-bold text-base text-foreground">
+            <T>No environments connected yet.</T>
+          </Text>
+          <Text className="text-center text-sm leading-normal text-foreground-muted">
+            <T>
+              Tap <Text className="font-t3-bold text-foreground">+</Text> to add one.
+            </T>
+          </Text>
+        </View>
       </View>
     );
   }

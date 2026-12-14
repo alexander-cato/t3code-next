@@ -190,6 +190,7 @@ const THREAD_PULL_REQUEST_PREVIEW_LIMIT = 5;
 // Claude Code saves MCP results over ~25k tokens to a file instead of showing them. Bytes, not
 // chars: CJK text runs near one token per char, which a char budget lets through at 30k tokens.
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
+const THREAD_READ_ATTACHMENTS_PER_ITEM = 4;
 
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -329,6 +330,19 @@ function agentStopReason(reason: string | undefined): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Only the stop rules a call names, so an omitted one keeps what is stored. */
+function stopRules(
+  input: Pick<ScheduledTaskUpsertInput, "stopWhen" | "maxRuns" | "maxConsecutiveFailures">,
+): Pick<ScheduledTaskUpsertInput, "stopWhen" | "maxRuns" | "maxConsecutiveFailures"> {
+  return {
+    ...(input.stopWhen === undefined ? {} : { stopWhen: input.stopWhen }),
+    ...(input.maxRuns === undefined ? {} : { maxRuns: input.maxRuns }),
+    ...(input.maxConsecutiveFailures === undefined
+      ? {}
+      : { maxConsecutiveFailures: input.maxConsecutiveFailures }),
+  };
 }
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
@@ -1347,7 +1361,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "secret_request":
       return `Asked the user for ${item.label}: ${item.secretStatus}.`;
     case "feedback_request":
-      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject} for the T3 team: ${item.feedbackStatus}.`;
+      return `Asked the user to approve a ${item.preview.kind} report about ${item.preview.subject}: ${item.feedbackStatus}.`;
     case "handoff_request":
       return `Asked the user to move this thread${item.label === undefined ? "" : ` to ${item.label}`}: ${
         item.failure === undefined
@@ -1389,6 +1403,7 @@ function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
+  readonly attachmentOffset?: number;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const itemText = turnItemText(input.row.item);
@@ -1406,6 +1421,9 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
+  const attachmentOffset = input.attachmentOffset ?? 0;
+  const nextAttachmentOffset = attachmentOffset + THREAD_READ_ATTACHMENTS_PER_ITEM;
+  const attachments = message?.attachments.slice(attachmentOffset, nextAttachmentOffset) ?? [];
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1418,6 +1436,18 @@ function timelineItem(input: {
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(attachments.length === 0
+      ? {}
+      : {
+          attachments: attachments.map(({ id, type, name, mimeType, sizeBytes }) => ({
+            id,
+            type,
+            name,
+            mimeType,
+            sizeBytes,
+          })),
+        }),
+    ...(nextAttachmentOffset < (message?.attachments.length ?? 0) ? { nextAttachmentOffset } : {}),
     type: input.row.item.type,
     status: input.row.item.status,
     title: input.row.item.title,
@@ -1618,7 +1648,7 @@ const make = Effect.gen(function* () {
   const resolveProjectTarget = (
     parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
     projectId: ProjectId | undefined,
-    missingMessage = "Pass projectId: this MCP client is not running inside a T3 thread.",
+    missingMessage = "Pass projectId: this MCP client is not running inside a CCode thread.",
   ) =>
     projectId !== undefined
       ? Effect.succeed(projectId)
@@ -2661,7 +2691,7 @@ const make = Effect.gen(function* () {
         return yield* failure(
           "invalid_request",
           parent === undefined
-            ? "bindToCurrentThread needs an agent running inside a T3 thread."
+            ? "bindToCurrentThread needs an agent running inside a CCode thread."
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
@@ -2699,6 +2729,7 @@ const make = Effect.gen(function* () {
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
+        ...stopRules(input),
       };
       // A replayed key rewrites the task it created, which its user may since have raised or
       // rebound: that is an edit of the task as it now stands.
@@ -2762,7 +2793,7 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "invalid_request",
             parent === undefined
-              ? "bindToCurrentThread needs an agent running inside a T3 thread."
+              ? "bindToCurrentThread needs an agent running inside a CCode thread."
               : "bindToCurrentThread binds to this thread, which belongs to a different project.",
           );
         }
@@ -2816,6 +2847,7 @@ const make = Effect.gen(function* () {
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
+          ...stopRules(input),
         };
         const { task } = yield* scheduledTasks
           .upsert(upsertInput)
@@ -3819,7 +3851,7 @@ const make = Effect.gen(function* () {
         : yield* resolveProjectTarget(
             parent,
             input.projectId,
-            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
+            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a CCode thread.",
           );
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
@@ -3975,7 +4007,9 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
-          ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+          ...(input.itemId === undefined
+            ? {}
+            : { textOffset: input.textOffset ?? 0, attachmentOffset: input.attachmentOffset ?? 0 }),
         })),
         newestFirst,
       );

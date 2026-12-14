@@ -6,12 +6,15 @@ import * as NodePath from "node:path";
 
 const serverDir = NodePath.resolve(import.meta.dirname, "..");
 const entry = "src/bin.ts";
-const packageDirs = [
-  serverDir,
-  ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
-    NodePath.resolve(serverDir, NodePath.dirname(file)),
-  ),
-];
+const stableServer = process.env.T3CODE_DEV_STABLE_SERVER === "1";
+const packageDirs = stableServer
+  ? []
+  : [
+      serverDir,
+      ...NodeFS.globSync("../../packages/*/package.json", { cwd: serverDir }).map((file) =>
+        NodePath.resolve(serverDir, NodePath.dirname(file)),
+      ),
+    ];
 
 let child: NodeChildProcess.ChildProcess | undefined;
 let startedAt = 0;
@@ -49,6 +52,10 @@ const start = () => {
       return;
     }
     if (restartPending) return start();
+    if (stableServer) {
+      process.exitCode = code ?? 1;
+      return;
+    }
     console.log(
       `[dev] '${entry}' exited (${signal ?? code}). Waiting for file changes before restarting...`,
     );

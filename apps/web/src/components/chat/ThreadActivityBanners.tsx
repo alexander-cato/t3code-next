@@ -122,7 +122,7 @@ export function childInputNowItem(
   };
 }
 
-/** The thread's goal, for the end of the timeline. */
+/** The thread's goal and the actions this provider supports. */
 export function goalNowItem(
   input: {
     readonly threadId: ThreadId;
@@ -148,7 +148,6 @@ export function goalNowItem(
       <Popover>
         <PopoverTrigger openOnHover render={<InlineButton />}>
           {presentation.title}
-          {presentation.usage === null ? null : ` · ${presentation.usage}`}
         </PopoverTrigger>
         <PopoverPopup
           side="top"
@@ -157,9 +156,15 @@ export function goalNowItem(
           aria-label={resolve(msg("Goal objective"))}
         >
           <p className="whitespace-pre-wrap wrap-anywhere text-sm">{presentation.objective}</p>
+          {presentation.usage ? (
+            <p className="mt-1.5 text-muted-foreground text-xs">{presentation.usage}</p>
+          ) : null}
         </PopoverPopup>
       </Popover>
     ),
+    meta: !input.goal.timeUsedSeconds
+      ? null
+      : formatDuration(input.goal.timeUsedSeconds * 1_000, resolve),
     description: presentation.objective,
     actions: controls.canClear ? (
       <>

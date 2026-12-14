@@ -85,18 +85,14 @@ export function modelFallbackBannerItem(
   {
     fallbackModelName,
     defaultProviderName,
-    defaultModelName,
     resetsAt,
     timestampFormat,
-    onUseDefault,
     onDismiss,
   }: {
     readonly fallbackModelName: string;
     readonly defaultProviderName: string;
-    readonly defaultModelName: string;
     readonly resetsAt: string | null;
     readonly timestampFormat: TimestampFormat;
-    readonly onUseDefault: () => void;
     readonly onDismiss: () => void;
   },
   resolve: MessageResolver = m,
@@ -119,11 +115,6 @@ export function modelFallbackBannerItem(
           }}`,
         )
       : resolve(msg`${{ provider: defaultProviderName }} is out of usage`),
-    actions: (
-      <Button size="xs" variant="ghost" onClick={onUseDefault}>
-        {resolve(msg`Use ${{ model: defaultModelName }}`)}
-      </Button>
-    ),
     dismissLabel: resolve(msg("Dismiss fallback model notice")),
     onDismiss,
   };

@@ -30,6 +30,7 @@ import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   liveAnswerPreview,
+  timelineReadTargets,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
@@ -2099,6 +2100,49 @@ describe("streaming v2 row projection", () => {
     } satisfies Parameters<typeof deriveMessagesTimelineRows>[0];
     return { ...source, timelineInput, timeline, input };
   }
+
+  it.each(["prompt", "notice with work"] as const)(
+    "keeps the silent completion readable after a %s",
+    (scenario) => {
+      const { input, visibleTurnItems } = fixture();
+      const [prompt, work, answer] = visibleTurnItems;
+      if (
+        prompt?.item.type !== "user_message" ||
+        !work ||
+        answer?.item.type !== "assistant_message"
+      )
+        throw new Error("Expected a completed turn");
+      const blank = { ...answer, item: { ...answer.item, text: " \n " } };
+      const notice = {
+        ...prompt,
+        item: {
+          ...prompt.item,
+          type: "notification" as const,
+          source: { kind: "subagent" as const },
+          outcome: "completed" as const,
+          summary: "Review finished",
+        },
+      };
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: scenario === "prompt" ? [prompt, blank] : [notice, work, blank],
+        optimisticMessages: [],
+      });
+      const rows = deriveMessagesTimelineRows({
+        ...input,
+        timelineEntries,
+        turnDiffSummaries: [],
+        isWorking: false,
+        runningRunId: null,
+        latestRun: null,
+      });
+      expect(rows.some((row) => row.kind === "message" && row.message.role === "assistant")).toBe(
+        false,
+      );
+      const target = timelineReadTargets(timelineEntries, rows).get(rows.at(-1)!.id);
+      expect(target?.receipt.itemId).toBe(answer.item.id);
+      expect(target?.start.itemId).toBe(scenario === "prompt" ? prompt.item.id : answer.item.id);
+    },
+  );
 
   function updateText(items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>, text: string) {
     return items.map((row) =>

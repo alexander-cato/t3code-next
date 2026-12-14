@@ -4,8 +4,8 @@ import {
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
-import { CalendarClockIcon, RadioIcon } from "lucide-react";
+import { useGT, useMessages } from "gt-react";
+import { CalendarClockIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -16,13 +16,12 @@ import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { BackgroundWorkPullRequestLink } from "../chat/BackgroundWorkDetails";
+import { restoreComposerActivityFocusOnRemoval } from "../chat/ComposerActivity";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Button } from "../ui/button";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 
-/** The schedules, webhooks and pull requests that wake an orchestrator; hidden without any. */
-export function OrchestratorListening({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const gt = useGT();
+export function useOrchestratorListening(threadRef: ScopedThreadRef) {
   const shells = useOrchestratorShells(threadRef);
   const schedules = useEnvironmentQuery(
     shells === null
@@ -34,42 +33,37 @@ export function OrchestratorListening({ threadRef }: { readonly threadRef: Scope
     tasks: schedules?.tasks ?? [],
     threads: shells ?? [],
   });
-  if (shells === null || subscriptions.length === 0) return null;
+  return { shells, subscriptions, timeZone: schedules?.timeZone };
+}
+
+export function OrchestratorSubscriptionList({
+  threadRef,
+  listening: { shells, subscriptions, timeZone },
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly listening: ReturnType<typeof useOrchestratorListening>;
+}) {
   return (
-    <Popover>
-      <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
-        <RadioIcon aria-hidden />
-        <span className="@max-lg:sr-only">
-          {gt({ context: "what wakes an orchestrator without the user" })`Listening`}
-        </span>
-        <span className="tabular-nums">{subscriptions.length}</span>
-      </PopoverTrigger>
-      <PopoverPopup align="end" width="md" padding="compact">
-        <p className="font-medium text-sm">
-          <T>Wakes this orchestrator</T>
-        </p>
-        <ul className="mt-2 grid max-h-72 gap-2 overflow-y-auto">
-          {subscriptions.map((subscription) => (
-            <SubscriptionRow
-              key={subscription.key}
-              threadRef={threadRef}
-              subscription={subscription}
-              timeZone={schedules?.timeZone}
-              watcherTitle={
-                subscription.kind === "pull-request" && subscription.threadId !== threadRef.threadId
-                  ? (shells.find((shell) => shell.id === subscription.threadId)?.title ?? null)
-                  : null
-              }
-            />
-          ))}
-        </ul>
-      </PopoverPopup>
-    </Popover>
+    <ul className="mt-1 grid max-h-32 gap-1.5 overflow-y-auto border-border/50 border-t px-1 pt-1.5">
+      {subscriptions.map((subscription) => (
+        <SubscriptionRow
+          key={subscription.key}
+          threadRef={threadRef}
+          subscription={subscription}
+          timeZone={timeZone}
+          watcherTitle={
+            subscription.kind === "pull-request" && subscription.threadId !== threadRef.threadId
+              ? (shells?.find((shell) => shell.id === subscription.threadId)?.title ?? null)
+              : null
+          }
+        />
+      ))}
+    </ul>
   );
 }
 
 function SubscriptionRow({
-  threadRef: { environmentId },
+  threadRef,
   subscription,
   timeZone,
   watcherTitle,
@@ -80,6 +74,7 @@ function SubscriptionRow({
   /** The agent that watches the pull request, when it is not the orchestrator. */
   readonly watcherTitle: string | null;
 }) {
+  const { environmentId } = threadRef;
   const gt = useGT();
   const messages = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -93,9 +88,9 @@ function SubscriptionRow({
   const [removing, setRemoving] = useState(false);
   const title = isTask
     ? subscription.task.title
-    : (subscription.pullRequest.snapshot?.title ??
-      `${subscription.pullRequest.repository}#${subscription.pullRequest.number}`);
+    : (subscription.pullRequest.snapshot?.title ?? subscription.pullRequest.repository);
   const remove = async () => {
+    if (removing) return;
     setRemoving(true);
     if (subscription.kind === "task") {
       await deleteTask({ environmentId, input: { id: subscription.task.id } });
@@ -109,7 +104,7 @@ function SubscriptionRow({
     setRemoving(false);
   };
   return (
-    <li className="flex items-start gap-2 text-sm">
+    <li ref={restoreComposerActivityFocusOnRemoval} className="flex items-start gap-2 text-xs">
       {isTask ? (
         <CalendarClockIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       ) : (
@@ -119,28 +114,43 @@ function SubscriptionRow({
         />
       )}
       <span className="grid min-w-0 flex-1">
-        <span dir="auto" className="truncate">
-          {title}
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          {subscription.kind === "pull-request" ? (
+            <span className="shrink-0">
+              <BackgroundWorkPullRequestLink
+                threadRef={threadRef}
+                pullRequest={{
+                  url: subscription.pullRequest.url,
+                  number: subscription.pullRequest.number,
+                  label: `#${subscription.pullRequest.number}`,
+                }}
+              />
+            </span>
+          ) : null}
+          <span dir="auto" className="min-w-0 truncate">
+            {title}
+          </span>
         </span>
-        <span className="text-muted-foreground text-xs">
-          {subscription.kind === "task"
-            ? scheduleLabel(
-                subscription.task.schedule,
-                timestampFormat,
-                timeZone,
-                subscription.task.nextRunAt,
-                messages,
-              )
-            : watcherTitle
-              ? gt`Changes to #${{ number: String(subscription.pullRequest.number) }}, watched by ${{ agent: watcherTitle }}`
-              : gt`Changes to pull request #${{ number: String(subscription.pullRequest.number) }}`}
-        </span>
+        {subscription.kind === "task" || watcherTitle !== null ? (
+          <span dir="auto" className="truncate text-muted-foreground">
+            {subscription.kind === "task"
+              ? scheduleLabel(
+                  subscription.task.schedule,
+                  timestampFormat,
+                  timeZone,
+                  subscription.task.nextRunAt,
+                  messages,
+                )
+              : watcherTitle}
+          </span>
+        ) : null}
       </span>
       {(isTask ? canDelete : canWatch) ? (
         <Button
+          ref={restoreComposerActivityFocusOnRemoval}
           size="xs"
           variant="ghost"
-          disabled={removing}
+          aria-disabled={removing}
           aria-label={gt`Stop listening to ${{ title }}`}
           onClick={() => void remove()}
         >

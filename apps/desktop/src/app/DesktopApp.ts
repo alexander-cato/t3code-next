@@ -271,7 +271,7 @@ const startLocalBackend = Effect.gen(function* () {
       return false;
     }
     yield* dialog.showErrorBox(
-      m(msg("This T3 home is unavailable")),
+      m(msg("This CCode home is unavailable")),
       DesktopHomeOwner.homeOwnedMessage(owner),
     );
     yield* (yield* ElectronApp.ElectronApp).quit;

@@ -135,7 +135,7 @@ export type PromptLinkError =
 function englishPromptLinkError(error: PromptLinkError): string {
   switch (error) {
     case "prompt-too-long":
-      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so T3 Code did not open it.`;
+      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so CCode did not open it.`;
     case "prompt-only-hidden":
       return "This prompt had only hidden characters, so it may be malicious. CCode did not open it.";
     case "unreadable-pull-request":
