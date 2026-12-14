@@ -755,7 +755,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
   {},
 ) {}
 const LOST_BACKGROUND =
-  "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
+  "CCode lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
 const ACTIVE_CHECK_TIMEOUT = "5 seconds";
@@ -2609,7 +2609,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(state, {
         status: "failed",
         failure: makeProviderFailure({
-          message: "OpenCode is waiting on a request T3 Code couldn't answer.",
+          message: "OpenCode is waiting on a request CCode couldn't answer.",
           class: "provider_error",
         }),
       });
@@ -2867,7 +2867,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* finishTurn(asker, {
         status: "failed",
         failure: makeProviderFailure({
-          message: `OpenCode asked for ${mapped.unsupported}, which T3 Code can't show. The question was declined.`,
+          message: `OpenCode asked for ${mapped.unsupported}, which CCode can't show. The question was declined.`,
           class: "provider_error",
         }),
       });
@@ -3922,7 +3922,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                       status: "failed",
                       failure: makeProviderFailure({
                         message:
-                          "OpenCode ended the turn with an error while T3 Code was reconnecting.",
+                          "OpenCode ended the turn with an error while CCode was reconnecting.",
                         class: "provider_error",
                       }),
                     }
@@ -4460,8 +4460,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (operation === "fork" || prompt === undefined) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: OPENCODE_PROVIDER,
-            detail:
-              "T3 Code could not locate the exact turn boundary in this OpenCode conversation.",
+            detail: "CCode could not locate the exact turn boundary in this OpenCode conversation.",
           });
         }
       }
@@ -5107,7 +5106,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                         : {
                             status: "failed",
                             failure: makeProviderFailure({
-                              message: "T3 Code couldn't confirm how the OpenCode command ended.",
+                              message: "CCode couldn't confirm how the OpenCode command ended.",
                               class: "provider_error",
                             }),
                           },

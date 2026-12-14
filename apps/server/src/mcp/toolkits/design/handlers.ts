@@ -36,7 +36,7 @@ const targetProject = Effect.fn("DesignToolkit.targetProject")(function* (
   if (shell === null) {
     return yield* new OrchestratorMcpFailure({
       code: "target_required",
-      message: "Pass projectId: this MCP client is not running inside a T3 thread.",
+      message: "Pass projectId: this MCP client is not running inside a CCode thread.",
     });
   }
   return shell.projectId;

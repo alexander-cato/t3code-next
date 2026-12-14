@@ -9,9 +9,10 @@ import {
   TurnItemId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { DateTime } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { mFallback } from "gt-i18n";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
   arrangeOrchestrators,
@@ -24,6 +25,8 @@ import {
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
   orchestratorHubChats,
+  orchestratorNeedsYouCount,
+  orchestratorNeedsYouRequestCount,
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityPreview,
   orchestratorsFromThreads,
@@ -31,6 +34,7 @@ import {
   type ProjectStanding,
   type ProjectWait,
   projectRowStatus,
+  projectWaitingExactLabel,
   projectWaitingLabel,
   taskChipStage,
   taskChipStageColor,
@@ -692,26 +696,35 @@ it("tells running work from waits and the user's turn on a project row", () => {
   expect(isChatRunning(nativeSubagent)).toBe(true);
   expect(isChatRunning(running)).toBe(true);
 
-  expect(projectRowStatus(standing({ working: [awaitingMerge] }), null)).toEqual({
+  const viewer = { canWriteSourceControl: false };
+  expect(projectRowStatus(standing({ working: [awaitingMerge] }), null, viewer)).toEqual({
     kind: "waiting",
     count: 1,
     wait: 3,
   });
   expect(
-    projectRowStatus(standing({ working: [awaitingMerge, running] }), {
-      shell: delegated,
-      unread: false,
-    }),
+    projectRowStatus(
+      standing({ working: [awaitingMerge, running] }),
+      {
+        shell: delegated,
+        unread: false,
+      },
+      viewer,
+    ),
   ).toEqual({ kind: "working", count: 2 });
   // An orchestrator that ended its turn with a question in prose has nothing structured to show.
   expect(
-    projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done, unread: true }),
+    projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done, unread: true }, viewer),
   ).toEqual({ kind: "idle", count: 1 });
   expect(
-    projectRowStatus(standing({ working: [running], idle: [done] }), {
-      shell: asked,
-      unread: false,
-    }),
+    projectRowStatus(
+      standing({ working: [running], idle: [done] }),
+      {
+        shell: asked,
+        unread: false,
+      },
+      viewer,
+    ),
   ).toEqual({ kind: "needs-you", count: 1 });
   expect(
     projectRowStatus(
@@ -726,16 +739,314 @@ it("tells running work from waits and the user's turn on a project row", () => {
         shell: { ...asked, id: ThreadId.make("orchestrator:release"), pendingDecisionCount: 3 },
         unread: false,
       },
+      viewer,
     ),
-  ).toEqual({ kind: "needs-you", count: 6 });
-  expect(projectRowStatus(standing({}), { shell: done, unread: false })).toEqual({
+    // Each chat's open question counts beside its decision cards: 1, 1 + 2 and 1 + 3.
+  ).toEqual({ kind: "needs-you", count: 8 });
+  expect(projectRowStatus(standing({}), { shell: done, unread: false }, viewer)).toEqual({
     kind: "quiet",
     activeAt: "2026-12-01T00:00:00.000Z",
   });
 
+  // A parked agent's workflow run waits on the viewer only when they may approve it, as in the Hub.
+  const approvable = {
+    ...awaitingMerge,
+    id: ThreadId.make("approvable"),
+    pullRequests: [
+      {
+        ...gated.pullRequests[0]!,
+        watch: { ...gated.pullRequests[0]!.watch, viewerCanApproveWorkflows: true },
+      },
+    ],
+  } satisfies EnvironmentThreadShell;
+  const approver = { canWriteSourceControl: true };
+  expect(projectRowStatus(standing({ working: [approvable] }), null, approver)).toEqual({
+    kind: "needs-you",
+    count: 1,
+  });
+  expect(
+    orchestratorHubChats(standing({ working: [approvable] }), null, true)["needs-you"],
+  ).toEqual([approvable]);
+  expect(projectRowStatus(standing({ working: [approvable] }), null, viewer)).toEqual({
+    kind: "waiting",
+    count: 1,
+    wait: 4,
+  });
+  expect(orchestratorHubChats(standing({ working: [approvable] }), null, false).working).toEqual([
+    approvable,
+  ]);
+  // A scheduled wake alone makes the project wait; a chat's own wait says more.
+  // Local times, so "today" holds in every time zone.
+  const local = (day: number, hour: number, minute = 0) =>
+    DateTime.formatIso(
+      DateTime.makeZonedUnsafe(
+        { year: 2026, month: 12, day, hour, minute },
+        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+      ),
+    );
+  const wakeAt = local(1, 12);
   const label = (wait: ProjectWait, count = 1) =>
     projectWaitingLabel({ kind: "waiting", count, wait }, mFallback);
   expect(label(3)).toBe("Waiting on #3");
   expect(label("ci")).toBe("Waiting on CI");
   expect(label("other", 2)).toBe("2 waiting");
+  vi.setSystemTime(local(1, 9));
+  try {
+    expect(
+      projectRowStatus(
+        standing({}),
+        { shell: done, unread: false },
+        { ...viewer, nextWakeAt: wakeAt },
+      ),
+    ).toEqual({ kind: "waiting", count: 1, wait: { wakeAt } });
+    expect(
+      projectRowStatus(standing({ working: [awaitingMerge] }), null, {
+        ...viewer,
+        nextWakeAt: wakeAt,
+      }),
+    ).toEqual({ kind: "waiting", count: 1, wait: 3 });
+    expect(
+      projectRowStatus(
+        standing({}),
+        { shell: done, unread: true },
+        { ...viewer, nextWakeAt: wakeAt },
+      ),
+    ).toEqual({ kind: "idle", count: 1 });
+    expect(
+      projectRowStatus(
+        standing({}),
+        { shell: done, unread: false },
+        { ...viewer, nextWakeAt: local(1, 8) },
+      ),
+    ).toEqual({ kind: "quiet", activeAt: "2026-12-01T00:00:00.000Z" });
+
+    const today = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    const laterDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+    const nextWeek = local(4, 12);
+    expect(label({ wakeAt })).toBe(
+      `Wakes ${today.format(DateTime.toDate(DateTime.makeUnsafe(wakeAt)))}`,
+    );
+    expect(label({ wakeAt: nextWeek })).toBe(
+      `Wakes ${laterDay.format(DateTime.toDate(DateTime.makeUnsafe(nextWeek)))}`,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("sums up the Hub on a project row: snoozes, stopped agents and request counts", () => {
+  const shell = (name: string, patch: Partial<typeof v2ThreadShell> = {}, relayed = false) =>
+    presentThreadShell(
+      environmentId,
+      {
+        ...v2ThreadShell,
+        id: ThreadId.make(name),
+        projectId,
+        latestRunId: RunId.make(name),
+        status: "completed",
+        ...patch,
+      },
+      relayed ? "approval" : null,
+    );
+  const at = "2026-12-01T00:00:00.000Z";
+  const pullRequest = (
+    watch: Partial<NonNullable<ThreadPullRequestLink["watch"]>>,
+  ): Partial<typeof v2ThreadShell> => ({
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "acme/app",
+        number: 7,
+        url: "https://github.com/acme/app/pull/7",
+        source: "created",
+        linkedAt: at,
+        stack: null,
+        snapshot: null,
+        watch: {
+          startedAt: at,
+          headSha: "abcdef",
+          failedChecks: [],
+          passed: false,
+          passedChecks: [],
+          remarksThrough: at,
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+          checksPending: false,
+          ...watch,
+        },
+      },
+    ],
+  });
+  const request = (
+    id: string,
+    kind: "command" | "user_input",
+    decision = false,
+  ): Partial<typeof v2ThreadShell> => ({
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make(id),
+      kind,
+      createdAt: v2Now,
+      ...(decision ? { orchestratorDecision: true as const } : {}),
+    },
+  });
+  const row = (
+    workers: ReadonlyArray<EnvironmentThreadShell>,
+    own: EnvironmentThreadShell | null = null,
+    unread = false,
+  ) => {
+    const standing = projectStandings(workers, new Map()).get(
+      projectStandingKey({ environmentId, projectId }),
+    );
+    const hub = orchestratorHubChats(standing, own, true);
+    return {
+      row: projectRowStatus(standing, own === null ? null : { shell: own, unread }, {
+        canWriteSourceControl: true,
+      }),
+      hub: Object.fromEntries(Object.entries(hub).map(([state, chats]) => [state, chats.length])),
+    };
+  };
+  const hub = (counts: Partial<Record<keyof ProjectStanding["chats"], number>>) => ({
+    "needs-you": 0,
+    working: 0,
+    failed: 0,
+    idle: 0,
+    ...counts,
+  });
+
+  // A snoozed orchestrator chat leaves the Hub, and the row with it.
+  const snoozed = {
+    snoozedUntil: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+    snoozedAt: v2Now,
+  };
+  expect(row([], shell("orchestrator:own", { ...request("q", "user_input"), ...snoozed }))).toEqual(
+    {
+      row: null,
+      hub: hub({}),
+    },
+  );
+
+  // An agent that stopped while its pull request waits shows the wait, never Working or To check.
+  expect(row([shell("ci", pullRequest({ checksPending: true }))])).toEqual({
+    row: { kind: "waiting", count: 1, wait: "ci" },
+    hub: hub({ working: 1 }),
+  });
+  expect(row([shell("merge", pullRequest({ until: "merged" }))])).toEqual({
+    row: { kind: "waiting", count: 1, wait: 7 },
+    hub: hub({ working: 1 }),
+  });
+  expect(row([shell("red", pullRequest({ failedChecks: ["lint"] }))])).toEqual({
+    row: { kind: "failed", count: 1 },
+    hub: hub({ failed: 1 }),
+  });
+  // So does the orchestrator's own pull request; its live turn still reads as working.
+  expect(row([], shell("orchestrator:own", pullRequest({ checksPending: true })))).toEqual({
+    row: { kind: "waiting", count: 1, wait: "ci" },
+    hub: hub({ working: 1 }),
+  });
+  expect(row([], shell("orchestrator:own", { status: "running" })).row).toEqual({
+    kind: "working",
+    count: 1,
+  });
+  // Its pull request's failed checks fail it, even while it watches that pull request.
+  const watching = {
+    pendingBackgroundTasks: [
+      {
+        kind: "monitor",
+        taskId: "pull-request-watch:github.com/acme/app#7",
+        awaited: true,
+        pullRequest: { number: 7, url: "https://github.com/acme/app/pull/7" },
+      },
+    ],
+  } satisfies Partial<typeof v2ThreadShell>;
+  for (const extra of [{}, watching]) {
+    expect(
+      row([], shell("orchestrator:own", { ...pullRequest({ failedChecks: ["lint"] }), ...extra })),
+    ).toEqual({ row: { kind: "failed", count: 1 }, hub: hub({ failed: 1 }) });
+    // An unread finished turn comes first, watched or not.
+    expect(
+      row(
+        [],
+        shell("orchestrator:own", { ...pullRequest({ checksPending: true }), ...extra }),
+        true,
+      ).row,
+    ).toEqual({ kind: "idle", count: 1 });
+  }
+  // A turn held on the user's answer is not running work.
+  const held = shell("held", { status: "running", ...request("a", "command") });
+  expect(isChatRunning(held)).toBe(false);
+  expect(isChatRunning(shell("async", { status: "running", ...request("q", "user_input") }))).toBe(
+    false,
+  );
+  expect(
+    isChatRunning(
+      shell("async", {
+        status: "running",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("q"),
+          kind: "user_input",
+          createdAt: v2Now,
+          blocking: false,
+        },
+      }),
+    ),
+  ).toBe(true);
+  // An environment-link card still needs the user, but the agent keeps working.
+  const linking = shell("linking", {
+    status: "running",
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("turn-item:link-request:linking:session:vps"),
+      kind: "user_input",
+      createdAt: v2Now,
+      blocking: true,
+      userOnly: true,
+    },
+  });
+  expect(isChatRunning(linking)).toBe(true);
+  expect(row([linking]).row).toEqual({ kind: "needs-you", count: 1 });
+
+  // Requests: decision cards beside the approval or question the shell surfaces, never twice.
+  const decisions = { ...request("d", "user_input", true), pendingDecisionCount: 2 };
+  const mixed = { ...request("a", "command"), pendingDecisionCount: 1 };
+  expect(row([shell("decisions", decisions)]).row).toEqual({ kind: "needs-you", count: 2 });
+  expect(row([shell("mixed", mixed)]).row).toEqual({ kind: "needs-you", count: 2 });
+  expect(row([], shell("orchestrator:own", mixed)).row).toEqual({ kind: "needs-you", count: 2 });
+  const relayed = shell("orchestrator:own", {}, true);
+  expect(row([], relayed).row).toEqual({ kind: "needs-you", count: 1 });
+  expect(orchestratorNeedsYouRequestCount([shell("mixed", mixed), relayed])).toBe(3);
+  expect(orchestratorNeedsYouCount(2, mFallback, 1)).toBe("2 requests need you");
+  expect(orchestratorNeedsYouCount(2, mFallback, 2)).toBe("2 chats need you");
+
+  // A later day's wake names its full day and time for a tooltip and screen readers, and its
+  // time where the row has room.
+  const local = (day: number, hour: number, minute = 0) =>
+    DateTime.formatIso(
+      DateTime.makeZonedUnsafe(
+        { year: 2026, month: 12, day, hour, minute },
+        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+      ),
+    );
+  vi.setSystemTime(local(1, 9));
+  try {
+    const later = local(4, 15, 30);
+    const status = { kind: "waiting", count: 1, wait: { wakeAt: later } } as const;
+    const format = (options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat(undefined, options).format(
+        DateTime.toDate(DateTime.makeUnsafe(later)),
+      );
+    expect(projectWaitingExactLabel(status, mFallback)).toBe(
+      `Wakes ${format({ dateStyle: "full", timeStyle: "short" })}`,
+    );
+    expect(projectWaitingLabel(status, mFallback, "dated")).toBe(
+      `Wakes ${format({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
+    );
+    expect(
+      projectWaitingExactLabel(
+        { kind: "waiting", count: 1, wait: { wakeAt: local(1, 12) } },
+        mFallback,
+      ),
+    ).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

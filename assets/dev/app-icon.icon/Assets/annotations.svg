@@ -10,27 +10,29 @@
 
   <g stroke="#DDF7FF" stroke-linecap="round" stroke-linejoin="round">
     <g opacity="0.9" stroke-width="0.44">
-      <path d="M15.5309 31V25.6M64.3309 31V25.6M68.1653 31V25.6M107.365 31V25.6"/>
-      <path d="M16.9 27.2H62.96" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M69.54 27.2H105.99" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M33.4509 97.3V103M46.4109 97.3V103M65.3653 97.3V103M109.925 97.3V103"/>
-      <path d="M34.82 101.1H45.04" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M66.74 101.1H108.55" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M10.2 37H6.1M10.2 47.6H6.1M10.2 93H6.1"/>
-      <path d="M7.9 38.4V46.2" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M7.9 49V91.6" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M19.19 31V25.6M59.808 31V25.6M68.19 31V25.6M108.808 31V25.6"/>
+      <path d="M20.56 27.2H58.44" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M69.56 27.2H107.44" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M19.19 97.3V103M31.19 97.3V103M80.19 85V103M102.19 85V103"/>
+      <path d="M20.56 101.1H29.82" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M81.56 101.1H100.82" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M14.2 37H6.1M14.2 49H6.1M14.2 82H6.1"/>
+      <path d="M7.9 38.4V47.6" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M7.9 50.4V80.6" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
     </g>
 
     <g opacity="0.58" stroke-width="0.34">
-      <path d="M12.5 35.1H66.8M39.9309 94.8V44.5M64.3309 34.2V49.9M68.1653 34.2V49.9" stroke-dasharray="1.6 1.6"/>
-      <path d="M65.3653 65.2H109.925M87.2 32.7V98.2" stroke-dasharray="1.2 2"/>
-      <circle cx="87.2" cy="65.2" r="20.8"/>
-      <circle cx="87.2" cy="65.2" r="1.1"/>
+      <path d="M12.5 65.5H66.5M42.19 33V98" stroke-dasharray="1.6 1.6"/>
+      <ellipse cx="42.19" cy="65.5" rx="23" ry="28.5" stroke-dasharray="1.6 1.6"/>
+      <path d="M68.19 65.5H114.2M91.19 33V98" stroke-dasharray="1.2 2"/>
+      <ellipse cx="91.19" cy="65.5" rx="11" ry="16.5"/>
+      <circle cx="42.19" cy="65.5" r="1.1"/>
+      <circle cx="91.19" cy="65.5" r="1.1"/>
     </g>
 
     <g opacity="0.76" stroke-width="0.4">
       <path d="M24 20V24M22 22H26M101 17V21M99 19H103M114 106V110M112 108H116"/>
-      <path d="M54 107L57 110M57 107L54 110M16 74L19 77M19 74L16 77"/>
+      <path d="M54 107L57 110M57 107L54 110M114 74L117 77M117 74L114 77"/>
       <path d="M74 22H82M78 18V26" stroke-dasharray="0.7 1.1"/>
     </g>
   </g>

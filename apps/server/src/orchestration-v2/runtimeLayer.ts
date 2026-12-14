@@ -70,6 +70,7 @@ import * as OrchestratorBriefs from "../orchestrators/OrchestratorBriefs.ts";
 import * as OrchestratorService from "../orchestrators/OrchestratorService.ts";
 import * as OrchestratorStore from "../orchestrators/OrchestratorStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ScheduledTaskTurnNote from "../scheduledTasks/ScheduledTaskTurnNote.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -200,6 +201,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorStoreProvided,
+      ScheduledTaskTurnNote.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -354,6 +356,16 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+      layerManagedProjectFoldersProvided,
+      layerSecretRequestsProvided,
+    ),
+  ),
+);
 const layerOrchestratorServiceProvided = Layer.merge(
   OrchestratorService.layer,
   OrchestratorBriefs.layer,
@@ -363,6 +375,7 @@ const layerOrchestratorServiceProvided = Layer.merge(
       layerOrchestratorStoreProvided,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
+      layerScheduledTaskProvided,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
@@ -372,16 +385,6 @@ const layerProjectOrchestratorProvisioning = OrchestratorService.layerProvisionP
       layerOrchestratorServiceProvided,
       ProjectStore.layer,
       OrchestrationEventStore.layer,
-    ),
-  ),
-);
-const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerThreadLaunchProvided,
-      layerThreadManagementProvided,
-      layerManagedProjectFoldersProvided,
-      layerSecretRequestsProvided,
     ),
   ),
 );

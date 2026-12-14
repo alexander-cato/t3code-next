@@ -13,6 +13,8 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOrchestratorArrangement } from "../../state/orchestrators";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { AgentElapsed } from "../chat/AgentElapsed";
+import { restoreComposerActivityFocusOnRemoval } from "../chat/ComposerActivity";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
 import { ChatTaskStage } from "./TaskStage";
 
@@ -32,7 +34,7 @@ export function OrchestratorActivity({
       {entries.map(({ chat, status }) => {
         const ref = scopeThreadRef(hostRef.environmentId, chat.id);
         return (
-          <li key={chat.id}>
+          <li key={chat.id} ref={restoreComposerActivityFocusOnRemoval}>
             <ActivityRow
               hostRef={hostRef}
               threadRef={ref}
@@ -90,6 +92,14 @@ function ActivityRow({
       <span className="max-w-1/2 wrap-anywhere text-end text-muted-foreground">
         {orchestratorChatStatusLabel(status, messages)}
       </span>
+      {status.phase === "working" &&
+      chat.latestRun?.status === "running" &&
+      chat.latestRun.startedAt ? (
+        <AgentElapsed
+          agent={{ status: "running", startedAt: chat.latestRun.startedAt, completedAt: null }}
+          compact
+        />
+      ) : null}
       <ChevronRightIcon
         aria-hidden
         className="size-3 shrink-0 text-muted-foreground rtl:rotate-180"

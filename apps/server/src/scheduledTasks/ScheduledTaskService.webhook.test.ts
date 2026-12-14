@@ -715,6 +715,111 @@ it.effect("recovers a persisted coalescing window after restarting the service",
   );
 });
 
+it.effect.each([false, true])(
+  "replays a webhook interrupted by shutdown without counting a failure (coalesced: %s)",
+  (coalesced) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const gate = yield* Deferred.make<void>();
+      const interruptedWorkers = new Map<string, Effect.Effect<void>>();
+      const { task, message } = yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            const { task } = yield* service.upsert(
+              yield* webhookTaskInput({
+                maxConsecutiveFailures: 1,
+                schedule: coalesced
+                  ? {
+                      type: "webhook",
+                      dedupe: {
+                        coalesceKey: "{{headers.content-type}}",
+                        coalesceWindowSeconds: 10,
+                      },
+                    }
+                  : { type: "webhook", dedupe: { replayKey: "{{headers.delivery-id}}" } },
+              }),
+            );
+            assert.equal(
+              (yield* service.triggerWebhook(
+                requestFor(task, {
+                  headers: { "content-type": "application/json", "delivery-id": "same-delivery" },
+                }),
+              ))._tag,
+              "accepted",
+            );
+            if (coalesced) {
+              yield* TestClock.adjust("10 seconds");
+              yield* interruptedWorkers.get("webhook-coalescing")!;
+            }
+            const launched = yield* Queue.take(launches);
+            return { task, message: launched.initialMessage };
+          }),
+        { sql, workers: interruptedWorkers, gate },
+      );
+
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            const recovered = yield* service.find(task.id);
+            assert.isTrue(recovered?.enabled);
+            assert.equal(recovered?.runCount, 0);
+            assert.lengthOf((yield* service.listRuns({ id: task.id })).runs, 0);
+            yield* workers.get("webhook-coalescing")!;
+            const replay = yield* Queue.take(launches);
+            assert.equal(replay.initialMessage?.messageId, message?.messageId);
+            if (!coalesced) assert.equal(replay.initialMessage?.text, message?.text);
+          }),
+        { sql, workers },
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a waiting immediate worker sends the current prompt after same-ID redelivery", () =>
+  Effect.gen(function* () {
+    const release = yield* Deferred.make<void>();
+    yield* withService(
+      ({ service, sql, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(yield* webhookTaskInput({ prompt: "{{body}}" }));
+          const request = (bodyText: string) =>
+            requestFor(task, { bodyText, body: new TextEncoder().encode(bodyText) });
+          yield* service.triggerWebhook(request("hold the permit"));
+          yield* Queue.take(launches);
+
+          const relayDeliveryId = "redelivered";
+          const first = yield* service.triggerWebhook({
+            ...request("first payload"),
+            relayDeliveryId,
+          });
+          assert.equal(first._tag === "accepted" && first.outcome, "accepted");
+          // Model the pending worker's atomic release of a failed attempt while
+          // the original immediate worker still waits to inspect its row.
+          yield* sql.withTransaction(
+            sql`DELETE FROM scheduled_task_webhook_pending
+                WHERE delivery_id = ${`delivery:relay:${relayDeliveryId}`}`.pipe(
+              Effect.andThen(sql`DELETE FROM scheduled_task_webhook_relay_deliveries
+                WHERE relay_delivery_id = ${relayDeliveryId}`),
+            ),
+          );
+          const retry = yield* service.triggerWebhook({
+            ...request("replacement payload"),
+            relayDeliveryId,
+          });
+          assert.equal(retry._tag === "accepted" && retry.outcome, "accepted");
+          yield* Deferred.succeed(release, undefined);
+          const sent = yield* Queue.take(launches);
+          assert.include(sent.initialMessage?.text, "replacement payload");
+        }),
+      {
+        gateForTask: (input) =>
+          input.initialMessage?.text.includes("hold the permit") ? release : undefined,
+        workers: new Map(),
+      },
+    );
+  }),
+);
+
 it.effect("queue-full deliveries release replay keys so a later retry runs", () =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();

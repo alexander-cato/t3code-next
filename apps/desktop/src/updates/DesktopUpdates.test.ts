@@ -97,7 +97,7 @@ describe("DesktopUpdates", () => {
         assert.equal(unchangedState.status, "downloaded");
         assert.equal(unchangedState.downloadedVersion, "1.2.4");
         assert.deepEqual(unchangedState.releaseNotes, [
-          { version: "1.2.4", items: ["queued update"], totalItems: 1 },
+          { version: "1.2.4", items: ["Queued update"], totalItems: 1 },
         ]);
         assert.equal(unchangedState.omittedReleaseCount, 0);
 
@@ -140,7 +140,7 @@ describe("DesktopUpdates", () => {
         assert.equal(state.availableVersion, "1.2.4");
         assert.equal(state.downloadedVersion, "1.2.4");
         assert.deepEqual(state.releaseNotes, [
-          { version: "1.2.4", items: ["queued update"], totalItems: 1 },
+          { version: "1.2.4", items: ["Queued update"], totalItems: 1 },
         ]);
         assert.equal(state.omittedReleaseCount, 0);
         assert.equal(state.downloadPercent, 100);
@@ -369,33 +369,44 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("installs the retained download when a stale feed offers an older release", () => {
-    let published: string | null = "1.2.5";
-    let installedVersion: string | null | undefined;
-    const harness = makeHarness({
-      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
-      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.5" })),
-      quitAndInstall: Effect.sync(() => {
-        installedVersion = harness.sentStates.at(-1)?.downloadedVersion;
-      }),
-    });
+  it.effect.each([
+    { exact: true, offered: "1.2.6" },
+    { exact: false, offered: "1.2.4" },
+  ])(
+    "keeps the prepared build when the feed offers $offered (exact: $exact)",
+    ({ exact, offered }) => {
+      let published: string | null = "1.2.5";
+      let installedVersion: string | null | undefined;
+      const harness = makeHarness({
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", { version: published }),
+        ),
+        downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.5" })),
+        quitAndInstall: Effect.sync(() => {
+          installedVersion = harness.sentStates.at(-1)?.downloadedVersion;
+        }),
+      });
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        yield* updates.check("poll");
-        yield* updates.download;
-        yield* flushCallbacks;
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("poll");
+          yield* updates.download;
+          yield* flushCallbacks;
 
-        published = "1.2.4";
-        const result = yield* updates.installPrepared("1.2.5");
-        assert.isTrue(result.accepted);
-        assert.equal(harness.downloadCount(), 1);
-        assert.equal(installedVersion, "1.2.5");
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          published = offered;
+          const result = yield* updates.installPrepared(
+            "1.2.5",
+            exact ? { exact: true } : undefined,
+          );
+          assert.isTrue(result.accepted);
+          assert.equal(harness.downloadCount(), 1);
+          assert.equal(installedVersion, "1.2.5");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {
@@ -737,7 +748,7 @@ describe("describeUpdateErrorCause", () => {
 });
 
 describe("DesktopUpdates under a managed policy", () => {
-  const message = "Example Corp manages T3 Code updates.";
+  const message = "Example Corp manages CCode updates.";
   const managed = (
     policy: Partial<DesktopUpdatePolicy.UpdatePolicy>,
   ): DesktopUpdatePolicy.UpdatePolicy => ({
@@ -865,8 +876,10 @@ describe("DesktopUpdates under a managed policy", () => {
           }),
         ),
       });
+      const fetchedPaths: string[] = [];
       const fetch: typeof globalThis.fetch = async (request) => {
         const { pathname } = new URL(String(request));
+        fetchedPaths.push(pathname);
         if (pathname.endsWith("/releases")) {
           return Response.json([
             {
@@ -877,12 +890,96 @@ describe("DesktopUpdates under a managed policy", () => {
             },
           ]);
         }
+        if (pathname.endsWith("/pulls")) {
+          return Response.json([
+            {
+              number: 160,
+              title: "feat(web): add a template gallery",
+              merged_at: "2026-12-09T12:00:00.000Z",
+            },
+            {
+              number: 161,
+              title: "fix(web): repair the sidebar",
+              merged_at: "2026-12-09T13:00:00.000Z",
+            },
+            {
+              number: 179,
+              title: "perf(release): package nightly builds alongside main CI",
+              merged_at: "2026-12-13T13:17:18.000Z",
+            },
+            {
+              number: 162,
+              title: "docs: refresh the contributor guide",
+              merged_at: "2026-12-09T14:00:00.000Z",
+            },
+          ]);
+        }
         if (pathname.endsWith(`${installedSource}...v${offeredVersion}`)) {
           return Response.json({
             status: "ahead",
-            total_commits: 1,
+            total_commits: 12,
             commits: [
-              { sha: "b".repeat(40), parents: [{}], commit: { message: "New stable fix" } },
+              {
+                sha: "a".repeat(40),
+                parents: [{}],
+                commit: { message: "feat(web): first gallery pass" },
+              },
+              {
+                sha: "b".repeat(40),
+                parents: [{}],
+                commit: { message: "feat(web): polish gallery cards" },
+              },
+              {
+                sha: "c".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #160 from example/gallery" },
+              },
+              {
+                sha: "d".repeat(40),
+                parents: [{}],
+                // An upstream squash-merge number; it must never be resolved here.
+                commit: { message: "feat(upstream): polish remote media (#9999)" },
+              },
+              {
+                sha: "e".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "chore(sync): merge v0.1.16-nightly.2" },
+              },
+              {
+                sha: "f".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(web): tighten the sidebar rows" },
+              },
+              {
+                sha: "9".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #161 from example/sidebar" },
+              },
+              {
+                sha: "8".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #162 from example/docs" },
+              },
+              {
+                sha: "1".repeat(40),
+                parents: [{}, {}],
+                commit: { message: "Merge pull request #179 from example/parallel-nightly" },
+              },
+              {
+                sha: "2".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(scripts): share the check budget" },
+              },
+              {
+                sha: "3".repeat(40),
+                parents: [{}],
+                commit: { message: "fix(test): repair nightly fixtures" },
+              },
+              {
+                sha: "7".repeat(40),
+                parents: [{}],
+                commit: { message: "perf: direct housekeeping" },
+              },
             ],
           });
         }
@@ -903,7 +1000,21 @@ describe("DesktopUpdates under a managed policy", () => {
             Effect.map(Option.getOrThrow),
           );
           assert.equal(finished.releaseNotesStatus, undefined);
-          assert.deepEqual(finished.releaseNotes[0]?.items, ["New stable fix"]);
+          assert.deepEqual(finished.releaseNotes[0]?.items, [
+            "Direct housekeeping",
+            "Repair the sidebar",
+            "Add a template gallery",
+          ]);
+          assert.deepEqual(finished.releaseNotes[0]?.sections, [
+            { kind: "new", items: ["Add a template gallery"] },
+            { kind: "fixes", items: ["Repair the sidebar"] },
+            { kind: "performance", items: ["Direct housekeeping"] },
+          ]);
+          // Upstream squash-merge numbers in the range must not hit the fork's PR API.
+          assert.deepEqual(
+            fetchedPaths.filter((pathname) => /\/pulls\/\d+/.test(pathname)),
+            [],
+          );
         }),
       ).pipe(Effect.provide(harness.layer));
     },

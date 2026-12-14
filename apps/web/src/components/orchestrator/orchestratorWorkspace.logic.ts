@@ -1,4 +1,5 @@
 import {
+  chatNeedsYouRequestCount,
   ownThreadPullRequests,
   type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -97,7 +98,7 @@ export function partitionOrchestratorChats(
       const owned = isAgent(chat);
       allCount += 1;
       if (owned) agentsCount += 1;
-      if (state === "needs-you") needsYouCount += Math.max(1, chat.pendingDecisionCount ?? 0);
+      if (state === "needs-you") needsYouCount += chatNeedsYouRequestCount(chat);
 
       if (filter === "needs-you" && state !== "needs-you") continue;
       if (owned) {

@@ -15,6 +15,7 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
+  scheduleLabel,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
 
@@ -77,6 +78,18 @@ const tasks = [first, second, third, other, sameIdElsewhere].map((project, index
   environmentId: project.environmentId,
   projectId: project.id,
 }));
+
+it.each([
+  [86_400_000, "Every 24 hours"],
+  [3_600_000, "Every 1 hour"],
+  [3_600_001, "Every 3600.001 sec"],
+  [5_400_000, "Every 90 min"],
+  [45_000, "Every 45 sec"],
+])("shows the exact interval of %i milliseconds", (everyMs, label) => {
+  expect(
+    scheduleLabel({ type: "interval", everyMs }, "locale", undefined, null, undefined, "en"),
+  ).toBe(label);
+});
 
 describe("scheduled task settings scope", () => {
   it.each<{ search: SettingsScopeSearch; expected: string[] }>([

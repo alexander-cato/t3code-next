@@ -55,6 +55,7 @@ interface UpdateEverythingDialogProps {
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
   readonly onConfirm: () => void;
+  readonly onIdleInstall?: () => void;
   /** Overrides the "Update N machines?" title, for an update-track switch. */
   readonly title?: string;
   readonly confirmLabel?: string;
@@ -107,6 +108,7 @@ function UpdateEverythingDialogContent({
   rows,
   restarts,
   onConfirm,
+  onIdleInstall,
   cancelRef,
   title,
   confirmLabel,
@@ -211,7 +213,7 @@ function UpdateEverythingDialogContent({
                   <span role="columnheader">
                     <T>Machine</T>
                   </span>
-                  <span role="columnheader">T3 Code</span>
+                  <span role="columnheader">CCode</span>
                   <span role="columnheader">
                     <T>Providers</T>
                   </span>
@@ -334,6 +336,11 @@ function UpdateEverythingDialogContent({
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>
           <T>Cancel</T>
         </AlertDialogClose>
+        {onIdleInstall && !busy && !checking && disabledReason === null ? (
+          <Button variant="outline" onClick={onIdleInstall}>
+            <T>Update this app when idle</T>
+          </Button>
+        ) : null}
         <Button
           disabled={disabledReason !== null || busy || hasNothingToUpdate}
           onClick={onConfirm}

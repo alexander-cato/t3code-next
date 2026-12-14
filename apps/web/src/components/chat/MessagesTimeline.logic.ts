@@ -1,3 +1,4 @@
+import { messageReadTarget } from "@t3tools/client-runtime/state/thread-visits";
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
@@ -673,7 +674,6 @@ type MessagesTimelineRowContent =
       message: ChatMessage;
       projectedItem?: OrchestrationV2ProjectedTurnItem;
       showAssistantMeta: boolean;
-      suppressEmptyResponse?: boolean;
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
@@ -1098,46 +1098,77 @@ function failedTimelineRunIds(
   return failed;
 }
 
-function isBlankSettledReply(message: ChatMessage): boolean {
+function isBlankSettledReply(entry: TimelineEntry): boolean {
+  if (entry.kind !== "message") return false;
+  const { message, projectedItem } = entry;
+  const item = projectedItem?.item;
   return (
     message.role === "assistant" &&
     !message.streaming &&
+    (item === undefined ||
+      (item.type === "assistant_message" && item.status === "completed" && !item.textOmitted)) &&
     (message.attachments?.length ?? 0) === 0 &&
     !/\S/.test(message.text)
   );
 }
 
-/** A settled empty reply says nothing once its run has a real one. */
-function withoutSupersededBlankReplies(
-  timelineEntries: ReadonlyArray<TimelineEntry>,
-): ReadonlyArray<TimelineEntry> {
-  const isBlank = (entry: TimelineEntry) =>
-    entry.kind === "message" && isBlankSettledReply(entry.message);
-  if (!timelineEntries.some(isBlank)) return timelineEntries;
-  const answeredRunIds = new Set<RunId>();
-  for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.runId != null &&
-      !isBlank(entry)
-    ) {
-      answeredRunIds.add(entry.message.runId);
-    }
+// Only messages can acknowledge a run on the server. Let the last visible row before
+// a silent reply carry its receipt, including when the work is folded.
+function silentReplyAnchors(
+  entries: readonly TimelineEntry[],
+  rows: readonly MessagesTimelineRow[],
+) {
+  const anchors = new Map<string, Extract<TimelineEntry, { kind: "message" }>>();
+  if (!entries.some(isBlankSettledReply)) return anchors;
+  const rowByOrdinal = new Map<number, string>();
+  for (const row of rows) {
+    const ordinal = timelineRowHistoryEndOrdinal(row);
+    if (ordinal !== undefined) rowByOrdinal.set(ordinal, row.id);
   }
-  const kept = timelineEntries.filter(
-    (entry) =>
-      entry.kind !== "message" ||
-      entry.message.runId == null ||
-      !answeredRunIds.has(entry.message.runId) ||
-      !isBlank(entry),
+  const lastVisible = new Map<RunId | null, string>();
+  for (const entry of entries) {
+    const runId =
+      entry.kind === "event"
+        ? entry.projectedItem.item.runId
+        : (responseBoundaryRunId(entry) ?? timelineEntryRunId(entry));
+    if (entry.kind === "message" && isBlankSettledReply(entry)) {
+      const rowId = lastVisible.get(runId);
+      if (rowId !== undefined && entry.projectedItem?.visibility === "local")
+        anchors.set(rowId, entry);
+      continue;
+    }
+    const ordinal = timelineEntryHistoryOrdinal(entry);
+    const rowId = ordinal === undefined ? undefined : rowByOrdinal.get(ordinal);
+    if (rowId !== undefined) lastVisible.set(runId, rowId);
+  }
+  return anchors;
+}
+
+export function timelineReadTargets(
+  entries: readonly TimelineEntry[],
+  rows: readonly MessagesTimelineRow[],
+) {
+  const silentReplies = silentReplyAnchors(entries, rows);
+  return new Map(
+    rows.flatMap((row) => {
+      const message = row.kind === "message" ? row : undefined;
+      const reply = silentReplies.get(row.id);
+      const visible = message && messageReadTarget(message.projectedItem, message.createdAt);
+      const receipt = (reply && messageReadTarget(reply.projectedItem, reply.createdAt)) ?? visible;
+      if (!receipt) return [];
+      return [
+        [
+          row.id,
+          { start: visible ?? receipt, receipt, runId: (reply ?? message)?.message.runId },
+        ] as const,
+      ];
+    }),
   );
-  return kept.length === timelineEntries.length ? timelineEntries : kept;
 }
 
 function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
   if (entry.kind === "message" && entry.message.role === "assistant") {
-    if (isBlankSettledReply(entry.message)) return null;
+    if (isBlankSettledReply(entry)) return null;
     const assistantItem =
       entry.projectedItem?.item.type === "assistant_message" ? entry.projectedItem.item : undefined;
     return {
@@ -1723,7 +1754,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = withoutSupersededBlankReplies(input.timelineEntries);
+  const entries = input.timelineEntries.filter((entry) => !isBlankSettledReply(entry));
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1823,12 +1854,6 @@ export function deriveMessagesTimelineRows(
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
-  const embeddedResultRunIds = new Set<RunId>();
-  for (const entry of timelineEntries) {
-    if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
-      embeddedResultRunIds.add(entry.runId);
-    }
-  }
   const isPendingApproval = (entry: WorkLogEntry) => {
     const item = entry.projectedItem?.item;
     return (
@@ -2562,10 +2587,6 @@ export function deriveMessagesTimelineRows(
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
       showAssistantMeta,
-      suppressEmptyResponse:
-        timelineEntry.message.role === "assistant" &&
-        timelineEntry.message.runId != null &&
-        embeddedResultRunIds.has(timelineEntry.message.runId),
       showAssistantCopyButton: showAssistantMeta,
       assistantCopyStreaming: timelineEntry.message.streaming || assistantResponseStillInProgress,
       revertTurnCount:
@@ -3178,7 +3199,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.message === bm.message &&
         a.projectedItem === bm.projectedItem &&
         a.showAssistantMeta === bm.showAssistantMeta &&
-        a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
         a.revertTurnCount === bm.revertTurnCount &&

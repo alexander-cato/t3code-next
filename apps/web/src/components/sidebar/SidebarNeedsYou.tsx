@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { orchestratorNeedsYouRequestCount } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   delegatedWorkerAttentionByParent,
   delegatedWorkerAttentionTitle,
@@ -11,7 +10,12 @@ import { useGT, useMessages, plural, part } from "gt-react";
 import { BellDotIcon, ChevronDownIcon } from "lucide-react";
 
 import { shortcutLabelForCommand } from "../../keybindings";
-import { NEEDS_YOU_REASON_LABELS, nextNeedsYou, rankNeedsYou } from "../../needsYou";
+import {
+  NEEDS_YOU_REASON_LABELS,
+  needsYouRequestCount,
+  nextNeedsYou,
+  rankNeedsYou,
+} from "../../needsYou";
 import {
   useDelegatedUnderParent,
   useHiddenThreadKeys,
@@ -62,7 +66,7 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const queue = useNeedsYouQueue();
   if (queue.length === 0) return null;
-  const count = orchestratorNeedsYouRequestCount(queue);
+  const count = needsYouRequestCount(queue);
   const jumpShortcut = shortcutLabelForCommand(keybindings, "thread.nextNeedsYou");
   const canJump = nextNeedsYou(queue, routeThreadKey) !== null;
   return (

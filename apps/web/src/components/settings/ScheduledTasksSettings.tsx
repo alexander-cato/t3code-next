@@ -8,6 +8,7 @@ import {
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
+  HistoryIcon,
   InboxIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -23,6 +24,7 @@ import type {
   ProjectId,
   ScheduledTask,
   ScheduledTaskId,
+  ScheduledTaskRun,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
   ScheduledTaskWebhookDeliverySummary,
@@ -43,6 +45,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ProviderInstanceId,
+  SCHEDULED_TASK_RUN_HISTORY_LIMIT,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
   trimAsciiWhitespace,
@@ -107,6 +110,7 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduleLabel,
+  stopRulesFromDraft,
   scheduledTaskDefaultModel,
   weekdayShortLabel,
   taskToDraft,
@@ -221,6 +225,9 @@ const EMPTY_DRAFT: DraftState = {
   coalesceWindowSeconds: "",
   filters: [],
   savedFilters: [],
+  stopWhen: "",
+  maxRuns: "",
+  maxConsecutiveFailures: "",
 };
 
 function WebhookFiltersField({
@@ -798,6 +805,10 @@ function ScheduledTaskRow({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const offersRunHistory =
+    useEnvironment(environmentId)?.serverConfig?.environment.capabilities
+      .scheduledTaskRunHistory === true;
   const isWebhook = task.schedule.type === "webhook";
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
@@ -854,7 +865,7 @@ function ScheduledTaskRow({
             {task.blockedByPolicy !== undefined ? (
               task.blockedByPolicy
             ) : !task.enabled ? (
-              gt`Paused`
+              (task.stoppedReason ?? gt`Paused`)
             ) : isWebhook ? (
               gt`Listening`
             ) : task.nextRunAt ? (
@@ -913,6 +924,12 @@ function ScheduledTaskRow({
                   <T>Run now</T>
                 </MenuItem>
               )}
+              {offersRunHistory ? (
+                <MenuItem onClick={() => setHistoryOpen(true)}>
+                  <HistoryIcon />
+                  <T>Run history</T>
+                </MenuItem>
+              ) : null}
               <MenuSeparator />
               <MenuItem onClick={() => void act("delete")}>
                 <Trash2Icon />
@@ -925,6 +942,13 @@ function ScheduledTaskRow({
               environmentId={environmentId}
               task={task}
               onClose={() => setDeliveriesOpen(false)}
+            />
+          ) : null}
+          {historyOpen ? (
+            <RunHistoryDialog
+              environmentId={environmentId}
+              task={task}
+              onClose={() => setHistoryOpen(false)}
             />
           ) : null}
         </div>
@@ -951,6 +975,177 @@ function ScheduledTaskThreadLink({
     >
       {title || gt`Open thread`}
     </Link>
+  );
+}
+
+const RUN_TRIGGER_LABELS: Record<string, string | Msg> = {
+  scheduled: msg({ context: "what started a scheduled task run" })`On schedule`,
+  manual: msg({ context: "what started a scheduled task run" })`Run now`,
+  webhook: msg({ context: "what started a scheduled task run" })`Webhook`,
+};
+
+function RunHistoryDialog({
+  environmentId,
+  task,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly task: ScheduledTask;
+  readonly onClose: () => void;
+}) {
+  const messages = useMessages();
+  const gt = useGT();
+  const runsQuery = useEnvironmentQuery(
+    serverEnvironment.scheduledTaskRuns({ environmentId, input: { id: task.id } }),
+    messages,
+  );
+  const canOperate = useAtomValue(
+    serverEnvironment.setScheduledTaskMemory.permissionAtom(environmentId),
+  );
+  const setMemory = useAtomCommand(serverEnvironment.setScheduledTaskMemory, {
+    label: "scheduled task memory clear",
+  });
+  const [clearing, setClearing] = useState(false);
+  const runs = runsQuery.data?.runs ?? null;
+  const memory = runsQuery.data?.memory ?? "";
+  const clearMemory = async () => {
+    if (clearing || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    setClearing(true);
+    const result = await setMemory({ environmentId, input: { id: task.id, memory: "" } });
+    setClearing(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not clear memory`,
+          description: String(squashAtomCommandFailure(result)),
+        }),
+      );
+      return;
+    }
+    runsQuery.refresh();
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogPopup className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            <T>
+              Run history · <Var>{task.title}</Var>
+            </T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>This task's latest runs and what its agent reported.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          {runsQuery.error ? <p className="text-sm text-destructive">{runsQuery.error}</p> : null}
+          {memory !== "" ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  <T>Memory</T>
+                </p>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={!canOperate || clearing}
+                  onClick={() => void clearMemory()}
+                >
+                  <T>Clear memory</T>
+                </Button>
+              </div>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 font-mono text-xs">
+                {memory}
+              </pre>
+            </div>
+          ) : null}
+          {runs === null ? (
+            runsQuery.error ? null : (
+              <p className="text-sm text-muted-foreground" role="status">
+                <T>Loading runs…</T>
+              </p>
+            )
+          ) : runs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              <T>No runs yet.</T>
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {runs.map((run) => (
+                <RunHistoryItem key={run.messageId} environmentId={environmentId} run={run} />
+              ))}
+            </ul>
+          )}
+        </DialogPanel>
+        <DialogFooter>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={runsQuery.isPending}
+            onClick={runsQuery.refresh}
+          >
+            <T>Refresh</T>
+          </Button>
+          <DialogClose render={<Button size="sm" />}>
+            <T>Done</T>
+          </DialogClose>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function RunHistoryItem({
+  environmentId,
+  run,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly run: ScheduledTaskRun;
+}) {
+  const messages = useMessages();
+  const status =
+    run.status in RUN_STATUS_LABELS ? (run.status as ScheduledTask["lastRunStatus"]) : null;
+  const trigger = RUN_TRIGGER_LABELS[run.trigger];
+  return (
+    <li className="space-y-1 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={status === null ? "outline" : statusVariant(status)}>
+          {status === null ? run.status : messages(RUN_STATUS_LABELS[status])}
+        </Badge>
+        {run.result ? (
+          <Badge variant={run.result.decision === "notify" ? "info" : "outline"}>
+            {run.result.decision === "notify" ? (
+              <T context="a scheduled run's report asked for the user's attention">Notified</T>
+            ) : (
+              <T context="a scheduled run's report needed no attention">Silent</T>
+            )}
+          </Badge>
+        ) : null}
+        <span className="text-muted-foreground">
+          {trigger === undefined ? run.trigger : messages(trigger)} ·{" "}
+          <ScheduledRelativeLabel value={run.startedAt} />
+        </span>
+        {run.threadId !== null ? (
+          <ScheduledTaskThreadLink environmentId={environmentId} threadId={run.threadId} />
+        ) : null}
+      </div>
+      {run.result ? (
+        <div className="space-y-0.5">
+          <p className="font-medium">{run.result.title}</p>
+          {run.result.summary ? (
+            <p className="whitespace-pre-wrap text-muted-foreground">{run.result.summary}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {run.error ? <p className="text-destructive">{run.error}</p> : null}
+    </li>
   );
 }
 
@@ -1485,6 +1680,8 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersStopRules =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskRunHistory === true;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksQuery = useEnvironmentQuery(
@@ -1653,6 +1850,11 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
+    const stopRules = stopRulesFromDraft(draft, m);
+    if (offersStopRules && "error" in stopRules) {
+      reportFailure(gt`Invalid stop rules`, stopRules.error);
+      return;
+    }
     if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
       reportFailure(gt`Checkout path is required`, gt`Enter the path of the checkout to run in.`);
       return;
@@ -1685,6 +1887,7 @@ function ScheduledTaskEditorForm({
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
       creationSource: "web",
+      ...(offersStopRules && !("error" in stopRules) ? stopRules : {}),
     };
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
@@ -2330,6 +2533,69 @@ function ScheduledTaskEditorForm({
               </div>
             )}
           </div>
+
+          {offersStopRules ? (
+            <div className="space-y-3">
+              <Field label={gt`Stop when`} hint={gt`optional`} htmlFor="scheduled-task-stop-when">
+                <Textarea
+                  id="scheduled-task-stop-when"
+                  className="max-h-32 overflow-y-auto"
+                  maxLength={1000}
+                  placeholder={gt`The deploy has finished`}
+                  value={draft.stopWhen}
+                  onChange={(event) =>
+                    setDraft((current) => ({ ...current, stopWhen: event.target.value }))
+                  }
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Each run's agent checks this and turns the task off once it holds. Agents can also
+                  keep notes for the next run; see them in Run history.
+                </T>
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field
+                  label={gt`Stop after`}
+                  hint={gt`runs, optional`}
+                  htmlFor="scheduled-task-max-runs"
+                >
+                  <Input
+                    id="scheduled-task-max-runs"
+                    type="number"
+                    nativeInput
+                    min={1}
+                    placeholder={gt`No limit`}
+                    value={draft.maxRuns}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, maxRuns: event.target.value }))
+                    }
+                  />
+                </Field>
+                <Field
+                  label={gt`Turn off after`}
+                  hint={gt`failed runs in a row, optional`}
+                  htmlFor="scheduled-task-max-failures"
+                >
+                  <Input
+                    id="scheduled-task-max-failures"
+                    type="number"
+                    nativeInput
+                    min={1}
+                    max={SCHEDULED_TASK_RUN_HISTORY_LIMIT}
+                    placeholder={gt`Never`}
+                    value={draft.maxConsecutiveFailures}
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        maxConsecutiveFailures: event.target.value,
+                      }))
+                    }
+                  />
+                </Field>
+              </div>
+            </div>
+          ) : null}
 
           <div className="flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">

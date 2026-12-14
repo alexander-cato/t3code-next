@@ -312,9 +312,16 @@ export interface DesktopUpdateState {
   earlyBuildVersion?: string;
 }
 
+export interface DesktopUpdateReleaseNoteSection {
+  kind: "new" | "fixes" | "performance" | "other";
+  items: ReadonlyArray<string>;
+}
+
 export interface DesktopUpdateReleaseNote {
   version: string;
   items: ReadonlyArray<string>;
+  /** Items grouped by conventional change type, present only when more than one group exists. */
+  sections?: ReadonlyArray<DesktopUpdateReleaseNoteSection>;
   totalItems: number;
   /** ISO time from the update feed for the offered version, else `YYYY-MM-DD` from a prerelease version. */
   releasedAt?: string;
@@ -328,6 +335,14 @@ export interface DesktopUpdateReleaseNote {
 export const DesktopUpdateReleaseNoteSchema = Schema.Struct({
   version: Schema.String,
   items: Schema.Array(Schema.String),
+  sections: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literals(["new", "fixes", "performance", "other"]),
+        items: Schema.Array(Schema.String),
+      }),
+    ),
+  ),
   totalItems: Schema.Number,
   releasedAt: Schema.optionalKey(Schema.String),
   intro: Schema.optionalKey(Schema.String),
