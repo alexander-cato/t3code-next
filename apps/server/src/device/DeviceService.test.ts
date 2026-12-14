@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   DeviceId,
+  DeviceHostId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
   ThreadId,
@@ -19,6 +20,7 @@ import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Logger from "effect/Logger";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
@@ -61,6 +63,184 @@ const minimalPng = Uint8Array.from([
   ...pngChunk("IHDR", 13),
   ...pngChunk("IEND", 0),
 ]);
+
+describe("local simulator screenshot recovery", () => {
+  const simulator = {
+    id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+    name: "Test simulator",
+    platform: "ios",
+    version: "iOS 27.2",
+    physical: false,
+    booted: true,
+  } satisfies DeviceHost.HostDevice;
+
+  const capture = (
+    http: HttpClient.HttpClient,
+    run: DeviceHost.DeviceHostReady["run"],
+    hostId = LOCAL_DEVICE_HOST_ID,
+  ) =>
+    makeDeviceHubOperations({
+      hostId,
+      origin: "http://device.test",
+      http,
+      run,
+      platformAvailable: () => Effect.succeed(true),
+    }).screenshot;
+
+  const rejected = (status: number) =>
+    HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(request, new Response("private response", { status })),
+      ),
+    );
+
+  it.effect(
+    "recaptures the requested simulator after each hub failure without reusing frames",
+    () =>
+      Effect.gen(function* () {
+        const other = { ...simulator, id: DeviceId.make("22222222-2222-4222-8222-222222222222") };
+        let frame = 0;
+        const screenshot = capture(rejected(500), (command, args) => {
+          expect(command).toBe("sh");
+          expect(args[1]).toContain('simctl io "$1" screenshot');
+          const png = Buffer.from(minimalPng);
+          png[19] = args.at(-1) === simulator.id ? 1 : 2;
+          png[23] = ++frame;
+          return Effect.succeed({ code: 0, stdout: png.toString("base64"), stderr: "" });
+        });
+        for (const [device, width, height] of [
+          [simulator, 1, 1],
+          [other, 2, 2],
+          [simulator, 1, 3],
+        ] as const) {
+          const png = yield* screenshot(device);
+          expect([png[19], png[23]]).toEqual([width, height]);
+        }
+      }),
+  );
+
+  it.effect("preserves the hub rejection and logs only safe diagnostics if recovery fails", () => {
+    const messages: unknown[] = [];
+    return Effect.gen(function* () {
+      const screenshot = capture(rejected(500), () =>
+        Effect.succeed({ code: 1, stdout: "private image", stderr: "private error" }),
+      );
+      const error = yield* Effect.flip(screenshot(simulator));
+      expect(error.reason).toBe("hub_rejected");
+      expect(error.cause).toMatchObject({
+        reason: { _tag: "StatusCodeError", response: { status: 500 } },
+      });
+      expect(messages).toEqual([
+        [
+          "Device hub screenshot failed",
+          { stage: "http", status: 500, timeout: false, elapsedMs: 0 },
+        ],
+        [
+          "Simulator screenshot recovery failed",
+          { stage: "command", timeout: false, elapsedMs: 0 },
+        ],
+      ]);
+    }).pipe(
+      Effect.provide(
+        Logger.layer(
+          [
+            Logger.make(({ message }) => {
+              messages.push(message);
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
+    );
+  });
+
+  it.effect("never bypasses a client rejection or resolves a generic booted selector", () =>
+    Effect.gen(function* () {
+      const unexpected = () => Effect.die("unexpected direct capture");
+      yield* Effect.flip(capture(rejected(403), unexpected)(simulator));
+      yield* Effect.flip(
+        capture(rejected(500), unexpected, DeviceHostId.make("remote"))(simulator),
+      );
+      yield* Effect.flip(
+        capture(rejected(500), unexpected)({ ...simulator, id: DeviceId.make("booted") }),
+      );
+    }),
+  );
+
+  it.effect("keeps the body read failure when a direct capture returns a partial image", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.error(new Error("private body error"));
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+      let attempts = 0;
+      const screenshot = capture(http, () => {
+        attempts++;
+        return Effect.succeed({
+          code: 0,
+          stdout: Buffer.from(minimalPng.slice(0, -1)).toString("base64"),
+          stderr: "",
+        });
+      });
+      const error = yield* Effect.flip(screenshot(simulator));
+      expect(attempts).toBe(1);
+      expect(error.reason).toBe("request_failed");
+      expect(error.cause).toMatchObject({ reason: { response: { status: 200 } } });
+    }),
+  );
+
+  it.effect("interrupts stalled hub and fallback work inside one screenshot deadline", () =>
+    Effect.gen(function* () {
+      const stopped: string[] = [];
+      const stall = (stage: string) =>
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              stopped.push(stage);
+            }),
+          ),
+        );
+      const screenshot = capture(
+        HttpClient.make(() => stall("hub")),
+        () => stall("command"),
+      );
+      const fiber = yield* Effect.forkChild(Effect.flip(screenshot(simulator)));
+      yield* TestClock.adjust("20 seconds");
+      expect(stopped).toEqual(["hub", "command"]);
+      expect((yield* Fiber.join(fiber)).reason).toBe("request_failed");
+    }),
+  );
+
+  it.effect("cancelling an in-flight hub request never starts recovery", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let attempts = 0;
+      const screenshot = capture(
+        HttpClient.make(() =>
+          Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+        () => {
+          attempts++;
+          return Effect.never;
+        },
+      );
+      const fiber = yield* Effect.forkChild(screenshot(simulator));
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(fiber);
+      expect(attempts).toBe(0);
+    }),
+  );
+});
 
 it.effect.each([true, false])(
   "discovers physical iOS devices when screenshot support is present (supported: %s)",
@@ -259,6 +439,9 @@ const fixture = Effect.fn("fixture")(function* (
     readonly endsDevices?: boolean;
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
+    readonly launchers?: DeviceService.AgentDeviceLaunchers;
+    readonly onAttach?: Effect.Effect<Response>;
+    readonly helper?: Effect.Effect<Response>;
     readonly onPlatformAvailability?: Effect.Effect<void>;
   } = {},
 ) {
@@ -349,8 +532,14 @@ const fixture = Effect.fn("fixture")(function* (
           ),
         );
       }
+      if (request.url.includes("/vendor/serve-sim/api?device=") && options.helper) {
+        return HttpClientResponse.fromWeb(request, yield* options.helper);
+      }
       if (request.url.endsWith("/grid/api/start")) {
-        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+        return HttpClientResponse.fromWeb(
+          request,
+          options.onAttach ? yield* options.onAttach : Response.json({ ok: true }),
+        );
       }
       if (request.url.includes("/vendor/serve-emu/health")) {
         return HttpClientResponse.fromWeb(
@@ -403,6 +592,7 @@ const fixture = Effect.fn("fixture")(function* (
           ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
           : Ref.get(encoderResult);
   const hubDevices = makeDeviceHubOperations({
+    ...(options.helper ? { localHubPid: 123 } : {}),
     hostId: LOCAL_DEVICE_HOST_ID,
     origin: "http://device.test",
     http,
@@ -501,6 +691,7 @@ const fixture = Effect.fn("fixture")(function* (
     undefined,
     () => Effect.succeed("/host.json"),
     installTool,
+    options.launchers,
   ).pipe(
     Effect.provide(NodeCrypto.layer),
     Effect.provideService(DeviceHost.DeviceHost, host),
@@ -585,6 +776,143 @@ describe("device setup consent", () => {
         expect(yield* service.readinessIfSupported()).toBeNull();
         expect(starts).toEqual(["start", "stop"]);
       }),
+  );
+
+  it.effect(
+    "interrupts stalled local discovery and lets the next listing refresh stale devices",
+    () =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        let stalled = false;
+        const { service, devices } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          {
+            onPlatformAvailability: Effect.suspend(() =>
+              stalled
+                ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+            ),
+          },
+        );
+        const before = yield* service.configure({ enabled: true });
+        stalled = true;
+        const listing = yield* Effect.forkChild(service.list);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("15 seconds");
+        const failed = yield* Fiber.join(listing);
+        expect(failed.hostStatuses.local).toMatchObject({
+          status: "failed",
+          detail: expect.stringContaining("timed out"),
+        });
+        expect(failed.devices).toEqual(before.devices);
+        stalled = false;
+        devices.push({
+          id: DeviceId.make("sim"),
+          name: "iPhone",
+          version: "27",
+          platform: "ios",
+          physical: false,
+          booted: true,
+        });
+        const recovered = yield* service.list;
+        expect(recovered.hostStatuses.local?.status).toBe("ready");
+        expect(recovered.devices.some((device) => device.id === "sim")).toBe(true);
+      }),
+  );
+
+  it.effect("a stalled inventory cannot mark a newer successful listing stale", () =>
+    Effect.gen(function* () {
+      const { service, listing } = yield* fixture();
+      yield* service.configure({ enabled: true });
+      const entered = yield* Deferred.make<void>();
+      listing.afterNextResult = Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Effect.never),
+      );
+      const first = yield* Effect.forkChild(service.list);
+      yield* Deferred.await(entered);
+      const latest = yield* service.list;
+      yield* TestClock.adjust("60 seconds");
+      const recovered = yield* Fiber.join(first);
+      expect(recovered.hostStatuses.local?.status).toBe("ready");
+      expect(recovered.revision).toBe(latest.revision);
+      expect(yield* service.locateDevice({ deviceId: DeviceId.make("absent") })).toEqual(
+        Option.none(),
+      );
+    }),
+  );
+
+  it.effect("reconciles a stalled simulator attach only with the current hub and device", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const retryEntered = yield* Deferred.make<void>();
+      let canceled = 0;
+      let helper = { pid: 999, device: "sim" };
+      let attempt = 0;
+      const { service, devices } = yield* fixture(
+        Effect.void,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          helper: Effect.sync(() => Response.json(helper)),
+          onAttach: Effect.suspend(() => {
+            attempt++;
+            if (attempt === 2) return Effect.succeed(new Response(null, { status: 503 }));
+            if (attempt === 3) return Effect.succeed(Response.json({ ok: false }));
+            return Deferred.succeed(attempt === 1 ? entered : retryEntered, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  canceled++;
+                }),
+              ),
+            );
+          }),
+        },
+      );
+      devices.push({
+        id: DeviceId.make("sim"),
+        name: "iPhone",
+        version: "27",
+        platform: "ios",
+        physical: false,
+        booted: true,
+      });
+      yield* service.configure({ enabled: true });
+      const open = service.open({
+        threadId: ThreadId.make("attach"),
+        deviceId: "sim",
+        platform: "ios",
+      });
+      const stalled = yield* Effect.forkChild(open.pipe(Effect.flip));
+      yield* Deferred.await(entered);
+      yield* TestClock.adjust("45 seconds");
+      expect(yield* Fiber.join(stalled)).toMatchObject({
+        operation: "attach stream",
+        timeoutMs: 45000,
+      });
+      expect(canceled).toBe(1);
+      helper = { pid: 123, device: "other" };
+      expect((yield* Effect.flip(open)).message).toContain("HTTP 503");
+      expect(yield* Effect.flip(open)).toMatchObject({ reason: "hub_rejected" });
+      expect((yield* service.state).sessions).toEqual([]);
+      const recovered = yield* Effect.forkChild(open);
+      yield* Deferred.await(retryEntered);
+      helper = { pid: 123, device: "sim" };
+      yield* TestClock.adjust("45 seconds");
+      expect((yield* Fiber.join(recovered)).deviceId).toBe("sim");
+      yield* open;
+      expect(attempt).toBe(4);
+      expect(canceled).toBe(2);
+      expect((yield* service.state).sessions).toHaveLength(1);
+    }),
   );
 
   it.effect("boots a stopped Android AVD and uses its emulator serial without duplicating it", () =>
@@ -1524,6 +1852,46 @@ describe("agent session release on close", () => {
     threadId: ThreadId,
     deviceId = "Pixel_API_35",
   ) => service.open({ threadId, deviceId, platform: "android" });
+
+  it.effect.each(["close", "shutdown", "idle"] as const)(
+    "does not close a released daemon session again via the launcher on %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const fallback: string[] = [];
+        const { service, closedSessions } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          {
+            launchers: {
+              bind: ({ session }) => Effect.succeed(session),
+              prune: () => Effect.void,
+              release: (launcher) =>
+                Effect.sync(() => {
+                  fallback.push(launcher);
+                }),
+            },
+          },
+        );
+        yield* service.configure({ enabled: true, agentAccessEnabled: true });
+        const threadId = ThreadId.make("bound");
+        const claim = yield* openClaim(service, threadId);
+        yield* service.agentLauncher({ ...claim, targetArgs: [] });
+        if (mode === "idle") {
+          const [current] = yield* service.agentClaims({
+            ...claim,
+            threadId: ThreadId.make("other"),
+          });
+          expect(yield* service.releaseIdleClaim(current!, Effect.succeed(true))).toBe(true);
+        } else yield* service.close({ threadId, shutdown: mode === "shutdown" });
+        expect(closedSessions).toHaveLength(1);
+        expect(fallback).toEqual([]);
+        expect((yield* service.state).sessions).toEqual([]);
+      }),
+  );
 
   it.effect("releases only the caller's session, keeps the device booted, and is idempotent", () =>
     Effect.gen(function* () {

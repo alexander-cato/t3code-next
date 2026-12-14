@@ -24482,5 +24482,9 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Automatic naming",
+  "53dfb307577d6a86": "Use extra provider requests to name new threads and worktree branches.",
+  "0597eb802c14758e": "Update this app when idle",
+  "6dca4797adc4c89d": "Cancel update when idle"
 }

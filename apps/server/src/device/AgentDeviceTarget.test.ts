@@ -200,6 +200,80 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
     expect(agentDeviceCloseOutcome(result(null, "", true))).toBe("timed-out");
   });
 
+  it.effect("allows simulator runner recovery without replaying an uncertain launch", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-recovery-" });
+      const entryPath = path.join(stateDir, "cli.mjs");
+      const log = path.join(stateDir, "calls");
+      yield* fs.writeFileString(
+        entryPath,
+        String.raw`import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(new URL("calls", import.meta.url), JSON.stringify(args) + "\n");
+if (args[0] === "open") {
+  console.error("Daemon request timed out. May have reached the device.");
+  process.exitCode = 1;
+} else if (args.includes("--timeout=10000")) {
+  console.error("Error (COMMAND_FAILED): Daemon request timed out. Not dispatched. Next: Verify the remote daemon URL.");
+  console.error("Log: snapshot.ndjson");
+  process.exitCode = 1;
+}`,
+      );
+      const targetArgs = [
+        "--platform",
+        "ios",
+        "--udid",
+        "sim",
+        "--session",
+        "s",
+        "--config",
+        "test",
+      ];
+      const launcher = yield* bindAgentDeviceLauncher({
+        entryPath,
+        stateDir,
+        session: "s",
+        targetArgs,
+        iosSimulator: true,
+      });
+      const run = (...args: string[]) =>
+        exec(process.execPath, [
+          path.join(path.dirname(launcher), "agent-device-launcher.mjs"),
+          ...args,
+        ]);
+      yield* Effect.promise(async () => {
+        await expect(run("open", "app")).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringContaining("May have reached"),
+        });
+        await run("snapshot", "-i");
+        await run("snapshot", "-i");
+        await expect(run("snapshot", "--timeout=10000")).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringMatching(
+            /Snapshot timed out.*may still be processing.*\nLog: snapshot.ndjson/,
+          ),
+        });
+        await run("snapshot", "--timeout", "5000");
+        await run("press", "@e1");
+      });
+      const calls = (yield* fs.readFileString(log))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(calls).toEqual([
+        ["open", "app", ...targetArgs, "--timeout", "120000"],
+        ["snapshot", "-i", ...targetArgs, "--timeout", "150000"],
+        ["snapshot", "-i", ...targetArgs, "--timeout", "150000"],
+        ["snapshot", "--timeout=10000", ...targetArgs],
+        ["snapshot", "--timeout", "5000", ...targetArgs],
+        ["press", "@e1", ...targetArgs],
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("prunes the launchers of ended sessions and keeps the shared one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

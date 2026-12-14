@@ -206,12 +206,17 @@ export function evaluatePullRequestWatch(
     }
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
+    // A partial host response can omit a required job. Forget its pass only if it
+    // actually appeared as advisory, so restoring the full list doesn't wake the agent.
+    const advisoryNames = new Set(
+      checks.filter((check) => check.required !== true).map((check) => check.name),
+    );
     passedChecks = gateFailed
       ? []
       : !passedNow
         ? told
         : required.length > 0
-          ? gateNames
+          ? [...new Set([...gateNames, ...told.filter((name) => !advisoryNames.has(name))])]
           : [...new Set([...told, ...gateNames])];
   }
 

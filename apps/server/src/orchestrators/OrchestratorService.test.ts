@@ -412,6 +412,23 @@ it.effect("holds news while the orchestrator works, then sends it as one message
   }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect("batches successful siblings while the orchestrator is idle", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      for (const id of [ann, bob]) {
+        put(id, working(`run:${id}`));
+        yield* launched(id);
+      }
+      yield* change(ann, finished("run:ann", { latestRunCompletedAt: at(0) }));
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(bob, finished("run:bob", { latestRunCompletedAt: at(0) }));
+      expect((yield* Queue.take(reports)).notification?.summary).toBe("2 agents have news");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("tries a refused report again later", () =>
   Effect.gen(function* () {
     const { layer, put, change, reports, refuse } = yield* setup;

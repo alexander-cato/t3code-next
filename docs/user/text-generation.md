@@ -2,6 +2,8 @@
 
 CCode uses an LLM for lightweight background text tasks: thread titles, branch names, commit messages, PR titles/descriptions, and voice transcript cleanup. Configure the default in **Settings → Threads → Text generation model** (overridable separately in **Settings → Source control & issues** and **Settings → Voice**).
 
+Thread titles and worktree branches start with local names. Turn on **Settings → Threads → Automatic naming** to have a model name them when you start a thread. You can also regenerate a single thread title from its menu while automatic naming is off.
+
 By default, a coding agent handles these tasks by starting a session per request. Adding a dedicated **text generator** API is usually much faster and cheaper.
 
 ## Add a text generator

@@ -20,6 +20,10 @@ Install the `t3` CLI first ([Command line](./install.md#command-line)), then run
 - Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
 - `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
+## Update the desktop app between turns
+
+If the desktop app hosts your server, open the downloaded update from the sidebar and choose **Update this app when idle**. This schedules only the desktop update. The app waits for its connected local environments to finish work, including queued turns and pending requests, then waits another ten seconds. Click the clock in the sidebar to cancel. Reloading the window clears the request.
+
 ## Keep desktop agents running after you quit
 
 Quit the desktop app, then run `t3 service install` using the same CCode home. Reopen the desktop app and choose **Open as client** when prompted. Use `t3 pair` to connect the service from the environment picker the first time. The desktop reconnects using the saved connection when it reopens. You can quit the desktop while the service and its agent sessions keep running.
