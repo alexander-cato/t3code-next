@@ -3,6 +3,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   chatTaskStage,
+  isChatRunning,
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
@@ -289,7 +290,8 @@ function Chats(props: {
       host?.latestRun &&
       hostStatus !== null &&
       !chatsByState["needs-you"].includes(host) &&
-      !chatsByState.working.includes(host) ? (
+      !chatsByState.working.includes(host) &&
+      !chatsByState.failed.includes(host) ? (
         <Note>{gt`Orchestrator · ${{ status: orchestratorChatStatusLabel(hostStatus, m) }}`}</Note>
       ) : null}
       {sections.map(({ state, chats }) => (
@@ -352,7 +354,11 @@ function Chats(props: {
             ) : (
               <ActionRow
                 key={chat.id}
-                icon={PROJECT_CHAT_STATE_COPY[state].icon}
+                icon={
+                  state === "working" && !isChatRunning(chat)
+                    ? "clock"
+                    : PROJECT_CHAT_STATE_COPY[state].icon
+                }
                 label={chat.title}
                 ownerTitle={ownerTitle}
                 description={chatDescription(

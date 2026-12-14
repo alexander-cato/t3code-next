@@ -18,7 +18,7 @@ Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The
 Example (`~/.t3/workflows/release.ts`):
 
 ```ts
-const { workflow, step, ask, stop, title } = T3;
+const { workflow, step, ask, stop, title } = CCode;
 
 export default workflow(
   "release",
@@ -36,7 +36,7 @@ export default workflow(
 );
 ```
 
-- `T3`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
+- `CCode`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
@@ -79,6 +79,48 @@ t3 workflow store set <key> '<json>'
 - **Schedules**: `every` runs on an interval; `daily` runs at a local time of day (skipped if missed by >10 minutes while offline).
 - **Webhooks**: Run `t3 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
+
+## Run a bot from a GitHub comment
+
+Give a bot a name and a project with `T3.githubBot`. On GitHub, start a new issue
+or pull request conversation comment with `@patch-bot` followed by the request.
+The bot accepts new comments from the GitHub accounts you list.
+
+1. On the server, add your repository as a CCode project and set up GitHub under
+   **Settings → Source control & issues**. The agent also needs authenticated Git
+   and GitHub CLI access to push a branch and open a draft PR.
+2. Make a private directory on the server for the bot. Create `SOUL.md` for its
+   persona and instructions, and `MEMORY.md` for facts it should remember. Both
+   files can be edited between runs and are read when a request is approved.
+   Create a separate, private file containing a random webhook secret.
+3. Save a definition such as `patch-bot.ts` in your Workflows folder.
+
+   ```ts
+   export default T3.githubBot("patch-bot", {
+     project: "/home/user/projects/app",
+     repository: "owner/app",
+     baseRef: "origin/main",
+     allowedAuthors: ["your-github-login"],
+     markdownDirectory: "/home/user/bots/patch-bot",
+     secretFile: "/home/user/bots/patch-bot/webhook-secret",
+   });
+   ```
+
+4. Run `t3 workflow hooks` and find the `patch-bot github` row. In the GitHub
+   repository's **Settings → Webhooks**, add a webhook using that path on your
+   server's public HTTPS address or its T3 Connect webhook address. Set the
+   content type to `application/json`, enter the matching secret, and subscribe
+   to **Issue comments**. [GitHub webhook setup](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks)
+5. Comment, for example, `@patch-bot Fix the failing date parser test.` Open
+   **Workflows → Needs you** and select **GitHub bots** to review the request.
+   **Run bot** starts a supervised agent in its own worktree. Review its
+   changes, tests, and GitHub reply in the run's agent thread. **Post reply**
+   sends the reply to the original issue or pull request. **Decline** dismisses
+   either question and ends the run.
+
+Each bot uses the project's default model unless you supply a `model`.
+The GitHub comment is posted by the configured GitHub account. Multiple bots
+can share a project, with a separate webhook and Markdown directory for each.
 
 ## Follow runs, agent threads, and failures
 

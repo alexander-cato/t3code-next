@@ -934,7 +934,7 @@ export function terminatePosixOwnedProcessTree(input: {
     discover(table);
     const byPid = new Map(table.map((entry) => [entry.pid, entry]));
     const current = input.controller.identity(process.pid);
-    if (current === undefined) throw fail("Cannot identify the current T3 process group");
+    if (current === undefined) throw fail("Cannot identify the current CCode process group");
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
@@ -1595,9 +1595,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
+  yield* agentScope.hold(scopeUnit, child.pid);
   // Detached children can keep stdout open, delaying protocol termination.
   if (scopeUnit !== undefined) {
-    yield* agentScope.hold(scopeUnit, child.pid);
     yield* child.exitCode.pipe(
       Effect.matchEffect({ onFailure: () => stopScope, onSuccess: () => stopScope }),
       Effect.forkIn(runtimeScope),

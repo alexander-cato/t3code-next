@@ -1,5 +1,12 @@
-import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  MessageId,
+  OrchestratorMcpFailure,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
 import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -10,32 +17,114 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import {
   assertSendableThread,
+  type Caller,
   dispatchFailure,
   newCommandId,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import { decodeMcpUpload, type McpAttachmentInput } from "./input.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
-export function resolveAttachmentReferences(
-  requested: ReadonlyArray<ChatAttachment>,
-  stored: ReadonlyArray<ChatAttachment>,
-) {
-  const owned = new Map(stored.map((attachment) => [attachment.id, attachment]));
-  return Effect.forEach(requested, (attachment) => {
-    const canonical = Claims.attachmentIsPendingUpload(attachment)
-      ? attachment
-      : owned.get(attachment.id);
-    return canonical === undefined
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "Attachments must be pending uploads or already belong to the target thread.",
-          }),
-        )
-      : Effect.succeed(canonical);
+const uploadNeedsMetadata = (id: string) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `Attachment '${id}' is a pending upload: pass a valid type, name, mimeType and sizeBytes.`,
   });
-}
+
+const sourceNotFound = (source: ThreadId, id: string) =>
+  new OrchestratorMcpFailure({
+    code: "thread_not_found",
+    message: `Thread ${source} was not found here, so attachment '${id}' cannot be copied from it. Attachments are copied only between threads in one environment; prepare the upload through the destination environment's MCP connection, then POST the file there.`,
+  });
+
+const notStored = (id: string, source: ThreadId | undefined) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message:
+      source === undefined
+        ? `Attachment '${id}' is not a pending upload or a file in the target thread or yours. Pass sourceThreadId for another thread here, or prepare and POST the upload through the destination environment's MCP connection.`
+        : `Attachment '${id}' is not in thread ${source}. t3_thread_read lists each message's attachments.`,
+  });
+
+/**
+ * A pending upload passes through. Any other id names a file a thread's messages already hold:
+ * in `sourceThreadId`, else the target, else the calling thread. Another thread's file is staged
+ * as a pending copy for the send to claim and is released with the enclosing scope.
+ */
+export const resolveRequestedAttachments = Effect.fn("mcp.resolveRequestedAttachments")(
+  function* (input: {
+    readonly requested: ReadonlyArray<McpAttachmentInput>;
+    /** Undefined for a thread being launched. */
+    readonly targetThreadId: ThreadId | undefined;
+    readonly callerThreadId: ThreadId | undefined;
+    readonly threads: Caller["threads"];
+  }) {
+    const storedIds = input.requested.flatMap((requested) =>
+      Claims.attachmentIsPendingUpload(requested) ? [] : [requested.id],
+    );
+    const storedByThread = new Map<ThreadId, ReadonlyMap<string, ChatAttachment> | null>();
+    // Readable as t3_thread_read reads: the target and caller are checked already, others must be live.
+    const storedIn = Effect.fn("mcp.storedAttachmentsIn")(function* (threadId: ThreadId) {
+      const cached = storedByThread.get(threadId);
+      if (cached !== undefined) return cached;
+      const shell = yield* input.threads.getThreadShell(threadId);
+      const records =
+        shell === null || shell.deletedAt !== null
+          ? null
+          : yield* input.threads.getThreadRecords(threadId, ["messages"], {
+              messageAttachmentIds: storedIds,
+            });
+      const stored =
+        records === null || records.thread.deletedAt !== null
+          ? null
+          : new Map(
+              records.messages.flatMap((message) =>
+                message.attachments.map((attachment) => [attachment.id, attachment] as const),
+              ),
+            );
+      storedByThread.set(threadId, stored);
+      return stored;
+    }, Effect.mapError(unavailable));
+    return yield* Effect.forEach(
+      input.requested,
+      Effect.fnUntraced(function* (requested) {
+        if (Claims.attachmentIsPendingUpload(requested)) {
+          const upload = decodeMcpUpload(requested);
+          if (Option.isNone(upload)) return yield* uploadNeedsMetadata(requested.id);
+          return upload.value;
+        }
+        const sources =
+          requested.sourceThreadId === undefined
+            ? [input.targetThreadId, input.callerThreadId].filter((id) => id !== undefined)
+            : [requested.sourceThreadId];
+        for (const source of sources) {
+          const stored = yield* storedIn(source);
+          if (stored === null) return yield* sourceNotFound(source, requested.id);
+          const attachment = stored.get(requested.id);
+          if (attachment === undefined) continue;
+          if (
+            attachment.type === "file" &&
+            attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+          )
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Attachment '${attachment.name}' exceeds the 50 MiB agent file limit.`,
+            });
+          if (source === input.targetThreadId) return attachment;
+          return yield* Claims.stageAttachmentCopy(attachment).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
+          );
+        }
+        return yield* notStored(requested.id, requested.sourceThreadId);
+      }),
+      { concurrency: 1 },
+    );
+  },
+);
 
 export const layer = McpToolAccess.toLayer(
   AttachmentToolkit,
@@ -86,23 +175,19 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            const { caller, projection } = yield* readThread(
-              input.threadId,
-              ["messages"],
-              input.attachments.every(Claims.attachmentIsPendingUpload)
-                ? { messageIds: [] }
-                : undefined,
-            );
+            const { caller, threads, projection } = yield* readThread(input.threadId);
             yield* assertSendableThread(projection.thread, caller?.id);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
-            const attachments = yield* resolveAttachmentReferences(
-              input.attachments,
-              projection.messages.flatMap((message) => message.attachments),
-            );
+            const attachments = yield* resolveRequestedAttachments({
+              requested: input.attachments,
+              targetThreadId: projection.thread.id,
+              callerThreadId: caller?.id,
+              threads,
+            });
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
             const result = yield* ThreadMessageIntake.sendToThread({
@@ -134,7 +219,7 @@ export const layer = McpToolAccess.toLayer(
               runId: result.run.id,
               status: result.run.status,
             };
-          }),
+          }).pipe(Effect.scoped),
       ),
     };
   }),

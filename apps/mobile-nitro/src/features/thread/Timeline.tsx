@@ -488,7 +488,7 @@ const UserMessage = memo(function UserMessage(props: {
             color={theme.muted}
             layout={USER_ATTRIBUTION_LAYOUT}
           >
-            {m(msg("Sent by T3 Code"))}
+            {m(msg("Sent by CCode"))}
           </Text>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
@@ -1553,14 +1553,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     <View
       ref={target === undefined ? undefined : attach}
       style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}
-      layout={props.row.unread ? { paddingLeft: 8 } : undefined}
     >
-      {props.row.unread ? (
-        <View
-          layout={{ position: "absolute", top: 0, bottom: 0, left: 0, width: 2 }}
-          style={{ background: theme.secondary, opacity: 0.3 }}
-        />
-      ) : null}
       {props.row.startsUnread ? (
         <Text
           color={theme.secondary}

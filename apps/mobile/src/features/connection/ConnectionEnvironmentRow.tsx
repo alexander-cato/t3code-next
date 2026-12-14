@@ -159,12 +159,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {diagnosis ? (
             <>
-              <Text
-                className="text-xs text-danger-foreground"
-                numberOfLines={props.expanded ? undefined : 2}
-              >
-                {diagnosis.headline}
-              </Text>
+              <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
               {connectionState.attempt > 0 ? (
                 <Text className="text-xs text-foreground-muted">
                   {gt`Retrying · attempt ${{ attempt: connectionState.attempt }}`}

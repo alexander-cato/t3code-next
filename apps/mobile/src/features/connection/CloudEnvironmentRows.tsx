@@ -174,7 +174,7 @@ function CloudEnvironmentRowsContent(
           <Text className="text-base font-t3-bold text-foreground">
             {gt`Could not load ${{ product: "T3 Connect" }} environments`}
           </Text>
-          <Text numberOfLines={4} className="text-sm leading-normal text-foreground-muted">
+          <Text className="text-sm leading-normal text-foreground-muted">
             {controller.relayDiscovery.error}
           </Text>
           {controller.relayDiscovery.errorTraceId ? (

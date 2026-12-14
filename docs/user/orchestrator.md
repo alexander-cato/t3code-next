@@ -6,9 +6,7 @@ Every project has an orchestrator. It is the place to see where the project stan
 
 **Orchestrators**, at the top of the sidebar, lists your projects. Each row shows the most pressing thing in it: chats that need you, failures, chats at work, or chats that finished and are waiting for a check. This covers every chat in the project, including the ones you started yourself.
 
-Open a row to read a short summary of the project: what needs you, what is in progress, what was finished and what was left undone. It links to the chats it mentions.
-
-The summary is written by your text generation model when you open the orchestrator, and again while you have it open and chats change. Projects you aren't looking at use nothing.
+Choose **Show summary** to get a short project summary with links to the chats it mentions. Summaries start collapsed. Expanding a summary lets your text generation model write it and refresh it as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
 
 The orchestrator conversation shows project activity, such as chats working or CI checks pending, even while the orchestrator is idle or the summary is collapsed. Open the Hub’s **Chats** view for each chat’s current phase. **Needs you** lists questions, approvals, and other requests that need your input. Open a chat from that section to respond.
 

@@ -8,13 +8,19 @@ import {
   orchestratorChatStatusColor,
   orchestratorChatStatusLabel,
   projectRowStatus,
+  projectWaitingExactLabel,
   projectWaitingLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type { ContextMenuSource, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type ContextMenuSource,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -34,6 +40,7 @@ import {
   useOrchestratorEnvironmentIds,
   useProjectStandings,
 } from "../../state/orchestrators";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useUiStateStore } from "../../uiStateStore";
 import { CHAT_STATE_LABELS, ChatStateCount, RelativeTime } from "../orchestrator/OrchestratorChats";
 import { useOrchestratorPanelStore } from "../orchestrator/orchestratorPanelStore";
@@ -73,6 +80,10 @@ export function useSidebarOrchestrators(input: {
 }) {
   const { orchestrators } = useOrchestratorArrangement();
   const environmentIds = useOrchestratorEnvironmentIds();
+  const sourceControlWriters = useEnvironmentsWithScope(
+    environmentIds.map((environmentId) => ({ environmentId })),
+    AuthSourceControlWriteScope,
+  );
   const standings = useProjectStandings();
   const threads = useQuietThreadShells();
   const now = new Date(useSnoozeWakeClock(threads)).toISOString();
@@ -112,6 +123,10 @@ export function useSidebarOrchestrators(input: {
               unread: hasUnread(ownKey, shell),
             }
           : null,
+        {
+          canWriteSourceControl: sourceControlWriters.has(ref.environmentId),
+          nextWakeAt: orchestrator?.nextWakeAt,
+        },
       );
     },
     scopedProjectKeys: input.scopedProjectKeys,
@@ -227,6 +242,7 @@ function ActiveProjectRow({
   const hiddenCount = agents.length - listedAgents.length;
   const canToggleAgents = agents.length > 0;
   const rowId = `orchestrator:${row.key}`;
+  const exactWait = status?.kind === "waiting" ? projectWaitingExactLabel(status, messages) : null;
   const open = async () => {
     if (threadRef) {
       props.onNavigate(threadRef);
@@ -251,6 +267,7 @@ function ActiveProjectRow({
             "h-8 px-(--sidebar-row-content-inset)",
             canToggleAgents ? "pe-16 sm:pe-14" : "pe-9 sm:pe-8",
           )}
+          tooltip={exactWait && `${title} · ${exactWait}`}
           onOpen={() => void open()}
           onContextMenu={(position, source) =>
             threadRef
@@ -277,14 +294,18 @@ function ActiveProjectRow({
             {status === null ? null : status.kind === "quiet" ? (
               <RelativeTime at={status.activeAt} />
             ) : status.kind === "waiting" ? (
-              <TaskStatusBadge
-                status={{
-                  label: projectWaitingLabel(status, messages),
-                  color: "idle",
-                  running: false,
-                }}
-                icon="agent-wait"
-              />
+              <>
+                <TaskStatusBadge
+                  status={{
+                    label: projectWaitingLabel(status, messages),
+                    color: "idle",
+                    running: false,
+                  }}
+                  icon="agent-wait"
+                  decorative={exactWait !== null}
+                />
+                {exactWait === null ? null : <span className="sr-only">{exactWait}</span>}
+              </>
             ) : (
               <ChatStateCount state={status.kind} count={status.count} />
             )}
@@ -453,6 +474,7 @@ function ThreadRow({
   className,
   onOpen,
   onContextMenu,
+  tooltip,
   children,
 }: Pick<SidebarOrchestratorsSharedProps, "openThreadKey" | "revealRef"> & {
   readonly rowId: string;
@@ -464,10 +486,12 @@ function ThreadRow({
   readonly className: string;
   readonly onOpen: () => void;
   readonly onContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
+  /** Detail the row shortens, shown on hover and keyboard focus. */
+  readonly tooltip?: string | null;
   readonly children: ReactNode;
 }) {
   const isOpen = threadKey !== null && openThreadKey === threadKey;
-  return (
+  const row = (
     <button
       ref={isOpen ? (row) => revealRef(row, threadKey) : undefined}
       type="button"
@@ -491,4 +515,5 @@ function ThreadRow({
       {children}
     </button>
   );
+  return tooltip ? <SharedTooltipTrigger render={row} label={tooltip} side="right" /> : row;
 }

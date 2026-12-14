@@ -18,6 +18,7 @@ const {
   rollbackNightly,
   verifyPublicFeed,
 } = require("./fork-release-promotion.cjs");
+const { generateForkReleaseNotes } = require("./fork-release-notes.cjs");
 
 const version = "0.1.10-nightly.20261114.392";
 const tag = `v${version}`;
@@ -55,6 +56,94 @@ test("checks updater payloads and creates read-only verifiable receipts bound to
   await assert.rejects(checkCandidate(dir, { ...run, runAttempt: "1" }), /different workflow/);
   writeFileSync(join(dir, "release-notes.md"), `${notes}Edited after the build.\n`);
   await assert.rejects(checkCandidate(dir, run), /attested notes/);
+});
+
+test("accepts grouped generator notes for the range the Dec 13 nightly rejected", async (t) => {
+  const { dir } = fixture(t);
+  const failingSource = "3dd2259823b44d285014dccefd298d2050f7c6b1";
+  const failingBaseline = "650f836bcc544dd71fcb3111327b83b78ee94e2e";
+  const upstreamSha = "c".repeat(40);
+  const upstreamTag = "v0.1.16-nightly.20261213.101";
+  const commits = [
+    {
+      sha: "d".repeat(40),
+      commit: { message: "feat(desktop): group the changelog entries" },
+      parents: [{}],
+    },
+    {
+      sha: "e".repeat(40),
+      commit: {
+        message: "Merge pull request #165 from alexander-cato/fork-work/grouped-changelog",
+      },
+      parents: [{}, {}],
+    },
+  ];
+  const refs = { source: failingSource, previous: failingBaseline, [upstreamTag]: upstreamSha };
+  const ranges = {
+    [`${upstreamSha}...${failingSource}`]: commits,
+    [`${failingBaseline}...${failingSource}`]: commits,
+  };
+  const github = {
+    rest: {
+      repos: {
+        async listReleases() {
+          return {
+            data: [
+              {
+                tag_name: upstreamTag,
+                draft: false,
+                published_at: "2026-12-13T00:00:00Z",
+                body: "- Upstream nightly highlight.",
+              },
+            ],
+          };
+        },
+        async getCommit({ ref }) {
+          return { data: { sha: refs[ref] } };
+        },
+        async compareCommitsWithBasehead({ basehead }) {
+          return { data: { status: "ahead", commits: ranges[basehead] ?? [] } };
+        },
+      },
+      pulls: {
+        async get({ pull_number }) {
+          assert.equal(pull_number, 165);
+          return {
+            data: {
+              title:
+                "feat(desktop): group the nightly changelog by change type, one line per merged PR",
+              merged_at: "2026-12-12T00:00:00Z",
+            },
+          };
+        },
+      },
+    },
+    async paginate(method, params, map = (response) => response.data) {
+      const response = await method({ ...params, page: 1 });
+      return map(response, () => {});
+    },
+  };
+  const generated = await generateForkReleaseNotes({
+    github,
+    repository: REPOSITORY,
+    ref: "source",
+    previousRef: "previous",
+  });
+  // The Dec 13 run emitted this exact shape, which the verifier rejected.
+  assert.match(
+    generated,
+    /^## New\n\n- Group the nightly changelog by change type, one line per merged PR/m,
+  );
+  assert.doesNotMatch(generated, /^- \*\*/m);
+  writeFileSync(join(dir, "release-notes.md"), generated);
+  const files = await prepareCandidate(dir, {
+    source: failingSource,
+    version,
+    ...run,
+    previousTag: "v0.1.10-nightly.20261113.391",
+    previousRef: failingBaseline,
+  });
+  assert.equal(files.length, 6);
 });
 
 test("rejects tampered assets, misplaced source links, and unsafe or ambiguous updater manifests", async (t) => {
@@ -167,6 +256,7 @@ function schedulerFixture() {
     runs.push({
       id,
       run_number: id,
+      head_sha: sha,
       run_attempt: 2,
       path: WORKFLOW,
       head_branch: "main",

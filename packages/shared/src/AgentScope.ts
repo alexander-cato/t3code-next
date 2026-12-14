@@ -23,11 +23,10 @@ export interface AgentScopeShape {
    */
   readonly stop: (unit: string) => Effect.Effect<void>;
   /**
-   * Windows has no scope to launch into: once the agent is running, this puts it in a job
-   * object that `stop` ends, so background work whose shell has exited ends with it.
-   * Elsewhere the scope already holds the agent.
+   * Report a newly spawned provider even without a unit. Windows assigns its job here,
+   * and macOS lowers CPU priority before the provider starts handling requests.
    */
-  readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
+  readonly hold: (unit: string | undefined, pid: number) => Effect.Effect<void>;
   /**
    * SIGKILLs every process in the thread's own scope, which works even while
    * the kernel throttles them. Shared scopes serve other threads and are never

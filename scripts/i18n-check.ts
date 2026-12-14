@@ -5,6 +5,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 
+import { checkProductName } from "./lib/product-name-check.ts";
+
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const root = NodePath.resolve(import.meta.dirname, "..");
 let failed = false;
@@ -20,6 +22,16 @@ for (const app of APPS) {
     failed = true;
     console.error(`${app}: catalogs are out of date\n${gt.stdout}${gt.stderr}`);
   }
+}
+
+// This fork is called CCode; see scripts/lib/product-name-check.ts.
+const productNameProblems = checkProductName(root, APPS);
+if (productNameProblems.length > 0) {
+  failed = true;
+  console.error(
+    `Catalog messages name T3 instead of CCode:\n  ${productNameProblems.join("\n  ")}\n` +
+      "Write CCode in the source string (and its translations); keep only upstream service names.",
+  );
 }
 
 if (failed) {

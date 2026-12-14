@@ -1,16 +1,16 @@
 # Devin
 
-T3 Code runs the [Devin CLI](https://docs.devin.ai/cli) as an agent, using the Devin login on the
-machine that runs the T3 Code server.
+CCode runs the [Devin CLI](https://docs.devin.ai/cli) as an agent, using the Devin login on the
+machine that runs the CCode server.
 
 ## Set up Devin
 
 1. Install the Devin CLI on that machine. Its [guide](https://docs.devin.ai/cli) lists the
    installers.
 2. Open **Settings → Providers**, enable Devin, and refresh it.
-3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. T3 Code runs `devin auth login` on the server and shows its terminal in the app. You can also run that command on the machine yourself.
+3. Sign in from **Settings → Providers →** the instance **→ Account → Sign in** (web and desktop) or **Settings → Providers →** the provider **→ Sign in** on mobile. CCode runs `devin auth login` on the server and shows its terminal in the app. You can also run that command on the machine yourself.
 
-Every Devin instance on a machine uses the same Devin login, so signing in on one signs in all. To sign out, use the CLI on the server machine; T3 Code has no sign-out for it.
+Every Devin instance on a machine uses the same Devin login, so signing in on one signs in all. To sign out, use the CLI on the server machine; CCode has no sign-out for it.
 
 If `devin` is not on the server's `PATH`, set its **Binary path**.
 
@@ -30,14 +30,14 @@ Type `/` for Devin's commands, such as `/compact`. Type `$` for your Devin skill
 live in a project's own folder are not listed; type `/` and the skill's name to run one.
 
 Devin loads the MCP servers from its own configuration, `~/.config/devin/mcp_config.json`, along
-with T3 Code's tools.
+with CCode's tools.
 
 ## Permissions
 
-Devin runs its own tools under its session mode. When it asks for approval, T3 Code answers by
-the thread's [permission mode](./permission-modes.md). Devin's commands run in T3 Code's
+Devin runs its own tools under its session mode. When it asks for approval, CCode answers by
+the thread's [permission mode](./permission-modes.md). Devin's commands run in CCode's
 terminals, and those commands follow the thread's permission mode too. Under a
-[managed permission cap](./managed-policy.md#permission-modes), T3 Code does not switch Devin to
+[managed permission cap](./managed-policy.md#permission-modes), CCode does not switch Devin to
 a session mode above the cap.
 
 ## Not supported yet

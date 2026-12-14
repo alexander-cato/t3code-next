@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- unit names and RAM size come from the host.
+// @effect-diagnostics nodeBuiltinImport:off -- unit names, process priority and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
@@ -113,7 +113,7 @@ function makeWindows(): AgentScopeShape {
       Effect.sync(() => ({ command, args, unit: unitName(name, "job") })),
     hold: (unit, pid) =>
       Effect.sync(() => {
-        if (endJobByUnit.has(unit)) return;
+        if (unit === undefined || endJobByUnit.has(unit)) return;
         const endJob = windowsKillJob(pid);
         if (endJob !== undefined) endJobByUnit.set(unit, endJob);
       }),
@@ -126,9 +126,29 @@ function makeWindows(): AgentScopeShape {
   };
 }
 
+const MAC_AGENT_NICE = 5;
+
+function makeDarwin(): AgentScopeShape {
+  return {
+    ...AgentScope.defaultValue(),
+    // A nice wrapper would turn spawn errors into exit codes. Only later forks inherit this.
+    hold: (_, pid) =>
+      Effect.sync(() => {
+        if (!Number.isSafeInteger(pid) || pid <= 1 || pid > 0x7fffffff || pid === process.pid)
+          return;
+        try {
+          if (NodeOS.getPriority(pid) < MAC_AGENT_NICE) NodeOS.setPriority(pid, MAC_AGENT_NICE);
+        } catch {
+          // The child may already have exited or the OS may deny the change.
+        }
+      }),
+  };
+}
+
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return makeWindows();
+  if (platform === "darwin") return makeDarwin();
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;

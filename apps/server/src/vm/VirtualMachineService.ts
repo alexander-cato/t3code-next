@@ -86,6 +86,9 @@ const LumeMachine = Schema.Struct({
   diskSize: Schema.optional(Schema.Struct({ allocated: Schema.Number })),
 });
 type LumeMachine = typeof LumeMachine.Type;
+const LumeImageRecord = Schema.fromJsonString(
+  Schema.Struct({ image_info: Schema.Struct({ variant: Schema.Literal("lume") }) }),
+);
 const PolicyRegistry = Schema.fromJsonString(Schema.Array(VirtualMachineSavedPolicy));
 const encodePolicyRegistry = Schema.encodeEffect(PolicyRegistry);
 const MINUTE_MS = 60_000;
@@ -1589,6 +1592,20 @@ const make = Effect.gen(function* () {
       if (!input.source) {
         const source = current.machines.find((machine) => machine.name === from);
         const host = candidates[0]?.name === from ? candidates[0] : undefined;
+        // Cua reports suspended VMs as stopped. Forking a registered Lume image restores
+        // its live network state behind a new Cua gateway, even for forks of forks.
+        if (host && (host.savedState || host.status === "suspended")) {
+          const registeredLume =
+            !source ||
+            (yield* fs
+              .readFileString(path.join(stateDir, `${from}.json`))
+              .pipe(Effect.flatMap(Schema.decodeUnknownEffect(LumeImageRecord)), Effect.isSuccess));
+          if (registeredLume)
+            return yield* new VirtualMachineError({
+              operation: "clone-saved-state",
+              reason: "source-running",
+            });
+        }
         if (!source && host && isMacMachine(host)) {
           lumeSource = {
             name: host.name,
@@ -1710,6 +1727,25 @@ const make = Effect.gen(function* () {
       return yield* new VirtualMachineError({ operation: "viewer", reason: "invalid-response" });
     return { url, expiresAt };
   });
+  // The loopback proxy can return just EOF to spacesd. Only consider new gateway
+  // entries for the guest service, never output from an earlier boot or another port.
+  const gatewayRouteFailed = Effect.fn("VirtualMachineService.gatewayRouteFailed")(
+    function* (log: string, start: bigint) {
+      const file = yield* fs.open(log);
+      const { size } = yield* file.stat;
+      if (size <= start) return false;
+      yield* file.seek(size - start > 4096n ? size - 4096n : start, "start");
+      const bytes = yield* file.readAlloc(4096);
+      if (Option.isNone(bytes)) return false;
+      const latest = new TextDecoder()
+        .decode(bytes.value)
+        .split("\n")
+        .findLast((line) => line.includes(':3211":'));
+      return latest?.endsWith(": no route to host") ?? false;
+    },
+    Effect.scoped,
+    Effect.orElseSucceed(() => false),
+  );
   const open = Effect.fn("VirtualMachineService.open")(function* (input: VirtualMachineOpenInput) {
     const machine = yield* requireMachine(input.name);
     // Opens from other threads share the VM, but only one may start it.
@@ -1725,6 +1761,14 @@ const make = Effect.gen(function* () {
     const ready = listedRunning
       ? yield* requestViewer(input.name).pipe(Effect.orElseSucceed(() => null))
       : null;
+    const log = path.join(cuaVmm(input.name), "netgw.log");
+    const start =
+      ready === null
+        ? yield* fs.stat(log).pipe(
+            Effect.map((info) => info.size),
+            Effect.orElseSucceed(() => 0n),
+          )
+        : 0n;
     if (ready === null) yield* resume;
     const viewer =
       ready ??
@@ -1733,11 +1777,16 @@ const make = Effect.gen(function* () {
         Effect.timeoutOrElse({
           duration: "2 minutes",
           orElse: () =>
-            Effect.fail(
-              new VirtualMachineError({
-                operation: "desktop-startup",
-                reason: "command-failed",
-              }),
+            gatewayRouteFailed(log, start).pipe(
+              Effect.flatMap((routeFailed) =>
+                Effect.fail(
+                  new VirtualMachineError({
+                    operation: "desktop-startup",
+                    reason: "command-failed",
+                    failure: routeFailed ? "guest-route" : "timeout",
+                  }),
+                ),
+              ),
             ),
         }),
       ));

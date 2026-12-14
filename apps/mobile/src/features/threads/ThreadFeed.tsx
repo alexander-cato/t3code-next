@@ -1717,7 +1717,10 @@ function MarkdownDetailsFold(props: {
           size={12}
           tintColor={iconSubtleColor}
         />
-        <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+        <Text
+          numberOfLines={expanded ? undefined : 2}
+          className="min-w-0 flex-1 font-t3-medium text-sm text-foreground"
+        >
           {props.summary}
         </Text>
       </Pressable>
@@ -1870,7 +1873,7 @@ function OpenSenderThreadButton(props: {
   return (
     <Pressable
       accessibilityRole="link"
-      hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}
+      className="min-h-[44px] min-w-[44px] shrink items-center justify-center"
       onPress={() =>
         openLinkedThread({
           environmentId: String(props.environmentId),
@@ -1948,7 +1951,7 @@ function ThreadAutomationMessageRow(props: {
           />
           <Text
             numberOfLines={1}
-            className="shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+            className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
           >
             <T>Automation</T>
           </Text>
@@ -1985,7 +1988,7 @@ function ThreadAutomationMessageRow(props: {
           {props.scheduledTaskId ? (
             <Pressable
               accessibilityRole="link"
-              hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}
+              className="min-h-[44px] min-w-[44px] shrink items-center justify-center"
               onPress={() => openSettings(navigation, "SettingsScheduledTasks")}
             >
               <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground-secondary">
@@ -2842,8 +2845,7 @@ function renderFeedEntry(
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={m(msg("Edit pending message"))}
-                  hitSlop={10}
-                  className="size-7 items-center justify-center"
+                  className="size-[44px] items-center justify-center"
                   onPress={() => {
                     if (entry.pendingMessage && props.onEditPendingMessage) {
                       props.onEditPendingMessage(entry.pendingMessage);
@@ -4300,7 +4302,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         isUnreadMessage(target, readWindow.position, readWindow.since))
     );
   });
-  const unreadIds = new Set(unreadRows.map((row) => row.id));
   const unreadEntry = unreadRows[0];
   const oldestLocal = targets.values().next().value;
   const readAnchor = readWindow?.position;
@@ -5114,12 +5115,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               {gt`New since you last read`}
             </Text>
           ) : null}
-          {unreadIds.has(info.item.id) ? (
-            <View
-              className="absolute top-0 bottom-0 left-1 w-0.5 bg-foreground opacity-20"
-              pointerEvents="none"
-            />
-          ) : null}
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
           info.item.message.projectedItem.item.freshContext ? (
@@ -5527,10 +5522,7 @@ function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
         </View>
       ) : null}
       {props.error !== null ? (
-        <Text
-          numberOfLines={3}
-          className="max-w-[320px] text-center text-sm leading-normal text-danger-foreground"
-        >
+        <Text className="max-w-[320px] text-center text-sm leading-normal text-danger-foreground">
           {props.error}
         </Text>
       ) : null}

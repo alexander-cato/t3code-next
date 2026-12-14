@@ -75,7 +75,7 @@ export function ChatStateDot({
   label = false,
 }: {
   readonly state: OrchestratorAgentState;
-  readonly chat?: EnvironmentThreadShell;
+  readonly chat?: EnvironmentThreadShell | undefined;
   readonly label?: boolean;
 }) {
   const messages = useMessages();

@@ -25,6 +25,7 @@ import {
 import {
   ScheduledTaskRunStatus,
   ScheduledTaskSchedule,
+  ScheduledTaskUpsertInput,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
@@ -34,6 +35,7 @@ import {
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
 } from "./threadPullRequest.ts";
+import { ChatAttachmentId } from "./chatAttachment.ts";
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
@@ -507,6 +509,9 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   threadId: ThreadId,
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
+  attachmentOffset: Schema.optional(NonNegativeInt).annotate({
+    description: "With itemId, pass the item's nextAttachmentOffset for more attachments.",
+  }),
   view: Schema.optional(Schema.Literals(["messages", "activity"])),
   afterPosition: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(-1))),
   beforePosition: Schema.optional(NonNegativeInt),
@@ -581,6 +586,14 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
+const OrchestratorMcpThreadItemAttachment = Schema.Struct({
+  id: ChatAttachmentId,
+  type: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: NonNegativeInt,
+});
+
 export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
@@ -592,6 +605,8 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   createdBy: Schema.NullOr(OrchestrationV2Actor),
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
+  attachments: Schema.optional(Schema.Array(OrchestratorMcpThreadItemAttachment)),
+  nextAttachmentOffset: Schema.optional(NonNegativeInt),
   type: Schema.String,
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
@@ -923,6 +938,9 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
         "Runs share one thread but each starts a fresh session. Unbound: the first run makes the thread.",
     }),
   ),
+  stopWhen: ScheduledTaskUpsertInput.fields.stopWhen,
+  maxRuns: ScheduledTaskUpsertInput.fields.maxRuns,
+  maxConsecutiveFailures: ScheduledTaskUpsertInput.fields.maxConsecutiveFailures,
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -991,6 +1009,9 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
+  stopWhen: ScheduledTaskUpsertInput.fields.stopWhen,
+  maxRuns: ScheduledTaskUpsertInput.fields.maxRuns,
+  maxConsecutiveFailures: ScheduledTaskUpsertInput.fields.maxConsecutiveFailures,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;
@@ -1037,7 +1058,7 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   }),
   placeholder: Schema.optional(TrimmedNonEmptyString),
   delivery: Schema.optional(Schema.Literals(["secretRef", "file"])).annotate({
-    description: "secretRef (default) for a T3 tool; file for a command.",
+    description: "secretRef (default) for a CCode tool; file for a command.",
   }),
   fields: Schema.optional(RequestSecretFields).annotate({
     description:

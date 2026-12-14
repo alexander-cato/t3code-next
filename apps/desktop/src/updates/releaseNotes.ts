@@ -3,9 +3,13 @@ import type { DesktopUpdateChannel, DesktopUpdateReleaseNote } from "@t3tools/co
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
+export type ReleaseNoteChangeKind = "new" | "fixes" | "performance" | "other";
+
 export interface ReleaseNoteChange {
   readonly text: string;
   readonly sha?: string | undefined;
+  readonly pullRequest?: string | undefined;
+  readonly kind?: ReleaseNoteChangeKind | undefined;
 }
 
 export interface VersionedReleaseNotes {
@@ -37,7 +41,11 @@ function isVersionedReleaseNotes(value: unknown): value is VersionedReleaseNotes
             item !== null &&
             "text" in item &&
             typeof item.text === "string" &&
-            (!("sha" in item) || typeof item.sha === "string"),
+            (!("sha" in item) || typeof item.sha === "string") &&
+            (!("pullRequest" in item) || typeof item.pullRequest === "string") &&
+            (!("kind" in item) ||
+              (typeof item.kind === "string" &&
+                ["new", "fixes", "performance", "other"].includes(item.kind))),
         )))
   );
 }
@@ -77,8 +85,37 @@ function decodeHtmlEntities(input: string): string {
 }
 
 const ATTRIBUTION_TAIL = /\s+by\s+@[-\w[\]]+\s+in\s+(?:https?:\/\/\S+\/pull\/\d+\S*|#\d+)[.!]?$/i;
-const CONVENTIONAL_PREFIX = /^(?:feat|fix|perf)(?:\([^)]*\))?!?:\s*/i;
+const CONVENTIONAL_PREFIX =
+  /^(?:feat|fix|perf|refactor|docs|chore|build|ci|test|style)(?:\([^)]*\))?!?:\s*/i;
 const REVERT_PREFIX = /^revert(?:\([^)]*\))?!?:\s*/i;
+const BOLD_LEAD = /^\*\*[^*]+\*\*:?\s*/;
+const CONVENTIONAL_TYPE = /^(\w+)(?:\([^)]*\))?!?:/;
+const SOURCE_LABEL = /^(?:CCode|T3 Code \(Upstream\)):\s*/i;
+
+const CHANGE_KIND_ORDER = ["new", "fixes", "performance", "other"] as const;
+const HEADING_KINDS: ReadonlyArray<readonly [RegExp, ReleaseNoteChangeKind]> = [
+  [/^(?:new|features?)$/i, "new"],
+  [/^(?:bug ?)?fix(?:es)?$/i, "fixes"],
+  [/^performance$/i, "performance"],
+  [/^(?:other|maintenance|misc)(?:\s+changes?)?$/i, "other"],
+];
+
+function kindOfHeading(heading: string): ReleaseNoteChangeKind | undefined {
+  return HEADING_KINDS.find(([pattern]) => pattern.test(heading.trim()))?.[1];
+}
+
+// The group is read before displayChangeText strips the conventional prefix.
+function changeKindOf(text: string): ReleaseNoteChangeKind {
+  const subject = text.trim().replace(BOLD_LEAD, "").replace(SOURCE_LABEL, "");
+  const type = CONVENTIONAL_TYPE.exec(subject)?.[1]?.toLowerCase();
+  return type === "feat"
+    ? "new"
+    : type === "fix"
+      ? "fixes"
+      : type === "perf"
+        ? "performance"
+        : "other";
+}
 
 function linkedPullRequest(text: string): string | undefined {
   const pullUrl = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/i;
@@ -140,6 +177,7 @@ type ExtractedReleaseNoteItems = Pick<DesktopUpdateReleaseNote, "intro" | "stats
 function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
   let stats: string | undefined;
   let footer: string | undefined;
+  let sectionKind: ReleaseNoteChangeKind | undefined;
   const intro: string[] = [];
   const changes: NoteLine[] = [];
   for (const { text, pullRequest } of releaseNoteLines(summary, true)) {
@@ -149,13 +187,18 @@ function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
       footer = plain.slice(4);
       continue;
     }
-    if (plain === "" || /^#{1,6}\s+/.test(plain)) continue;
+    if (plain === "") continue;
+    const heading = /^#{1,6}\s+(.+)$/.exec(plain);
+    if (heading) {
+      sectionKind = kindOfHeading(heading[1] ?? "");
+      continue;
+    }
     if (stats === undefined && /^v\S+ · /.test(plain)) {
       stats = plain.slice(plain.indexOf(" · ") + 3);
       continue;
     }
     if (/^[-*]\s+/.test(line)) {
-      changes.push({ text: line.replace(/^[-*]\s+/, ""), pullRequest });
+      changes.push({ text: line.replace(/^[-*]\s+/, ""), pullRequest, kind: sectionKind });
     } else {
       intro.push(plain);
     }
@@ -169,6 +212,7 @@ function extractReleaseNoteSummary(summary: string): ExtractedReleaseNoteItems {
 }
 
 function extractChangeList(note: string): ExtractedReleaseNoteItems {
+  let sectionKind: ReleaseNoteChangeKind | undefined;
   const changes: NoteLine[] = [];
   for (const { text, pullRequest } of releaseNoteLines(note)) {
     const item = text
@@ -178,10 +222,17 @@ function extractChangeList(note: string): ExtractedReleaseNoteItems {
       .replace(/\s+/g, " ");
     const normalized = normalizeReleaseNoteLine(item);
     if (normalized === "new contributors" || normalized === "full changelog") break;
-    if (/^#{1,6}\s+/.test(item) || isIgnoredReleaseNoteLine(item)) continue;
-    changes.push({ text: item, pullRequest });
+    const heading = /^#{1,6}\s+(.+)$/.exec(item);
+    if (heading) {
+      sectionKind = kindOfHeading(heading[1] ?? "");
+      continue;
+    }
+    if (isIgnoredReleaseNoteLine(item)) continue;
+    changes.push({ text: item, pullRequest, kind: sectionKind });
   }
-  return { changes: changes.toReversed() };
+  // Headed notes declare their own order; flat notes read oldest-first upstream.
+  const grouped = changes.some(({ kind }) => kind !== undefined);
+  return { changes: grouped ? changes : changes.toReversed() };
 }
 
 function extractReleaseNoteItems(note: string | null | undefined): ExtractedReleaseNoteItems {
@@ -213,11 +264,13 @@ function changeKey(item: string): string {
 
 // Compare-sourced entries carry raw commit subjects; authored notes carry curated bullets.
 function displayChangeText(item: string): string {
-  return item
+  const text = item
     .replace(ATTRIBUTION_TAIL, "")
     .replace(/\s*\((?:#\d+(?:,\s*)?)+\)\.?$/, "")
     .replace(REVERT_PREFIX, "Revert ")
     .replace(CONVENTIONAL_PREFIX, "");
+  const lead = BOLD_LEAD.exec(text)?.[0].length ?? 0;
+  return text.slice(0, lead) + text.charAt(lead).toUpperCase() + text.slice(lead + 1);
 }
 
 function changeIdentity(change: NoteLine, repository: string | undefined): string | undefined {
@@ -307,6 +360,7 @@ export function normalizeDesktopUpdateReleaseNotes(
       const keyed = changes.map((change) => ({
         title: changeKey(change.text),
         identity: changeIdentity(change, repository),
+        kind: change.kind ?? changeKindOf(change.text),
         text: change.text,
       }));
       return { entry, note, keyed };
@@ -329,7 +383,7 @@ export function normalizeDesktopUpdateReleaseNotes(
   // Attribute an overlapping change to the first release in which it appeared.
   return parsed
     .flatMap(({ entry, note, keyed }) => {
-      const items = keyed.flatMap(({ title, identity, text }) => {
+      const items = keyed.flatMap(({ title, identity, kind, text }) => {
         const titleIdentities = identitiesByTitle.get(title);
         const key = identity?.startsWith("pr:")
           ? identity
@@ -339,16 +393,21 @@ export function normalizeDesktopUpdateReleaseNotes(
         const duplicate = seen.has(key) || (identity !== undefined && seen.has(identity));
         seen.add(key);
         if (identity !== undefined) seen.add(identity);
-        return duplicate ? [] : [displayChangeText(text)];
+        return duplicate ? [] : [{ kind, text: displayChangeText(text) }];
       });
       if (items.length === 0 && !note.intro) return [];
+      const sections = CHANGE_KIND_ORDER.map((kind) => ({
+        kind,
+        items: items.filter((item) => item.kind === kind).map((item) => item.text),
+      })).filter((section) => section.items.length > 0);
       const releasedAt =
         entry.releasedAt ?? resolveReleasedAt(entry.version, offeredVersion, releaseDate);
       return [
         {
           version: entry.version,
           ...note,
-          items,
+          items: items.map((item) => item.text),
+          ...(sections.length > 1 ? { sections } : {}),
           totalItems: items.length + (note.intro ? 1 : 0),
           ...(releasedAt ? { releasedAt } : {}),
         },
