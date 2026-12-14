@@ -191,7 +191,7 @@ describe("project rows", () => {
       ],
       selectedThreadKey: scopedThreadKey(environmentId, orchestratorId),
     });
-    expect(listedProjects(items)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 9, 11]);
+    expect(listedProjects(items)).toEqual([9, 0, 1, 2, 3, 4, 5, 6, 7, 11]);
     expect(items.at(-1)).toMatchObject({ type: "v2-orchestrators-more", hiddenCount: 2 });
   });
 
@@ -215,7 +215,7 @@ describe("project rows", () => {
       state: null,
       lastActiveAt: NOW,
     });
-    expect(status([idle, thread(orchestratorId)])).toMatchObject({ state: "idle", count: 1 });
+    expect(status([idle, thread(orchestratorId)])).toMatchObject({ state: null, count: 0 });
     expect(
       status([
         idle,
@@ -235,9 +235,8 @@ describe("project rows", () => {
           assistantMessageId: null,
         },
       });
-    // Its own unread turn is to check, as on web; once read it is quiet.
     expect(status([finished("2000-01-01T00:00:00.000Z")])).toMatchObject({
-      state: "idle",
+      state: "inbox",
       count: 1,
     });
     expect(status([finished(NOW)])).toMatchObject({ state: null });
@@ -254,14 +253,16 @@ describe("project rows", () => {
     expect(listed).toHaveLength(3);
   });
 
-  it("keeps what needs the user on a collapsed heading", () => {
+  it("keeps requests visible when quiet projects are collapsed", () => {
     expect(
       build({
         orchestrators: { collapsed: true },
         threads: [thread("asks", { hasPendingUserInput: true })],
       }),
-    ).toEqual([
-      { type: "v2-orchestrators", key: "v2-orchestrators", collapsed: true, needsYouCount: 1 },
+    ).toMatchObject([
+      { type: "v2-orchestrators", shelf: "needs-you", collapsed: false, count: 1 },
+      { type: "v2-orchestrator", state: "needs-you" },
+      { type: "v2-orchestrators", shelf: "projects", collapsed: true },
     ]);
   });
 

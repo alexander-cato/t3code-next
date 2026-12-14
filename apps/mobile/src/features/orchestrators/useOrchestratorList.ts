@@ -1,5 +1,8 @@
-import { useAtomValue } from "@effect/atom-react";
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import {
+  projectStandingKey,
+  type ProjectShelf,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { AuthSourceControlWriteScope, type ScopedProjectRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
@@ -16,6 +19,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { buildHomeProjectScopes } from "../home/homeThreadList";
 import type { OrchestratorListInput } from "./orchestratorListItems";
 
+const foldedShelvesAtom = Atom.make<readonly ProjectShelf[]>([]).pipe(Atom.keepAlive);
 const NONE: ReadonlyArray<string> = [];
 
 export const showAllOrchestratorsAtom = Atom.make(false).pipe(
@@ -34,6 +38,7 @@ export function useOrchestratorList(): OrchestratorListInput {
   );
   const allProjects = useProjects();
   const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const folded = useAtomValue(foldedShelvesAtom);
   const showsAll = useAtomValue(showAllOrchestratorsAtom);
   const collapsed = useAtomValue(
     mobilePreferencesAtom,
@@ -64,6 +69,7 @@ export function useOrchestratorList(): OrchestratorListInput {
     projects,
     scopes,
     collapsed,
+    folded,
     showsAll,
     expandedKeys,
     sourceControlWriters,
@@ -72,10 +78,18 @@ export function useOrchestratorList(): OrchestratorListInput {
 
 export function useToggleOrchestratorsCollapsed() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  return () =>
+  const setFolded = useAtomSet(foldedShelvesAtom);
+  return (shelf: ProjectShelf) => {
+    if (shelf !== "projects") {
+      setFolded((current) =>
+        current.includes(shelf) ? current.filter((key) => key !== shelf) : [...current, shelf],
+      );
+      return;
+    }
     void savePreferences({
       transform: (current) => ({ orchestratorsCollapsed: current.orchestratorsCollapsed !== true }),
     });
+  };
 }
 
 /** Shows or hides a project's agents in the thread lists. Saved on this device. */
