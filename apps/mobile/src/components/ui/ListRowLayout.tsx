@@ -54,6 +54,7 @@ export function ListRowLayout({
       <View className="min-w-0 flex-1 gap-1">
         <AppText
           textRole="body"
+          numberOfLines={2}
           className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
         >
           {label}
