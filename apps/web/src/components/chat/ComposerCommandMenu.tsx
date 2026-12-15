@@ -262,8 +262,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             </CommandGroup>
           </CommandList>
         ) : (
-          <div className="px-5 pt-3.5 pb-7">
-            <p className="text-secondary-label text-xs">
+          <div className="px-4 py-3.5">
+            <p
+              className={cn(
+                "text-xs leading-5",
+                props.isLoading ? "text-foreground/80" : "text-muted-foreground",
+              )}
+            >
               {props.isLoading
                 ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
                   ? gt`Searching workspace skills...`
