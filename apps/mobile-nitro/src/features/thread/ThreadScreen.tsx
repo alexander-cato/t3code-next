@@ -41,6 +41,7 @@ import {
   isUnreadHistoryMissing,
   isUnreadMessage,
   messageReadTarget,
+  orchestratorReadThrough,
   readPositionSince,
   unreadGapBefore,
   type MessageReadTarget,
@@ -1302,6 +1303,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       oldest,
     );
     setReadHistoryMissing(historyMissing);
+    let summary: MessageReadTarget | undefined;
     let candidate: MessageReadTarget | undefined;
     let firstVisible = false;
     if (bounds !== undefined && bounds.height > 0) {
@@ -1315,6 +1317,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           Math.min(bounds.y + bounds.height, cell.y + cell.height) - Math.max(viewportTop, cell.y);
         return overlap >= Math.min(cell.height, bounds.height * 0.2) - 1;
       };
+      const lastUnread = unread.at(-1)?.item;
+      const reply = lastUnread && "entry" in lastUnread.data ? lastUnread.data.entry : undefined;
+      if (reply?.type === "message" && cellIsVisible(reply.id, false)) {
+        summary = orchestratorReadThrough(
+          threadId,
+          latestRun,
+          readPosition,
+          reply.message,
+          messageReadTarget(reply.message.projectedItem, reply.createdAt),
+        );
+      }
       for (const { item } of unread) {
         if (!("entry" in item.data) || item.data.entry.type !== "message") break;
         const entry = item.data.entry;
@@ -1365,7 +1378,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       setAnchorItem(undefined);
     }
     reader.observe(
-      viewed && !syncingMessages && !historyMissing && !resetBlocked ? candidate : undefined,
+      viewed && !syncingMessages && !resetBlocked
+        ? (summary ?? (historyMissing ? undefined : candidate))
+        : undefined,
       readResetId,
     );
   };

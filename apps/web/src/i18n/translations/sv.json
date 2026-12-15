@@ -23292,7 +23292,6 @@
   "66ec1df58e7cdf05": "Behöver dig",
   "bf1e217051f5acb0": "Misslyckades",
   "94bcf720c8d2b91d": "Arbetar",
-  "74b22aec99f78cfe": "Redo att granska",
   "981cb47b93cc6bda": [
     [
       "count",
@@ -23300,16 +23299,6 @@
       {
         "one": [["count"], " arbetar"],
         "other": [["count"], " arbetar"]
-      }
-    ]
-  ],
-  "81eb4a89c125ad27": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " att granska"],
-        "other": [["count"], " att granska"]
       }
     ]
   ],
@@ -24646,5 +24635,7 @@
   "260a2aa1c14bfe1a": "Automatisk namngivning",
   "53dfb307577d6a86": "Använd extra anrop till leverantören för att namnge nya trådar och grenar i arbetsträd.",
   "0597eb802c14758e": "Uppdatera appen när den är inaktiv",
-  "6dca4797adc4c89d": "Avbryt uppdatering vid inaktivitet"
+  "6dca4797adc4c89d": "Avbryt uppdatering vid inaktivitet",
+  "4b4347a583a51a97": "Kräver din uppmärksamhet",
+  "d7fd5405856262ab": "Inkorg"
 }

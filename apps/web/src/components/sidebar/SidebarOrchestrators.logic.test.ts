@@ -125,7 +125,7 @@ describe("arrangeSidebarOrchestrators", () => {
   const ids = Array.from({ length: 20 }, (_, index) => `p${index}`);
   const statuses: Record<string, OrchestratorRowStatus> = {
     p1: { kind: "needs-you", count: 2 },
-    p10: { kind: "idle", count: 4 },
+    p10: { kind: "inbox", completedAt: "2026-12-01T00:00:00.000Z", preview: "Finished" },
     p12: { kind: "working", count: 1 },
     p14: { kind: "failed", count: 1 },
     p16: { kind: "needs-you", count: 1 },
@@ -150,15 +150,22 @@ describe("arrangeSidebarOrchestrators", () => {
   });
 
   it("shows active orchestrators up to the preview count, then only pressing or open ones", () => {
-    const first = ids.slice(0, ORCHESTRATOR_PROJECT_COUNT);
+    const first = ids.filter((id) => !statuses[id]).slice(0, ORCHESTRATOR_PROJECT_COUNT);
     const shown = (openThreadKey: string | null, showAll = false) =>
       arrange(projectsWithOrchestrators, { statusOf, openThreadKey, showAll });
     const short = shown(null);
-    expect(short.rows.map((row) => row.project.title)).toEqual([...first, "p12", "p14", "p16"]);
-    expect(short).toMatchObject({ moreCount: 9, needsYouCount: 3 });
+    expect(short.rows.map((row) => row.project.title)).toEqual([
+      "p1",
+      "p14",
+      "p16",
+      "p12",
+      "p10",
+      ...first,
+    ]);
+    expect(short).toMatchObject({ moreCount: 7, needsYouCount: 3 });
     expect(shown("env:o-p18").rows.at(-1)?.project.title).toBe("p18");
     expect(shown("env:agent").rows.at(-1)?.project.title).toBe("p19");
-    expect(shown(null, true)).toMatchObject({ moreCount: 9, rows: { length: 20 } });
+    expect(shown(null, true)).toMatchObject({ moreCount: 7, rows: { length: 20 } });
   });
 
   it("includes scoped projects even before their orchestrator exists", () => {

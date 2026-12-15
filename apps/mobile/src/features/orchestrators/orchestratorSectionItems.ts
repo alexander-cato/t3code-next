@@ -1,3 +1,4 @@
+import type { ProjectShelf } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type {
   EnvironmentProject,
@@ -9,10 +10,10 @@ import type { ProjectStatus } from "./projectStatus";
 
 export interface OrchestratorsHeaderListItem {
   readonly type: "v2-orchestrators";
-  readonly key: "v2-orchestrators";
+  readonly key: string;
+  readonly shelf: ProjectShelf;
   readonly collapsed: boolean;
-  /** Chats in the listed projects that need the user. */
-  readonly needsYouCount: number;
+  readonly count: number;
 }
 
 /** A project's orchestrator, whether or not its chat exists yet. */
