@@ -3,7 +3,7 @@ import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, type RefObject } from "react";
 
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
-import { Kbd, KbdGroup } from "./ui/kbd";
+import { Kbd } from "./ui/kbd";
 
 /**
  * A view replacing another inside an open dialog mounts with focus on the body,
@@ -42,6 +42,15 @@ function restorePendingSelection(
   pendingSelectionRef.current = null;
   if (input.value !== selection.value) return;
   input.setSelectionRange(selection.start, selection.end, selection.direction ?? undefined);
+}
+
+function PaletteKeyHint(props: { readonly keys: ReactNode; readonly label: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {props.keys}
+      <span className="text-xs font-normal leading-none">{props.label}</span>
+    </span>
+  );
 }
 
 type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children"> & {
@@ -91,44 +100,37 @@ export function CommandPaletteContent({
               ? "flex min-h-0 flex-1 flex-col"
               : panelSize === "tall-list"
                 ? "max-h-[min(34rem,76vh)]"
-                : "flex max-h-[min(28rem,70vh)] min-h-0 flex-col"
+                : "flex max-h-[min(22rem,calc(100vh-12rem))] min-h-0 flex-col"
           }
         >
           {children}
         </CommandPanel>
-        <CommandFooter className="max-sm:flex-col max-sm:items-start">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-            <KbdGroup>
-              <Kbd>
-                <ArrowUpIcon />
-              </Kbd>
-              <Kbd>
-                <ArrowDownIcon />
-              </Kbd>
-              <span>
-                <T>Navigate</T>
-              </span>
-            </KbdGroup>
+        <CommandFooter className="flex-wrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
+            <PaletteKeyHint
+              keys={
+                <span className="inline-flex items-center gap-0.5">
+                  <Kbd>
+                    <ArrowUpIcon />
+                  </Kbd>
+                  <Kbd>
+                    <ArrowDownIcon />
+                  </Kbd>
+                </span>
+              }
+              label={<T>Navigate</T>}
+            />
             {footerActionLabel !== undefined ? (
-              <KbdGroup>
-                <Kbd>Enter</Kbd>
-                <span>{footerActionLabel}</span>
-              </KbdGroup>
+              <PaletteKeyHint keys={<Kbd>Enter</Kbd>} label={footerActionLabel} />
             ) : null}
             {showBackHint ? (
-              <KbdGroup>
-                <Kbd>Backspace</Kbd>
-                <span>
-                  <T>Back</T>
-                </span>
-              </KbdGroup>
+              <PaletteKeyHint keys={<Kbd>Backspace</Kbd>} label={<T>Back</T>} />
             ) : null}
-            <KbdGroup>
-              <Kbd>Esc</Kbd>
-              <span>{escapeLabel ?? <T>Close</T>}</span>
-            </KbdGroup>
+            <PaletteKeyHint keys={<Kbd>Esc</Kbd>} label={escapeLabel ?? <T>Close</T>} />
           </div>
-          {footerTrailing}
+          {footerTrailing ? (
+            <div className="ms-auto flex shrink-0 items-center">{footerTrailing}</div>
+          ) : null}
         </CommandFooter>
       </Command>
     </div>
