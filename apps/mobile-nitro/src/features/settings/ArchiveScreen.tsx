@@ -296,11 +296,33 @@ export function ArchiveScreen() {
           archive.isLoading ? (
             <Note key="loading">{m(msg("Loading archive..."))}</Note>
           ) : (
-            <View key="empty" layout={{ alignItems: "center", gap: 6, paddingTop: 48 }}>
-              <Text fontSize={17} fontWeight="semibold" color={theme.foreground}>
+            <View
+              key="empty"
+              layout={{
+                alignItems: "stretch",
+                gap: 8,
+                paddingTop: 48,
+                paddingLeft: 24,
+                paddingRight: 24,
+              }}
+            >
+              <Text
+                fontSize={17}
+                lineHeight={22}
+                fontWeight="semibold"
+                color={theme.foreground}
+                textAlign="center"
+                numberOfLines={0}
+              >
                 {filtered ? m(msg("No matching threads")) : m(msg("No archived threads"))}
               </Text>
-              <Text fontSize={15} color={theme.secondary}>
+              <Text
+                fontSize={15}
+                lineHeight={21}
+                color={theme.secondary}
+                textAlign="center"
+                numberOfLines={0}
+              >
                 {filtered
                   ? m(msg("Try another search or environment."))
                   : m(msg("Threads you archive will appear here."))}
