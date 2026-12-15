@@ -16,7 +16,6 @@ import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -502,7 +501,7 @@ function ProviderCommandArguments({
                 />
                 <Button
                   type="button"
-                  size="icon-micro"
+                  size="icon-sm"
                   variant="ghost-destructive"
                   onClick={() =>
                     updateArguments(rows.filter((current) => current.id !== argument.id))
@@ -695,11 +694,16 @@ function ProviderSettingsTextInput({
   if (rejectedState !== null && rejected === null) {
     setRejectedState(null);
   }
+  const errorId = `${inputId}-error`;
+  const describedBy = [descriptionId, rejected !== null ? errorId : undefined]
+    .filter((id) => id !== undefined)
+    .join(" ");
   return (
-    <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-56">
+    <div className="flex w-full min-w-0 flex-col gap-1.5 @min-[32rem]/settings-row:w-56">
       <DraftInput
         id={inputId}
-        aria-describedby={descriptionId}
+        aria-describedby={describedBy.length > 0 ? describedBy : undefined}
+        aria-errormessage={rejected !== null ? errorId : undefined}
         size="sm"
         className="w-full max-w-full"
         type={field.control === "password" ? "password" : undefined}
@@ -719,7 +723,7 @@ function ProviderSettingsTextInput({
         spellCheck={false}
       />
       {rejected !== null ? (
-        <p className="text-2xs text-destructive">
+        <p id={errorId} role="alert" className="text-xs leading-relaxed text-destructive">
           <T>Enter a valid value. It was not saved.</T>
         </p>
       ) : null}
@@ -758,13 +762,12 @@ function ProviderSettingsFieldRow({
 }: ProviderSettingsFieldRowProps) {
   const gt = useGT();
   const inputId = `${idPrefix}-${field.key}`;
-  const descriptionClassName =
-    variant === "dialog"
-      ? "text-2xs text-muted-foreground"
-      : "mt-1 block text-xs text-muted-foreground";
-  const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
+  const descriptionClassName = "block text-xs leading-relaxed text-muted-foreground";
+  const label = <span className="text-sm font-medium text-foreground">{field.label}</span>;
   const description = field.description ? (
-    <span className={descriptionClassName}>{field.description}</span>
+    <span id={`${inputId}-description`} className={descriptionClassName}>
+      {field.description}
+    </span>
   ) : null;
 
   if (variant === "settings") {
@@ -774,11 +777,11 @@ function ProviderSettingsFieldRow({
     const control =
       field.control === "switch" ? (
         <Switch
+          id={inputId}
           checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
           onCheckedChange={(checked) =>
             onChange(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
           }
-          aria-label={field.label}
           aria-describedby={descriptionId}
         />
       ) : field.control === "select" ? (
@@ -847,7 +850,9 @@ function ProviderSettingsFieldRow({
     return (
       <SettingsRow
         title={
-          field.control === "switch" ? field.label : <label htmlFor={inputId}>{field.label}</label>
+          <label htmlFor={inputId} className="cursor-pointer">
+            {field.label}
+          </label>
         }
         description={
           field.description ? <span id={descriptionId}>{field.description}</span> : undefined
@@ -861,17 +866,20 @@ function ProviderSettingsFieldRow({
   if (field.control === "switch") {
     return (
       <FieldFrame variant={variant}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            {label}
+        <div className="flex items-start justify-between gap-3">
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor={inputId} className="cursor-pointer text-sm font-medium text-foreground">
+              {field.label}
+            </label>
             {description}
           </div>
           <Switch
+            id={inputId}
             checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
             onCheckedChange={(checked) =>
               onChange(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
             }
-            aria-label={field.label}
+            aria-describedby={field.description ? `${inputId}-description` : undefined}
           />
         </div>
       </FieldFrame>
@@ -881,14 +889,14 @@ function ProviderSettingsFieldRow({
   if (field.control === "select") {
     return (
       <FieldFrame variant={variant}>
-        <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
+        <label htmlFor={inputId} className="grid gap-1.5">
           {label}
           <ProviderSettingsSelect
             field={field}
             value={value}
             inputId={inputId}
             size="sm"
-            className={cn("w-full", variant === "card" && "mt-1.5")}
+            className="w-full"
             onChange={onChange}
           />
           {description}
@@ -900,11 +908,11 @@ function ProviderSettingsFieldRow({
   if (field.control === "textarea") {
     return (
       <FieldFrame variant={variant}>
-        <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
+        <label htmlFor={inputId} className="grid gap-1.5">
           {label}
           <Textarea
             id={inputId}
-            className={cn(variant === "card" && "mt-1.5")}
+            aria-describedby={field.description ? `${inputId}-description` : undefined}
             value={readProviderConfigString(value, field.key)}
             onChange={(event) =>
               onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
@@ -923,13 +931,13 @@ function ProviderSettingsFieldRow({
   const ControlledInput = field.secret ? SecretInput : Input;
   return (
     <FieldFrame variant={variant}>
-      <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
+      <label htmlFor={inputId} className="grid gap-1.5">
         {label}
         {variant === "card" ? (
           <BufferedInput
             id={inputId}
+            aria-describedby={field.description ? `${inputId}-description` : undefined}
             size="sm"
-            className="mt-1.5"
             type={field.secret ? undefined : type}
             autoComplete={!field.secret && field.control === "password" ? "off" : undefined}
             value={readProviderConfigString(value, field.key)}
@@ -940,6 +948,7 @@ function ProviderSettingsFieldRow({
         ) : (
           <ControlledInput
             id={inputId}
+            aria-describedby={field.description ? `${inputId}-description` : undefined}
             type={field.secret ? undefined : type}
             autoComplete={!field.secret && field.control === "password" ? "off" : undefined}
             value={readProviderConfigString(value, field.key)}
