@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon, CheckIcon, KeyRoundIcon, RefreshCwIcon, TypeIcon } from "lucide-react";
-import { useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { OnePasswordIcon } from "../Icons";
@@ -179,7 +179,7 @@ function SecretCheckButton(props: {
         <span className="inline-flex">
           <Button
             type="button"
-            size="icon-micro"
+            size="icon-sm"
             variant="ghost-muted"
             disabled={props.disabled === true || !canCheck || state?.status === "checking"}
             onClick={() => void run()}
@@ -236,6 +236,7 @@ export function SecretSourceInput({
   // A provider picked here applies once a reference for it is committed.
   const gt = useGT();
   const messages = useMessages();
+  const referenceErrorId = useId();
   const [pendingProvider, setPendingProvider] = useState<SecretProviderId | null>(null);
   const [rejectedReference, setRejectedReference] = useState<string | null>(null);
   const secret = typeof value === "string" ? undefined : value;
@@ -302,7 +303,9 @@ export function SecretSourceInput({
             placeholder={definition?.referencePlaceholder}
             spellCheck={false}
             aria-label={gt`${{ label }} reference`}
-            aria-invalid={rejectedReference !== null}
+            aria-invalid={rejectedReference !== null || undefined}
+            aria-errormessage={rejectedReference !== null ? referenceErrorId : undefined}
+            aria-describedby={rejectedReference !== null ? referenceErrorId : undefined}
           />
           {environmentId !== undefined &&
           secret !== undefined &&
@@ -317,7 +320,11 @@ export function SecretSourceInput({
           ) : null}
         </div>
         {rejectedReference !== null ? (
-          <p className="text-2xs text-destructive">
+          <p
+            id={referenceErrorId}
+            role="alert"
+            className="text-xs leading-relaxed text-destructive"
+          >
             {definition
               ? invalidSecretReferenceText(definition.invalidReferenceMessage, messages)
               : gt`Enter a valid secret reference.`}
