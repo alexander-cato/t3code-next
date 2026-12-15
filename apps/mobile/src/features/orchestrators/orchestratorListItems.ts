@@ -1,4 +1,7 @@
 import {
+  projectShelf,
+  projectShelves,
+  type ProjectShelf,
   projectStandingKey,
   projectStandings,
   type EnvironmentOrchestrator,
@@ -31,6 +34,7 @@ export interface OrchestratorListInput {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly scopes: ReadonlyArray<HomeProjectScope>;
   readonly collapsed: boolean;
+  readonly folded?: readonly ProjectShelf[];
   readonly showsAll: boolean;
   /** `projectStandingKey`s of the projects whose agents are listed. */
   readonly expandedKeys: ReadonlyArray<string>;
@@ -88,7 +92,7 @@ export function buildOrchestratorListItems(input: {
   const titleCounts = new Map<string, number>();
   for (const { title } of projects) titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
 
-  let needsYouCount = 0;
+  let quietCount = 0;
   const groups = sortProjectsByGroupOrder(
     projects,
     sortHomeProjectScopes({
@@ -100,7 +104,7 @@ export function buildOrchestratorListItems(input: {
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }).map((scope) => ({ ...scope, memberProjectRefs: scope.projectRefs })),
-  ).map((project, index) => {
+  ).map((project) => {
     const key = keyOf(project);
     const orchestrator = orchestrators.get(key);
     const chatKey =
@@ -112,7 +116,8 @@ export function buildOrchestratorListItems(input: {
       canWriteSourceControl: sourceControlWriters.has(project.environmentId),
       nextWakeAt: orchestrator?.nextWakeAt,
     });
-    if (status.state === "needs-you") needsYouCount += status.count;
+    const shelf = projectShelf(status.state);
+    if (shelf === "projects") quietCount++;
     const agents = openAgentThreads(orchestrator, shells);
     const isSelected = (thread: EnvironmentThreadShell) =>
       scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey;
@@ -124,53 +129,67 @@ export function buildOrchestratorListItems(input: {
       showsEnvironment: (titleCounts.get(project.title) ?? 0) > 1,
       threadId: orchestrator?.threadId ?? null,
       ...status,
-      lastActiveAt: status.state === null ? (standing?.lastActiveAt ?? null) : null,
+      lastActiveAt: status.completedAt ?? status.activeAt ?? null,
       hasAgents: agents.length > 0,
       expanded,
     };
     return {
       row,
+      shelf,
       // A collapsed row still lists the open agent, as a collapsed shelf does.
       agents: expanded ? agents : agents.filter(isSelected),
       listed:
         showsAll ||
-        index < ORCHESTRATOR_ROW_LIMIT ||
-        (status.state !== null && status.state !== "idle" && status.state !== "waiting") ||
+        quietCount <= ORCHESTRATOR_ROW_LIMIT ||
+        shelf !== "projects" ||
         (chatKey !== null && chatKey === selectedThreadKey) ||
         agents.some(isSelected),
     };
   });
 
-  const result: ThreadListV2ListItem[] = [
-    { type: "v2-orchestrators", key: "v2-orchestrators", collapsed, needsYouCount },
-  ];
-  if (collapsed) return result;
+  const result: ThreadListV2ListItem[] = [];
   const listed = groups.filter((group) => group.listed);
-  for (const { row, agents } of listed) {
-    result.push(row);
-    for (const item of input.agentRows(
-      agents.map((agent): ThreadListV2Item => {
-        const snoozed = effectiveSnoozed(agent, { now: input.now });
-        return {
-          thread: agent,
-          variant: snoozed ? "slim" : "card",
-          snoozed,
-          pinned: agent.pinnedAt != null,
-          wokeAt: null,
-          isLast: false,
-        };
-      }),
-    )) {
-      // A pinned agent is also in Pinned, so its row here needs a key of its own.
-      result.push(
-        item.type === "v2-thread"
-          ? { ...item, key: item.key.replace("v2-thread:", "v2-agent:"), agent: true }
-          : item,
-      );
+  for (const { shelf, rows } of projectShelves(listed, (group) => ({
+    shelf: group.shelf,
+    completedAt: group.row.completedAt,
+  }))) {
+    const folded =
+      shelf === "projects" ? collapsed : input.orchestrators.folded?.includes(shelf) === true;
+    result.push({
+      type: "v2-orchestrators",
+      key: shelf === "projects" ? "v2-orchestrators" : `v2-orchestrators:${shelf}`,
+      shelf,
+      collapsed: folded,
+      count: rows.length,
+    });
+    if (folded) continue;
+    for (const { row, agents } of rows) {
+      result.push(row);
+      for (const item of input.agentRows(
+        agents.map((agent): ThreadListV2Item => {
+          const snoozed = effectiveSnoozed(agent, { now: input.now });
+          return {
+            thread: agent,
+            variant: snoozed ? "slim" : "card",
+            snoozed,
+            pinned: agent.pinnedAt != null,
+            wokeAt: null,
+            isLast: false,
+          };
+        }),
+      )) {
+        // A pinned agent is also in Pinned, so its row here needs a key of its own.
+        result.push(
+          item.type === "v2-thread"
+            ? { ...item, key: item.key.replace("v2-thread:", "v2-agent:"), agent: true }
+            : item,
+        );
+      }
     }
   }
+  if (collapsed) return result;
   const hiddenCount = groups.length - listed.length;
-  if (hiddenCount > 0 || (showsAll && groups.length > ORCHESTRATOR_ROW_LIMIT)) {
+  if (hiddenCount > 0 || (showsAll && quietCount > ORCHESTRATOR_ROW_LIMIT)) {
     result.push({ type: "v2-orchestrators-more", key: "v2-orchestrators-more", hiddenCount });
   }
   return result;
