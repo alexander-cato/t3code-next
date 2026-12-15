@@ -73,6 +73,7 @@ import {
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
   OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema,
   OrchestrationV2ContextTransferJson as OrchestrationV2ContextTransferJsonSchema,
+  OrchestrationV2LatestVisibleMessageSummaryJson,
   OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
   OrchestrationV2ExecutionNodeJson as OrchestrationV2ExecutionNodeJsonSchema,
   OrchestrationV2PlanArtifact as OrchestrationV2PlanArtifactSchema,
@@ -1485,6 +1486,7 @@ type ShellThreadRow = {
   readonly latest_run_stop_requested: number;
   readonly latest_run_background_wake: number;
   readonly latest_run_orchestrator_report: number;
+  readonly orchestrator_reply: string | null;
   readonly orchestrator_owned: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -1701,6 +1703,10 @@ const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
 );
 const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
+);
+const ORCHESTRATOR_PREVIEW_LENGTH = 180;
+const decodeOrchestratorReply = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2LatestVisibleMessageSummaryJson),
 );
 const decodeMessagePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
@@ -2113,6 +2119,13 @@ export function threadShellFromProjection(
       projection.turnItems,
       providerSession?.lastError ?? null,
     ) ?? latestUnheldRun(runs);
+  const reply =
+    isOrchestratorThreadId(projection.thread.id) && latestRun?.status === "completed"
+      ? projection.messages.findLast(
+          (message) =>
+            message.runId === latestRun.id && message.role === "assistant" && !message.streaming,
+        )
+      : undefined;
   const activeRun =
     runs
       .filter(isInterruptibleRunForShell)
@@ -2281,9 +2294,14 @@ export function threadShellFromProjection(
     pendingRuntimeRequest,
     ...(pendingDecisionCount > 0 ? { pendingDecisionCount } : {}),
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
-    // Thread detail owns message bodies. Keeping them out of shell rows makes
-    // initial hydration and streaming updates independent of transcript size.
-    latestVisibleMessage: null,
+    latestVisibleMessage: reply
+      ? {
+          id: reply.id,
+          role: reply.role,
+          updatedAt: reply.updatedAt,
+          text: reply.text.slice(0, ORCHESTRATOR_PREVIEW_LENGTH),
+        }
+      : null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt,
     hasActionableProposedPlan: projection.plans.some(
@@ -2418,6 +2436,7 @@ type ShellThreadState = {
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
+  readonly orchestratorReply: OrchestrationV2ThreadShell["latestVisibleMessage"];
   readonly quietCompletion: OrchestrationV2ThreadShell["quietCompletion"];
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2631,7 +2650,7 @@ function shellFromState(input: {
       ? { pendingDecisionCount: input.state.pendingDecisionCount }
       : {}),
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
-    latestVisibleMessage: null,
+    latestVisibleMessage: input.state.orchestratorReply,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
@@ -10701,6 +10720,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(presented.payload_json, '$.userMessageId') GLOB 'message:orchestrator-news:*'
                 AND NOT ${userSteeredShellRun("presented")}
               ) AS latest_run_orchestrator_report,
+              -- Only finished orchestrators need an excerpt. Keep streaming and ordinary shells body-free.
+              CASE WHEN t.thread_id GLOB 'orchestrator:*' AND presented.status = 'completed' THEN (
+                SELECT json_object('id', m.message_id, 'role', m.role, 'updatedAt', m.updated_at,
+                  'text', substr(json_extract(m.payload_json, '$.text'), 1, ${ORCHESTRATOR_PREVIEW_LENGTH}))
+                FROM orchestration_v2_projection_messages m
+                WHERE m.run_id = presented.run_id AND m.thread_id = t.thread_id AND m.role = 'assistant'
+                  AND json_extract(m.payload_json, '$.streaming') = 0
+                ORDER BY m.created_at DESC, m.message_id DESC LIMIT 1
+              ) END AS orchestrator_reply,
               owner.thread_id IS NOT NULL AS orchestrator_owned,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -11643,6 +11671,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
+          orchestratorReply:
+            row.orchestrator_reply === null
+              ? null
+              : yield* decodeOrchestratorReply(row.orchestrator_reply),
           quietCompletion:
             latestRunStatus === "completed" &&
             (row.orchestrator_owned === 1 || row.latest_run_orchestrator_report === 1)

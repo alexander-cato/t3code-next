@@ -1,5 +1,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ProjectRowStatus } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  projectShelf,
+  projectShelves,
+  type ProjectRowStatus,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { OrchestratorAgent, ScopedThreadRef } from "@t3tools/contracts";
 
@@ -84,6 +88,7 @@ export function arrangeSidebarOrchestrators(input: {
   readonly showAll: boolean;
   readonly openThreadKey: string | null;
 }): {
+  readonly shelves: ReturnType<typeof projectShelves<SidebarOrchestratorRow>>;
   /** Rows for the compact sidebar strip (only active orchestrators or scoped projects). */
   readonly rows: ReadonlyArray<SidebarOrchestratorRow>;
   /** Every orchestrator-capable project row, for the project picker. */
@@ -132,14 +137,20 @@ export function arrangeSidebarOrchestrators(input: {
       isOrchestratorRowOpen(row, input.openThreadKey) ||
       (input.scopedProjectKeys !== null && input.scopedProjectKeys.has(row.key)),
   );
+  let quietCount = 0;
   const short = active.filter(
-    (row, index) =>
-      index < ORCHESTRATOR_PROJECT_COUNT ||
-      isOrchestratorRowPressing(row) ||
+    (row) =>
+      projectShelf(row.status?.kind) !== "projects" ||
+      ++quietCount <= ORCHESTRATOR_PROJECT_COUNT ||
       isOrchestratorRowOpen(row, input.openThreadKey),
   );
+  const shelves = projectShelves(input.showAll ? active : short, ({ status }) => ({
+    shelf: projectShelf(status?.kind),
+    completedAt: status?.kind === "inbox" ? status.completedAt : undefined,
+  }));
   return {
-    rows: input.showAll ? active : short,
+    shelves,
+    rows: shelves.flatMap(({ rows }) => rows),
     allRows,
     moreCount: active.length - short.length,
     needsYouCount: active.reduce(

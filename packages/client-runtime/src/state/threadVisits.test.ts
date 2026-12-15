@@ -10,6 +10,7 @@ import {
   createThreadVisitTracker,
   isUnreadHistoryMissing,
   isUnreadMessage,
+  orchestratorReadThrough,
   MESSAGE_READ_DWELL_MS,
   MESSAGE_READ_INTERVAL_MS,
   VISIT_DISPATCH_THROTTLE_MS,
@@ -27,6 +28,28 @@ it("treats the first messages of a never-read chat as unread", () => {
   expect(isUnreadMessage(message, message, null)).toBe(false);
   expect(isUnreadHistoryMissing(false, { position: undefined, since: null }, message)).toBe(false);
   expect(isUnreadHistoryMissing(true, { position: undefined, since: null }, message)).toBe(true);
+});
+
+it("reads through earlier orchestrator reports only for the final reply, preserving explicit bookmarks", () => {
+  const id = ThreadId.make("orchestrator:catalog");
+  const run = { runId: "latest", status: "completed", completedAt: "2026-01-01T00:01:00.000Z" };
+  const message = { role: "assistant", runId: run.runId };
+  const target = { ordinal: 500, at: run.completedAt, itemId: TurnItemId.make("reply") };
+  const prior = { ...target, ordinal: 1, itemId: TurnItemId.make("earlier") };
+  expect(isUnreadHistoryMissing(true, { position: prior, since: prior.at }, target)).toBe(true);
+  expect(orchestratorReadThrough(id, run, prior, message, target)).toEqual({
+    ...target,
+    completedAt: run.completedAt,
+  });
+  expect(
+    orchestratorReadThrough(id, run, { ...prior, before: true }, message, target),
+  ).toBeUndefined();
+  expect(
+    orchestratorReadThrough(id, run, prior, { ...message, runId: "previous" }, target),
+  ).toBeUndefined();
+  expect(
+    orchestratorReadThrough(ThreadId.make("ordinary"), run, prior, message, target),
+  ).toBeUndefined();
 });
 
 it("retains a read earned during throttling and discards it when another device rewinds", async () => {
