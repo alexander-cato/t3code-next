@@ -3701,7 +3701,7 @@ export default function Sidebar({
                       id="sidebar-thread-search-results"
                       role="listbox"
                       aria-label={gt`Thread search results`}
-                      className="flex flex-col gap-px"
+                      className="flex flex-col gap-0.5"
                     >
                       {threadSearchResults.map((thread, index) => {
                         const threadKey = scopedThreadKey(
@@ -3763,8 +3763,11 @@ export default function Sidebar({
                   </DndContext>
                 ) : (
                   <p
-                    role="status"
-                    className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+                    role={threadSearch.failed ? "alert" : "status"}
+                    className={cn(
+                      "px-(--sidebar-row-content-inset) py-8 text-center text-compact text-balance text-sidebar-muted-foreground",
+                      threadSearch.failed && "text-destructive",
+                    )}
                   >
                     {threadSearch.isPending
                       ? gt`Searching thread messages…`
@@ -3790,7 +3793,7 @@ export default function Sidebar({
               )}
               {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
               {showEmptyState ? (
-                <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+                <div className="flex w-full min-w-0 flex-col items-center gap-3 px-(--sidebar-row-content-inset) py-8 text-center text-compact text-balance wrap-break-word text-sidebar-muted-foreground">
                   {projects.length === 0 ? (
                     <>
                       <span>
@@ -3799,7 +3802,7 @@ export default function Sidebar({
                       <button
                         type="button"
                         onClick={openAddProjectCommandPalette}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                        className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <PlusIcon className="-mx-0.5 size-3" />
                         <T>Add project</T>
@@ -3807,7 +3810,7 @@ export default function Sidebar({
                     </>
                   ) : scopedProjectGroups.length > 0 ? (
                     <>
-                      <span>
+                      <span className="max-w-full min-w-0 wrap-break-word">
                         {settledCount > 0
                           ? scopedProjectGroups.length > 1
                             ? gt`No active threads in these projects`
@@ -3819,7 +3822,7 @@ export default function Sidebar({
                       <button
                         type="button"
                         onClick={() => setProjectScopeKeys([])}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                        className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <T>Show all projects</T>
                       </button>
