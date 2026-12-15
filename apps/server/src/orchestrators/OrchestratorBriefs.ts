@@ -32,7 +32,7 @@ const OPEN_CHATS = 20;
 const FINISHED_CHATS = 12;
 const CHECK_INTERVAL = Duration.seconds(20);
 /** Between two briefs of a project someone keeps open, however much happens in it. */
-const WRITE_INTERVAL = Duration.minutes(3);
+const WRITE_INTERVAL = Duration.minutes(15);
 
 const clip = (text: string, length: number) =>
   text.length <= length ? text : `${text.slice(0, length)}…`;
@@ -171,6 +171,8 @@ const make = Effect.gen(function* () {
         FROM orchestrator_briefs WHERE project_id = ${projectId}
       `.pipe(Effect.orDie);
       let fingerprint = saved?.fingerprint;
+      // Reopening a project or restarting the server must not reset its generation budget.
+      let nextWriteAt = saved ? Date.parse(saved.updatedAt) + Duration.toMillis(WRITE_INTERVAL) : 0;
       const state = yield* SubscriptionRef.make<OrchestratorBrief>({
         text: saved?.text ?? null,
         updatedAt: saved?.updatedAt ?? null,
@@ -180,6 +182,8 @@ const make = Effect.gen(function* () {
         SubscriptionRef.update(state, (brief) => ({ ...brief, status }));
 
       const refresh = Effect.gen(function* () {
+        const remaining = nextWriteAt - DateTime.toEpochMillis(yield* DateTime.now);
+        if (remaining > 0) return Duration.millis(remaining);
         const chats = yield* readChats(projectId);
         const next = OrchestratorContext.digest(
           // @effect-diagnostics-next-line globalJsonInEffect:off - plain strings.
@@ -210,6 +214,7 @@ const make = Effect.gen(function* () {
           VALUES (${projectId}, ${text}, ${next}, ${updatedAt})
         `;
         fingerprint = next;
+        nextWriteAt = Date.parse(updatedAt) + Duration.toMillis(WRITE_INTERVAL);
         yield* SubscriptionRef.set(state, { text, updatedAt, status: "current" });
         return WRITE_INTERVAL;
       }).pipe(

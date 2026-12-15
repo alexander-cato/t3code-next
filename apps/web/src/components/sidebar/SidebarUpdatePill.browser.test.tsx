@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -51,7 +51,14 @@ vi.mock("./useUpdateEverything", async () => {
         version: null,
         providerCount: 0,
         rows: mocks.rows,
-        machines: [],
+        machines: mocks.rows
+          .filter((row) => row.app === "this-app")
+          .map((row) => ({
+            environmentId: row.environmentId,
+            hostedByThisApp: true,
+            connected: false,
+            serverConfig: null,
+          })),
         restarts: [],
       };
     },
@@ -98,6 +105,36 @@ function setup(
 }
 
 describe("SidebarUpdatePill update everything", () => {
+  it("queues and cancels a downloaded local update without installing on an unsynced host", async () => {
+    const local = nightlyUpdate([]);
+    const installUpdate = vi.fn();
+    using _bridge = stubGlobal("desktopBridge", { installUpdate });
+    setup(
+      { ...local, status: "downloaded", downloadedVersion: local.availableVersion },
+      {
+        rows: [
+          {
+            environmentId: EnvironmentId.make("local"),
+            label: "This Mac",
+            app: "this-app",
+            skipped: null,
+            providers: [],
+          },
+        ],
+      },
+    );
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button"));
+    const whenIdle = page.getByRole("button", { name: "Update this app when idle" });
+    await expect.element(whenIdle).toBeVisible();
+    await userEvent.click(whenIdle);
+    const cancel = screen.getByRole("button", { name: "Cancel update when idle" });
+    await expect.element(cancel).toBeVisible();
+    await userEvent.click(cancel);
+    await expect.element(cancel).not.toBeInTheDocument();
+    expect(installUpdate).not.toHaveBeenCalled();
+  });
+
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
       ...nightlyUpdate([]),

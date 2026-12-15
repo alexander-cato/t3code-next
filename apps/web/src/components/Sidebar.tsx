@@ -2101,9 +2101,14 @@ export default function Sidebar({
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
-  // A collapsed Working shelf unmounts the row. Its ref attaches before the layout effect
-  // publishes the new section, so a returning row can still distinguish a finish from a reload.
-  const wasWorking = (key: string) => sectionByThreadKeyRef.current.get(key) === "working";
+  // Done can appear before a row leaves Working. A folded shelf skips that first mount.
+  const shownInWorking = useRef(new Map<string, string>());
+  const takeWorkingResult = (key: string, completedAt: string) => {
+    if (sectionByThreadKeyRef.current.get(key) !== "working") return false;
+    if (shownInWorking.current.get(key) === completedAt) return false;
+    shownInWorking.current.set(key, completedAt);
+    return true;
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2112,6 +2117,16 @@ export default function Sidebar({
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    for (const key of shownInWorking.current.keys()) {
+      if (sectionByThreadKey.get(key) !== "working") shownInWorking.current.delete(key);
+    }
+    // A folded row may already have a completed run while a monitor keeps it on the shelf.
+    for (const thread of workingThreads) {
+      const completedAt = thread.latestRun?.completedAt;
+      if (completedAt && isThreadWorking(thread)) {
+        shownInWorking.current.set(threadShellKey(thread), completedAt);
+      }
+    }
   });
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
@@ -3909,7 +3924,7 @@ export default function Sidebar({
                               activeGroup={outline?.active}
                               layout={outline?.differences.layout ?? rowLayout}
                               section={section}
-                              wasWorking={wasWorking}
+                              takeWorkingResult={takeWorkingResult}
                               navigationParent={
                                 outline?.id ??
                                 (section === "working" ||

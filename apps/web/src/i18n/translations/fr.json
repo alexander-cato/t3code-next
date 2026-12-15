@@ -10830,7 +10830,6 @@
   "cf13d3cec58613fb": "Aucun projet",
   "7ac4455553fe632a": "Continuer",
   "dbdefddd97dbdbac": "Déplacer le fil",
-  "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
   "f6958f38dc87c712": "Créer un fork depuis cette réponse",
@@ -23557,7 +23556,6 @@
   "66ec1df58e7cdf05": "Vous attendent",
   "bf1e217051f5acb0": "Échec",
   "94bcf720c8d2b91d": "En cours",
-  "74b22aec99f78cfe": "À vérifier",
   "981cb47b93cc6bda": [
     [
       "count",
@@ -23565,16 +23563,6 @@
       {
         "one": [["count"], " en cours"],
         "other": [["count"], " en cours"]
-      }
-    ]
-  ],
-  "81eb4a89c125ad27": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " à vérifier"],
-        "other": [["count"], " à vérifier"]
       }
     ]
   ],
@@ -24927,5 +24915,11 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Nommage automatique",
+  "53dfb307577d6a86": "Envoyer des requêtes supplémentaires au fournisseur pour nommer les nouveaux fils et les branches des arbres de travail.",
+  "0597eb802c14758e": "Mettre à jour cette application au repos",
+  "6dca4797adc4c89d": "Annuler la mise à jour au repos",
+  "4b4347a583a51a97": "À traiter",
+  "d7fd5405856262ab": "Boîte de réception"
 }

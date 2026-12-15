@@ -15370,7 +15370,6 @@
   "6c9b800fd004e230": "Otwórz orkiestratora",
   "fe803f73327e4fcb": ["Orkiestrator · ", ["environment"]],
   "18995ca59511f76b": "Wątki",
-  "6c80f27229e67ea1": "Orkiestratorzy",
   "1170a3cc7f006008": "Zmienia liczbę wyświetlanych projektów",
   "de4a701e0cbd42b6": ["Pokaż jeszcze ", ["count"]],
   "c2c0e245e29816a9": "Pokaż mniej",
@@ -15413,8 +15412,6 @@
   "bbea2836c344c8e0": [["count"], " nieudane"],
   "a3ee58b8f8abe524": "Pracuje",
   "dab268296478d009": [["count"], " działa"],
-  "4491f6a7d011fa06": "Do sprawdzenia",
-  "fde69bc66412e28a": ["Do sprawdzenia: ", ["count"]],
   "f202abffe1671e7b": "Nie udało się otworzyć orkiestratora",
   "c0c49aaac7bbec54": "Nie udało się usunąć czatu",
   "ec386e304f1ab69a": "Nie udało się dodać czatu",
@@ -15677,5 +15674,7 @@
         "other": [["count"], " prośby czeka na Ciebie"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "Wymaga uwagi",
+  "d7fd5405856262ab": "Skrzynka odbiorcza"
 }

@@ -1,6 +1,7 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { isChatRunning } from "@t3tools/client-runtime/orchestrator-presentation";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { animateSidebarResult, RunningTaskGlyph, useTaskStatusChanges } from "../TaskStatusBadge";
@@ -712,7 +713,7 @@ type SidebarThreadRowProps = {
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
-  wasWorking?: (key: string) => boolean;
+  takeWorkingResult?: (key: string, completedAt: string) => boolean;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1034,19 +1035,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       : runStatus;
   const statusChanges = useTaskStatusChanges(topStatus?.icon ?? null);
-  const { section, wasWorking, preview } = props;
-  const lastDone = useRef(-1);
+  const { section, takeWorkingResult, preview } = props;
+  // Requests and offline states can hide an old result on mount.
+  const lastDone = useRef(topStatus?.icon === "done" ? null : thread.latestRun?.completedAt);
+  // A folded Working row can return as Request before its new Done icon mounts.
+  const requestRef =
+    topStatus?.icon === "request" && statusChanges === 0 && section !== "working"
+      ? (element: HTMLSpanElement | null) => {
+          if (element && lastDone.current && takeWorkingResult?.(threadKey, lastDone.current)) {
+            lastDone.current = null;
+          }
+        }
+      : undefined;
   const onDoneMount = (element: HTMLSpanElement | null) => {
-    if (!element || preview || section === "working" || lastDone.current === statusChanges) return;
-    if (statusChanges === 0 && !wasWorking?.(threadKey)) return;
-    lastDone.current = statusChanges;
+    const completedAt = thread.latestRun?.completedAt;
+    if (!element || preview || !completedAt || lastDone.current === completedAt) return;
+    lastDone.current = completedAt;
+    if (section === "working" || statusChanges === 0) {
+      if (!takeWorkingResult?.(threadKey, completedAt)) return;
+    }
     animateSidebarResult(element);
   };
   const actuallyRunning =
-    !preview &&
-    status === "working" &&
-    thread.runtime?.status === "running" &&
-    !thread.remoteWorking;
+    !preview && status === "working" && !thread.remoteWorking && isChatRunning(thread);
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1574,6 +1585,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : (
       <span
         key={statusChanges}
+        ref={requestRef}
         className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
       >
         <TopStatusIcon
@@ -1975,6 +1987,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
                       key={statusChanges}
+                      ref={requestRef}
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
                         topStatus.className,

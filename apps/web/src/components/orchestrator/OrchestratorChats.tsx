@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   isChatRunning,
   orchestratorChatStatus,
+  orchestratorHubChatCount,
   orchestratorChatStatusDetail,
   orchestratorChatStatusLabel,
   orchestratorRequestRowCopy,
@@ -46,7 +47,7 @@ export const CHAT_STATE_LABELS = {
   "needs-you": msg({ context: "agent state" })`Needs you`,
   failed: msg({ context: "agent state" })`Failed`,
   working: msg({ context: "agent state" })`Working`,
-  idle: msg({ context: "agent state" })`Ready to check`,
+  idle: msg("Idle"),
 } as const satisfies Record<OpenChatState, unknown>;
 
 const WAITING_LABEL = msg({ context: "agent state: on CI, a merge or another agent" })`Waiting`;
@@ -62,7 +63,7 @@ const COUNT_COLOR = {
   "needs-you": "needs-input",
   failed: "failed",
   working: "working",
-  idle: "needs-input",
+  idle: "idle",
 } as const;
 
 /**
@@ -103,11 +104,12 @@ export function ChatStateCount({
   state,
   count,
 }: {
+  readonly motion?: "sidebar" | undefined;
   readonly state: OpenChatState;
   readonly count: number;
-  readonly motion?: "sidebar" | "sidebar-result" | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const label =
     state === "needs-you"
       ? gt`${plural({ count }, { one: part`${{ count }} needs you`, other: part`${{ count }} need you` })}`
@@ -115,7 +117,7 @@ export function ChatStateCount({
         ? gt`${plural({ count }, { one: part`${{ count }} failed`, other: part`${{ count }} failed` })}`
         : state === "working"
           ? gt`${plural({ count }, { one: part`${{ count }} working`, other: part`${{ count }} working` })}`
-          : gt`${plural({ count }, { one: part`${{ count }} to check`, other: part`${{ count }} to check` })}`;
+          : orchestratorHubChatCount("idle", count, m);
   return (
     <TaskStatusBadge
       motion={motion}
@@ -124,7 +126,6 @@ export function ChatStateCount({
         color: COUNT_COLOR[state],
         running: motion === "sidebar" && state === "working",
       }}
-      icon={state === "idle" ? "review" : undefined}
     />
   );
 }

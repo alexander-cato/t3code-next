@@ -1595,9 +1595,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
+  yield* agentScope.hold(scopeUnit, child.pid);
   // Detached children can keep stdout open, delaying protocol termination.
   if (scopeUnit !== undefined) {
-    yield* agentScope.hold(scopeUnit, child.pid);
     yield* child.exitCode.pipe(
       Effect.matchEffect({ onFailure: () => stopScope, onSuccess: () => stopScope }),
       Effect.forkIn(runtimeScope),

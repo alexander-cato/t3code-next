@@ -179,10 +179,18 @@ test("shows each merged pull request once, grouped by conventional type", async 
     commit(19, "perf: late commit with no pull request"),
     commit(20, "fix(web): mystery patch"),
     commit(21, "Merge pull request #70 from example/mystery", [{}, {}]),
+    commit(22, "fix: retry internal verification"),
+    commit(23, "Merge pull request #179 from example/parallel-nightly", [{}, {}]),
+    commit(24, "fix(scripts): share the check budget"),
+    commit(25, "perf(test): speed up the suite"),
   ];
   const { options, calls } = fixture({
     releases: [[release(2, "- A nightly highlight."), release(1, "- Old baseline.")]],
     pulls: {
+      179: {
+        title: "perf(release): package nightly builds alongside main CI",
+        merged_at: "2026-12-13T00:00:00Z",
+      },
       42: { title: "feat(web): add a template gallery", merged_at: "2026-12-11T00:00:00Z" },
       58: { title: "fix(web): repair the sidebar", merged_at: "2026-12-11T00:00:00Z" },
       60: { title: "docs: refresh the contributor guide", merged_at: "2026-12-11T00:00:00Z" },
@@ -204,8 +212,8 @@ test("shows each merged pull request once, grouped by conventional type", async 
     calls
       .filter((call) => call.method === "pulls.get")
       .map((call) => call.pull_number)
-      .sort(),
-    [42, 58, 60, 70],
+      .sort((a, b) => a - b),
+    [42, 58, 60, 70, 179],
   );
   assert.doesNotMatch(
     notes,

@@ -993,7 +993,10 @@ function NotifiedSubagentOpenButton(props: {
   const trigger = useSideThreadTrigger();
   const handlers = trigger((intent) => props.onOpenThread(props.threadId, undefined, intent));
   return (
-    <InlineButton
+    <Button
+      variant="ghost-muted"
+      size="icon-sm"
+      title={gt`Open subagent thread`}
       aria-label={gt`Open subagent thread`}
       {...handlers}
       onClick={(event) => {
@@ -1005,7 +1008,7 @@ function NotifiedSubagentOpenButton(props: {
         handlers.onKeyDown?.(event);
       }}
     >
-      <T>Open subagent</T>
-    </InlineButton>
+      <ExternalLinkIcon aria-hidden />
+    </Button>
   );
 }

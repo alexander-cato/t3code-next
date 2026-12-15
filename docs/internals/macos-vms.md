@@ -36,7 +36,10 @@ every VM on the Mac, so the slot holders are visible only there. The same list
 names them when a start fails at the limit.
 
 Legacy `vm_create` inputs still use `cua sandbox fork` for a stopped VM Cua
-manages. The Device panel uses a cold Lume clone for both a one-off copy and a
+manages. Cua can list a suspended guest as stopped. For imported Lume images
+and their descendants, check Lume for saved memory before copying. A fork
+can resume a NAT guest behind a new Cua gateway with no route to its guest
+service. Use a fully shut down base instead. The Device panel uses a cold Lume clone for both a one-off copy and a
 new guest from a template. Copying cold avoids resuming another guest's saved
 memory. The template designation stores a reference to the source disk and
 does not reserve extra storage. T3 holds that source against concurrent T3

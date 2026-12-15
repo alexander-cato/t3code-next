@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
+// @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto, sizes the budget with node:os and locks it with node:sqlite.
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
@@ -22,6 +22,7 @@
 // run's summary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -326,13 +327,54 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 
-const checkChanged = Effect.fn("checkChanged")(function* (input: {
-  readonly ref: Option.Option<string>;
-  readonly concurrency: Option.Option<number>;
-  readonly timeout: Option.Option<number>;
-  readonly compact: boolean;
-  readonly format: boolean;
-}) {
+// Linked worktrees share one machine budget. SQLite's writer lock survives neither
+// a closed scope nor a crashed process. The file stays empty and needs no stale PID cleanup.
+const acquireBudget = Effect.fn("checkChanged.acquireBudget")(function* (root: string) {
+  const path = yield* Path.Path;
+  const [commonDir] = yield* gitLines(root, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  if (!commonDir) return yield* Effect.fail("check:changed: missing Git common directory");
+  const file = path.join(commonDir, "check-changed.sqlite");
+  const failure = (error: unknown) => `check:changed: cannot lock ${file}: ${String(error)}`;
+  const db = yield* Effect.acquireRelease(
+    Effect.try({ try: () => new NodeSqlite.DatabaseSync(file), catch: failure }),
+    (connection) => Effect.sync(() => connection.close()),
+  );
+  let waited = false;
+  while (true) {
+    const acquired = yield* Effect.try({
+      try: () => db.exec("BEGIN IMMEDIATE"),
+      catch: (error) =>
+        error instanceof Error && "errcode" in error && error.errcode === 5 // SQLITE_BUSY
+          ? "busy"
+          : failure(error),
+    }).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) => error === "busy",
+        () => Effect.succeed(false),
+      ),
+    );
+    if (acquired) return waited;
+    if (!waited) yield* Console.log("check:changed: waiting for another check in this repository");
+    waited = true;
+    yield* Effect.sleep("1 second");
+  }
+});
+
+const checkChanged = Effect.fn("checkChanged")(function* (
+  input: {
+    readonly ref: Option.Option<string>;
+    readonly concurrency: Option.Option<number>;
+    readonly timeout: Option.Option<number>;
+    readonly compact: boolean;
+    readonly format: boolean;
+  },
+  budgetHeld = false,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -474,6 +516,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     readonly time: string;
   }> = [];
   if (input.format) {
+    // Acquire before rewriting files so a queued run never formats twice.
+    if (!budgetHeld && (yield* acquireBudget(root))) return undefined;
     const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
@@ -694,6 +738,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
   ];
 
+  // Cache hits and format-only checks can finish alongside a heavy run.
+  if (!input.format && !budgetHeld && steps.some((step) => step.name !== "format")) {
+    if (yield* acquireBudget(root)) return undefined;
+  }
   const results = [
     ...preResults,
     ...(yield* runSteps(steps, { concurrency, timeoutSeconds, compact: input.compact })),
@@ -778,7 +826,13 @@ export const checkChangedCommand = Command.make(
     ),
   },
   (input) =>
-    checkChanged(input).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const result = yield* checkChanged(input);
+        // After waiting, recompute the base, inputs and cache while holding the lock.
+        return result ?? (yield* checkChanged(input, true));
+      }),
+    ).pipe(
       Effect.catch((message) => Console.error(message).pipe(Effect.as(false))),
       // exitCode, not a failed exit: runMain calls process.exit() on failure, and
       // piped stdout is asynchronous on macOS, so it would cut off step output.

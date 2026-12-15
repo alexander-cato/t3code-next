@@ -10881,7 +10881,6 @@
   "cf13d3cec58613fb": "Kein Projekt",
   "7ac4455553fe632a": "Weiter",
   "dbdefddd97dbdbac": "Thread verschieben",
-  "2eb5dc55455e0d27": "(leere Antwort)",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
   "f6958f38dc87c712": "Ab dieser Antwort forken",
@@ -23513,7 +23512,6 @@
   "66ec1df58e7cdf05": "Braucht dich",
   "bf1e217051f5acb0": "Fehlgeschlagen",
   "94bcf720c8d2b91d": "Arbeitet",
-  "74b22aec99f78cfe": "Bereit zur Prüfung",
   "981cb47b93cc6bda": [
     [
       "count",
@@ -23521,16 +23519,6 @@
       {
         "one": [["count"], " arbeitet"],
         "other": [["count"], " arbeiten"]
-      }
-    ]
-  ],
-  "81eb4a89c125ad27": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " zu prüfen"],
-        "other": [["count"], " zu prüfen"]
       }
     ]
   ],
@@ -24879,5 +24867,11 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Automatische Benennung",
+  "53dfb307577d6a86": "Zusätzliche Anbieteranfragen verwenden, um neue Threads und Worktree-Branches zu benennen.",
+  "0597eb802c14758e": "Diese App im Leerlauf aktualisieren",
+  "6dca4797adc4c89d": "Aktualisierung im Leerlauf abbrechen",
+  "4b4347a583a51a97": "Braucht dich",
+  "d7fd5405856262ab": "Posteingang"
 }

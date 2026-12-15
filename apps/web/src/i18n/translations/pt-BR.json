@@ -10793,7 +10793,6 @@
   "cf13d3cec58613fb": "Nenhum projeto",
   "7ac4455553fe632a": "Continuar",
   "dbdefddd97dbdbac": "Mover thread",
-  "2eb5dc55455e0d27": "(resposta vazia)",
   "afe99176d9110617": "Criar fork a partir desta resposta",
   "11fc20f20336b19a": "Responder a esta resposta",
   "f6958f38dc87c712": "Criar fork a partir desta resposta",
@@ -23454,7 +23453,6 @@
   "66ec1df58e7cdf05": "Precisam de você",
   "bf1e217051f5acb0": "Falhou",
   "94bcf720c8d2b91d": "Trabalhando",
-  "74b22aec99f78cfe": "Pronto para conferir",
   "981cb47b93cc6bda": [
     [
       "count",
@@ -23462,16 +23460,6 @@
       {
         "one": [["count"], " trabalhando"],
         "other": [["count"], " trabalhando"]
-      }
-    ]
-  ],
-  "81eb4a89c125ad27": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " para conferir"],
-        "other": [["count"], " para conferir"]
       }
     ]
   ],
@@ -24814,5 +24802,11 @@
       "i": 3,
       "v": "v"
     }
-  ]
+  ],
+  "260a2aa1c14bfe1a": "Nomes automáticos",
+  "53dfb307577d6a86": "Use solicitações extras ao provedor para nomear novas conversas e branches de árvores de trabalho.",
+  "0597eb802c14758e": "Atualizar este aplicativo quando ocioso",
+  "6dca4797adc4c89d": "Cancelar atualização em modo ocioso",
+  "4b4347a583a51a97": "Precisa de você",
+  "d7fd5405856262ab": "Caixa de entrada"
 }

@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import { expect } from "vite-plus/test";
 import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -279,6 +280,35 @@ function launcherFixture() {
     },
   };
 }
+
+it("rechecks the worktree after waiting for the repository budget", async () => {
+  using project = launcherFixture();
+  const original = NodeFS.readFileSync(NodePath.join(project.root, project.source), "utf8");
+  project.write(project.source, "export const value = 2;\n");
+  using owner = new NodeSqlite.DatabaseSync(
+    NodePath.join(project.root, ".git", "check-changed.sqlite"),
+  );
+  owner.exec("BEGIN IMMEDIATE");
+  const child = NodeChildProcess.spawn(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
+    cwd: project.root,
+    env: { ...env, RECORDS: NodePath.join(project.root, "records") },
+  });
+  const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+  let output = "";
+  child.stdout.setEncoding("utf8");
+  for await (const chunk of child.stdout) {
+    output += chunk;
+    if (owner.isTransaction && output.includes("waiting for another check")) {
+      project.write(project.source, original);
+      owner.exec("ROLLBACK");
+    }
+  }
+  expect(await closed, output).toBe(0);
+  expect(output).toContain("waiting for another check");
+  expect(output).toContain("no changes since");
+  expect(project.calls()).toEqual([]);
+  owner.exec("BEGIN IMMEDIATE");
+});
 
 it("checks changed source paths through the Windows launcher", () => {
   using project = launcherFixture();

@@ -98,7 +98,7 @@ export function OrchestratorPanel(props: {
   const collapsed = useAtomValue(
     mobilePreferencesAtom,
     (preferences) =>
-      AsyncResult.isSuccess(preferences) && preferences.value.orchestratorBriefCollapsed === true,
+      !AsyncResult.isSuccess(preferences) || preferences.value.orchestratorBriefCollapsed !== false,
   );
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const room = props.screenHeight - props.headerHeight;
@@ -108,7 +108,7 @@ export function OrchestratorPanel(props: {
   const briefOpen = showsBrief && !keyboardHidesBrief;
   // Watching a brief has a model write it, so only a brief the user can see is watched.
   const watched = useEnvironmentQuery(
-    showsBrief && focused && appActive
+    briefOpen && focused && appActive
       ? orchestratorEnvironment.brief({ environmentId, input: { projectId } })
       : null,
   );
@@ -230,7 +230,7 @@ export function OrchestratorPanel(props: {
                 }
                 void savePreferences({
                   transform: (current) => ({
-                    orchestratorBriefCollapsed: current.orchestratorBriefCollapsed !== true,
+                    orchestratorBriefCollapsed: current.orchestratorBriefCollapsed === false,
                   }),
                 });
               }}

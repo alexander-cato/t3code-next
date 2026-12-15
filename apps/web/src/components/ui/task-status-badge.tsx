@@ -87,7 +87,8 @@ export function RunningTaskGlyph({
 }
 
 export function animateSidebarResult(element: HTMLSpanElement | null) {
-  if (!element || document.hidden || typeof IntersectionObserver === "undefined") return;
+  if (!element || document.hidden || !document.hasFocus()) return;
+  if (typeof IntersectionObserver === "undefined") return;
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   if (motion.matches) return;
 
@@ -98,15 +99,16 @@ export function animateSidebarResult(element: HTMLSpanElement | null) {
     animation?.cancel();
     motion.removeEventListener("change", stop);
     document.removeEventListener("visibilitychange", stop);
+    window.removeEventListener("blur", stop);
   };
   const observer = new IntersectionObserver(([entry]) => {
     if (
       !entry?.isIntersecting ||
-      animation ||
       !element.isConnected ||
       getComputedStyle(element).getPropertyValue("--sidebar-motion").trim() === "paused"
     )
       return stop();
+    if (animation) return;
     animation = element.animate(
       [{ transform: "scale(0.8)" }, { transform: "scale(1.12)" }, { transform: "scale(1)" }],
       { duration: 280, easing: "ease-out" },
@@ -116,6 +118,7 @@ export function animateSidebarResult(element: HTMLSpanElement | null) {
   });
   motion.addEventListener("change", stop);
   document.addEventListener("visibilitychange", stop);
+  window.addEventListener("blur", stop);
   observer.observe(element);
   return stop;
 }
@@ -141,6 +144,7 @@ export function TaskStatusBadge({
   icon,
   stage,
   motion,
+  resultRef,
   decorative = false,
   size = "default",
   className,
@@ -148,7 +152,8 @@ export function TaskStatusBadge({
   readonly status: TaskStatus;
   readonly icon?: TaskStatusColor | undefined;
   readonly stage?: Pick<TaskStatus, "label" | "color"> | null;
-  readonly motion?: "sidebar" | "sidebar-result" | undefined;
+  readonly motion?: "sidebar" | undefined;
+  readonly resultRef?: React.RefCallback<HTMLSpanElement> | undefined;
   readonly decorative?: boolean;
   readonly size?: "default" | "small" | "inline";
   readonly className?: string;
@@ -180,8 +185,9 @@ export function TaskStatusBadge({
         />
       ) : (
         <span
+          key={motion && (icon ?? status.color)}
           aria-hidden
-          ref={motion === "sidebar-result" ? animateSidebarResult : undefined}
+          ref={resultRef}
           className={cn(
             "inline-flex size-[1em]",
             transition && "motion-safe:animate-task-chip-pop",
