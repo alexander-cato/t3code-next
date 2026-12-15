@@ -72,12 +72,12 @@ export function MarkdownCodeBlockFrame({
       <div
         {...headerProps}
         className={cn(
-          "chat-markdown-codeblock-header flex items-center justify-between gap-2 pt-1.5 pr-1.5 pb-0 pl-3 select-none",
+          "chat-markdown-codeblock-header flex min-h-9 items-center justify-between gap-2 py-1.5 pr-1.5 pl-3 select-none",
           headerProps?.className,
         )}
       >
         {title ?? (
-          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-2xs">
+          <span className="inline-flex min-w-0 max-w-full flex-1 items-center gap-1.5 overflow-hidden font-mono text-2xs leading-none">
             <MarkdownCodeBlockTitleContent
               fenceTitle={fenceTitle}
               language={language}
@@ -198,14 +198,14 @@ export function MarkdownCodeBlock({
         />
       }
     >
-      {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+      {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
     </SharedTooltipTrigger>
   );
 
   if (diagram) {
     return (
       <div className="my-[0.65rem] border border-transparent" data-language={language}>
-        <div className="flex items-center justify-end gap-0.5 pt-1.5 pr-1.5 select-none">
+        <div className="flex min-h-9 items-center justify-end gap-1 py-1.5 pr-1.5 select-none">
           {viewToggle}
           {copyButton}
         </div>
@@ -223,7 +223,7 @@ export function MarkdownCodeBlock({
       headerProps={THREAD_FIND_IGNORE_PROPS}
       actions={
         <span
-          className="flex items-center gap-0.5"
+          className="flex shrink-0 items-center gap-1"
           role="toolbar"
           aria-label={gt`Code block actions`}
         >
@@ -241,7 +241,7 @@ export function MarkdownCodeBlock({
                 />
               }
             >
-              <WrapTextIcon className="size-3" />
+              <WrapTextIcon className="size-3.5" />
             </SharedTooltipTrigger>
           ) : null}
           {canRun ? (
@@ -257,7 +257,7 @@ export function MarkdownCodeBlock({
                 />
               }
             >
-              <PlayIcon className="size-3" />
+              <PlayIcon className="size-3.5" />
             </SharedTooltipTrigger>
           ) : null}
           {viewToggle}
