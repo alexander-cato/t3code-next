@@ -2101,6 +2101,14 @@ export default function Sidebar({
   };
   const dndSensors = useSensors(useSensor(SidebarPointerSensor, pointerSensorOptions));
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
+  // Done can appear before a row leaves Working. A folded shelf skips that first mount.
+  const shownInWorking = useRef(new Map<string, string>());
+  const takeWorkingResult = (key: string, completedAt: string) => {
+    if (sectionByThreadKeyRef.current.get(key) !== "working") return false;
+    if (shownInWorking.current.get(key) === completedAt) return false;
+    shownInWorking.current.set(key, completedAt);
+    return true;
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
@@ -2109,6 +2117,16 @@ export default function Sidebar({
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    for (const key of shownInWorking.current.keys()) {
+      if (sectionByThreadKey.get(key) !== "working") shownInWorking.current.delete(key);
+    }
+    // A folded row may already have a completed run while a monitor keeps it on the shelf.
+    for (const thread of workingThreads) {
+      const completedAt = thread.latestRun?.completedAt;
+      if (completedAt && isThreadWorking(thread)) {
+        shownInWorking.current.set(threadShellKey(thread), completedAt);
+      }
+    }
   });
   const startActionSweep = useStableCallback(
     (threadRef: ScopedThreadRef, action: SidebarSweepAction, event: PointerEvent) => {
@@ -3701,7 +3719,7 @@ export default function Sidebar({
                       id="sidebar-thread-search-results"
                       role="listbox"
                       aria-label={gt`Thread search results`}
-                      className="flex flex-col gap-px"
+                      className="flex flex-col gap-0.5"
                     >
                       {threadSearchResults.map((thread, index) => {
                         const threadKey = scopedThreadKey(
@@ -3763,8 +3781,11 @@ export default function Sidebar({
                   </DndContext>
                 ) : (
                   <p
-                    role="status"
-                    className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
+                    role={threadSearch.failed ? "alert" : "status"}
+                    className={cn(
+                      "px-(--sidebar-row-content-inset) py-8 text-center text-compact text-balance text-sidebar-muted-foreground",
+                      threadSearch.failed && "text-destructive",
+                    )}
                   >
                     {threadSearch.isPending
                       ? gt`Searching thread messages…`
@@ -3790,7 +3811,7 @@ export default function Sidebar({
               )}
               {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
               {showEmptyState ? (
-                <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+                <div className="flex w-full min-w-0 flex-col items-center gap-3 px-(--sidebar-row-content-inset) py-8 text-center text-compact text-balance wrap-break-word text-sidebar-muted-foreground">
                   {projects.length === 0 ? (
                     <>
                       <span>
@@ -3799,7 +3820,7 @@ export default function Sidebar({
                       <button
                         type="button"
                         onClick={openAddProjectCommandPalette}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                        className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <PlusIcon className="-mx-0.5 size-3" />
                         <T>Add project</T>
@@ -3807,7 +3828,7 @@ export default function Sidebar({
                     </>
                   ) : scopedProjectGroups.length > 0 ? (
                     <>
-                      <span>
+                      <span className="max-w-full min-w-0 wrap-break-word">
                         {settledCount > 0
                           ? scopedProjectGroups.length > 1
                             ? gt`No active threads in these projects`
@@ -3819,7 +3840,7 @@ export default function Sidebar({
                       <button
                         type="button"
                         onClick={() => setProjectScopeKeys([])}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                        className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <T>Show all projects</T>
                       </button>
@@ -3906,6 +3927,7 @@ export default function Sidebar({
                               activeGroup={outline?.active}
                               layout={outline?.differences.layout ?? rowLayout}
                               section={section}
+                              takeWorkingResult={takeWorkingResult}
                               navigationParent={
                                 outline?.id ??
                                 (section === "working" ||

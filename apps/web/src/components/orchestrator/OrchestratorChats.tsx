@@ -100,9 +100,11 @@ export function ChatStateDot({
 
 /** "2 need you", in the state's color. */
 export function ChatStateCount({
+  motion,
   state,
   count,
 }: {
+  readonly motion?: "sidebar" | undefined;
   readonly state: OpenChatState;
   readonly count: number;
 }) {
@@ -116,7 +118,16 @@ export function ChatStateCount({
         : state === "working"
           ? gt`${plural({ count }, { one: part`${{ count }} working`, other: part`${{ count }} working` })}`
           : orchestratorHubChatCount("idle", count, m);
-  return <TaskStatusBadge status={{ label, color: COUNT_COLOR[state], running: false }} />;
+  return (
+    <TaskStatusBadge
+      motion={motion}
+      status={{
+        label,
+        color: COUNT_COLOR[state],
+        running: motion === "sidebar" && state === "working",
+      }}
+    />
+  );
 }
 
 /** Re-renders alone each minute: "5m", or "Updated 5m ago". */

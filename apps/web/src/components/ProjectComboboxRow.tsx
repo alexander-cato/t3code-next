@@ -16,14 +16,14 @@ export function ProjectRowActions(props: {
           className={cn(
             "flex",
             !props.orchestratorPersistent &&
-              "pointer-fine:invisible pointer-fine:in-data-highlighted:visible",
+              "pointer-fine:hidden pointer-fine:in-data-highlighted:flex",
           )}
         >
           {props.orchestrator}
         </span>
       ) : null}
       {props.settings ? (
-        <span className="flex pointer-fine:invisible pointer-fine:in-data-highlighted:visible">
+        <span className="flex pointer-fine:hidden pointer-fine:in-data-highlighted:flex">
           {props.settings}
         </span>
       ) : null}

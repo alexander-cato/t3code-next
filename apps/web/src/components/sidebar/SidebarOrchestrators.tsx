@@ -1,4 +1,4 @@
-import { TaskStatusBadge } from "../TaskStatusBadge";
+import { animateSidebarResult, TaskStatusBadge } from "../TaskStatusBadge";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -24,9 +24,9 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, EyeIcon, PlusIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { type MouseEvent, type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -54,6 +54,7 @@ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   arrangeSidebarOrchestrators,
+  isOrchestratorRowPressing,
   sidebarOrchestratorThreadKeys,
   type SidebarOrchestratorRow,
 } from "./SidebarOrchestrators.logic";
@@ -68,11 +69,16 @@ const SectionState = Schema.Struct({
 const INITIAL_SECTION: typeof SectionState.Type = { collapsed: false, expandedKeys: [] };
 
 const ROW_CLASS_NAME =
-  "flex w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const ACTIVE_ROW_CLASS_NAME =
   "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70";
 const MORE_ROW_CLASS_NAME =
   "flex h-8 w-full cursor-pointer items-center rounded-md text-left text-sm text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+function completedRun(thread: EnvironmentThreadShell | undefined) {
+  const run = thread?.latestRun;
+  return run?.status === "completed" ? run.runId : null;
+}
 
 /** Orchestrator rows and lookup maps shared by the sidebar and the project picker. */
 export function useSidebarOrchestrators(input: {
@@ -140,12 +146,59 @@ export function useSidebarOrchestrators(input: {
     openThreadKey: input.openThreadKey,
   });
   const rowByKey = new Map(arranged.allRows.map((row) => [row.key, row] as const));
+  const previous = useRef(threadByKey);
+  const covered = useRef(new Map<string, string | null>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reply and agent glyphs can remount in another shelf before this snapshot advances
+  useLayoutEffect(() => {
+    const masked = new Map<string, string | null>();
+    const remember = (key: string, host: boolean) => {
+      const thread = threadByKey.get(key);
+      if (!thread) return;
+      const prior = covered.current.get(key);
+      const before =
+        prior === undefined ? completedRun(previous.current.get(key) ?? thread) : prior;
+      const result = completedRun(thread);
+      // Reading a reply while a worker masks it consumes the cue even if later marked unread.
+      const read = host && result && result !== before && !hasUnread(key, thread);
+      masked.set(key, read ? result : before);
+    };
+    for (const row of arranged.rows) {
+      const pressing = isOrchestratorRowPressing(row);
+      if (pressing && row.threadRef) remember(scopedThreadKey(row.threadRef), true);
+      if (!pressing && covered.current.size === 0) continue;
+      for (const agent of row.listedAgents) {
+        const key = scopedThreadKey(scopeThreadRef(row.ref.environmentId, agent.threadId));
+        const wasCovered = covered.current.has(key);
+        if (!pressing && !wasCovered) continue;
+        const thread = threadByKey.get(key);
+        const result = completedRun(thread);
+        if (!thread || !result) continue;
+        // A passive watch can outlast an awaited command. Carry only the same deferred turn.
+        const deferred = wasCovered && completedRun(previous.current.get(key)) === result;
+        const state = orchestratorAgentState(agent, thread);
+        if (state === "needs-you" || (state === "working" && (deferred || isChatRunning(thread)))) {
+          remember(key, false);
+        }
+      }
+    }
+    covered.current = masked;
+    previous.current = threadByKey;
+  }, [arranged.rows, hasUnread, threadByKey]);
+  const hasNewResult = (key: string) => {
+    const result = completedRun(threadByKey.get(key));
+    if (!result) return false;
+    const prior = covered.current.get(key);
+    if (prior !== undefined) return result !== prior;
+    const before = previous.current.get(key);
+    return before !== undefined && result !== completedRun(before);
+  };
   const folded = section.folded ?? [];
   const shelves = arranged.shelves.map((group) => ({
     ...group,
     collapsed: group.shelf === "projects" ? section.collapsed : folded.includes(group.shelf),
   }));
   return {
+    hasNewResult,
     ...arranged,
     shelves,
     rowByKey,
@@ -322,12 +375,27 @@ function ActiveProjectRow({
           </span>
           <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
             {status === null ? null : status.kind === "inbox" ? (
-              <RelativeTime at={status.completedAt} />
+              <span className="inline-flex items-center gap-1">
+                <span
+                  aria-hidden
+                  className="inline-flex text-task-review"
+                  ref={(element) => {
+                    if (!element || !threadRef) return;
+                    if (props.section.hasNewResult(scopedThreadKey(threadRef))) {
+                      animateSidebarResult(element);
+                    }
+                  }}
+                >
+                  <EyeIcon className="size-3" />
+                </span>
+                <RelativeTime at={status.completedAt} />
+              </span>
             ) : status.kind === "quiet" ? (
               <RelativeTime at={status.activeAt} />
             ) : status.kind === "waiting" ? (
               <>
                 <TaskStatusBadge
+                  motion="sidebar"
                   status={{
                     label: projectWaitingLabel(status, messages),
                     color: "idle",
@@ -339,12 +407,12 @@ function ActiveProjectRow({
                 {exactWait === null ? null : <span className="sr-only">{exactWait}</span>}
               </>
             ) : (
-              <ChatStateCount state={status.kind} count={status.count} />
+              <ChatStateCount motion="sidebar" state={status.kind} count={status.count} />
             )}
           </span>
         </ThreadRow>
         <span className="absolute inset-y-0 end-1 flex items-center gap-0.5">
-          <span className="opacity-0 focus-within:opacity-100 group-hover/active-project:opacity-100 pointer-coarse:opacity-100">
+          <span className="pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/active-project:pointer-events-auto group-hover/active-project:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
             <SharedTooltipTrigger
               render={
                 <Button
@@ -452,6 +520,7 @@ function OrchestratorAgentRows({
               ) : null}
               {wait !== null ? (
                 <TaskStatusBadge
+                  motion="sidebar"
                   status={{
                     label: status,
                     color: orchestratorChatStatusColor(wait),
@@ -459,17 +528,25 @@ function OrchestratorAgentRows({
                   }}
                   size="small"
                 />
-              ) : phase === "working" || phase === "needs-you" ? (
+              ) : phase === "working" || phase === "needs-you" || phase === "complete" ? (
                 <TaskStatusBadge
+                  motion="sidebar"
+                  resultRef={(element) => {
+                    if (element && phase === "complete" && props.section.hasNewResult(key)) {
+                      animateSidebarResult(element);
+                    }
+                  }}
                   status={{
                     label: status,
-                    color: phase === "working" ? "working" : "needs-input",
-                    running: phase === "working" && thread?.runtime?.status === "running",
+                    color: phase === "needs-you" ? "needs-input" : phase,
+                    running: phase === "working",
                   }}
                   size="small"
                 />
               ) : (
-                <span className="shrink-0 text-sidebar-muted-foreground text-xs">{status}</span>
+                <span className="min-w-0 max-w-[40%] shrink truncate text-sidebar-muted-foreground text-xs">
+                  {status}
+                </span>
               )}
             </ThreadRow>
           </li>

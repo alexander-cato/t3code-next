@@ -12,9 +12,9 @@ The orchestrator conversation shows project activity, such as chats working or C
 
 ## Direct the work
 
-Tell the orchestrator what you want done, or ask it a question such as "what should I pick up first?". It answers questions itself and starts an agent for each piece of work. In a Git project, each agent gets its own worktree from the default branch.
+Tell the orchestrator what you want done, or ask it a question such as "what should I pick up first?". It answers questions itself and can make small, low-risk edits directly when your permissions, workspace and repository rules allow. It gives larger jobs to agents, grouping related changes and starting independent work in parallel. In a Git project, agents normally get their own worktrees from the default branch.
 
-Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It then checks the work and tells you the result. If you press **Stop** on the orchestrator, it stays still until your next message.
+Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 
 Six of its agents work at once by default. Work it starts beyond that waits in a queue at the top of its panel and starts by itself when a working agent finishes. Launches using automatic thread grouping start immediately. Change the number with **Agents at once** in the panel, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
 
@@ -34,7 +34,7 @@ To correct a stage on web or desktop, open the agent's chat and choose a stage f
 
 The orchestrator and its agents share a folder of notes, kept on the project's environment and outside your repository:
 
-- `preferences.md`: how you want work done. Correct the orchestrator once and it adds the rule here.
+- `preferences.md`: how you want work done across tasks. Instructions for a single task stay in `notes.md`.
 - `notes.md`: the plan and what is queued, in progress and done.
 - `workflows/`: steps agents can reuse, such as how to run or test the app.
 - `library/`: what agents deliver besides code, such as reports, specs and research.

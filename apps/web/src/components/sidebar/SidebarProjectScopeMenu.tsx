@@ -54,7 +54,7 @@ function ProjectScopeRowIcon(props: {
   readonly children: ReactNode;
 }) {
   return (
-    <span className="relative flex shrink-0">
+    <span className="relative me-1 flex shrink-0">
       {props.children}
       {props.isSelected ? (
         <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
@@ -316,7 +316,7 @@ export function SidebarProjectScopeMenu({
       </ComboboxTrigger>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <ComboboxPopup
-        align="start"
+        align="end"
         collisionAvoidance={{ side: "flip", align: "shift" }}
         className="w-[min(18rem,var(--available-width))] overflow-hidden"
         finalFocus={(closeType) => closeType === "keyboard"}
@@ -325,6 +325,7 @@ export function SidebarProjectScopeMenu({
         <ComboboxSearchInput
           aria-label={gt`Search projects`}
           placeholder={gt`Search projects...`}
+          spellCheck={false}
           value={menuState.query}
           onKeyDown={(event) => {
             if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -394,7 +395,7 @@ export function SidebarProjectScopeMenu({
                   value={key}
                 >
                   <FolderPlusIcon className="size-4 shrink-0" />
-                  <span className="min-w-0 truncate text-sm">{label}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
                   {/* Keeps "Add project" as tall as the project rows. */}
                   <span className="ml-auto size-7 shrink-0 sm:size-6" />
                 </ComboboxItem>
@@ -438,7 +439,7 @@ export function SidebarProjectScopeMenu({
                     <FolderIcon className="size-4 shrink-0" />
                   )}
                 </ProjectScopeRowIcon>
-                <span className="min-w-0 truncate text-sm">{label}</span>
+                <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
                 {project && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={project}

@@ -10,8 +10,12 @@ import {
   type ReactNode,
 } from "react";
 
+import { cn } from "../../lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { findRevealRef, MarkdownFindContext } from "./markdownFindContext";
+
+const summaryClassName =
+  "flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md py-2 text-start text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
 const focusOnMount = (element: HTMLElement | null) => {
   if (element && element.ownerDocument.activeElement === element.ownerDocument.body)
@@ -54,7 +58,7 @@ export function MarkdownDetails({
           <button
             type="button"
             aria-expanded="false"
-            className="flex w-full cursor-pointer items-center gap-2 py-2 text-start text-sm font-medium text-foreground [&:dir(rtl)_svg]:rotate-180"
+            className={cn(summaryClassName, "[&:dir(rtl)_svg]:rotate-180")}
             data-slot="collapsible-trigger"
             data-markdown-details-summary=""
             // Synchronously, so the pointer's next events reach Base UI's trigger.
@@ -92,7 +96,10 @@ export function MarkdownDetails({
         data-markdown-details-open={expanded ? "true" : "false"}
       >
         <CollapsibleTrigger
-          className="flex w-full items-center gap-2 py-2 text-start text-sm font-medium text-foreground [&:dir(rtl):not([data-panel-open])_svg]:rotate-180 data-panel-open:[&_svg]:rotate-90"
+          className={cn(
+            summaryClassName,
+            "[&:dir(rtl):not([data-panel-open])_svg]:rotate-180 data-panel-open:[&_svg]:rotate-90",
+          )}
           data-markdown-details-summary=""
           // The swap replaced a focused placeholder button.
           ref={armed === "focus" ? focusOnMount : undefined}

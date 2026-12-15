@@ -95,6 +95,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
         fontSize={13}
         fontWeight="medium"
         color={props.sidebarPane ? theme.drawerForegroundMuted : theme.tertiary}
+        numberOfLines={1}
       >
         {m(msg({ context: "section of tasks not yet sent" })`Unsent`)}
       </Text>
@@ -190,12 +191,13 @@ export function PendingTaskRow(props: {
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
+                flexShrink: 0,
                 gap: 4,
                 minHeight: TITLE_LINE_HEIGHT,
               }}
             >
               <Icon name="exclamationmark.circle" size={13} color={theme.danger} />
-              <Text fontSize={13} fontWeight="bold" color={theme.danger}>
+              <Text fontSize={13} fontWeight="bold" color={theme.danger} numberOfLines={1}>
                 {m(msg({ context: "thread status" })`Failed`)}
               </Text>
             </View>
