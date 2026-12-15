@@ -14250,7 +14250,6 @@
   "6c9b800fd004e230": "Abrir orquestrador",
   "fe803f73327e4fcb": ["Orquestrador · ", ["environment"]],
   "18995ca59511f76b": "Threads",
-  "6c80f27229e67ea1": "Orquestradores",
   "1170a3cc7f006008": "Altera quantos projetos são exibidos",
   "de4a701e0cbd42b6": ["Mostrar mais ", ["count"]],
   "c2c0e245e29816a9": "Mostrar menos",
@@ -14293,8 +14292,6 @@
   "bbea2836c344c8e0": [["count"], " com falha"],
   "a3ee58b8f8abe524": "Trabalhando",
   "dab268296478d009": [["count"], " trabalhando"],
-  "4491f6a7d011fa06": "Para conferir",
-  "fde69bc66412e28a": [["count"], " para conferir"],
   "f202abffe1671e7b": "Não foi possível abrir o orquestrador",
   "c0c49aaac7bbec54": "Não foi possível remover o chat",
   "ec386e304f1ab69a": "Não foi possível adicionar o chat",
@@ -14542,5 +14539,7 @@
         "other": [["count"], " solicitações precisam de você"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "Precisa de você",
+  "d7fd5405856262ab": "Caixa de entrada"
 }
