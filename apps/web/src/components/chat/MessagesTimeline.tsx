@@ -9,6 +9,7 @@ import {
   isUnreadHistoryMissing,
   isUnreadMessage,
   messageReadTarget,
+  orchestratorReadThrough,
   unreadGapBefore,
 } from "@t3tools/client-runtime/state/thread-visits";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -1780,6 +1781,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const unreadEntry = unreadRows[0];
   const readAnchor = readWindow?.position;
+  const lastUnread = unreadRows.at(-1);
+  const summary = orchestratorReadThrough(
+    readThreadRef?.threadId,
+    latestRun,
+    readAnchor,
+    lastUnread?.kind === "message" ? lastUnread.message : undefined,
+    lastUnread && targets.get(lastUnread.id)?.receipt,
+  );
   const gapBeforeUnread = unreadGapBefore(
     historyControls?.gaps,
     readAnchor?.ordinal,
@@ -1852,6 +1861,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
         if (point !== undefined) target = { ...point, completedAt: latestRun.completedAt };
       }
     }
+    if (
+      readWindow?.enabled &&
+      !restoringThreadPosition &&
+      !syncing &&
+      !resetBlocked &&
+      summary &&
+      lastUnread &&
+      visible.has(lastUnread.id)
+    )
+      target = summary;
     reader.observe(target, readWindow?.resetId);
   });
   const onReadViewability: OnViewableItemsChanged<MessagesTimelineRow> = useStableCallback(
@@ -1875,6 +1894,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the observer can stay still while the visible read boundary changes
     firstUnreadId,
+    summary?.itemId,
     readWindow?.enabled,
     readWindow?.resetId,
     resetBlocked,

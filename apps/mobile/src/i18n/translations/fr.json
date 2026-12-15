@@ -14314,7 +14314,6 @@
   "6c9b800fd004e230": "Ouvrir l’orchestrateur",
   "fe803f73327e4fcb": ["Orchestrateur · ", ["environment"]],
   "18995ca59511f76b": "Conversations",
-  "6c80f27229e67ea1": "Orchestrateurs",
   "1170a3cc7f006008": "Change le nombre de projets affichés",
   "de4a701e0cbd42b6": ["Afficher ", ["count"], " de plus"],
   "c2c0e245e29816a9": "Afficher moins",
@@ -14357,8 +14356,6 @@
   "bbea2836c344c8e0": [["count"], " en échec"],
   "a3ee58b8f8abe524": "En cours",
   "dab268296478d009": [["count"], " en cours"],
-  "4491f6a7d011fa06": "À vérifier",
-  "fde69bc66412e28a": [["count"], " à vérifier"],
   "f202abffe1671e7b": "Impossible d’ouvrir l’orchestrateur",
   "c0c49aaac7bbec54": "Impossible de retirer la discussion",
   "ec386e304f1ab69a": "Impossible d’ajouter la discussion",
@@ -14609,5 +14606,7 @@
         "other": [["count"], " demandes vous attendent"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "À traiter",
+  "d7fd5405856262ab": "Boîte de réception"
 }

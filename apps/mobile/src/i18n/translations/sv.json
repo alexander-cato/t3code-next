@@ -14111,7 +14111,6 @@
   "6c9b800fd004e230": "Öppna orkestrerare",
   "fe803f73327e4fcb": ["Orkestrerare · ", ["environment"]],
   "18995ca59511f76b": "Trådar",
-  "6c80f27229e67ea1": "Orkestrerare",
   "1170a3cc7f006008": "Ändrar hur många projekt som visas",
   "de4a701e0cbd42b6": ["Visa ", ["count"], " till"],
   "c2c0e245e29816a9": "Visa färre",
@@ -14154,8 +14153,6 @@
   "bbea2836c344c8e0": [["count"], " misslyckades"],
   "a3ee58b8f8abe524": "Arbetar",
   "dab268296478d009": [["count"], " arbetar"],
-  "4491f6a7d011fa06": "Att kontrollera",
-  "fde69bc66412e28a": [["count"], " att kontrollera"],
   "f202abffe1671e7b": "Kunde inte öppna orkestreraren",
   "c0c49aaac7bbec54": "Kunde inte ta bort chatten",
   "ec386e304f1ab69a": "Kunde inte lägga till chatten",
@@ -14406,5 +14403,7 @@
         "other": [["count"], " begäranden behöver dig"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "Kräver din uppmärksamhet",
+  "d7fd5405856262ab": "Inkorg"
 }

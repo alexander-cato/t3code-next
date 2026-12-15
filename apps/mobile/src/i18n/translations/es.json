@@ -14273,7 +14273,6 @@
   "6c9b800fd004e230": "Abrir orquestador",
   "fe803f73327e4fcb": ["Orquestador · ", ["environment"]],
   "18995ca59511f76b": "Hilos",
-  "6c80f27229e67ea1": "Orquestadores",
   "1170a3cc7f006008": "Cambia cuántos proyectos se muestran",
   "de4a701e0cbd42b6": ["Mostrar ", ["count"], " más"],
   "c2c0e245e29816a9": "Mostrar menos",
@@ -14319,8 +14318,6 @@
   "bbea2836c344c8e0": [["count"], " fallidos"],
   "a3ee58b8f8abe524": "Trabajando",
   "dab268296478d009": [["count"], " trabajando"],
-  "4491f6a7d011fa06": "Por revisar",
-  "fde69bc66412e28a": [["count"], " por revisar"],
   "f202abffe1671e7b": "No se pudo abrir el orquestador",
   "c0c49aaac7bbec54": "No se pudo quitar el chat",
   "ec386e304f1ab69a": "No se pudo añadir el chat",
@@ -14574,5 +14571,7 @@
         "other": [["count"], " solicitudes te necesitan"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "Requiere tu atención",
+  "d7fd5405856262ab": "Bandeja de entrada"
 }
