@@ -715,7 +715,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
   // An orchestrator that ended its turn with a question in prose has nothing structured to show.
   expect(
     projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done, unread: true }, viewer),
-  ).toEqual({ kind: "idle", count: 1 });
+  ).toMatchObject({ kind: "inbox" });
   expect(
     projectRowStatus(
       standing({ working: [running], idle: [done] }),
@@ -747,6 +747,20 @@ it("tells running work from waits and the user's turn on a project row", () => {
     kind: "quiet",
     activeAt: "2026-12-01T00:00:00.000Z",
   });
+
+  const idle = standing({ idle: [done] });
+  expect(projectRowStatus(idle, { shell: done, unread: false }, viewer)?.kind).toBe("quiet");
+  const report = shell("orchestrator:release", { quietCompletion: true });
+  expect(
+    projectRowStatus(
+      standing({ working: [awaitingMerge] }),
+      { shell: report, unread: true },
+      viewer,
+    )?.kind,
+  ).toBe("waiting");
+  expect(projectRowStatus(idle, { shell: report, unread: true }, viewer)?.kind).toBe("inbox");
+  const progress = shell("orchestrator:release", { latestRunBackgroundWake: true });
+  expect(projectRowStatus(idle, { shell: progress, unread: true }, viewer)?.kind).toBe("quiet");
 
   // A parked agent's workflow run waits on the viewer only when they may approve it, as in the Hub.
   const approvable = {
@@ -811,7 +825,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
         { shell: done, unread: true },
         { ...viewer, nextWakeAt: wakeAt },
       ),
-    ).toEqual({ kind: "idle", count: 1 });
+    ).toMatchObject({ kind: "inbox" });
     expect(
       projectRowStatus(
         standing({}),
@@ -926,7 +940,7 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
     },
   );
 
-  // An agent that stopped while its pull request waits shows the wait, never Working or To check.
+  // An agent that stopped while its pull request waits shows the wait, outside Working and Inbox.
   expect(row([shell("ci", pullRequest({ checksPending: true }))])).toEqual({
     row: { kind: "waiting", count: 1, wait: "ci" },
     hub: hub({ working: 1 }),
@@ -970,7 +984,7 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
         shell("orchestrator:own", { ...pullRequest({ checksPending: true }), ...extra }),
         true,
       ).row,
-    ).toEqual({ kind: "idle", count: 1 });
+    ).toMatchObject({ kind: "inbox" });
   }
   // A turn held on the user's answer is not running work.
   const held = shell("held", { status: "running", ...request("a", "command") });
