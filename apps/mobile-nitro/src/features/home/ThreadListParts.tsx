@@ -37,7 +37,8 @@ export function ShelfHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: 32,
+        // The label stays 13 pt. The row is 44 pt so the disclosure is easy to hit.
+        minHeight: 44,
         paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
         paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
@@ -52,7 +53,7 @@ export function ShelfHeader(props: {
       >
         {m(SHELF_LABELS[props.kind])}
       </Text>
-      <Text fontSize={13} color={color}>
+      <Text fontSize={13} color={color} numberOfLines={1}>
         {String(props.count)}
       </Text>
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
@@ -77,13 +78,13 @@ export function ShowMoreRow(props: {
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
-        minHeight: 36,
+        minHeight: 44,
         paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
         paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
       }}
     >
       <Icon name="chevron.down" size={14} color={color} />
-      <Text fontSize={14} color={color} layout={{ flex: 1 }}>
+      <Text fontSize={14} lineHeight={20} color={color} numberOfLines={1} layout={{ flex: 1 }}>
         {m(
           msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
         )}
@@ -101,7 +102,13 @@ export function ListEmptyCard(props: { readonly title: string; readonly detail: 
         layout={{ padding: 20 }}
         style={{ background: theme.card, borderColor: theme.border, cornerRadius: 22 }}
       >
-        <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
+        <Text
+          fontSize={18}
+          lineHeight={24}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={0}
+        >
           {props.title}
         </Text>
         <Text
@@ -172,13 +179,20 @@ export function HomeEmptyState(props: {
             layout={{
               marginTop: 20,
               height: 44,
+              maxWidth: "100%",
               paddingLeft: 20,
               paddingRight: 20,
               justifyContent: "center",
             }}
             style={{ background: theme.primary, cornerRadius: 22 }}
           >
-            <Text fontSize={16} fontWeight="semibold" color={theme.primaryForeground}>
+            <Text
+              fontSize={16}
+              fontWeight="semibold"
+              color={theme.primaryForeground}
+              numberOfLines={1}
+              layout={{ flexShrink: 1 }}
+            >
               {props.action.label}
             </Text>
           </Pressable>
