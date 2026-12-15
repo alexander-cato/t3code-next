@@ -2081,11 +2081,12 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         bottom: vertical.bottom + 84,
         justifyContent: "center",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
       }}
     >
       <Text
         fontSize={18}
+        lineHeight={24}
         fontWeight="bold"
         color={theme.foreground}
         textAlign="center"
@@ -2095,6 +2096,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
       </Text>
       <Text
         fontSize={14}
+        lineHeight={20}
         color={theme.secondary}
         textAlign="center"
         numberOfLines={0}

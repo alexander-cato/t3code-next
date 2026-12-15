@@ -326,7 +326,7 @@ function ComposerNotice(props: {
     >
       <Icon name={props.icon} size={12} color={color} />
       <View layout={{ flex: 1, gap: 2, paddingTop: 4, paddingBottom: 4 }}>
-        <Text fontSize={12} color={color}>
+        <Text fontSize={12} lineHeight={16} color={color} numberOfLines={0}>
           {props.text}
         </Text>
         {props.detail ? (
@@ -338,7 +338,15 @@ function ComposerNotice(props: {
       {props.onDismiss ? (
         <Pressable
           onPress={props.onDismiss}
-          layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
+          layout={{
+            width: 44,
+            height: 44,
+            marginTop: -6,
+            marginBottom: -6,
+            marginRight: -6,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />
         </Pressable>
@@ -1174,7 +1182,7 @@ export function Composer(props: {
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
             }}
-            layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
+            layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >
             <Text
               fontSize={15}
@@ -1189,7 +1197,9 @@ export function Composer(props: {
       {advisory ? (
         <Text
           fontSize={12}
+          lineHeight={16}
           color={advisory.broken ? theme.danger : theme.foreground}
+          numberOfLines={0}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
           {advisory.message}
@@ -1198,9 +1208,22 @@ export function Composer(props: {
       {modelUnavailable ? (
         <Pressable
           onPress={() => openModelPicker(props.threadRef)}
-          layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 4, paddingBottom: 4 }}
+          layout={{
+            minHeight: 44,
+            justifyContent: "center",
+            paddingLeft: 16,
+            paddingRight: 16,
+            paddingTop: 8,
+            paddingBottom: 8,
+          }}
         >
-          <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
+          <Text
+            fontSize={13}
+            lineHeight={18}
+            fontWeight="medium"
+            color={theme.primaryText}
+            numberOfLines={0}
+          >
             {m(msg("Model unavailable. Open model settings."))}
           </Text>
         </Pressable>
@@ -1226,7 +1249,13 @@ export function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {message === null ? null : (
-        <Text fontSize={13} color={theme.danger} layout={{ paddingLeft: 16, paddingRight: 16 }}>
+        <Text
+          fontSize={13}
+          lineHeight={18}
+          color={theme.danger}
+          numberOfLines={0}
+          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        >
           {message}
         </Text>
       )}
@@ -1450,7 +1479,13 @@ export function Composer(props: {
         </View>
       </View>
       {operateDenied ? (
-        <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
+        <Text
+          fontSize={12}
+          lineHeight={16}
+          color={theme.muted}
+          numberOfLines={0}
+          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        >
           {m(msg("This connection cannot control this task. You can still edit your draft."))}
         </Text>
       ) : null}
