@@ -96,7 +96,7 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
 
 const DeviceCloseTool = Tool.make("device_close", {
   description:
-    "Remove a device or VM from this thread's Device panel. `shutdown=true` also turns it off. A VM is suspended for every thread that has it open, so use it only when no other thread does.",
+    "Close in this thread. shutdown=true turns off devices or suspends unshared VMs. With shutdown=true, naming a temporary virtualMachine allows cleanup after 24h. Close-all preserves VMs.",
   parameters: DeviceToolCloseInput,
   success: Schema.Record(Schema.String, Schema.Never),
   failure: DeviceToolFailure,

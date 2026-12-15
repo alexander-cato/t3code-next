@@ -310,6 +310,7 @@ const toolError = (error: DeviceError | DeviceToolUnavailableError | VirtualMach
 const virtualMachineQuickStart = (
   guest: VirtualMachineGuest | null | undefined,
   otherThreads: number,
+  temporaryName?: string,
 ) =>
   [
     "The user is watching this macOS VM in the Device panel. Everything runs inside the guest, not on the host Mac. Build, test and launch the app under test here, not on the host.",
@@ -331,8 +332,10 @@ const virtualMachineQuickStart = (
       ? "SIP is off, so grant an app Accessibility, Screen Recording or Input Monitoring by adding rows to /Library/Application Support/com.apple.TCC/TCC.db with sudo sqlite3, using the app's code requirement from codesign -dr -."
       : "Grant an app Accessibility or Screen Recording through System Settings with vm_control.",
     otherThreads > 0
-      ? `${otherThreads} other thread${otherThreads === 1 ? " has" : "s have"} this VM open. device_close with shutdown: true suspends it for all of them, so close without shutdown.`
-      : "device_close releases this thread's session and leaves the VM running. shutdown: true suspends it for every thread and the user.",
+      ? `${otherThreads} other thread${otherThreads === 1 ? " has" : "s have"} this VM open. Use device_close without shutdown.`
+      : temporaryName
+        ? `Temporary VM. Export results and confirm jobs finished with vm_job. Then call device_close with virtualMachine: "${temporaryName}", shutdown: true to suspend and allow cleanup after 24 hours. Close-all preserves it. Keep VM in Devices cancels cleanup.`
+        : "device_close leaves the VM running. shutdown: true suspends it.",
     "Replay drags, shortcuts and animations before reporting them verified.",
   ].join("\n");
 
@@ -428,18 +431,41 @@ const handlers = {
   device_open: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
+      if (
+        input.reuseIdentity !== undefined &&
+        (input.virtualMachine === undefined ||
+          input.hostId !== undefined ||
+          input.deviceId !== undefined ||
+          input.platform !== undefined)
+      ) {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Use reuseIdentity with the exact virtualMachine name offered by vm_create. Omit hostId, deviceId and platform.",
+        });
+      }
       if (input.virtualMachine !== undefined) {
         const vms = yield* VirtualMachineService.VirtualMachineService;
         const threadId = scope.thread.threadId;
-        yield* vms.open({ name: input.virtualMachine, threadId });
+        yield* vms.open({
+          name: input.virtualMachine,
+          threadId,
+          ...(input.reuseIdentity ? { reuseIdentity: input.reuseIdentity } : {}),
+        });
         // The VM is open either way. A guest that cannot answer yet only loses the summary.
         const guest = yield* vms
           .inspect(threadId, input.virtualMachine)
           .pipe(Effect.orElseSucceed(() => null));
         const otherThreads = yield* vms.otherSessions(threadId, input.virtualMachine);
+        const temporary = (yield* vms.state).policies?.some(
+          (entry) => entry.name === input.virtualMachine && entry.policy === "temporary",
+        );
         return {
           virtualMachine: input.virtualMachine,
-          quickStart: virtualMachineQuickStart(guest, otherThreads),
+          quickStart: virtualMachineQuickStart(
+            guest,
+            otherThreads,
+            temporary ? input.virtualMachine : undefined,
+          ),
           guest,
           otherThreads,
         };
@@ -594,7 +620,10 @@ const handlers = {
         name: string,
       ) {
         if (!input.shutdown) return yield* vms.close({ name, threadId });
-        yield* vms.stop(name, { forThread: threadId });
+        yield* vms.stop(name, {
+          forThread: threadId,
+          preserve: input.virtualMachine === undefined,
+        });
       });
       if (input.virtualMachine !== undefined) {
         yield* closeVirtualMachine(input.virtualMachine);

@@ -26140,12 +26140,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "Сохранить ВМ",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "Сохранить ВМ",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -26332,5 +26332,19 @@
   "0597eb802c14758e": "Обновить приложение во время простоя",
   "6dca4797adc4c89d": "Отменить обновление во время простоя",
   "4b4347a583a51a97": "Требует внимания",
-  "d7fd5405856262ab": "Входящие"
+  "d7fd5405856262ab": "Входящие",
+  "380d0e68bf5b2bb7": ["Временная · Удаление после ", ["time"], " при освобождении"],
+  "ef1265feed401740": [
+    "CCode удаляет неиспользованные или освобождённые копии через ",
+    ["hours"],
+    " ч. Чтобы оставить файлы, выберите «Сохранить ВМ»."
+  ],
+  "04174fb5b634eeee": [
+    "Использовать ",
+    ["name"],
+    " с прежними файлами и настройками? Для изолированных тестов или проверки первого запуска создайте чистую копию."
+  ],
+  "4ea2008cc469f2c8": "Использовать ВМ повторно",
+  "5f6412f745f17956": "Создать чистую копию",
+  "50faed2ee9b10258": "Освободить для удаления"
 }

@@ -429,6 +429,7 @@ import {
   VirtualMachineInventoryTarget,
   VirtualMachinePolicyInput,
   VirtualMachineOpenInput,
+  VirtualMachineOpenRequest,
   VirtualMachineScreenshot,
   VirtualMachineState,
   VirtualMachineTarget,
@@ -2518,7 +2519,7 @@ const WsVmCreateRpc = Rpc.make(WS_METHODS.virtualMachineCreate, {
   error: vmRpcError,
 });
 const WsVmOpenRpc = Rpc.make(WS_METHODS.virtualMachineOpen, {
-  payload: VirtualMachineOpenInput,
+  payload: VirtualMachineOpenRequest,
   success: VirtualMachineViewer,
   error: vmRpcError,
 });
@@ -2527,7 +2528,15 @@ const WsVmCloseRpc = Rpc.make(WS_METHODS.virtualMachineClose, {
   error: vmRpcError,
 });
 const WsVmStopRpc = Rpc.make(WS_METHODS.virtualMachineStop, {
-  payload: VirtualMachineTarget,
+  payload: Schema.Struct({
+    ...VirtualMachineTarget.fields,
+    release: Schema.optionalKey(
+      Schema.Struct({
+        threadId: ThreadId,
+        identity: VirtualMachineInventoryTarget.fields.identity,
+      }),
+    ),
+  }),
   error: vmRpcError,
 });
 const WsVmDismissRpc = Rpc.make(WS_METHODS.virtualMachineDismiss, {

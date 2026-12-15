@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { virtualMachineViewerUrl } from "@t3tools/client-runtime/state/virtual-machines";
-import type { ScopedThreadRef, VirtualMachineViewer } from "@t3tools/contracts";
+import type {
+  ScopedThreadRef,
+  VirtualMachineOpenRequest,
+  VirtualMachineViewer,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { CircleAlert, Power, X } from "lucide-react";
 import { T, useGT } from "gt-react";
@@ -140,8 +144,11 @@ export function VirtualMachineDeviceView({
     inFlight.current = null;
   };
 
-  const openMachine = (): Promise<boolean> => {
+  type OpenOptions = Pick<VirtualMachineOpenRequest, "renew" | "reuseIdentity">;
+  const lastOpen = useRef<OpenOptions>({});
+  const openMachine = (options: OpenOptions): Promise<boolean> => {
     if (inFlight.current) return inFlight.current;
+    lastOpen.current = options;
     setReopenedSession(closedSession?.id ?? null);
     const request = ++generation.current;
     // A reconnect keeps the mounted viewer and its recovery deadline.
@@ -159,7 +166,7 @@ export function VirtualMachineDeviceView({
     setError(null);
     const finishOpening = trackVirtualMachineOpen(threadRef, name);
     const attempt = async () => {
-      const result = await open({ environmentId, input: { name, threadId } });
+      const result = await open({ environmentId, input: { name, threadId, ...options } });
       if (!mounted.current || request !== generation.current) {
         // Closing a floating player keeps control, as it does for devices.
         const released =
@@ -205,13 +212,9 @@ export function VirtualMachineDeviceView({
 
   const stateLoaded = state != null;
   const openRequestedTab = useEffectEvent(() => {
-    if (
-      surfaceId !== null &&
-      canOperate &&
-      state?.enabled &&
-      takeVirtualMachineOpen(threadRef, name)
-    )
-      void openMachine();
+    if (surfaceId === null || !canOperate || !state?.enabled) return;
+    const request = takeVirtualMachineOpen(threadRef, name);
+    if (request) void openMachine(request);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the VM of a tab the user just opened or restored, once the server's closed sessions are known
   useEffect(() => {
@@ -287,7 +290,7 @@ export function VirtualMachineDeviceView({
   const restoreViewer = useEffectEvent(() => {
     if (inFlight.current) return;
     if (viewer?.name === name && viewer.renewAt > Date.now()) return;
-    void openMachine();
+    void openMachine({ renew: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the external desktop viewer for the tab's server session
   useEffect(() => {
@@ -298,7 +301,7 @@ export function VirtualMachineDeviceView({
   }, [visible, canOperate, state?.enabled, showing, machine?.status]);
 
   const renewViewer = useEffectEvent(() => {
-    if (showing) void openMachine();
+    if (showing) void openMachine({ renew: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- renews the external viewer lease before its credentials expire, hidden tabs included
   useEffect(() => {
@@ -405,7 +408,7 @@ export function VirtualMachineDeviceView({
           url={viewerUrl}
           name={name}
           onReconnect={async () => {
-            if (!(await openMachine())) throw new Error("VM connection failed");
+            if (!(await openMachine({ renew: true }))) throw new Error("VM connection failed");
           }}
           onClose={closeView}
           {...(onScreen ? { onScreen } : {})}
@@ -448,7 +451,11 @@ export function VirtualMachineDeviceView({
             </Button>
             {failure && !busy && (
               <>
-                <Button size="sm" disabled={!canOperate} onClick={() => void openMachine()}>
+                <Button
+                  size="sm"
+                  disabled={!canOperate}
+                  onClick={() => void openMachine(lastOpen.current)}
+                >
                   <T>Retry connection</T>
                 </Button>
                 {running && (

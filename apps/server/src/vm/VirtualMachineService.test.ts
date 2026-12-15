@@ -6,6 +6,7 @@ import { expect, it } from "@effect/vitest";
 import {
   ThreadId,
   VirtualMachineError,
+  VirtualMachineSavedPolicy,
   VIRTUAL_MACHINE_RETENTION_DAYS,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -37,6 +38,9 @@ import * as VirtualMachineService from "./VirtualMachineService.ts";
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const encodeVmError = Schema.encodeSync(VirtualMachineError);
 const decodeVmError = Schema.decodeUnknownSync(VirtualMachineError);
+const decodeLegacyPolicies = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Array(VirtualMachineSavedPolicy)),
+);
 const threadId = ThreadId.make("vm-test-thread");
 const otherThread = ThreadId.make("other-thread");
 const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -71,6 +75,8 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
   readonly environment?: NodeJS.ProcessEnv;
   readonly create?: Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>;
   readonly power?: ProcessRunner.ProcessRunOutput;
+  readonly fork?: (name: string) => Effect.Effect<void>;
+  readonly powerChanged?: (name: string, action: "resume" | "suspend" | "rm") => void;
   readonly exec?:
     | Effect.Effect<ProcessRunner.ProcessRunOutput>
     | ((command: string) => ProcessRunner.ProcessRunOutput);
@@ -245,12 +251,18 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
           if (options?.resume)
             return Effect.isEffect(options.resume) ? yield* options.resume : options.resume;
           status = "ready";
+          options?.powerChanged?.(args[2]!.slice(6), "resume");
+          return output("{}");
+        case "fork":
+          if (options?.fork) yield* options.fork(args[3]!);
           return output("{}");
         case "rm":
+          options?.powerChanged?.(args[2]!.slice(6), "rm");
           return options?.power ?? output("{}");
         case "suspend":
           if (options?.power) return options.power;
           status = "stopped";
+          options?.powerChanged?.(args[2]!.slice(6), "suspend");
           return output("{}");
         case "exec":
           if (typeof options?.exec === "function") return options.exec(args.at(-1)!);
@@ -2761,6 +2773,388 @@ it.effect(
           "active-ci",
           "ordinary",
         ]);
+      }),
+    ),
+);
+
+const temporaryHost = Effect.fn("vm.temporaryHost")(function* (
+  view?: NonNullable<Parameters<typeof fixture>[0]>["view"],
+) {
+  yield* TestClock.setTime(Date.UTC(2100, 0, 1));
+  const machines = new Map([["base", "stopped"]]);
+  const job = { result: "T3JOB exited 0" };
+  let createDisk: (name: string) => Effect.Effect<void> = () => Effect.void;
+  const host = yield* fixture({
+    ...(view ? { view } : {}),
+    fork: (name) => createDisk(name),
+    exec: (script) =>
+      output(
+        json({
+          stdout: script.includes("T3JOB") ? `${job.result}\n/log` : "/log",
+          stderr: "",
+          returncode: 0,
+        }),
+      ),
+    powerChanged: (name, action) => {
+      if (action === "rm") machines.delete(name);
+      else machines.set(name, action === "resume" ? "running" : "saved");
+    },
+    list: () =>
+      output(
+        json(
+          [...machines].map(([name, power]) => ({
+            name,
+            status: power === "running" ? "ready" : "stopped",
+            location: "local",
+            runtime: "lume",
+          })),
+        ),
+      ),
+    lume: () =>
+      output(
+        json(
+          [...machines].map(([name, power]) =>
+            inventoryHost(name, {
+              status: power === "running" ? "running" : "stopped",
+              savedState: power === "saved",
+              cpuCount: 4,
+              memorySize: 8 * 1024 ** 3,
+            }),
+          ),
+        ),
+      ),
+  });
+  const records = host.path.join(host.root, "userdata", "virtual-machines", "cua");
+  yield* host.fs.makeDirectory(records);
+  const registration = (name: string) => host.path.join(records, `${name}.json`);
+  createDisk = (name) =>
+    Effect.gen(function* () {
+      yield* writeFixtureDisk(host, name);
+      yield* host.fs.writeFileString(
+        registration(name),
+        json({ name, runtime_type: "lume", created_at: "2100-01-01T00:00:00Z" }),
+      );
+      machines.set(name, "stopped");
+    }).pipe(Effect.orDie);
+  yield* createDisk("base");
+  const input = { threadId, from: "base", cpu: 4, memoryGb: 8 };
+  const provision = Effect.fn("vm.provision")(function* (
+    name: string,
+    owner = threadId,
+    clean = false,
+  ) {
+    const subscription = yield* host.vms.subscribe;
+    yield* host.vms.create({
+      ...input,
+      name,
+      threadId: owner,
+      ...(clean ? { mode: "clean" as const } : {}),
+    });
+    yield* Stream.fromSubscription(subscription).pipe(
+      Stream.dropUntil((next) =>
+        next.operations.some((op) => op.name === name && op.status === "creating"),
+      ),
+      Stream.filter(
+        (next) => !next.operations.some((op) => op.name === name && op.status === "creating"),
+      ),
+      Stream.runHead,
+    );
+    const state = yield* host.vms.state;
+    expect(state.operations).toEqual([]);
+    return state.policies!.find((entry) => entry.name === name)!;
+  });
+  return {
+    ...host,
+    machines,
+    registration,
+    provision,
+    input,
+    job,
+    removals: () =>
+      host.calls.filter((call) => call.args.includes("rm")).map((call) => call.args[6]),
+  };
+});
+
+it.effect(
+  "offers only this thread's matching temporary copy and bounds clean or isolated copies",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const host = yield* temporaryHost();
+        const { vms, input, provision, machines } = host;
+        const first = yield* provision("one");
+        const registry = host.path.join(
+          host.root,
+          "userdata",
+          "virtual-machines",
+          "inventory-policy.json",
+        );
+        const legacy = decodeLegacyPolicies(yield* host.fs.readFileString(registry));
+        expect(legacy[0]?.cleanupAfter).toBeUndefined();
+        expect(first.cleanupAfter).toBeDefined();
+        const offer = yield* vms.create({ ...input, name: "again" }).pipe(Effect.flip);
+        expect(offer).toMatchObject({
+          reason: "reuse-available",
+          reusable: { name: "one", identity: first.identity },
+        });
+        expect(host.calls.filter((call) => call.args.includes("fork"))).toHaveLength(1);
+        expect(
+          yield* vms.open({ name: "one", threadId: otherThread }).pipe(Effect.flip),
+        ).toMatchObject({ reason: "protected" });
+        expect(yield* vms.remove("one", otherThread).pipe(Effect.flip)).toMatchObject({
+          reason: "protected",
+        });
+        expect(yield* vms.create({ ...input, name: "one" }).pipe(Effect.flip)).toMatchObject({
+          reason: "reuse-available",
+        });
+        expect((yield* vms.list).inventory?.find((entry) => entry.name === "one")?.canCopy).toBe(
+          false,
+        );
+        yield* provision("other", otherThread);
+        yield* provision("clean", threadId, true);
+        machines.set("one", "running");
+        machines.set("clean", "saved");
+        yield* provision("last");
+        yield* vms.setPolicy({ ...first, policy: "keep" });
+        expect(
+          yield* vms
+            .open({ name: "one", threadId, reuseIdentity: offer.reusable!.reuseIdentity })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "inventory-changed" });
+        yield* vms.setPolicy({
+          ...(yield* vms.state).policies!.find((entry) => entry.name === "last")!,
+          policy: "template",
+        });
+        machines.set("one", "stopped");
+        yield* provision("new");
+        yield* provision("extra", threadId, true);
+        expect(
+          yield* vms.create({ ...input, name: "over", mode: "clean" }).pipe(Effect.flip),
+        ).toMatchObject({ reason: "temporary-limit" });
+        yield* host.close;
+        yield* TestClock.adjust("25 hours");
+        const restarted = yield* host.restart;
+        yield* restarted.vms.sweepExpired;
+        expect(host.removals()).toEqual([]);
+        yield* TestClock.adjust("30 minutes");
+        yield* restarted.vms.sweepExpired;
+        expect(host.removals().toSorted()).toEqual(["local:extra", "local:new", "local:other"]);
+        expect([...machines.keys()]).toEqual(["base", "one", "clean", "last"]);
+      }),
+    ),
+);
+
+it.effect(
+  "expires only the owner's unchanged release and protects background jobs across restart",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const host = yield* temporaryHost();
+        const { vms, provision, input } = host;
+        const released = yield* provision("released");
+        yield* vms.open({ name: "released", threadId });
+        expect(
+          yield* vms
+            .stop("released", { forThread: threadId, releaseIdentity: "a".repeat(64) })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "protected" });
+        yield* vms.stop("released", { forThread: threadId, releaseIdentity: released.identity });
+        const offer = yield* vms.create({ ...input, name: "again" }).pipe(Effect.flip);
+        expect(offer).toMatchObject({ reason: "reuse-available", reusable: { name: "released" } });
+        expect(
+          yield* vms.open({ name: "released", threadId, renew: true }).pipe(Effect.flip),
+        ).toMatchObject({ reason: "not-open" });
+        expect(host.machines.get("released")).toBe("saved");
+        const reuse = vms.open({
+          name: "released",
+          threadId,
+          reuseIdentity: offer.reusable!.reuseIdentity,
+        });
+        yield* reuse;
+        yield* vms.stop("released", { forThread: threadId });
+        const nextOffer = yield* vms.create({ ...input, name: "again" }).pipe(Effect.flip);
+        expect(nextOffer.reusable?.identity).toBe(released.identity);
+        expect(nextOffer.reusable?.reuseIdentity).not.toBe(offer.reusable!.reuseIdentity);
+        expect(yield* reuse.pipe(Effect.flip)).toMatchObject({ reason: "inventory-changed" });
+        expect(host.machines.get("released")).toBe("saved");
+        const busy = yield* provision("busy", threadId, true);
+        yield* vms.open({ name: "busy", threadId });
+        const job = yield* vms.exec(threadId, { name: "busy", command: "build", background: true });
+        expect(job).toHaveProperty("jobId");
+        if (!("jobId" in job)) return;
+        expect(
+          yield* vms
+            .stop("busy", { forThread: threadId, releaseIdentity: busy.identity })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "protected" });
+        expect(yield* vms.stop("busy", { forThread: threadId }).pipe(Effect.flip)).toMatchObject({
+          operation: "release",
+          reason: "protected",
+        });
+        expect(host.machines.get("busy")).toBe("running");
+        expect((yield* vms.state).sessions).toContainEqual({ name: "busy", threadId });
+        yield* vms.stop("busy", { forThread: threadId, preserve: true });
+        expect(yield* vms.remove("busy", threadId).pipe(Effect.flip)).toMatchObject({
+          reason: "protected",
+        });
+        yield* provision("changed", threadId, true);
+        yield* vms.open({ name: "changed", threadId });
+        yield* vms.stop("changed", { forThread: threadId });
+        yield* host.fs.writeFileString(
+          host.path.join(host.root, ".lume", "changed", "state.bin"),
+          "different suspension",
+        );
+        expect(yield* vms.open({ name: "changed", threadId }).pipe(Effect.flip)).toMatchObject({
+          reason: "inventory-changed",
+        });
+        yield* provision("panel", threadId, true);
+        yield* vms.open({ name: "panel", threadId });
+        yield* vms.stop("panel");
+        yield* host.close;
+        yield* TestClock.adjust("25 hours");
+        const restarted = yield* host.restart;
+        yield* restarted.vms.sweepExpired;
+        yield* TestClock.adjust("30 minutes");
+        yield* restarted.vms.sweepExpired;
+        expect(host.removals()).toEqual(["local:released"]);
+        yield* restarted.vms.open({ name: "busy", threadId });
+        host.job.result = "T3JOB exited 143";
+        yield* restarted.vms.job(threadId, { name: "busy", jobId: job.jobId, stop: true });
+        yield* restarted.vms.stop("busy", { forThread: threadId });
+        yield* restarted.close;
+        yield* TestClock.adjust("25 hours");
+        const next = yield* host.restart;
+        yield* next.vms.sweepExpired;
+        yield* TestClock.adjust("30 minutes");
+        yield* next.vms.sweepExpired;
+        expect(host.removals()).toEqual(["local:released", "local:busy"]);
+      }),
+    ),
+);
+
+it.effect("protects lost jobs, untracked disk writes, and retained or legacy copies", () =>
+  provide(
+    Effect.gen(function* () {
+      const host = yield* temporaryHost();
+      const { vms, provision, machines, fs, path, root } = host;
+      yield* provision("edited");
+      yield* fs.writeFileString(
+        path.join(root, ".lume", "edited", "disk.img"),
+        "new data outside CCode",
+      );
+      yield* provision("succeeded");
+      yield* fs.rename(path.join(root, ".lume", "base"), path.join(root, ".lume", "previous-base"));
+      yield* writeFixtureDisk(host, "base");
+      yield* provision("lost");
+      for (const name of ["lost", "succeeded"]) {
+        yield* vms.open({ name, threadId });
+        const started = yield* vms.exec(threadId, { name, command: "build", background: true });
+        expect(started).toHaveProperty("jobId");
+        if (!("jobId" in started)) return;
+        host.job.result = name === "lost" ? "T3JOB lost" : "T3JOB exited 0";
+        yield* vms.job(threadId, { name, jobId: started.jobId });
+        if (name === "lost") {
+          expect(yield* vms.stop(name, { forThread: threadId }).pipe(Effect.flip)).toMatchObject({
+            operation: "release",
+          });
+          yield* vms.stop(name);
+        } else yield* vms.stop(name, { forThread: threadId });
+      }
+      yield* provision("closed", threadId, true);
+      yield* vms.open({ name: "closed", threadId });
+      machines.set("closed", "stopped");
+      expect(
+        yield* vms.open({ name: "closed", threadId, renew: true }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "not-open" });
+      yield* vms.close({ name: "closed", threadId });
+      machines.set("base", "saved");
+      expect(
+        yield* vms.create({ ...host.input, name: "unsuitable" }).pipe(Effect.flip),
+      ).toMatchObject({
+        operation: "clone-saved-state",
+      });
+      for (const name of ["retained", "legacy"]) {
+        const subscription = yield* vms.subscribe;
+        yield* vms.create({
+          name,
+          from: "base",
+          cpu: 4,
+          memoryGb: 8,
+          ...(name === "retained" ? { threadId, mode: "keep" as const } : {}),
+        });
+        yield* Stream.fromSubscription(subscription).pipe(
+          Stream.dropUntil((state) => state.operations.some((op) => op.name === name)),
+          Stream.filter((state) => state.operations.length === 0),
+          Stream.runHead,
+        );
+        expect(machines.has(name)).toBe(true);
+        expect((yield* vms.state).policies?.some((entry) => entry.name === name)).toBe(false);
+      }
+      yield* host.close;
+      yield* TestClock.adjust("25 hours");
+      const restarted = yield* host.restart;
+      yield* restarted.vms.sweepExpired;
+      yield* TestClock.adjust("30 minutes");
+      yield* restarted.vms.sweepExpired;
+      expect(host.removals()).toEqual(["local:succeeded"]);
+    }),
+  ),
+);
+
+it.effect(
+  "never sweeps a replaced disk, an ambiguous registration, or a guest opening concurrently",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const starting = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const host = yield* temporaryHost(() =>
+          Deferred.succeed(starting, undefined).pipe(
+            Effect.andThen(Deferred.await(finish)),
+            Effect.as(ticket("/viewer/#ticket=t")),
+          ),
+        );
+        const { provision, fs, path, root, machines } = host;
+        for (const name of ["disk", "record", "ambiguous", "opening"])
+          yield* provision(name, threadId, true);
+        yield* host.close;
+        yield* TestClock.adjust("25 hours");
+        const { vms } = yield* host.restart;
+        yield* vms.sweepExpired;
+        yield* fs.rename(path.join(root, ".lume", "disk"), path.join(root, ".lume", "original"));
+        yield* writeFixtureDisk(host, "disk");
+        yield* fs.writeFileString(
+          host.registration("record"),
+          json({ name: "record", runtime_type: "lume", created_at: "replacement" }),
+        );
+        machines.set("AMBIGUOUS", "stopped");
+        expect(yield* vms.remove("disk", threadId).pipe(Effect.flip)).toMatchObject({
+          reason: "inventory-changed",
+        });
+        const opening = yield* vms.open({ name: "opening", threadId }).pipe(Effect.forkChild);
+        yield* Deferred.await(starting);
+        const sweep = yield* vms.sweepExpired.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(opening);
+        yield* Fiber.join(sweep);
+        yield* TestClock.adjust("30 minutes");
+        yield* vms.sweepExpired;
+        expect(host.removals()).toEqual([]);
+        const stale = (yield* vms.list).policies!.find((entry) => entry.name === "disk")!;
+        expect((yield* vms.state).inventory?.find((entry) => entry.name === "disk")?.canCopy).toBe(
+          false,
+        );
+        expect(
+          yield* vms.create({ ...host.input, name: "over", mode: "clean" }).pipe(Effect.flip),
+        ).toMatchObject({ reason: "temporary-limit" });
+        yield* vms.setPolicy({ ...stale, policy: "keep" });
+        expect((yield* vms.state).policies).not.toContainEqual(stale);
+        expect((yield* vms.state).inventory?.find((entry) => entry.name === "disk")?.canCopy).toBe(
+          true,
+        );
+        expect(
+          host.calls.some((call) => call.command === "lume" && call.args[0] === "delete"),
+        ).toBe(false);
       }),
     ),
 );

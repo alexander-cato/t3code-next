@@ -15,22 +15,24 @@ export const layerStandard = McpToolAccess.toLayer(VmStandardToolkit, {
   ),
   vm_create: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      yield* requireDeviceAccess;
+      const scope = yield* requireDeviceAccess;
       const vms = yield* VirtualMachineService.VirtualMachineService;
-      yield* vms.create(input);
+      yield* vms.create({ ...input, threadId: scope.thread.threadId });
+      const temporary = input.from && input.mode !== "keep";
       return {
-        message:
-          input.from === undefined
-            ? "VM creation started. device_list reports progress and any failure."
-            : `Cloning ${input.from} started. device_list reports progress and any failure.`,
+        message: `VM creation started. Check device_list for progress and failures. ${
+          temporary
+            ? `Temporary copy. Export results and confirm jobs finished with vm_job. Then call device_close with virtualMachine: "${input.name}", shutdown: true to allow cleanup after 24 hours. Keep VM in Devices cancels it.`
+            : "This VM will be kept."
+        }`,
       };
     }),
   ),
   vm_delete: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      yield* requireDeviceAccess;
+      const scope = yield* requireDeviceAccess;
       const vms = yield* VirtualMachineService.VirtualMachineService;
-      yield* vms.remove(input.name);
+      yield* vms.remove(input.name, scope.thread.threadId);
       return { message: "The VM and its guest files were deleted." };
     }),
   ),

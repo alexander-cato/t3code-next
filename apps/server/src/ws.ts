@@ -4487,7 +4487,13 @@ export const layerWsRpc = (
         [WS_METHODS.virtualMachineCreate]: (input) => virtualMachines.create(input),
         [WS_METHODS.virtualMachineOpen]: (input) => virtualMachines.open(input),
         [WS_METHODS.virtualMachineClose]: (input) => virtualMachines.close(input),
-        [WS_METHODS.virtualMachineStop]: (input) => virtualMachines.stop(input.name),
+        [WS_METHODS.virtualMachineStop]: (input) =>
+          virtualMachines.stop(
+            input.name,
+            input.release
+              ? { forThread: input.release.threadId, releaseIdentity: input.release.identity }
+              : undefined,
+          ),
         [WS_METHODS.virtualMachineDelete]: (input) => virtualMachines.remove(input.name),
         [WS_METHODS.virtualMachineDeleteExternal]: (input) => virtualMachines.removeExternal(input),
         [WS_METHODS.virtualMachineSetPolicy]: (input) => virtualMachines.setPolicy(input),

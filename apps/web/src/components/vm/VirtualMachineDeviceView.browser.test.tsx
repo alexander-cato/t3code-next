@@ -191,7 +191,7 @@ it("waits for a cold query before consuming the requested VM open", async () => 
   mocks.state = null;
   const threadRef = threadRefFor("cold-query");
   mocks.open.mockResolvedValue(viewer("/cold-viewer"));
-  requestVirtualMachineOpen(threadRef, "selected-mac");
+  requestVirtualMachineOpen(threadRef, "selected-mac", "b".repeat(64));
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
   await using screen = await render(<ActiveTab threadRef={threadRef} />);
   await expect.element(screen.getByText("device list", { exact: true })).not.toBeInTheDocument();
@@ -199,6 +199,7 @@ it("waits for a cold query before consuming the requested VM open", async () => 
   await act(() => publishState({ machines: [{ name: "selected-mac", status: "stopped" }] }));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   expect(mocks.open).toHaveBeenCalledTimes(1);
+  expect(mocks.open.mock.lastCall?.[0].input.reuseIdentity).toBe("b".repeat(64));
 });
 
 it("retires a started viewer after a later stopped inventory without a close marker", async () => {
@@ -360,6 +361,7 @@ it("renews a lease before it expires, on the client clock, and keeps renewing wh
   expect(mocks.open).toHaveBeenCalledTimes(1);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(mocks.open).toHaveBeenCalledTimes(2);
+  expect(mocks.open.mock.calls.map(([request]) => request.input.renew)).toEqual([true, true]);
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed");
   await screen.rerender(<ActiveTab threadRef={threadRef} visible={false} />);
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed");
