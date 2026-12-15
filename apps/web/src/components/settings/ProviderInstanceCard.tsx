@@ -702,7 +702,7 @@ function ProjectOverrideInheritance({
           <PopoverTrigger
             render={
               <Button
-                size="icon-micro"
+                size="icon-xs"
                 variant="ghost-muted"
                 aria-label={gt`Overridden for this project. Show where this value comes from`}
               />
@@ -715,7 +715,7 @@ function ProjectOverrideInheritance({
           </>
         }
       >
-        <LayersIcon className="size-3 text-primary" />
+        <LayersIcon className="text-primary" />
       </SharedTooltipTrigger>
       <PopoverPopup align="end" width="md" padding="none">
         <ol role="list" className="px-3 py-2.5 text-sm">
@@ -1148,32 +1148,31 @@ export function ProviderInstanceCard({
         ? gt`Unsupported`
         : gt`Limited support`
     : summary.detail;
-  const editorStatusNode =
-    isAuthenticated && authEmail ? (
-      <>
-        {needsAttention ? statusDotNode : null}
-        <span className="min-w-0 max-w-full">
+  const editorStatusNode = (
+    <div
+      className={cn(
+        "min-w-0 text-sm leading-relaxed",
+        needsAttention ? "text-foreground" : "text-muted-foreground",
+      )}
+    >
+      {isAuthenticated && authEmail ? (
+        <p>
           <T>
             Authenticated as{" "}
             <Var>
               <ProviderAuthEmail email={authEmail} />
             </Var>
           </T>
-        </span>
-        {authLabel ? <span>· {authLabel}</span> : null}
-        {inlineStatusDetail ? (
-          <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
-        ) : null}
-      </>
-    ) : (
-      <>
-        {statusDotNode}
-        <span>{summary.headline}</span>
-        {inlineStatusDetail ? (
-          <span className="min-w-0 [overflow-wrap:anywhere]">· {inlineStatusDetail}</span>
-        ) : null}
-      </>
-    );
+          {authLabel ? <span className="text-muted-foreground"> · {authLabel}</span> : null}
+        </p>
+      ) : (
+        <p className={cn(needsAttention && "font-medium")}>{summary.headline}</p>
+      )}
+      {inlineStatusDetail ? (
+        <p className="mt-0.5 break-words text-muted-foreground">{inlineStatusDetail}</p>
+      ) : null}
+    </div>
+  );
   const versionAdvisoryNode = versionAdvisory ? (
     <Popover>
       <SharedTooltipTrigger
@@ -1182,7 +1181,7 @@ export function ProviderInstanceCard({
             render={
               <Button
                 type="button"
-                size={mode === "list" ? "icon-micro" : "icon-xs"}
+                size="icon-xs"
                 variant="ghost-muted"
                 className={mode === "list" ? "pointer-events-auto relative shrink-0" : undefined}
                 aria-label={gt`${{ status: updateProgress ? gt`Updating` : versionAdvisory.title }}, view details`}
@@ -1191,10 +1190,7 @@ export function ProviderInstanceCard({
                   <Spinner tone="muted" {...(mode === "list" ? { size: "sm" as const } : {})} />
                 ) : (
                   <VersionAdvisoryIcon
-                    className={cn(
-                      mode === "list" && "size-3.5",
-                      (hasCompatibilityWarning || isReinstall) && "text-warning",
-                    )}
+                    className={cn((hasCompatibilityWarning || isReinstall) && "text-warning")}
                   />
                 )}
               </Button>
@@ -1211,7 +1207,7 @@ export function ProviderInstanceCard({
             </p>
             <p
               className={cn(
-                "text-xs leading-snug [overflow-wrap:anywhere]",
+                "text-xs leading-relaxed break-words",
                 versionAdvisory.emphasis === "strong" ? "text-warning" : "text-muted-foreground",
               )}
             >
@@ -1231,7 +1227,7 @@ export function ProviderInstanceCard({
             />
           ) : null}
           {onRunVersionAction && updateCommand ? (
-            <div className="flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <div className="flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground">
               <span aria-hidden className="h-px flex-1 bg-border" />
               <T>or, update manually using</T>
               <span aria-hidden className="h-px flex-1 bg-border" />
@@ -1301,7 +1297,12 @@ export function ProviderInstanceCard({
               ) : null}
               {versionAdvisoryNode}
             </span>
-            <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
+            <span
+              className={cn(
+                "mt-0.5 flex items-start gap-1.5 text-xs leading-relaxed",
+                needsAttention ? "text-foreground/85" : "text-muted-foreground/80",
+              )}
+            >
               {statusDotNode && !updateProgress ? (
                 <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>
               ) : null}
@@ -1309,7 +1310,7 @@ export function ProviderInstanceCard({
                 <span
                   tabIndex={statusDiagnostic ? 0 : undefined}
                   aria-live="polite"
-                  className="pointer-events-auto line-clamp-2 [overflow-wrap:anywhere]"
+                  className="pointer-events-auto line-clamp-2 break-words rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   {updateProgress ? (
                     gt`Updating · ${{ progress: updateProgress }}`
@@ -1324,7 +1325,7 @@ export function ProviderInstanceCard({
             </span>
           </span>
         </div>
-        <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
+        <span className="pointer-events-none relative flex shrink-0 items-center gap-1 *:pointer-events-auto">
           {projectOverride?.value !== undefined ? (
             <span className="flex items-center">
               <ProjectOverrideInheritance
@@ -1396,8 +1397,9 @@ export function ProviderInstanceCard({
       <ProviderStatusDiagnostic detail={statusDiagnostic}>
         <div
           tabIndex={statusDiagnostic ? 0 : undefined}
-          className="flex min-w-0 flex-wrap items-baseline gap-x-1.5"
+          className="flex min-w-0 items-start gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
+          {statusDotNode ? <span className="mt-2 shrink-0">{statusDotNode}</span> : null}
           {editorStatusNode}
         </div>
       </ProviderStatusDiagnostic>
