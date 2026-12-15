@@ -8,6 +8,8 @@ import {
   orchestratorChatStatusColor,
   orchestratorChatStatusLabel,
   projectRowStatus,
+  PROJECT_SHELF_LABELS,
+  type ProjectShelf,
   projectWaitingExactLabel,
   projectWaitingLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -59,6 +61,7 @@ import {
 const SECTION_KEY = "t3code:sidebar:orchestrators";
 const SectionState = Schema.Struct({
   collapsed: Schema.Boolean,
+  folded: Schema.optional(Schema.Array(Schema.String)),
   /** Projects whose agents are listed. */
   expandedKeys: Schema.Array(Schema.String),
 });
@@ -137,13 +140,30 @@ export function useSidebarOrchestrators(input: {
     openThreadKey: input.openThreadKey,
   });
   const rowByKey = new Map(arranged.allRows.map((row) => [row.key, row] as const));
+  const folded = section.folded ?? [];
+  const shelves = arranged.shelves.map((group) => ({
+    ...group,
+    collapsed: group.shelf === "projects" ? section.collapsed : folded.includes(group.shelf),
+  }));
   return {
     ...arranged,
+    shelves,
     rowByKey,
     threadByKey,
-    threadKeys: section.collapsed ? [] : sidebarOrchestratorThreadKeys(arranged.rows),
-    collapsed: section.collapsed,
-    toggleCollapsed: () => setSection((state) => ({ ...state, collapsed: !state.collapsed })),
+    threadKeys: sidebarOrchestratorThreadKeys(
+      shelves.flatMap((group) => (group.collapsed ? [] : group.rows)),
+    ),
+    toggleCollapsed: (shelf: ProjectShelf) =>
+      setSection((state) => {
+        if (shelf === "projects") return { ...state, collapsed: !state.collapsed };
+        const current = state.folded ?? [];
+        return {
+          ...state,
+          folded: current.includes(shelf)
+            ? current.filter((key) => key !== shelf)
+            : [...current, shelf],
+        };
+      }),
     toggleAgents: (key: string) =>
       setSection((state) => ({
         ...state,
@@ -187,29 +207,30 @@ interface SidebarActiveOrchestratorsProps extends SidebarOrchestratorsSharedProp
 export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProps) {
   const gt = useGT();
   const { section } = props;
-  if (section.rows.length === 0) return null;
-  return (
-    <section ref={attachSidebarTree} aria-label={gt`Projects`} className="mb-2 shrink-0">
+  const m = useMessages();
+  return section.shelves.map(({ shelf, rows, collapsed }) => (
+    <section
+      key={shelf}
+      ref={attachSidebarTree}
+      aria-label={m(PROJECT_SHELF_LABELS[shelf])}
+      className="mb-2 shrink-0"
+    >
       <div className="mx-0.5">
         <CollapsibleSectionHeader
-          data-sidebar-row="shelf:projects"
-          expanded={!section.collapsed}
-          onClick={section.toggleCollapsed}
-          accessory={
-            section.collapsed && section.needsYouCount > 0 ? (
-              <ChatStateCount state="needs-you" count={section.needsYouCount} />
-            ) : undefined
-          }
+          data-sidebar-row={`shelf:orchestrators:${shelf}`}
+          expanded={!collapsed}
+          onClick={() => section.toggleCollapsed(shelf)}
+          accessory={collapsed ? <span className="tabular-nums">{rows.length}</span> : undefined}
         >
-          {gt`Projects`}
+          {m(PROJECT_SHELF_LABELS[shelf])}
         </CollapsibleSectionHeader>
       </div>
-      {section.collapsed ? null : (
+      {collapsed ? null : (
         <ul className="flex flex-col gap-px">
-          {section.rows.map((row) => (
+          {rows.map((row) => (
             <ActiveProjectRow key={row.key} {...props} row={row} />
           ))}
-          {section.moreCount > 0 ? (
+          {shelf === "projects" && section.moreCount > 0 ? (
             <li className="list-none">
               <button
                 type="button"
@@ -226,7 +247,7 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
         </ul>
       )}
     </section>
-  );
+  ));
 }
 
 function ActiveProjectRow({
@@ -242,6 +263,7 @@ function ActiveProjectRow({
   const hiddenCount = agents.length - listedAgents.length;
   const canToggleAgents = agents.length > 0;
   const rowId = `orchestrator:${row.key}`;
+  const preview = status?.kind === "inbox" ? status.preview : "";
   const exactWait = status?.kind === "waiting" ? projectWaitingExactLabel(status, messages) : null;
   const open = async () => {
     if (threadRef) {
@@ -264,7 +286,8 @@ function ActiveProjectRow({
           openThreadKey={props.openThreadKey}
           revealRef={props.revealRef}
           className={cn(
-            "h-8 px-(--sidebar-row-content-inset)",
+            "px-(--sidebar-row-content-inset)",
+            preview ? "h-12" : "h-8",
             canToggleAgents ? "pe-16 sm:pe-14" : "pe-9 sm:pe-8",
           )}
           tooltip={exactWait && `${title} · ${exactWait}`}
@@ -280,18 +303,27 @@ function ActiveProjectRow({
             fallbackProjects={groupIconFallbacks(row.group.memberProjects, row.project)}
             className="size-4 shrink-0"
           />
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-            <span dir="auto" className="min-w-0 truncate font-medium text-compact">
-              {title}
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span dir="auto" className="min-w-0 truncate font-medium text-compact">
+                {title}
+              </span>
+              {row.environmentLabel ? (
+                <span className="min-w-0 shrink-[2] truncate text-sidebar-muted-foreground text-xs">
+                  {row.environmentLabel}
+                </span>
+              ) : null}
             </span>
-            {row.environmentLabel ? (
-              <span className="min-w-0 shrink-[2] truncate text-sidebar-muted-foreground text-xs">
-                {row.environmentLabel}
+            {preview ? (
+              <span dir="auto" className="block truncate text-xs text-sidebar-muted-foreground">
+                {preview}
               </span>
             ) : null}
           </span>
           <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
-            {status === null ? null : status.kind === "quiet" ? (
+            {status === null ? null : status.kind === "inbox" ? (
+              <RelativeTime at={status.completedAt} />
+            ) : status.kind === "quiet" ? (
               <RelativeTime at={status.activeAt} />
             ) : status.kind === "waiting" ? (
               <>

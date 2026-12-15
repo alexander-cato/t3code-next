@@ -14301,7 +14301,6 @@
   "6c9b800fd004e230": "Orchestrator öffnen",
   "fe803f73327e4fcb": ["Orchestrator · ", ["environment"]],
   "18995ca59511f76b": "Threads",
-  "6c80f27229e67ea1": "Orchestratoren",
   "1170a3cc7f006008": "Ändert, wie viele Projekte angezeigt werden",
   "de4a701e0cbd42b6": [["count"], " weitere anzeigen"],
   "c2c0e245e29816a9": "Weniger anzeigen",
@@ -14344,8 +14343,6 @@
   "bbea2836c344c8e0": [["count"], " fehlgeschlagen"],
   "a3ee58b8f8abe524": "Arbeitet",
   "dab268296478d009": [["count"], " arbeiten"],
-  "4491f6a7d011fa06": "Zu prüfen",
-  "fde69bc66412e28a": [["count"], " zu prüfen"],
   "f202abffe1671e7b": "Orchestrator konnte nicht geöffnet werden",
   "c0c49aaac7bbec54": "Chat konnte nicht entfernt werden",
   "ec386e304f1ab69a": "Chat konnte nicht hinzugefügt werden",
@@ -14602,5 +14599,7 @@
         "other": [["count"], " Anfragen warten auf dich"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "Braucht dich",
+  "d7fd5405856262ab": "Posteingang"
 }

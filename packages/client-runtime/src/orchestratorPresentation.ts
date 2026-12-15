@@ -35,6 +35,7 @@ import type {
   EnvironmentThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "./state/models.ts";
+import { isExplicitThreadUnread } from "./state/threadVisits.ts";
 import { effectiveSnoozed } from "./state/threadSettled.ts";
 import { isThreadWorking } from "./state/threadInbox.ts";
 import type { PendingThreadRequests } from "./state/threadRequests.ts";
@@ -1061,25 +1062,61 @@ function projectWait(chat: EnvironmentThreadShell): ProjectWait {
   return "other";
 }
 
-/**
- * The one status a project's row shows, most pressing first. `idle` counts finished chats still
- * open for the user to check. Waiting on a pull request, CI or another agent is never working.
- */
+const PROJECT_SHELVES = ["needs-you", "working", "inbox", "projects"] as const;
+export type ProjectShelf = (typeof PROJECT_SHELVES)[number];
+export const PROJECT_SHELF_LABELS = {
+  "needs-you": msg("Needs you"),
+  working: msg("Working"),
+  inbox: msg("Inbox"),
+  projects: msg("Projects"),
+};
+
 export type ProjectRowStatus =
-  | {
-      readonly kind: Exclude<OrchestratorAgentState, "settled">;
-      readonly count: number;
-    }
+  | { readonly kind: "needs-you" | "failed" | "working"; readonly count: number }
+  | { readonly kind: "inbox"; readonly completedAt: string; readonly preview: string }
   | { readonly kind: "waiting"; readonly count: number; readonly wait: ProjectWait }
   | { readonly kind: "quiet"; readonly activeAt: string };
 
-const PROJECT_ROW_COUNTED_STATES = ["needs-you", "failed", "working", "idle"] as const;
+export function projectShelf(kind: ProjectRowStatus["kind"] | null | undefined): ProjectShelf {
+  if (kind === "failed" || kind === "needs-you") return "needs-you";
+  return kind === "working" || kind === "inbox" ? kind : "projects";
+}
 
-/**
- * The orchestrator's own chat is not in the standing, so it is passed here; its finished turn
- * counts only until it is read. The row sums up the Hub: each chat counts where the Hub lists it,
- * and a snoozed orchestrator chat, which the Hub leaves out, counts for nothing.
- */
+export function projectShelves<Row>(
+  rows: readonly Row[],
+  statusOf: (row: Row) => {
+    readonly shelf: ProjectShelf;
+    readonly completedAt?: string | undefined;
+  },
+) {
+  const groups: Record<ProjectShelf, Row[]> = {
+    "needs-you": [],
+    working: [],
+    inbox: [],
+    projects: [],
+  };
+  for (const row of rows) groups[statusOf(row).shelf].push(row);
+  groups.inbox.sort((a, b) =>
+    (statusOf(b).completedAt ?? "").localeCompare(statusOf(a).completedAt ?? ""),
+  );
+  return PROJECT_SHELVES.flatMap((shelf) =>
+    groups[shelf].length ? [{ shelf, rows: groups[shelf] }] : [],
+  );
+}
+
+function inboxPreview(host: EnvironmentThreadShell) {
+  const reply = host.source.latestVisibleMessage;
+  if (reply?.role !== "assistant") return "";
+  return (
+    reply.text
+      .replace(/\[([^[\]]+)\]\([^)]*(?:\)|$)/gu, "$1")
+      .replace(/^(?:#+|[-*])\s+/u, "")
+      .replace(/\*\*|__|`/gu, "")
+      .split(/\r?\n/u, 1)[0]
+      ?.trim() ?? ""
+  );
+}
+
 export function projectRowStatus(
   standing: ProjectStanding | undefined,
   own: { readonly shell: EnvironmentThreadShell; readonly unread: boolean } | null,
@@ -1124,35 +1161,37 @@ export function projectRowStatus(
     inProgress.push(host);
   }
   const running = inProgress.filter(isChatRunning);
-  const counts = {
-    "needs-you":
-      orchestratorNeedsYouRequestCount(chats["needs-you"]) +
-      (host !== null && ownState === "needs-you" ? chatNeedsYouRequestCount(host) : 0),
-    failed: chats.failed.length + Number(ownState === "failed"),
-    working: running.length,
-    // Its unread finished turn comes first, whether or not it then watches a pull request.
-    idle:
-      chats.idle.length +
-      Number(
-        host !== null &&
-          own?.unread === true &&
-          (ownState === "idle" || (ownState === "working" && !isChatRunning(host))),
-      ),
-  };
-  for (const kind of PROJECT_ROW_COUNTED_STATES) {
-    if (counts[kind] > 0) return { kind, count: counts[kind] };
-  }
-  const waiting = inProgress.filter((chat) => !running.includes(chat));
-  if (waiting[0] !== undefined) {
-    return { kind: "waiting", count: waiting.length, wait: projectWait(waiting[0]) };
-  }
-  // A wake that already passed is a run in flight or a stale list, not something to wait for.
+  const requests =
+    orchestratorNeedsYouRequestCount(chats["needs-you"]) +
+    (host !== null && ownState === "needs-you" ? chatNeedsYouRequestCount(host) : 0);
+  if (requests > 0) return { kind: "needs-you", count: requests };
+  const failed = chats.failed.length + Number(ownState === "failed");
+  if (failed > 0) return { kind: "failed", count: failed };
+  if (running.length) return { kind: "working", count: running.length };
+
+  const wakeAt =
+    viewer.nextWakeAt && !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))
+      ? viewer.nextWakeAt
+      : undefined;
+  // An idle worker is still open in the Hub. Only the orchestrator's reply belongs in the inbox.
+  const completedAt = host?.latestRun?.completedAt;
   if (
-    viewer.nextWakeAt !== undefined &&
-    !DateTime.isPastUnsafe(DateTime.makeUnsafe(viewer.nextWakeAt))
+    host &&
+    completedAt &&
+    host.latestRun?.status === "completed" &&
+    (ownState === "idle" || ownState === "working") &&
+    own?.unread &&
+    (host.source.readPosition?.before ||
+      isExplicitThreadUnread(host.lastVisitedAt, completedAt) ||
+      (!host.source.latestRunBackgroundWake &&
+        (!host.source.quietCompletion || (inProgress.length === 0 && !wakeAt))))
   ) {
-    return { kind: "waiting", count: 1, wait: { wakeAt: viewer.nextWakeAt } };
+    return { kind: "inbox", completedAt, preview: inboxPreview(host) };
   }
+  if (inProgress[0] !== undefined) {
+    return { kind: "waiting", count: inProgress.length, wait: projectWait(inProgress[0]) };
+  }
+  if (wakeAt) return { kind: "waiting", count: 1, wait: { wakeAt } };
   const activeAt = [standing?.lastActiveAt, host?.latestRun?.completedAt]
     .filter((at) => at != null)
     .sort()
