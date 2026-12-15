@@ -21,19 +21,7 @@ export function WorkLogBlock({
   continues?: boolean | undefined;
   children: ReactNode;
 }) {
-  return (
-    <div
-      className={
-        continues || layout === "group-header"
-          ? "pb-0"
-          : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
-      }
-    >
-      {children}
-    </div>
-  );
+  return <div className={continues || layout === "group-header" ? "pb-0" : "pb-2"}>{children}</div>;
 }
 
 export function WorkLogList({ children }: { children: ReactNode }) {
@@ -61,7 +49,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
     <div
       {...lineProps}
       className={cn(
-        "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
+        "flex min-h-7 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
         lineProps.role === "button" && focusRingClassName,
       )}
@@ -91,7 +79,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
+    "group/timeline-row relative w-full min-w-0 rounded-md px-1 text-left transition-colors",
     grouped ? "py-0" : "py-0.5",
     interactive && "cursor-pointer",
     focusable && focusRingClassName,
@@ -178,7 +166,7 @@ export function WorkLogDetails({
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-7.5 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1.5 select-text"
           : kind === "panel"
             ? "ms-1 mt-0.5 mb-1.5 pb-2"
             : kind === "compact-panel"

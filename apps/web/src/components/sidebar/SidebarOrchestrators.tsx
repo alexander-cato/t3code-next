@@ -69,7 +69,7 @@ const SectionState = Schema.Struct({
 const INITIAL_SECTION: typeof SectionState.Type = { collapsed: false, expandedKeys: [] };
 
 const ROW_CLASS_NAME =
-  "flex w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const ACTIVE_ROW_CLASS_NAME =
   "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70";
 const MORE_ROW_CLASS_NAME =
@@ -412,7 +412,7 @@ function ActiveProjectRow({
           </span>
         </ThreadRow>
         <span className="absolute inset-y-0 end-1 flex items-center gap-0.5">
-          <span className="opacity-0 focus-within:opacity-100 group-hover/active-project:opacity-100 pointer-coarse:opacity-100">
+          <span className="pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/active-project:pointer-events-auto group-hover/active-project:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
             <SharedTooltipTrigger
               render={
                 <Button
@@ -544,7 +544,9 @@ function OrchestratorAgentRows({
                   size="small"
                 />
               ) : (
-                <span className="shrink-0 text-sidebar-muted-foreground text-xs">{status}</span>
+                <span className="min-w-0 max-w-[40%] shrink truncate text-sidebar-muted-foreground text-xs">
+                  {status}
+                </span>
               )}
             </ThreadRow>
           </li>
