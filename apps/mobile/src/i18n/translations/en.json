@@ -14037,7 +14037,6 @@
   "6c9b800fd004e230": "Open orchestrator",
   "fe803f73327e4fcb": ["Orchestrator · ", ["environment"]],
   "18995ca59511f76b": "Threads",
-  "6c80f27229e67ea1": "Orchestrators",
   "1170a3cc7f006008": "Changes how many projects are listed",
   "de4a701e0cbd42b6": ["Show ", ["count"], " more"],
   "c2c0e245e29816a9": "Show less",
@@ -14080,8 +14079,6 @@
   "bbea2836c344c8e0": [["count"], " failed"],
   "a3ee58b8f8abe524": "Working",
   "dab268296478d009": [["count"], " working"],
-  "4491f6a7d011fa06": "To check",
-  "fde69bc66412e28a": [["count"], " to check"],
   "f202abffe1671e7b": "Could not open the orchestrator",
   "c0c49aaac7bbec54": "Could not remove the chat",
   "ec386e304f1ab69a": "Could not add the chat",
@@ -14338,5 +14335,7 @@
         "other": [["count"], " requests need you"]
       }
     ]
-  ]
+  ],
+  "4b4347a583a51a97": "Needs you",
+  "d7fd5405856262ab": "Inbox"
 }

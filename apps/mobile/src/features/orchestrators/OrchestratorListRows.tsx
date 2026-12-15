@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  PROJECT_SHELF_LABELS,
   projectWaitingExactLabel,
   projectWaitingLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -114,29 +115,26 @@ function OrchestratorsHeader(props: {
   readonly item: OrchestratorsHeaderListItem;
   readonly pane: Pane;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const toggle = useToggleOrchestratorsCollapsed();
-  const { collapsed, needsYouCount } = props.item;
+  const { collapsed, shelf, count } = props.item;
   const sidebar = props.pane === "sidebar";
-  const needsYou =
-    collapsed && needsYouCount > 0
-      ? m(PROJECT_CHAT_STATE_COPY["needs-you"].count(needsYouCount))
-      : null;
+  const label = m(PROJECT_SHELF_LABELS[shelf]);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[gt`Orchestrators`, needsYou].filter(Boolean).join(", ")}
+      accessibilityLabel={label}
+      accessibilityValue={{ text: String(count) }}
       accessibilityState={{ expanded: !collapsed }}
       className={cn(
-        "min-h-11 flex-row items-center gap-2.5 active:opacity-60",
+        "min-h-[44px] flex-row items-center gap-2.5 active:opacity-60",
         sidebar ? "px-3" : "px-5",
       )}
-      onPress={toggle}
+      onPress={() => toggle(shelf)}
     >
-      <SectionLabel pane={props.pane} label={gt`Orchestrators`} />
-      {needsYou === null ? null : (
-        <Text className="text-xs font-t3-bold text-warning-foreground">{needsYou}</Text>
+      <SectionLabel pane={props.pane} label={label} />
+      {!collapsed ? null : (
+        <Text className="text-xs font-t3-medium text-foreground-muted">{count}</Text>
       )}
       <SymbolView
         name="chevron.down"
@@ -205,7 +203,9 @@ function OrchestratorRow(
     ? selectedThreadRowColors.mutedForegroundClassName
     : appearance.tertiaryForegroundClassName;
   const copy =
-    item.state === null || item.state === "waiting" ? null : PROJECT_CHAT_STATE_COPY[item.state];
+    item.state === null || item.state === "waiting" || item.state === "inbox"
+      ? null
+      : PROJECT_CHAT_STATE_COPY[item.state];
   const wait =
     item.state === "waiting" && item.wait !== null
       ? ({ kind: "waiting", count: item.count, wait: item.wait } as const)
@@ -230,21 +230,30 @@ function OrchestratorRow(
         projectTitle={project.title}
         workspaceRoot={project.workspaceRoot}
       />
-      <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-        <Text
-          numberOfLines={1}
-          className={cn(
-            "min-w-0 shrink text-base font-t3-medium",
-            selected ? selectedThreadRowColors.foregroundClassName : appearance.foregroundClassName,
-          )}
-        >
-          {project.title}
-        </Text>
-        {environmentLabel === null ? null : (
-          <Text numberOfLines={1} className={cn("min-w-0 shrink text-xs", mutedClassName)}>
-            {environmentLabel}
+      <View className="min-w-0 flex-1">
+        <View className="min-w-0 flex-row items-baseline gap-1.5">
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "min-w-0 shrink text-base font-t3-medium",
+              selected
+                ? selectedThreadRowColors.foregroundClassName
+                : appearance.foregroundClassName,
+            )}
+          >
+            {project.title}
           </Text>
-        )}
+          {environmentLabel === null ? null : (
+            <Text numberOfLines={1} className={cn("min-w-0 shrink text-xs", mutedClassName)}>
+              {environmentLabel}
+            </Text>
+          )}
+        </View>
+        {item.preview ? (
+          <Text numberOfLines={1} className={cn("text-xs", mutedClassName)}>
+            {item.preview}
+          </Text>
+        ) : null}
       </View>
       {status !== null ? (
         <Text
@@ -285,7 +294,7 @@ function OrchestratorRow(
       ) : null}
     </View>
   );
-  const accessibilityLabel = [project.title, environmentLabel, exactWait ?? status]
+  const accessibilityLabel = [project.title, environmentLabel, exactWait ?? status, item.preview]
     .filter(Boolean)
     .join(", ");
   const row = (

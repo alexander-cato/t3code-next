@@ -46,18 +46,18 @@ export const PROJECT_CHAT_STATE_COPY: Record<
     className: "text-adaptive-sky-600-400",
   },
   idle: {
-    label: msg({ context: "a project's finished chats that are still open" })`To check`,
-    count: (count) =>
-      msg({
-        context: "how many of a project's finished chats are still open",
-      })`${{ count }} to check`,
+    label: msg("Idle"),
+    count: (count) => msg`${{ count }} open`,
     icon: "bubble.left",
-    className: "text-warning-foreground",
+    className: "text-foreground-muted",
   },
 };
 
 export interface ProjectStatus {
-  readonly state: ProjectChatState | "waiting" | null;
+  readonly state: Exclude<ProjectChatState, "idle"> | "waiting" | "inbox" | null;
+  readonly preview?: string;
+  readonly completedAt?: string;
+  readonly activeAt?: string;
   readonly count: number;
   /** Set while the project only waits, on CI, a pull request or another agent. */
   readonly wait: ProjectWait | null;
@@ -77,7 +77,16 @@ export function projectStatus(
     orchestrator ? { shell: orchestrator, unread: hasUnseenCompletion(orchestrator) } : null,
     viewer,
   );
-  if (status === null || status.kind === "quiet") return { state: null, count: 0, wait: null };
+  if (status === null || status.kind === "quiet")
+    return { state: null, count: 0, wait: null, ...(status ? { activeAt: status.activeAt } : {}) };
+  if (status.kind === "inbox")
+    return {
+      state: "inbox",
+      count: 1,
+      wait: null,
+      preview: status.preview,
+      completedAt: status.completedAt,
+    };
   return {
     state: status.kind,
     count: status.count,
