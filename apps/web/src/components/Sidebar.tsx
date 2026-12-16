@@ -8,10 +8,7 @@ import {
   isOrchestratorThreadId,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
-import {
-  nestedThreadKeysIn,
-  projectStandingKey,
-} from "@t3tools/client-runtime/orchestrator-presentation";
+import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
 // Orchestrators key threads their own way; the sidebar's keys are scopedThreadKey.
 import { threadKey as orchestratorThreadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -263,11 +260,13 @@ import {
   resolveSettledDateGroup,
   type SettledDateGroup,
   type SidebarListItem,
+  type SidebarConversationCategory,
   type SidebarSection,
 } from "./Sidebar.logic";
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
+  sidebarDropItemsInCategory,
   restrictBelowSidebarLabel,
   restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
@@ -299,12 +298,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
-import {
-  outlineGroupId,
-  outlineSection,
-  SidebarThreadGroup,
-  useSidebarOutlines,
-} from "./sidebar/SidebarThreadGroup";
+import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import {
   SidebarChromeFooter,
   SidebarChromeHeader,
@@ -337,6 +331,7 @@ import {
 } from "./sidebar/SidebarDraftBlock";
 import {
   SidebarDateGroupLabel,
+  SidebarConversationHeading,
   SidebarDragBoundary,
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
@@ -406,6 +401,7 @@ const MemoSortableThreadRow = memo(SortableThreadRow);
 // memoize one built in the sidebar body from the derived drag order, but it memoizes one built here.
 function SidebarSortableContext({
   children,
+  category,
   items,
   enabled,
   settledOrder,
@@ -414,12 +410,14 @@ function SidebarSortableContext({
   routeThreadKey,
   snoozedThreadCount,
 }: Required<
-  Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight">
+  Omit<Parameters<typeof createSidebarSortingStrategy>[0], "cardHeight" | "slimHeight" | "category">
 > & {
   children: ReactNode;
+  category: SidebarConversationCategory | undefined;
 }) {
   const strategy = createSidebarSortingStrategy({
     items,
+    ...(category ? { category } : {}),
     enabled,
     settledOrder,
     settledExpanded,
@@ -437,6 +435,7 @@ function SidebarSortableContext({
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
+const CONVERSATION_CATEGORIES = ["threads", "chats"] as const;
 
 const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
@@ -464,9 +463,8 @@ interface SidebarThreadPartitionInput {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
-  /** By `threadKey`: listed in the Orchestrators section instead, unless pinned or snoozed. */
-  readonly nestedThreadKeys: ReadonlySet<string>;
   readonly ownedThreadTitleByKey: ReadonlyMap<string, string>;
+  readonly scratchProjectKeys: ReadonlySet<string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -483,6 +481,27 @@ function scrollSidebarToTop(content: HTMLElement | null) {
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+}
+
+function conversationCategory(
+  thread: Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
+  scratchProjectKeys: ReadonlySet<string>,
+): SidebarConversationCategory {
+  return scratchProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
+    ? "chats"
+    : "threads";
+}
+
+function isVisibleConversation(
+  thread: EnvironmentThreadShell,
+  ownedThreadTitleByKey: ReadonlyMap<string, string>,
+): boolean {
+  return (
+    !isOrchestratorThreadId(thread.id) &&
+    !ownedThreadTitleByKey.has(
+      orchestratorThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    )
+  );
 }
 
 const NO_DRAGGED_ORDER: readonly string[] = [];
@@ -508,7 +527,8 @@ function useSidebarThreads(input: {
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly nestedThreadKeys: ReadonlySet<string>;
+  readonly scratchProjectKeys: ReadonlySet<string>;
+  readonly snoozeWakeClock: number;
   readonly ownedThreadTitleByKey: ReadonlyMap<string, string>;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
@@ -521,7 +541,8 @@ function useSidebarThreads(input: {
     optimisticDrop,
     threads,
     delegatedUnderParent,
-    nestedThreadKeys,
+    scratchProjectKeys,
+    snoozeWakeClock,
     ownedThreadTitleByKey,
     routeRowThreadKey,
     departingThreadKey,
@@ -533,8 +554,6 @@ function useSidebarThreads(input: {
     inboxReturns.getSnapshot,
   );
   const nowMinute = useNowMinute();
-  // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
-  const snoozeWakeClock = useSnoozeWakeClock(threads);
   const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
     SETTLED_SHELF_EXPANDED_KEY,
     false,
@@ -566,8 +585,8 @@ function useSidebarThreads(input: {
     threads,
     scopedProjectKeys,
     delegatedUnderParent,
-    nestedThreadKeys,
     ownedThreadTitleByKey,
+    scratchProjectKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -607,9 +626,17 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
+  const conversationLists = CONVERSATION_CATEGORIES.map((category) => {
+    const belongs = (thread: EnvironmentThreadShell) =>
+      conversationCategory(thread, scratchProjectKeys) === category;
+    return {
+      category,
+      pinned: pinnedThreads.filter(belongs),
+      active: activeThreads.filter(belongs),
+    };
+  });
   const orderedThreads = [
-    ...pinnedThreads,
-    ...activeThreads,
+    ...conversationLists.flatMap(({ pinned, active }) => [...pinned, ...active]),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
@@ -626,6 +653,7 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    conversationLists,
     threads,
     settledVisibleCount,
     settledCount,
@@ -657,13 +685,19 @@ function useSidebarThreads(input: {
     ),
     activeKeysById: new Map([
       ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
-      ...[
-        ...activeSortKeys(
-          activeThreads,
-          workingShelfEnabled ? inboxActiveOrder(partition.inboxReturnAt) : undefined,
-          partition.visibleThreads,
-        ),
-      ].map(([thread, key]) => [threadShellKey(thread), key] as const),
+      ...conversationLists.flatMap(({ category, active }) =>
+        [
+          ...activeSortKeys(
+            active,
+            workingShelfEnabled ? inboxActiveOrder(partition.inboxReturnAt) : undefined,
+            partition.visibleThreads.filter(
+              (thread) =>
+                isVisibleConversation(thread, ownedThreadTitleByKey) &&
+                conversationCategory(thread, scratchProjectKeys) === category,
+            ),
+          ),
+        ].map(([thread, key]) => [threadShellKey(thread), key] as const),
+      ),
     ]),
   };
 }
@@ -674,11 +708,14 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     scopedProjectKeys,
     delegatedUnderParent,
     ownedThreadTitleByKey,
+    scratchProjectKeys,
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
   } = input;
   const preciseNow = new Date().toISOString();
+  const isConversation = (thread: EnvironmentThreadShell) =>
+    isVisibleConversation(thread, ownedThreadTitleByKey);
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
@@ -689,6 +726,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozeEnvironmentIds: serverConfigs,
     settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
+    openThreadCategory: (thread) =>
+      isConversation(thread) ? conversationCategory(thread, scratchProjectKeys) : "hidden",
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     overrideThread:
@@ -741,29 +780,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
-  const withoutOwned = (section: readonly EnvironmentThreadShell[]) =>
-    ownedThreadTitleByKey.size === 0
-      ? section
-      : section.filter(
-          (thread) =>
-            !ownedThreadTitleByKey.has(
-              orchestratorThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-            ),
-        );
-  const withoutNested = (section: readonly EnvironmentThreadShell[], onlyOrchestrators = false) =>
-    section.filter(
-      (thread) =>
-        threadShellKey(thread) === optimisticDrop?.key ||
-        (onlyOrchestrators && !isOrchestratorThreadId(thread.id)) ||
-        !input.nestedThreadKeys.has(
-          orchestratorThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        ),
-    );
-  const pinnedThreads = withoutOwned(partition.pinnedThreads);
-  const activeThreads = withoutNested(withoutOwned(partition.activeThreads));
-  const workingThreads = withoutNested(withoutOwned(partition.workingThreads));
-  const snoozedThreads = withoutNested(withoutOwned(partition.snoozedThreads), true);
-  const settledThreads = withoutNested(partition.settledThreads);
+  const pinnedThreads = partition.pinnedThreads.filter(isConversation);
+  const activeThreads = partition.activeThreads.filter(isConversation);
+  const workingThreads = partition.workingThreads.filter(isConversation);
+  const snoozedThreads = partition.snoozedThreads.filter(isConversation);
+  const settledThreads = partition.settledThreads.filter(
+    (thread) => !isOrchestratorThreadId(thread.id),
+  );
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
@@ -886,6 +909,11 @@ function useSidebarLookups() {
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
+  const scratchProjectKeys = new Set(
+    projects
+      .filter((project) => project.isScratch === true)
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
       group.memberProjectRefs.map(
@@ -918,6 +946,7 @@ function useSidebarLookups() {
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    scratchProjectKeys,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
   };
@@ -962,7 +991,7 @@ function resolveGroupOrchestrators(
 ): ReadonlyArray<SidebarOrchestratorRow> {
   return group.memberProjectRefs.flatMap((ref) => {
     const row = rowByKey.get(projectStandingKey(ref));
-    return row ? [row] : [];
+    return row && (row.orchestratorSupported || row.threadRef !== null) ? [row] : [];
   });
 }
 
@@ -993,6 +1022,7 @@ export default function Sidebar({
     environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
+    scratchProjectKeys,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
   } = useSidebarLookups();
@@ -1187,6 +1217,8 @@ export default function Sidebar({
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const threads = useQuietThreadShells(isSearchingThreads);
+  // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
+  const snoozeWakeClock = useSnoozeWakeClock(threads);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1196,10 +1228,25 @@ export default function Sidebar({
             ? asLaunchingThread(thread)
             : thread,
         );
-  const routeRowThreadKey =
-    routeThreadRef === null
-      ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  const routeRowRef = routeThreadRef && resolveListedAncestorThreadRef(routeThreadRef, threads);
+  const routeRowThreadKey = routeRowRef && scopedThreadKey(routeRowRef);
+  const routeMembershipKey = routeRowRef && orchestratorThreadKey(routeRowRef);
+  const routeOwner =
+    routeMembershipKey && orchestratorArrangement.ownedThreadTitleByKey.has(routeMembershipKey)
+      ? orchestratorArrangement.ownerByThreadKey.get(routeMembershipKey)
+      : undefined;
+  const routeWorker =
+    routeOwner && threads.find((thread) => threadShellKey(thread) === routeRowThreadKey);
+  const routeWorkerOnSettledShelf =
+    routeWorker?.settledOverride === "settled" &&
+    serverConfigs.has(routeWorker.environmentId) &&
+    !effectiveSnoozed(routeWorker, { now: new Date(snoozeWakeClock).toISOString() });
+  const projectRevealAnchor =
+    routeOwner &&
+    !routeWorkerOnSettledShelf &&
+    chosenScopeProjectKeys?.has(projectStandingKey(routeOwner)) !== false
+      ? scopedThreadKey(scopeThreadRef(routeOwner.environmentId, routeOwner.threadId))
+      : null;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1228,18 +1275,11 @@ export default function Sidebar({
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) => {
       if (key !== routeRowThreadKey) return undefined;
-      // An agent is listed under its orchestrator unless the scope hides that one's project.
-      const ref = parseScopedThreadKey(key);
-      const nestedKey = ref && orchestratorThreadKey(ref);
-      const owner =
-        nestedKey &&
-        nestedThreadKeysIn(orchestratorArrangement, chosenScopeProjectKeys).has(nestedKey)
-          ? orchestratorArrangement.ownerByThreadKey.get(nestedKey)
-          : undefined;
-      const listedKey = owner
-        ? scopedThreadKey(scopeThreadRef(owner.environmentId, owner.threadId))
-        : key;
-      return threads.find((candidate) => threadShellKey(candidate) === listedKey);
+      const thread = threads.find((candidate) => threadShellKey(candidate) === key);
+      return projectRevealAnchor === null
+        ? thread
+        : (threads.find((candidate) => threadShellKey(candidate) === projectRevealAnchor) ??
+            thread);
     },
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
@@ -1380,6 +1420,7 @@ export default function Sidebar({
     activeKeys,
     pinnedKeysById,
     activeKeysById,
+    conversationLists,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -1388,7 +1429,8 @@ export default function Sidebar({
     optimisticDrop,
     threads: listedThreads,
     delegatedUnderParent,
-    nestedThreadKeys: nestedThreadKeysIn(orchestratorArrangement, scopedProjectKeys),
+    scratchProjectKeys,
+    snoozeWakeClock,
     ownedThreadTitleByKey: orchestratorArrangement.ownedThreadTitleByKey,
     routeRowThreadKey,
     departingThreadKey,
@@ -1396,7 +1438,6 @@ export default function Sidebar({
   const orchestratorSection = useSidebarOrchestrators({
     projectGroups,
     scopedProjectKeys,
-    pinnedThreadKeys: new Set(pinnedKeys),
     openThreadKey: routeRowThreadKey,
   });
 
@@ -1497,8 +1538,10 @@ export default function Sidebar({
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
-        ["pinned", pinnedThreads],
-        ["active", activeThreads],
+        ...conversationLists.flatMap(({ category, pinned, active }) => [
+          ["pinned", pinned, category] as const,
+          ["active", active, category] as const,
+        ]),
         ["working", workingShelfExpanded ? visibleWorkingThreads : []],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
@@ -2017,20 +2060,9 @@ export default function Sidebar({
   const cancelThreadDrag = () => {
     dragSensorRef.current?.cancel();
   };
-  // A dragged heading carries the listed threads of its group. The callbacks below read refs
-  // only: a render value here would stop the compiler from caching them.
-  const groupDragThreads = (key: string) => {
-    const groupId = outlineGroupId(key);
-    const section = outlineSection(key);
-    // A group can list in two sections. The heading carries the rows under it only.
-    return groupId === undefined
-      ? []
-      : [...threadByKeyRef.current.values()].filter(
-          (thread) =>
-            thread.group?.id === groupId &&
-            sectionByThreadKeyRef.current.get(threadShellKey(thread)) === section,
-        );
-  };
+  const groupOutlinesRef = useRef(groupOutlines);
+  const groupDragThreads = (key: string) =>
+    groupOutlinesRef.current.get(key)?.members ?? EMPTY_THREADS;
   const contextDragThreads = (): ReadonlyArray<ScopedThreadRef> => {
     const key = contextDragKeyRef.current;
     if (key === null) return [];
@@ -2117,6 +2149,7 @@ export default function Sidebar({
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
     sectionByThreadKeyRef.current = sectionByThreadKey;
+    groupOutlinesRef.current = groupOutlines;
     for (const key of shownInWorking.current.keys()) {
       if (sectionByThreadKey.get(key) !== "working") shownInWorking.current.delete(key);
     }
@@ -2269,11 +2302,15 @@ export default function Sidebar({
           }
         : null;
     // The lifted row stops under the label of the first section it can drop in.
-    const header = list?.querySelector<HTMLElement>(
-      draggedGroup && activeSection === "active"
-        ? '[data-testid="sidebar-pinned-divider"]'
-        : '[data-testid="sidebar-pinned-header"]',
-    );
+    const thread = threadByKey.get(activeKey) ?? groupOutlines.get(activeKey)?.members[0];
+    const headerMarker =
+      draggedGroup && activeSection === "active" ? "pinned-divider" : "pinned-header";
+    const category = thread && conversationCategory(thread, scratchProjectKeys);
+    const header =
+      category &&
+      list?.querySelector<HTMLElement>(
+        `[data-testid="sidebar-${headerMarker}"][data-sidebar-category="${category}"]`,
+      );
     if (list && header) {
       const listRect = list.getBoundingClientRect();
       const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
@@ -2334,24 +2371,32 @@ export default function Sidebar({
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
+  const dragThread =
+    dragState === null
+      ? undefined
+      : (threadByKey.get(dragState.activeKey) ??
+        groupOutlines.get(dragState.activeKey)?.members[0]);
+  const dragCategory = dragThread && conversationCategory(dragThread, scratchProjectKeys);
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
       section: SidebarSection,
+      category?: SidebarConversationCategory,
     ): SidebarListItem[] =>
       list.flatMap((thread): SidebarListItem[] => {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const outline = outlines.get(key);
-        if (!outline) return [{ kind: "thread", key, section }];
+        const placement = { section, ...(category ? { category } : {}) };
+        if (!outline) return [{ kind: "thread", key, ...placement }];
         const group = outline.group.id;
         return [
           ...(outline.members[0] === thread
-            ? [{ kind: "group" as const, key: outline.id, section, group }]
+            ? [{ kind: "group" as const, key: outline.id, group, ...placement }]
             : []),
           {
             kind: "thread",
             key,
-            section,
+            ...placement,
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
             ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
@@ -2368,13 +2413,17 @@ export default function Sidebar({
     ) {
       return [];
     }
-    const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
-    items.push(...pinnedRows);
-    items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(activeThreads, "active");
-    items.push({ kind: "marker", marker: "active-placeholder" });
-    items.push(...activeRows);
+    const items: SidebarListItem[] = [];
+    for (const { category, pinned, active } of conversationLists) {
+      items.push(
+        { kind: "marker", marker: "category-heading", category },
+        { kind: "marker", marker: "pinned-header", category },
+        ...rowsOf(pinned, "pinned", category),
+        { kind: "marker", marker: "pinned-divider", category },
+        { kind: "marker", marker: "active-placeholder", category },
+        ...rowsOf(active, "active", category),
+      );
+    }
     if (workingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
       items.push(...rowsOf(visibleWorkingThreads, "working"));
@@ -2393,8 +2442,10 @@ export default function Sidebar({
   const sidebarListItemsKey = sidebarListItemsFresh
     .map((item) =>
       item.kind === "marker"
-        ? item.marker
+        ? sidebarListItemId(item)
         : item.section +
+          ":" +
+          (item.category ?? "") +
           ":" +
           item.key +
           (item.kind === "thread" && item.group
@@ -2439,10 +2490,14 @@ export default function Sidebar({
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-  }, [listMotionPass, shelfLayoutKey]);
+  }, [listMotionPass, shelfLayoutKey, listMotionRef, previousShelfLayoutKeyRef, shiftGuardRef]);
+  const dragListItems = sidebarDropItemsInCategory(sidebarListItems, dragCategory);
+  const dragList = conversationLists.find(({ category }) => category === dragCategory);
+  const dragPinnedKeys = dragList?.pinned.map(threadShellKey) ?? pinnedKeys;
+  const dragActiveKeys = dragList?.active.map(threadShellKey) ?? activeKeys;
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      ? resolveSidebarDropTarget(dragListItems, String(event.active.id), String(event.over.id))
       : null;
     const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
@@ -2474,13 +2529,13 @@ export default function Sidebar({
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    const target = resolveSidebarDropTarget(dragListItems, activeKey, overId);
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
       const order = pinned ? target.pinnedOrder : target.activeOrder;
-      const current = pinned ? pinnedKeys : activeKeys;
+      const current = pinned ? dragPinnedKeys : dragActiveKeys;
       if (order.every((key, index) => key === current[index])) return null;
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
       const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
@@ -2521,10 +2576,10 @@ export default function Sidebar({
       activeSettled: thread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(thread.environmentId),
       target,
-      pinnedOrder: pinnedKeys,
+      pinnedOrder: dragPinnedKeys,
       pinnedKeysById,
       reorderableKeys,
-      activeOrder: activeKeys,
+      activeOrder: dragActiveKeys,
       activeKeysById,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
@@ -2549,7 +2604,7 @@ export default function Sidebar({
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
       const order = target.section === "pinned" ? target.pinnedOrder : target.activeOrder;
-      const current = target.section === "pinned" ? pinnedKeys : activeKeys;
+      const current = target.section === "pinned" ? dragPinnedKeys : dragActiveKeys;
       if (
         group === undefined ||
         target.section !== source ||
@@ -2566,6 +2621,7 @@ export default function Sidebar({
       ? createSidebarCollisionDetection(() => true)
       : createSidebarCollisionDetection((id) => planDrop(draggedKey, id) !== null, {
           items: sidebarListItems,
+          ...(dragCategory ? { category: dragCategory } : {}),
           activationY: dragActivationY ?? null,
         });
   const handleThreadDragEnd = (event: DragEndEvent) => {
@@ -2595,6 +2651,17 @@ export default function Sidebar({
       )
     )
       return;
+    const plannedOrder =
+      plan.kind === "settle"
+        ? null
+        : plan.kind !== "none"
+          ? plan.order
+          : target.section === "pinned"
+            ? target.pinnedOrder
+            : target.activeOrder;
+    const otherList = conversationLists.find(
+      ({ category }) => category !== conversationCategory(activeThread, scratchProjectKeys),
+    );
     const drop = {
       key: activeKey,
       sourceSection: planned.source,
@@ -2605,13 +2672,14 @@ export default function Sidebar({
         plan.kind === "settle" ||
         (plan.kind === "move-active" && plan.unsnooze),
       order:
-        plan.kind === "settle"
+        plannedOrder === null
           ? null
-          : plan.kind !== "none"
-            ? plan.order
-            : target.section === "pinned"
-              ? target.pinnedOrder
-              : target.activeOrder,
+          : [
+              ...plannedOrder,
+              ...(otherList?.[target.section === "pinned" ? "pinned" : "active"].map(
+                threadShellKey,
+              ) ?? []),
+            ],
       // Stored keys, not sort keys: an unpinned row gaining its implied key is not a foreign write.
       keysAtDrop:
         target.section === "active"
@@ -3190,17 +3258,10 @@ export default function Sidebar({
             .threadAutoSettleOptOut === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const listedAsSnoozed = snoozedThreadKeysRef.current.has(threadKey);
-        const membershipKey = orchestratorThreadKey(threadRef);
-        const isNested =
-          !listedAsSnoozed && orchestratorArrangement.nestedThreadKeys.has(membershipKey);
-        const isSettled = isNested
-          ? thread.settledOverride === "settled"
-          : settledThreadKeysRef.current.has(threadKey);
+        const isProjectRow = isOrchestratorThreadId(thread.id);
+        const isSettled = thread.settledOverride === "settled";
         const isSnoozed =
-          listedAsSnoozed ||
-          ((isNested ||
-            (fromSearch && orchestratorArrangement.ownedThreadTitleByKey.has(membershipKey))) &&
-            effectiveSnoozed(thread, { now: new Date().toISOString() }));
+          listedAsSnoozed || effectiveSnoozed(thread, { now: new Date().toISOString() });
         const isPinned = thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
@@ -3256,7 +3317,7 @@ export default function Sidebar({
                 readCanMoveThreads(threadRef.environmentId),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               // The Orchestrators section has no title editor.
-              canRename: !fromSearch && (!isNested || isPinned),
+              canRename: !fromSearch && !isProjectRow,
               canPopout: threadPopoutWindowsEnabled && threadPopoutsSupported,
               isPoppedOut: wasPoppedOut,
               isOrchestrator: isOrchestratorThreadId(thread.id),
@@ -3799,7 +3860,13 @@ export default function Sidebar({
                 <SidebarActiveOrchestrators
                   section={orchestratorSection}
                   openThreadKey={routeRowThreadKey}
-                  revealRef={revealActiveRow}
+                  revealThreadKey={projectRevealAnchor ?? routeRowThreadKey}
+                  revealRef={(row, key) =>
+                    revealActiveRow(
+                      row,
+                      projectRevealAnchor === key ? (routeRowThreadKey ?? key) : key,
+                    )
+                  }
                   onNavigate={navigateToThread}
                   onNewThreadInProject={(ref) => {
                     if (isMobile) setOpenMobile(false);
@@ -3807,6 +3874,7 @@ export default function Sidebar({
                   }}
                   onThreadContextMenu={handleThreadContextMenu}
                   onProjectContextMenu={handleProjectFolderContextMenu}
+                  onOpenProject={openProjectSettings}
                 />
               )}
               {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
@@ -3862,7 +3930,8 @@ export default function Sidebar({
                 >
                   <SidebarSortableContext
                     items={sidebarListItems}
-                    enabled={!isContextDrag}
+                    category={dragCategory}
+                    enabled={dragCategory !== undefined && !isContextDrag}
                     settledOrder={draggedSettledOrder}
                     settledExpanded={settledShelfExpanded}
                     settledVisibleCount={settledVisibleCount}
@@ -4172,44 +4241,66 @@ export default function Sidebar({
                             items.push(renderThreadRow(thread, item.section));
                             continue;
                           }
+                          const list = conversationLists.find(
+                            ({ category }) => category === item.category,
+                          );
+                          const draggingCategory = from !== null && dragCategory === item.category;
+                          const markerKey = sidebarListItemId(item);
                           switch (item.marker) {
+                            case "category-heading":
+                              items.push(
+                                <SidebarConversationHeading
+                                  key={markerKey}
+                                  category={item.category}
+                                  label={
+                                    item.category === "chats"
+                                      ? gt({ context: "sidebar section" })`Chats`
+                                      : gt({ context: "sidebar section" })`Threads`
+                                  }
+                                  visible={!!list && list.pinned.length + list.active.length > 0}
+                                />,
+                              );
+                              break;
                             case "pinned-header":
                               items.push(
                                 <SidebarDragBoundary
-                                  key="pinned-header"
+                                  key={markerKey}
                                   marker="pinned-header"
+                                  category={item.category}
                                   label={gt({ context: "sidebar section" })`Pinned`}
-                                  visible={from !== null}
-                                  isDropTarget={dragTargetSection === "pinned"}
+                                  visible={draggingCategory}
+                                  isDropTarget={draggingCategory && dragTargetSection === "pinned"}
                                 />,
                               );
                               break;
                             case "pinned-divider":
                               items.push(
                                 <SidebarDragBoundary
-                                  key="pinned-divider"
+                                  key={markerKey}
                                   marker="pinned-divider"
+                                  category={item.category}
                                   label={gt({ context: "sidebar section" })`Active`}
-                                  visible={from !== null}
-                                  isDropTarget={dragTargetSection === "active"}
+                                  visible={draggingCategory}
+                                  isDropTarget={draggingCategory && dragTargetSection === "active"}
                                 />,
                               );
                               break;
                             case "active-placeholder":
                               items.push(
                                 <SidebarSectionPlaceholder
-                                  key="active-placeholder"
+                                  key={markerKey}
                                   marker="active-placeholder"
+                                  category={item.category}
                                   label={gt({ context: "sidebar section" })`Active`}
                                   showHint={
-                                    from !== null &&
-                                    (activeThreads.length === 0 ||
+                                    draggingCategory &&
+                                    (list?.active.length === 0 ||
                                       (from === "active" &&
-                                        activeThreads.length === 1 &&
+                                        list?.active.length === 1 &&
                                         dragTargetSection !== null &&
                                         dragTargetSection !== "active"))
                                   }
-                                  isDropTarget={dragTargetSection === "active"}
+                                  isDropTarget={draggingCategory && dragTargetSection === "active"}
                                 />,
                               );
                               break;

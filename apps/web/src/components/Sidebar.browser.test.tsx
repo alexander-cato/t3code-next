@@ -1,3 +1,4 @@
+import { arrangeOrchestrators } from "@t3tools/client-runtime/orchestrator-presentation";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -374,7 +375,9 @@ describe("sidebar render isolation", () => {
           .mock.calls.map(([target]) => target.cwd)
           .filter((cwd) => cwd !== projects[0]!.workspaceRoot),
       );
-    expect(requestedMenuProjectCwds().size).toBe(0);
+    expect(requestedMenuProjectCwds().size).toBeLessThanOrEqual(8);
+    // The sidebar's workspace preview already requested its own icons.
+    vi.mocked(projectFaviconUrlAtom).mockClear();
 
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
     const beforeOpen = rowRenders();
@@ -441,7 +444,7 @@ describe("sidebar render isolation", () => {
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
     const beforeSearch = rowRenders();
     await userEvent.type(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(searchInput).not.toBeInTheDocument();
@@ -452,14 +455,14 @@ describe("sidebar render isolation", () => {
     vi.mocked(projectFaviconUrlAtom).mockClear();
     await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await userEvent.type(reopenedSearch, "project-001");
-    await expect.element(page.getByText("project-001")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /project-001/ })).toBeVisible();
     await userEvent.clear(reopenedSearch);
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /project-095/ })).toBeVisible();
 
     await userEvent.keyboard("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await vi.waitFor(() =>
@@ -1250,13 +1253,15 @@ describe("sidebar thread card layout", () => {
 });
 
 describe("sidebar project orchestrator integration", () => {
-  it("hides inactive projects above threads and exposes their orchestrators from the picker", async () => {
+  it("lists workspaces and places attached conversations by their own project membership", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
 
     const alpha = project("alpha");
     const beta = project("beta");
+    const scratch = { ...project("workspace-with-arbitrary-id"), isScratch: true as const };
+    const sharedGroup = { id: "shared-project-and-chat", name: "Shared conversations" };
     const orchestratorThreadId = ThreadId.make("orchestrator:alpha");
     const alphaThread = makeThreadFixture({
       environmentId: alpha.environmentId,
@@ -1275,12 +1280,28 @@ describe("sidebar project orchestrator integration", () => {
       projectId: beta.id,
       id: ThreadId.make("beta-work"),
       title: "Beta thread",
+      group: sharedGroup,
+      activeOrderKey: "z",
+    });
+
+    const scratchThread = makeThreadFixture({
+      environmentId: scratch.environmentId,
+      projectId: scratch.id,
+      id: ThreadId.make("standalone-chat"),
+      title: "Standalone chat",
+      group: sharedGroup,
+      pinnedAt: "2026-01-03T00:00:00.000Z",
     });
 
     vi.mocked(useServerConfigs).mockReturnValue(new Map());
     stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
-    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([alphaThread, orchestratorShell, betaThread]);
+    vi.mocked(useProjects).mockReturnValue([alpha, beta, scratch]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      alphaThread,
+      orchestratorShell,
+      betaThread,
+      scratchThread,
+    ]);
     vi.mocked(useOrchestratorEnvironmentIds).mockReturnValue([alpha.environmentId]);
     vi.mocked(useProjectStandings).mockReturnValue(new Map());
     vi.mocked(useThreadRouteTarget).mockReturnValue({
@@ -1297,22 +1318,55 @@ describe("sidebar project orchestrator integration", () => {
       routeThreadRef: scopeThreadRef(alpha.environmentId, alphaThread.id),
     });
 
-    // With zero active orchestrators, neither section has rows.
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    vi.mocked(useOrchestratorArrangement).mockReturnValue({
-      orchestrators: [],
-      ownerByThreadKey: new Map(),
-      ownedThreadTitleByKey: new Map(),
-      nestedThreadKeys: new Set(),
-    });
+    vi.mocked(useOrchestratorArrangement).mockReturnValue(
+      arrangeOrchestrators([
+        [
+          alpha.environmentId,
+          {
+            orchestrators: [
+              {
+                threadId: orchestratorThreadId,
+                projectId: alpha.id,
+                title: "alpha orchestrator",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                agents: [betaThread, scratchThread].map((thread) => ({
+                  threadId: thread.id,
+                  projectId: thread.projectId,
+                  title: thread.title,
+                  settled: false,
+                  addedBy: "user",
+                })),
+                olderAgentCount: 0,
+                contextUpdatedAt: null,
+              },
+            ],
+          },
+        ],
+      ]),
+    );
     {
       await using screen = await render(
         <SidebarProvider>
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </SidebarProvider>,
       );
-      expect(screen.container.querySelector('section[aria-label="Orchestrators"]')).toBeNull();
-      expect(screen.container.querySelector('section[aria-label="Projects"]')).toBeNull();
+      const projects = screen.getByRole("region", { name: "Projects", exact: true });
+      await expect
+        .element(projects.getByRole("button", { name: "alpha", exact: true }))
+        .toBeInTheDocument();
+      await expect
+        .element(projects.getByRole("button", { name: "beta", exact: true }))
+        .toBeInTheDocument();
+      const threads = screen.getByRole("heading", { name: "Threads", exact: true }).element();
+      const chats = screen.getByRole("heading", { name: "Chats", exact: true }).element();
+      const betaRow = screen.getByRole("button", { name: /Beta thread/ }).element();
+      const scratchRow = screen.getByRole("button", { name: /Standalone chat/ }).element();
+      const alphaRow = screen.getByRole("button", { name: /Alpha thread/ }).element();
+      expect(threads.compareDocumentPosition(betaRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(alphaRow.compareDocumentPosition(betaRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(betaRow.compareDocumentPosition(chats)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(chats.compareDocumentPosition(scratchRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       const show = vi.fn<LocalApi["contextMenu"]["show"]>().mockResolvedValue(null);
       vi.mocked(readLocalApi).mockReturnValue({ contextMenu: { show } } as unknown as LocalApi);
       using _restore = { [Symbol.dispose]: () => vi.mocked(readLocalApi).mockRestore() };

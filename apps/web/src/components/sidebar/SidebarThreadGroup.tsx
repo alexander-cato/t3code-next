@@ -38,6 +38,7 @@ import {
 import { cn } from "~/lib/utils";
 import {
   animateSidebarLayoutChanges,
+  type SidebarConversationCategory,
   type SidebarSection,
   type ThreadGroupDestination,
 } from "../Sidebar.logic";
@@ -73,10 +74,7 @@ interface Outline {
   readonly sharedWakeAt: string | null;
 }
 
-/** The group of a heading's row id. Undefined for a thread row. */
-export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
-/** The section a heading's row id lists in. */
-export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
+type OutlineSection = readonly [SidebarSection, readonly Thread[], SidebarConversationCategory?];
 
 // Pinned and Active cannot list the same group together, so sharing the bare group id
 // preserves collapse state across pin/unpin and keeps existing saved entries working.
@@ -88,7 +86,7 @@ function collapseKey(section: SidebarSection, groupId: string) {
 
 // One outline for each group in each section. `collapsed` holds collapse keys.
 function sidebarOutlines(
-  sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
+  sections: ReadonlyArray<OutlineSection>,
   collapsed: ReadonlySet<string>,
   activeKey: string | null,
   projects: ReadonlyMap<string, string>,
@@ -100,10 +98,10 @@ function sidebarOutlines(
     const key = `${t.environmentId}:${t.projectId}`;
     return projects.get(key) ?? key;
   };
-  for (const [section, threads] of sections) {
+  for (const [section, threads, category] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
-      const id = `group:${section}:${groupId}`;
+      const id = `group:${category === "chats" ? "chats:" : ""}${section}:${groupId}`;
       const outline = {
         id,
         group: members[0]!.group!,
@@ -136,7 +134,7 @@ const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
  * sides of a hook call stops the compiler from caching the drag callbacks.
  */
 export function useSidebarOutlines(input: {
-  readonly sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>;
+  readonly sections: ReadonlyArray<OutlineSection>;
   readonly routeKey: string | null;
   /** Every thread key the sections list, in order. */
   readonly threadKeys: readonly string[];
