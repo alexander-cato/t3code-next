@@ -1308,7 +1308,34 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  const tasks = thread.pendingBackgroundTasks ?? [];
+  if (backgroundWorkHoldsCompletion(tasks)) {
+    for (const task of tasks) {
+      if (task.kind !== "monitor" || !task.awaited) continue;
+      const status = task.pullRequest?.progress?.status;
+      if (
+        status === "conflicting" ||
+        status === "failed" ||
+        status === "rebase" ||
+        status === "approval"
+      ) {
+        return {
+          label:
+            status === "conflicting"
+              ? msg("Merge conflict")
+              : status === "failed"
+                ? msg("Checks failed")
+                : status === "rebase"
+                  ? msg("Rebase required")
+                  : msg("Workflow approval required"),
+          colorClass: "text-amber-600 dark:text-amber-300/90",
+          dotClass: "bg-amber-500 dark:bg-amber-300/90",
+          pulse: false,
+        };
+      }
+    }
+    return waiting;
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

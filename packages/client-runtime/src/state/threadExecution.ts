@@ -13,6 +13,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ModelSelection,
   type ProviderDriverKind,
+  type PullRequestMonitorProgress,
   type ProviderInstanceId,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2PendingBackgroundTask,
@@ -805,6 +806,58 @@ function backgroundWorkPullRequest(task: OrchestrationV2PendingBackgroundTask) {
   return pullRequest && /^https?:\/\//i.test(pullRequest.url) ? pullRequest : undefined;
 }
 
+const monitorStates = {
+  reading: msg("Checking pull request…"),
+  conflicting: msg("Merge conflict"),
+  rebase: msg("Rebase required"),
+  approval: msg("Workflow approval required"),
+  failed: msg("Checks failed"),
+  pending: msg("Checks running"),
+  starting: msg("Waiting for checks to start"),
+  passed: msg("Checks passed"),
+  "no-checks": msg("No checks reported"),
+  unavailable: msg("Host unavailable · retrying"),
+  "rate-limited": msg("Rate limited · retrying"),
+  incomplete: msg("Check data incomplete · retrying"),
+  "review-required": msg("Review required"),
+  "changes-requested": msg("Changes requested"),
+  draft: msg("Draft"),
+  merged: msg("Merged"),
+  closed: msg("Closed"),
+} satisfies Record<PullRequestMonitorProgress["status"], string>;
+
+export function presentPullRequestMonitor(
+  progress: PullRequestMonitorProgress,
+  resolve: M = mFallback,
+) {
+  const state = resolve(monitorStates[progress.status]);
+  const pending =
+    progress.pending === undefined
+      ? undefined
+      : resolve(msg`Pending checks · ${{ count: progress.pending }}`);
+  const goal =
+    progress.until === "merged"
+      ? resolve(msg("Watching until merge or close"))
+      : resolve(msg("Waiting for checks to finish"));
+  const finished = progress.status === "merged" || progress.status === "closed";
+  const holding =
+    progress.until === "merged" ||
+    progress.status === "reading" ||
+    progress.status === "starting" ||
+    progress.status === "pending" ||
+    progress.pending !== undefined;
+  const summary = progress.status === "pending" && pending ? pending : state;
+  const detail = [
+    summary,
+    progress.status === "pending" ? undefined : pending,
+    progress.checks?.join(", "),
+    finished ? undefined : holding ? goal : resolve(msg("Watching for changes")),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return { summary, detail };
+}
+
 export interface PendingBackgroundWorkItem {
   readonly taskId: string;
   readonly kind: BackgroundWorkKind;
@@ -812,6 +865,8 @@ export interface PendingBackgroundWorkItem {
   readonly childThreadId: ThreadId | undefined;
   readonly pullRequest?: NonNullable<ReturnType<typeof backgroundWorkPullRequest>> & {
     readonly label: string;
+    readonly summary?: string;
+    readonly detail?: string;
   };
 }
 
@@ -896,7 +951,8 @@ export function presentPendingBackgroundWork(
   }
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
-      const description = task.description?.trim();
+      const description =
+        task.description?.trim() || (task.kind === "monitor" ? task.command?.trim() : undefined);
       const label =
         description === undefined
           ? undefined
@@ -906,20 +962,30 @@ export function presentPendingBackgroundWork(
               ? commandDisplayText(description)
               : description;
       const pullRequest = backgroundWorkPullRequest(task);
+      const progress = pullRequest?.progress;
+      const monitor = progress ? presentPullRequestMonitor(progress, resolve) : undefined;
       return {
         taskId: task.taskId,
         kind: task.kind,
         ...(pullRequest && {
           pullRequest: {
             ...pullRequest,
-            label:
-              pullRequestCounts.get(pullRequest.number) === 1
+            ...monitor,
+            label: progress
+              ? `${progress.repository}#${pullRequest.number}`
+              : pullRequestCounts.get(pullRequest.number) === 1
                 ? `#${pullRequest.number}`
                 : task.taskId.slice(task.taskId.indexOf(":") + 1),
           },
         }),
-        label:
-          label === undefined || label.length === 0
+        label: monitor
+          ? [
+              progress?.repository && `${progress.repository}#${pullRequest?.number}`,
+              monitor.detail,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : label === undefined || label.length === 0
             ? resolve(BACKGROUND_WORK_KINDS[task.kind].singular)
             : label,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
@@ -934,11 +1000,13 @@ export function presentPendingBackgroundWork(
   if (items.length === 1 && only !== undefined) {
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.pullRequest === undefined && only.label !== noun;
-    const title = named
-      ? waiting
-        ? resolve(msg`Waiting · ${{ label: only.label }}`)
-        : resolve(msg`Running · ${{ label: only.label }}`)
-      : backgroundWorkSingleTitle(only.kind, waiting, resolve);
+    const title =
+      only.pullRequest?.summary ??
+      (named
+        ? waiting
+          ? resolve(msg`Waiting · ${{ label: only.label }}`)
+          : resolve(msg`Running · ${{ label: only.label }}`)
+        : backgroundWorkSingleTitle(only.kind, waiting, resolve));
     return { title, items, waiting };
   }
   const counts = new Map<BackgroundWorkKind, number>();
