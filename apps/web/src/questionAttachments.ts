@@ -5,6 +5,7 @@ import {
   type PendingUserInputQuestion,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
+  type ThreadPendingUserInput,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   resolvedQuestionDraftKeys,
@@ -17,6 +18,8 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
+  type ProviderUserInputAnswers,
+  type UserInputAttachments,
 } from "@t3tools/contracts";
 import { create } from "zustand";
 import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
@@ -33,8 +36,16 @@ import {
   getPreparingComposerImages,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
-import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
+import { msg } from "gt-react";
+import { composerDraftContentChanged } from "./components/chat/composerSend.logic";
 import {
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+  releaseDraftAttachments,
+} from "./lib/attachmentUploadQueue";
+import {
+  answerContextRecords,
+  projectPendingUserInputAnswer,
   carryDisplacedCustomAnswerIntoPrompt,
   threadContextsReferencedByAnswer,
 } from "./pendingUserInput";
@@ -472,3 +483,74 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
   );
   pruneResolvedQuestionAttachmentDrafts(environmentId, threadId, pendingRequestIds);
 });
+
+export async function prepareQuestionAnswer(
+  ref: ScopedThreadRef,
+  pendingInput: ThreadPendingUserInput,
+  answers: ProviderUserInputAnswers,
+  composerDraftTarget: ComposerThreadTarget = ref,
+  onError?: (message: string) => void,
+) {
+  const { environmentId, threadId: activeThreadId } = ref;
+  const { requestId } = pendingInput;
+  const answerDraftKey = userInputDraftKey(environmentId, activeThreadId, requestId);
+  const answerDraftBeforePreparation = usePendingUserInputAnswers.getState()[answerDraftKey];
+  const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
+  const providerAnswers = { ...answers };
+  const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+  const questionDrafts = pendingInput.questions.map((question) => {
+    const target = questionAttachmentDraftId(environmentId, activeThreadId, requestId, question.id);
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    return { question, target, draft };
+  });
+  for (const { question, target, draft } of questionDrafts) {
+    if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return null;
+    // A skipped optional question has no entry and must not gain an undefined one.
+    if (Object.hasOwn(answers, question.id)) {
+      providerAnswers[question.id] = projectPendingUserInputAnswer(
+        answers[question.id],
+        answerContextRecords(draft, threadDraft),
+      );
+    }
+    const attachments = draft ? [...draft.images, ...draft.files] : [];
+    if (attachments.length === 0) continue;
+    await refreshExpiredAttachmentUploads({
+      environmentId,
+      images: attachments,
+      draftTarget: target,
+    });
+    if (
+      composerDraftContentChanged(draft, useComposerDraftStore.getState().getComposerDraft(target))
+    ) {
+      onError?.(msg("Answer changed while preparing attachments. Review it and send again."));
+      return null;
+    }
+    const uploaded = getUploadedAttachments({ environmentId, images: attachments });
+    if (!uploaded) {
+      onError?.(msg("Wait for attachments to finish uploading, or remove failed uploads."));
+      return null;
+    }
+    attachmentsByQuestionId.set(question.id, uploaded as UserInputAttachments[string]);
+  }
+  if (
+    usePendingUserInputAnswers.getState()[answerDraftKey] !== answerDraftBeforePreparation ||
+    questionDrafts.some(
+      ({ target, draft }) =>
+        (useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0 ||
+        composerDraftContentChanged(
+          draft,
+          useComposerDraftStore.getState().getComposerDraft(target),
+        ),
+    )
+  ) {
+    onError?.(msg("Answer changed while preparing attachments. Review it and send again."));
+    return null;
+  }
+
+  return {
+    answers: providerAnswers,
+    attachments: attachmentsByQuestionId.size
+      ? Object.fromEntries(attachmentsByQuestionId)
+      : undefined,
+  };
+}

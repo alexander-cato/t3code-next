@@ -1,3 +1,4 @@
+import { openDecisionInbox } from "../state/questionInbox";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -1768,6 +1769,15 @@ function OpenCommandPaletteDialog(props: {
       run: async () => splitWithNextThread(router),
     });
   }
+  actionItems.push({
+    kind: "action",
+    value: "action:decisions",
+    title: gt`Decisions`,
+    searchTerms: ["needs you", "answer", "question", "inbox"],
+    icon: <BellDotIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "workspace.decisions",
+    run: async () => openDecisionInbox(),
+  });
   actionItems.push({
     kind: "action",
     value: "action:next-needs-you",

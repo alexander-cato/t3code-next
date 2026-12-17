@@ -14,6 +14,8 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { createQuestionInbox, reconcileQuestionQueue } from "./questionInbox.ts";
 import * as Cause from "effect/Cause";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -272,6 +274,74 @@ const projection: OrchestrationV2ThreadProjection = {
 };
 
 describe("pending v2 questions", () => {
+  it("sends only to the displayed owner once and never answers a replacement", async () => {
+    const registry = AtomRegistry.make();
+    const owners = [EnvironmentId.make("local"), EnvironmentId.make("remote")].map((id) => ({
+      ...presentThreadShell(id, {
+        ...v2ThreadShell,
+        pendingRuntimeRequest:
+          id === "local"
+            ? {
+                kind: "user_input",
+                id: RuntimeRequestId.make("private"),
+                createdAt: v2Now,
+                userOnly: true,
+              }
+            : null,
+      }),
+      hasPendingApprovals: id === "remote",
+    }));
+    const pending = derivePendingThreadRequests(projection);
+    const remote = Atom.make(pending);
+    const local = Atom.make(pending);
+    const send = vi.fn(() => Effect.succeed({ sequence: 1 }));
+    const dismiss = vi.fn(() => Effect.succeed({ sequence: 2 }));
+    const inbox = createQuestionInbox(
+      registry,
+      { quietThreadShellsAtom: Atom.make(owners) },
+      {
+        pendingRequestsAtom: (ref) =>
+          ref.environmentId === owners[0]!.environmentId ? local : remote,
+        statusAtom: () => Atom.make("live" as const),
+      },
+      {
+        respondToUserInput: { label: "answer", run: send },
+        dismissUserInput: { label: "dismiss", run: dismiss },
+      },
+      () => true,
+    );
+    registry.set(local, { approvals: [], userInputs: [] });
+    expect(registry.get(inbox.count)).toBe(1);
+    expect(registry.get(inbox.sources)).toEqual([owners[1]]);
+    registry.set(local, pending);
+    const rows = registry.get(inbox.queue).entries;
+    expect(rows).toHaveLength(2);
+    const row = rows.find((item) => item.source === owners[1])!;
+    const action = inbox.actions(row.ref, row.request, registry.get(inbox.answerAtom(row.key)));
+    const choose = () => action.choose(row.request.questions[0]!, "  continue  ", false);
+    registry.set(remote, { approvals: [], userInputs: [{ ...row.request, questions: [] }] });
+    await choose();
+    expect(send).not.toHaveBeenCalled();
+    registry.set(remote, pending);
+    await Promise.all([choose(), choose()]);
+    expect(send).toHaveBeenCalledExactlyOnceWith(registry, {
+      environmentId: owners[1]!.environmentId,
+      input: { threadId: owners[1]!.id, requestId, answers: { next: "  continue  " } },
+    });
+    expect(dismiss).not.toHaveBeenCalled();
+    registry.set(remote, { approvals: [], userInputs: [] });
+    expect(registry.get(inbox.queue).entries.map((item) => item.source)).toEqual([owners[0]]);
+    inbox.dispose();
+    registry.dispose();
+  });
+
+  it("keeps the selected question stable and advances past resolved requests before new arrivals", () => {
+    const initial = { keys: ["first", "second", "third"], current: "second" };
+    const queue = reconcileQuestionQueue(initial, ["incoming", "third", "first", "second"]);
+    expect(queue).toEqual({ keys: [...initial.keys, "incoming"], current: "second" });
+    expect(reconcileQuestionQueue(queue, ["incoming", "first", "third"]).current).toBe("third");
+  });
+
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([

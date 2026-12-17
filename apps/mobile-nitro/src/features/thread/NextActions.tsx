@@ -1,16 +1,28 @@
+import { environmentPresentations } from "../../state/environments.ts";
+import { questionKey, reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
+import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import { questionInbox } from "../../state/questionInbox.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { orchestratorCatchUpLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
-import { isOrchestratorThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  isOrchestratorThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 import { useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { orchestrators } from "../../state/orchestrators.ts";
-import { dismissUserInput, submitUserInput } from "../../state/threadRequests.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  environmentThreadDetails,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
@@ -31,20 +43,35 @@ export function NextActions({
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const [open, setOpen] = useState(false);
+  const sources = useAtomValue(questionInbox.sources);
+  const count = useAtomValue(questionInbox.count);
+  const other = sources.some(
+    (source) =>
+      source.id !== threadRef.threadId || source.environmentId !== threadRef.environmentId,
+  );
   const isHost = isOrchestratorThreadId(threadRef.threadId);
-  if (!isHost && decisions.length === 0) return null;
+  if (!isHost && decisions.length === 0 && !other && !open) return null;
   return (
     <View layout={{ gap: 4 }}>
       {isHost && shell ? <CatchUp shell={shell} previousVisit={previousVisit} /> : null}
-      {decisions.length > 0 ? (
+      {other || open ? (
+        <Button
+          compact
+          tone="text"
+          label={open ? m(msg("Close")) : `${m(msg("Decisions"))} · ${count}`}
+          onPress={() => setOpen(!open)}
+        />
+      ) : null}
+      {open ? (
+        <DecisionQueue />
+      ) : decisions?.length ? (
         <>
-          <Text color={theme.secondary} fontSize={12} fontWeight="medium">
-            {m(msg("Next actions"))}
-          </Text>
+          <Text color={theme.secondary}>{m(msg("Next actions"))}</Text>
           <ScrollView layout={{ flex: undefined, maxHeight: 250 }}>
             <ScrollViewContent layout={{ gap: 6 }}>
               {decisions.map((request) => (
-                <Decision
+                <QuestionAnswer
                   key={request.requestId}
                   threadRef={threadRef}
                   request={request}
@@ -78,90 +105,197 @@ function CatchUp({
   ) : null;
 }
 
-function Decision({
+function DecisionQueue() {
+  const m = useMessages();
+  const theme = useTheme();
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const environments = useAtomValue(environmentPresentations.presentationsAtom);
+  const { entries, loading } = useAtomValue(questionInbox.queue);
+  const [previous, setPrevious] = useState<{ keys: readonly string[]; current: string | null }>({
+    keys: [],
+    current: null,
+  });
+  const queue = reconcileQuestionQueue(
+    previous,
+    entries.map((entry) => entry.key),
+  );
+  if (queue !== previous) setPrevious(queue);
+  const current = entries.find((entry) => entry.key === queue.current);
+  if (!current)
+    return (
+      <Text color={theme.secondary}>
+        {loading ? m(msg("Loading…")) : m(msg("No pending questions."))}
+      </Text>
+    );
+  const environment = environments.get(current.source.environmentId)?.entry.target.label;
+  const project = projects.find(
+    (item) =>
+      item.environmentId === current.source.environmentId && item.id === current.source.projectId,
+  );
+  const index = queue.keys.indexOf(current.key);
+  const move = (delta: number) =>
+    setPrevious({
+      keys: queue.keys,
+      current: queue.keys[(index + delta + entries.length) % entries.length]!,
+    });
+  return (
+    <View layout={{ gap: 6 }}>
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+        <Button
+          compact
+          tone="text"
+          label={m(msg("Previous question"))}
+          disabled={entries.length < 2}
+          onPress={() => move(-1)}
+        />
+        <Text color={theme.secondary}>{`${index + 1} / ${entries.length}`}</Text>
+        <Button
+          compact
+          tone="text"
+          label={m(msg("Skip for now"))}
+          disabled={entries.length < 2}
+          onPress={() => move(1)}
+        />
+      </View>
+      <ScrollView key={current.key} layout={{ flex: undefined, maxHeight: 250 }}>
+        <ScrollViewContent layout={{ gap: 6 }}>
+          <Text color={theme.secondary}>
+            {[
+              environment ?? current.source.environmentId,
+              project?.title ?? current.source.projectId,
+              current.source.title,
+            ].join(" · ")}
+          </Text>
+          <QuestionAnswer threadRef={current.ref} request={current.request} />
+        </ScrollViewContent>
+      </ScrollView>
+    </View>
+  );
+}
+
+export function QuestionAnswer({
   threadRef,
   request,
-  canOperate,
+  canOperate = true,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
-  readonly canOperate: boolean;
+  readonly canOperate?: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const [custom, setCustom] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const question = request.questions[0];
+
+  const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
+  const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
+  const action = questionInbox.actions(threadRef, request, state);
   const card = request.decisionCard;
-  if (!question || !card) return null;
-  const send = async (answer?: string) => {
-    if (!canOperate || sending) return;
-    setSending(true);
-    const result =
-      answer === undefined
-        ? await dismissUserInput(threadRef, request)
-        : await submitUserInput(threadRef, request, { [question.id]: answer });
-    if (result?._tag !== "Success") setSending(false);
-  };
-  const disabled = sending || !canOperate;
+  const disabled =
+    !allowed ||
+    !canOperate ||
+    !live ||
+    state.status === "sending" ||
+    request.responseCapability === "not_resumable";
   return (
     <Card>
-      <Text fontWeight="medium" color={theme.foreground}>
-        {question.question}
-      </Text>
-      {card.links?.map(({ label, url }) => (
-        <MessageMarkdown
-          key={url}
-          threadRef={threadRef}
-          text={`[${label.replace(/[[\]\\]/g, "\\$&")}](<${url.replace(/[<>]/g, encodeURIComponent)}>)`}
-        />
-      ))}
-      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-        {question.options.map(({ label }) => (
+      {request.questions.map((question) => {
+        const draft = action.drafts[question.id];
+        const custom = draft?.customAnswer ?? "";
+        const header = !card && question.header !== question.question ? question.header : "";
+        const multiline = question.initialAnswer !== undefined;
+        return (
+          <View key={question.id} layout={{ gap: 6 }}>
+            {header ? <Text color={theme.secondary}>{header}</Text> : null}
+            <Text color={theme.foreground}>{question.question}</Text>
+            {card?.links?.map(({ label, url }) => (
+              <MessageMarkdown
+                key={url}
+                threadRef={threadRef}
+                text={`[${label.replace(/[[\]\\]/g, "\\$&")}](<${url.replace(/[<>]/g, encodeURIComponent)}>)`}
+              />
+            ))}
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+              {question.options.map(({ label, value = label, description, preview }) => {
+                const selected = isPendingUserInputOptionSelected(question, draft, value);
+                const title =
+                  label === card?.recommended ? m(msg`${{ option: label }} (recommended)`) : label;
+                return (
+                  <View key={value} layout={{ gap: 6 }}>
+                    <Button
+                      compact
+                      tone={selected || label === card?.recommended ? "primary" : "secondary"}
+                      label={selected ? `✓ ${title}` : title}
+                      disabled={disabled}
+                      onPress={() => void action.choose(question, value)}
+                    />
+                    {description && description !== label ? (
+                      <Text color={theme.secondary}>{description}</Text>
+                    ) : null}
+                    {preview ? <Text color={theme.secondary}>{preview}</Text> : null}
+                  </View>
+                );
+              })}
+            </View>
+            {question.allowCustomAnswer !== false ? (
+              <View
+                layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}
+              >
+                <TextInput
+                  key={multiline ? "multiline" : "single"}
+                  ref={(input) => input?.setText(custom)}
+                  onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
+                  multiline={multiline}
+                  defaultValue={custom}
+                  placeholder={m(msg("Custom answer"))}
+                  onTextChanged={(change) => action.edit(question, change.text)}
+                  layout={{
+                    flex: 1,
+                    minWidth: 120,
+                    height: multiline ? 96 : 44,
+                    borderWidth: 1,
+                    paddingLeft: 8,
+                    paddingRight: 8,
+                  }}
+                  style={{
+                    background: theme.inputBackground,
+                    borderColor: theme.inputBorder,
+                    cornerRadius: 8,
+                  }}
+                />
+                {action.direct ? (
+                  <Button
+                    compact
+                    label={m(msg("Send answer"))}
+                    disabled={disabled || !custom.trim()}
+                    onPress={() => void action.send()}
+                  />
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}>
+        {!action.direct ? (
           <Button
-            key={label}
             compact
-            tone={label === card.recommended ? "primary" : "secondary"}
-            label={label === card.recommended ? m(msg`${{ option: label }} (recommended)`) : label}
+            label={m(msg("Submit answers"))}
+            disabled={disabled || !action.answers}
+            onPress={() => void action.send()}
+          />
+        ) : null}
+        {request.dismissible ? (
+          <Button
+            compact
+            tone="text"
+            label={m(msg("Dismiss"))}
             disabled={disabled}
-            onPress={() => void send(label)}
+            onPress={() => void action.dismiss()}
           />
-        ))}
-        <Button
-          compact
-          tone="text"
-          disabled={disabled}
-          onPress={() => setCustom(custom === null ? "" : null)}
-          label={m(msg("Other…"))}
-        />
-        <Button
-          compact
-          tone="text"
-          disabled={disabled}
-          onPress={() => void send()}
-          label={m(msg("Dismiss"))}
-        />
+        ) : null}
       </View>
-      {custom !== null ? (
-        <>
-          <TextInput
-            defaultValue={custom}
-            placeholder={m(msg("Custom answer"))}
-            onTextChanged={(change) => setCustom(change.text)}
-            layout={{ height: 44, borderWidth: 1, paddingLeft: 8, paddingRight: 8 }}
-            style={{
-              background: theme.inputBackground,
-              borderColor: theme.inputBorder,
-              cornerRadius: 8,
-            }}
-          />
-          <Button
-            compact
-            disabled={disabled || !custom.trim()}
-            onPress={() => void send(custom.trim())}
-            label={m(msg("Send answer"))}
-          />
-        </>
+      {state.status === "failed" ? (
+        <Text color={theme.foreground}>{m(msg("Failed to submit user input."))}</Text>
       ) : null}
     </Card>
   );

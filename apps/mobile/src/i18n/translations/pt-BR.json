@@ -14342,7 +14342,6 @@
   "3f9f972921a304c0": "Aguardando CI",
   "5837c2b881a7ea69": "Próximas ações",
   "2a19390d9a37dec4": [["option"], " (recomendada)"],
-  "1794190073d02474": "Outra opção…",
   "3c6f974e1c974ded": "Resposta personalizada",
   "e72fde0355deef79": "Enviar resposta",
   "ba4268e3d2a7a9ad": "Novidades desde a última leitura",
@@ -15036,5 +15035,10 @@
     "Toque e segure um espaço vazio da Tela de Início, toque em Editar e depois em Adicionar Widget. Busque CCode e adicione Custom Widget. Depois, toque e segure o widget, toque em Editar Widget e escolha “",
     ["title"],
     "”."
-  ]
+  ],
+  "76761b7ac7ebd970": "Decisões",
+  "b81daff902d87761": "Pergunta anterior",
+  "cf08e690c050c0af": "Não foi possível enviar a resposta.",
+  "47707c446d5d4f6b": "Pular por enquanto",
+  "da0e7cbfee22caf0": "Nenhuma pergunta pendente."
 }

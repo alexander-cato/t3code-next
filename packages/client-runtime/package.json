@@ -628,6 +628,10 @@
       "types": "./src/state/pendingUserInput.ts",
       "default": "./src/state/pendingUserInput.ts"
     },
+    "./state/question-inbox": {
+      "types": "./src/state/questionInbox.ts",
+      "default": "./src/state/questionInbox.ts"
+    },
     "./state/thread-requests": {
       "types": "./src/state/threadRequests.ts",
       "default": "./src/state/threadRequests.ts"
