@@ -1501,8 +1501,7 @@ it.effect("the lead's snooze expiry wakes a queue with no other workers or event
       yield* TestClock.adjust("2 minutes");
       expect(yield* Queue.size(started)).toBe(0);
       yield* TestClock.adjust("1 minute");
-      expect(yield* Queue.size(started)).toBe(1);
-      expect((yield* Queue.take(started)).threadId).toBe(ann);
+      expect(yield* Queue.takeAll(started)).toMatchObject([{ threadId: ann }]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );
