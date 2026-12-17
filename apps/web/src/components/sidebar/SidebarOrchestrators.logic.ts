@@ -5,12 +5,11 @@ import {
   type ProjectRowStatus,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { OrchestratorAgent, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import type { OrchestratorProject } from "../../orchestratorProjects";
 
 export const ORCHESTRATOR_PROJECT_COUNT = 8;
-export const ORCHESTRATOR_AGENT_PREVIEW_COUNT = 8;
 
 const PRESSING_CHAT_STATES = ["needs-you", "failed", "working"] as const;
 
@@ -25,10 +24,6 @@ export interface SidebarOrchestratorRow extends OrchestratorProject {
   readonly threadRef: ScopedThreadRef | null;
   readonly status: OrchestratorRowStatus | null;
   readonly hasOpenAgents: boolean;
-  readonly expanded: boolean;
-  /** Open attached chats eligible for a row under this orchestrator. */
-  readonly agents: ReadonlyArray<OrchestratorAgent>;
-  readonly listedAgents: ReadonlyArray<OrchestratorAgent>;
 }
 
 export function isOrchestratorRowOpen(
@@ -40,6 +35,7 @@ export function isOrchestratorRowOpen(
   return (
     row.orchestrator?.agents.some(
       (agent) =>
+        agent.addedBy === "orchestrator" &&
         scopedThreadKey(scopeThreadRef(row.ref.environmentId, agent.threadId)) === openThreadKey,
     ) ?? false
   );
@@ -82,69 +78,45 @@ export function arrangeSidebarOrchestrators(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   /** By `threadKey`: threads the tag filter hides, and snoozed ones, which have their own shelf. */
   readonly hiddenThreadKeys: ReadonlySet<string>;
-  /** By `scopedThreadKey`: chats already in the Pinned section. */
-  readonly pinnedThreadKeys: ReadonlySet<string>;
-  readonly expandedKeys: ReadonlyArray<string>;
   readonly showAll: boolean;
   readonly openThreadKey: string | null;
 }): {
   readonly shelves: ReturnType<typeof projectShelves<SidebarOrchestratorRow>>;
-  /** Rows for the compact sidebar strip (only active orchestrators or scoped projects). */
+  /** Project rows in the displayed status shelves. */
   readonly rows: ReadonlyArray<SidebarOrchestratorRow>;
-  /** Every orchestrator-capable project row, for the project picker. */
+  /** All workspace rows for picker actions. */
   readonly allRows: ReadonlyArray<SidebarOrchestratorRow>;
   /** Active rows the short list leaves out, whether or not it is showing all. */
   readonly moreCount: number;
   /** Chats that need the user across active rows, the left out rows' included. */
   readonly needsYouCount: number;
 } {
-  const isOpen = (ref: ScopedThreadRef) => scopedThreadKey(ref) === input.openThreadKey;
   const allRows = input.projects.map((project): SidebarOrchestratorRow => {
     const { environmentId } = project.ref;
-    const agentRef = (agent: OrchestratorAgent) => scopeThreadRef(environmentId, agent.threadId);
-    const openAgents = (project.orchestrator?.agents ?? []).filter(
-      (agent) => !agent.settled && !input.hiddenThreadKeys.has(threadKey(agentRef(agent))),
-    );
-    const agents = openAgents.filter(
-      (agent) =>
-        agent.addedBy !== "orchestrator" &&
-        !input.pinnedThreadKeys.has(scopedThreadKey(agentRef(agent))),
-    );
-    const expanded = input.expandedKeys.includes(project.key);
+    const hasOpenAgents =
+      project.orchestrator?.agents.some(
+        (agent) =>
+          !agent.settled &&
+          !input.hiddenThreadKeys.has(threadKey({ environmentId, threadId: agent.threadId })),
+      ) ?? false;
     const threadRef =
       project.orchestrator && scopeThreadRef(environmentId, project.orchestrator.threadId);
     return {
       ...project,
       threadRef,
       status: input.statusOf(project),
-      hasOpenAgents: openAgents.length > 0,
-      expanded,
-      agents,
-      // The open attached chat stays listed, however far down or folded away it is.
-      listedAgents: agents.filter(
-        (agent, index) =>
-          (expanded && index < ORCHESTRATOR_AGENT_PREVIEW_COUNT) || isOpen(agentRef(agent)),
-      ),
+      hasOpenAgents,
     };
   });
   const scoped = allRows.filter(({ key }) => input.scopedProjectKeys?.has(key) !== false);
-  // Only show projects that actually have an active orchestrator chat, active/waiting agents,
-  // an open orchestrator/agent thread, or are explicitly scoped by the project filter.
-  const active = scoped.filter(
-    (row) =>
-      row.orchestrator !== null ||
-      row.hasOpenAgents ||
-      isOrchestratorRowOpen(row, input.openThreadKey) ||
-      (input.scopedProjectKeys !== null && input.scopedProjectKeys.has(row.key)),
-  );
   let quietCount = 0;
-  const short = active.filter(
+  const short = scoped.filter(
     (row) =>
       projectShelf(row.status?.kind) !== "projects" ||
       ++quietCount <= ORCHESTRATOR_PROJECT_COUNT ||
       isOrchestratorRowOpen(row, input.openThreadKey),
   );
-  const shelves = projectShelves(input.showAll ? active : short, ({ status }) => ({
+  const shelves = projectShelves(input.showAll ? scoped : short, ({ status }) => ({
     shelf: projectShelf(status?.kind),
     completedAt: status?.kind === "inbox" ? status.completedAt : undefined,
   }));
@@ -152,8 +124,8 @@ export function arrangeSidebarOrchestrators(input: {
     shelves,
     rows: shelves.flatMap(({ rows }) => rows),
     allRows,
-    moreCount: active.length - short.length,
-    needsYouCount: active.reduce(
+    moreCount: scoped.length - short.length,
+    needsYouCount: scoped.reduce(
       (total, { status }) => total + (status?.kind === "needs-you" ? status.count : 0),
       0,
     ),
@@ -164,14 +136,5 @@ export function arrangeSidebarOrchestrators(input: {
 export function sidebarOrchestratorThreadKeys(
   rows: ReadonlyArray<SidebarOrchestratorRow>,
 ): ReadonlyArray<string> {
-  return rows.flatMap((row) =>
-    row.threadRef === null
-      ? []
-      : [
-          scopedThreadKey(row.threadRef),
-          ...row.listedAgents.map((agent) =>
-            scopedThreadKey(scopeThreadRef(row.ref.environmentId, agent.threadId)),
-          ),
-        ],
-  );
+  return rows.flatMap((row) => (row.threadRef === null ? [] : [scopedThreadKey(row.threadRef)]));
 }
