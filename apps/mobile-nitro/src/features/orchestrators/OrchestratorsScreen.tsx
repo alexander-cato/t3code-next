@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   matchesOrchestratorWork,
@@ -56,6 +56,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
+  environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads.ts";
@@ -252,6 +253,9 @@ function Note({ text }: { readonly text: string }) {
 
 function Work({ thread }: { readonly thread: ScopedThreadRef }) {
   const m = useMessages();
+  const [showActivity, setShowActivity] = useAtom(
+    environmentThreadDetails.showOrchestratorActivityAtom(thread),
+  );
   const { environmentId, threadId } = thread;
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const work = useAtomValue(orchestrators.workAtom(thread, canWrite));
@@ -300,18 +304,30 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
       <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
     );
   const tabs = (
-    <SegmentedControl
-      options={ORCHESTRATOR_WORK_SECTIONS.map((key) => ({
-        value: key,
-        label: m(ORCHESTRATOR_WORK_LABELS[key]),
-      }))}
-      selected={section}
-      onSelect={(value) => {
-        setSearch("");
-        setSection(value);
-      }}
-      compact
-    />
+    <>
+      <SegmentedControl
+        options={ORCHESTRATOR_WORK_SECTIONS.map((key) => ({
+          value: key,
+          label: m(ORCHESTRATOR_WORK_LABELS[key]),
+        }))}
+        selected={section}
+        onSelect={(value) => {
+          setSearch("");
+          setSection(value);
+        }}
+        compact
+      />
+      <Button
+        tone="text"
+        label={
+          showActivity ? m(msg("Hide background activity")) : m(msg("Show background activity"))
+        }
+        onPress={() => {
+          setShowActivity(!showActivity);
+          navigation.goBack();
+        }}
+      />
+    </>
   );
   return (
     <>

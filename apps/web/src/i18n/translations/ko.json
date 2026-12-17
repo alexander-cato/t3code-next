@@ -23373,12 +23373,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "VM 유지",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "VM 유지",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -23648,5 +23648,40 @@
   "5ab64f8f5ef464a3": "작업 검색",
   "7396d44bd1e6a2d7": "검색 지우기",
   "726238e4463d9d75": "아직 작업이 없습니다.",
-  "e4a8231595b1df3b": "근거"
+  "e4a8231595b1df3b": "근거",
+  "380d0e68bf5b2bb7": ["임시 · ", ["time"], " 이후 사용이 끝나면 정리"],
+  "ef1265feed401740": [
+    "CCode는 사용하지 않거나 반환한 복사본을 ",
+    ["hours"],
+    "시간 후에 삭제합니다. 파일을 보관하려면 ‘VM 유지’를 선택하세요."
+  ],
+  "04174fb5b634eeee": [
+    "이전 파일과 설정이 있는 ",
+    ["name"],
+    "을(를) 다시 사용할까요? 격리 테스트나 첫 실행 테스트에는 새 복사본을 만드세요."
+  ],
+  "4ea2008cc469f2c8": "VM 다시 사용",
+  "5f6412f745f17956": "새 복사본 만들기",
+  "50faed2ee9b10258": "정리할 수 있도록 해제",
+  "6c4ff8bb37ba5229": "거절하고 보내기",
+  "1a29b435526393b6": "보내면 대기 중인 요청이 거절됩니다.",
+  "96cb1de72813b3bb": "중단하고 보내기",
+  "38520b8d613c17f4": "지금 보내면 현재 턴이 중단됩니다.",
+  "f87b838ae2b43f05": "보내기(중단될 수 있음)",
+  "c17ffd6f7f004fb1": "지금 보내면 현재 턴이 중단될 수 있습니다.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + 클릭 또는 ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + 클릭)"],
+  "c747a404bf967a16": "메시지를 보내기 위해 중단됨",
+  "df424c8358afd852": "읽기 대기 중",
+  "7d28294d1c92c2d8": "백그라운드 활동 숨기기",
+  "71c9074d8c980c92": "백그라운드 활동 표시"
 }

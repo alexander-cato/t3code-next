@@ -21,12 +21,19 @@ export function isVirtualMachineOpeningLocally(threadRef: ScopedThreadRef, name:
 }
 
 // A tab the user opens or restores starts its VM. A remount over a closed session leaves it closed.
-const openRequests = new Set<string>();
+const openRequests = new Map<string, { readonly reuseIdentity?: string }>();
 
-export function requestVirtualMachineOpen(threadRef: ScopedThreadRef, name: string) {
-  openRequests.add(pendingKey(threadRef, name));
+export function requestVirtualMachineOpen(
+  threadRef: ScopedThreadRef,
+  name: string,
+  reuseIdentity?: string,
+) {
+  openRequests.set(pendingKey(threadRef, name), reuseIdentity ? { reuseIdentity } : {});
 }
 
 export function takeVirtualMachineOpen(threadRef: ScopedThreadRef, name: string) {
-  return openRequests.delete(pendingKey(threadRef, name));
+  const key = pendingKey(threadRef, name);
+  const request = openRequests.get(key);
+  openRequests.delete(key);
+  return request;
 }

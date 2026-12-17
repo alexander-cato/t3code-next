@@ -22971,12 +22971,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "保留虚拟机",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "保留虚拟机",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -23246,5 +23246,40 @@
   "5ab64f8f5ef464a3": "搜索任务",
   "7396d44bd1e6a2d7": "清除搜索",
   "726238e4463d9d75": "暂无任务。",
-  "e4a8231595b1df3b": "验证记录"
+  "e4a8231595b1df3b": "验证记录",
+  "380d0e68bf5b2bb7": ["临时 · 在 ", ["time"], " 之后释放时清理"],
+  "ef1265feed401740": [
+    "CCode 会在 ",
+    ["hours"],
+    " 小时后删除未使用或已释放的副本。选择“保留虚拟机”以保存文件。"
+  ],
+  "04174fb5b634eeee": [
+    "要复用 ",
+    ["name"],
+    " 及其之前的文件和设置吗？如需隔离测试或测试首次运行，请创建干净的副本。"
+  ],
+  "4ea2008cc469f2c8": "复用虚拟机",
+  "5f6412f745f17956": "创建干净副本",
+  "50faed2ee9b10258": "释放以便清理",
+  "6c4ff8bb37ba5229": "拒绝并发送",
+  "1a29b435526393b6": "发送消息将拒绝待处理的请求。",
+  "96cb1de72813b3bb": "中断并发送",
+  "38520b8d613c17f4": "立即发送会中断当前轮次。",
+  "f87b838ae2b43f05": "发送（可能中断）",
+  "c17ffd6f7f004fb1": "立即发送可能会中断当前轮次。",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (按住 ",
+    ["modifier"],
+    " 点击或按 ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (按住 ", ["modifier"], " 点击)"],
+  "c747a404bf967a16": "已中断以发送消息",
+  "df424c8358afd852": "等待读取",
+  "7d28294d1c92c2d8": "隐藏后台活动",
+  "71c9074d8c980c92": "显示后台活动"
 }

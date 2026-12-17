@@ -14386,5 +14386,14 @@
       }
     ]
   ],
-  "db6e0c7c9317f35e": "No matching chats"
+  "db6e0c7c9317f35e": "No matching chats",
+  "7d28294d1c92c2d8": "Hide background activity",
+  "71c9074d8c980c92": "Show background activity",
+  "df424c8358afd852": "Waiting to be read",
+  "6c4ff8bb37ba5229": "Decline and send",
+  "1a29b435526393b6": "Sending declines the pending request.",
+  "96cb1de72813b3bb": "Interrupt and send",
+  "38520b8d613c17f4": "Sending now interrupts the current turn.",
+  "f87b838ae2b43f05": "Send (may interrupt)",
+  "c17ffd6f7f004fb1": "Sending now may interrupt the current turn."
 }

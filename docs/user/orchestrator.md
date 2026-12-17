@@ -27,11 +27,15 @@ Answer the orchestrator’s questions above the message box. Use the arrows to s
 
 Even when the orchestrator is idle, **Agents** above the message box shows work in progress, including pending CI checks. Scroll through the list to open any active chat. Open **Chats** in the project panel to manage agents and their queue.
 
+The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation.
+
 ## Direct the work
 
 Tell the global orchestrator which projects need to work together. It hands each part to that project’s lead. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
 
-You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. Your chat’s steer or queue setting and the provider’s ability to steer still apply. Agent reports are grouped while the lead is busy. In a Git project, agents normally get their own worktrees from the default branch.
+You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. In a Git project, agents normally get their own worktrees from the default branch.
+
+**Send** passes a message to the lead during its current turn when the provider supports it. If sending could interrupt the turn or decline a pending request, the composer warns you. **Queue** saves the message for the next turn. Your chat’s steer or queue setting still controls the default. Once the lead reads a follow-up, it looks like any other message.
 
 Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 

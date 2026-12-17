@@ -24614,12 +24614,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "Manter VM",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "Manter VM",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -24891,5 +24891,40 @@
   "5ab64f8f5ef464a3": "Buscar tarefas",
   "7396d44bd1e6a2d7": "Limpar busca",
   "726238e4463d9d75": "Ainda não há tarefas.",
-  "e4a8231595b1df3b": "Evidências"
+  "e4a8231595b1df3b": "Evidências",
+  "380d0e68bf5b2bb7": ["Temporária · Limpeza após ", ["time"], " quando liberada"],
+  "ef1265feed401740": [
+    "O CCode exclui cópias não usadas ou liberadas após ",
+    ["hours"],
+    " horas. Escolha “Manter VM” para preservar seus arquivos."
+  ],
+  "04174fb5b634eeee": [
+    "Reutilizar ",
+    ["name"],
+    " com os arquivos e as configurações anteriores? Crie uma cópia limpa para testes isolados ou de primeira execução."
+  ],
+  "4ea2008cc469f2c8": "Reutilizar VM",
+  "5f6412f745f17956": "Criar cópia limpa",
+  "50faed2ee9b10258": "Liberar para limpeza",
+  "6c4ff8bb37ba5229": "Recusar e enviar",
+  "1a29b435526393b6": "O envio recusará a solicitação pendente.",
+  "96cb1de72813b3bb": "Interromper e enviar",
+  "38520b8d613c17f4": "Enviar agora interromperá o turno atual.",
+  "f87b838ae2b43f05": "Enviar (pode interromper)",
+  "c17ffd6f7f004fb1": "Enviar agora pode interromper o turno atual.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + clique ou ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + clique)"],
+  "c747a404bf967a16": "Turno interrompido para enviar uma mensagem",
+  "df424c8358afd852": "Aguardando leitura",
+  "7d28294d1c92c2d8": "Ocultar atividade em segundo plano",
+  "71c9074d8c980c92": "Mostrar atividade em segundo plano"
 }

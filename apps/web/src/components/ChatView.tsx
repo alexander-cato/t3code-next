@@ -1091,6 +1091,11 @@ export default function ChatView(props: ChatViewProps) {
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
+  const backgroundRunId = useAtomValue(
+    environmentThreadDetails.backgroundRunIdAtom(routeThreadDetailRef),
+  );
+  const backgroundReport = backgroundRunId !== null && activeActivityRun?.runId === backgroundRunId;
+  const conversationRun = backgroundReport ? null : activeActivityRun;
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
   const hasHeldQueuedRuns =
     isServerThread &&
@@ -2502,6 +2507,8 @@ export default function ChatView(props: ChatViewProps) {
       )
     : linkedThreadPullRequestKey;
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
+  const conversationRunningTurnId =
+    activeRunningTurnId === backgroundRunId ? null : activeRunningTurnId;
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
@@ -2630,8 +2637,8 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread,
     serverProjection,
     threadStatus,
-    activeActivityRun,
-    activeRunningTurnId,
+    activeActivityRun: conversationRun,
+    activeRunningTurnId: conversationRunningTurnId,
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
@@ -4399,9 +4406,9 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking}
+                  isWorking={isWorking && !backgroundReport}
                   runlessWorkActive={runlessWorkStartedAt !== null}
-                  isCompacting={isCompacting}
+                  isCompacting={isCompacting && !backgroundReport}
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
@@ -4414,7 +4421,7 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingRequestId={
                     activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
                   }
-                  activeTurnStartedAt={activeWorkStartedAt}
+                  activeTurnStartedAt={backgroundReport ? null : activeWorkStartedAt}
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg
                       ? messages(providerStartingRun.providerStartingLabelMsg)
@@ -4447,13 +4454,13 @@ export default function ChatView(props: ChatViewProps) {
                       ? undefined
                       : promptCacheReadoutsByRun(serverProjection)
                   }
-                  latestRun={activeActivityRun}
-                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  latestRun={conversationRun}
+                  announcedRun={announcedRun(conversationRun, serverProjection?.runs ?? [])}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,
                   )}
-                  runningRunId={activeRunningTurnId}
+                  runningRunId={conversationRunningTurnId}
                   turnDiffSummaries={turnDiffSummaries}
                   activeThreadEnvironmentId={
                     displayedThreadRef?.environmentId ?? activeThread.environmentId

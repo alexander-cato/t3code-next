@@ -24559,5 +24559,40 @@
   "5ab64f8f5ef464a3": "Search tasks",
   "7396d44bd1e6a2d7": "Clear search",
   "726238e4463d9d75": "No tasks yet.",
-  "e4a8231595b1df3b": "Evidence"
+  "e4a8231595b1df3b": "Evidence",
+  "380d0e68bf5b2bb7": ["Temporary · Cleanup after ", ["time"], " when released"],
+  "ef1265feed401740": [
+    "CCode deletes unused or released copies after ",
+    ["hours"],
+    " hours. Choose Keep VM to save your files."
+  ],
+  "04174fb5b634eeee": [
+    "Reuse ",
+    ["name"],
+    " with its previous files and settings? Create a clean copy for isolation or first-run tests."
+  ],
+  "4ea2008cc469f2c8": "Reuse VM",
+  "5f6412f745f17956": "Create clean copy",
+  "50faed2ee9b10258": "Release for cleanup",
+  "6c4ff8bb37ba5229": "Decline and send",
+  "1a29b435526393b6": "Sending declines the pending request.",
+  "96cb1de72813b3bb": "Interrupt and send",
+  "38520b8d613c17f4": "Sending now interrupts the current turn.",
+  "f87b838ae2b43f05": "Send (may interrupt)",
+  "c17ffd6f7f004fb1": "Sending now may interrupt the current turn.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    "-click or ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], "-click)"],
+  "c747a404bf967a16": "Interrupted to send a message",
+  "df424c8358afd852": "Waiting to be read",
+  "7d28294d1c92c2d8": "Hide background activity",
+  "71c9074d8c980c92": "Show background activity"
 }

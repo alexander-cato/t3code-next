@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -70,7 +70,11 @@ import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { orchestratorRequestRowsAtom, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  orchestratorRequestRowsAtom,
+  threadEnvironment,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useReturnToThread } from "../threads/thread-inspector-navigation";
@@ -329,6 +333,9 @@ function WorkRows({
   const m = useMessages();
   const returnToThread = useReturnToThread();
   const { environmentId, projectId, threadId } = orchestrator;
+  const [showActivity, setShowActivity] = useAtom(
+    environmentThreadDetails.showOrchestratorActivityAtom(orchestrator),
+  );
   const global = isGlobalOrchestratorThreadId(threadId);
   const { ownerByThreadKey, globalByEnvironmentId } = useOrchestratorArrangement();
   const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
@@ -542,6 +549,15 @@ function WorkRows({
           <ListActionRow label={gt`Retry`} onPress={pages.refresh} />
         </ListSection>
       ) : null}
+      <ListSection>
+        <ListActionRow
+          label={showActivity ? gt`Hide background activity` : gt`Show background activity`}
+          onPress={() => {
+            setShowActivity(!showActivity);
+            returnToThread({ environmentId, threadId });
+          }}
+        />
+      </ListSection>
     </>
   );
 }

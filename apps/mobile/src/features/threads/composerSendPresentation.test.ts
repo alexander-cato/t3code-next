@@ -24,4 +24,20 @@ describe("resolveComposerSendPresentation", () => {
     expect(presentation.alternate).toBeNull();
     expect(presentation.offersFollowUpChoice).toBe(false);
   });
+
+  it("keeps Queue as a choice on a restart, but never offers it for an approval redirect", () => {
+    const running = { ...idle, running: true, canSteer: true, followUpBehavior: "steer" } as const;
+    expect(
+      resolveComposerSendPresentation({
+        ...running,
+        leadAction: { label: "Interrupt and send", warning: "Interrupts" },
+      }),
+    ).toMatchObject({ label: "Interrupt and send", alternate: "queue" });
+    expect(
+      resolveComposerSendPresentation({
+        ...running,
+        leadAction: { label: "Decline and send", warning: "Declines", declinesApproval: true },
+      }),
+    ).toMatchObject({ label: "Decline and send", alternate: null, offersFollowUpChoice: false });
+  });
 });

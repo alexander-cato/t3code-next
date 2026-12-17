@@ -7,6 +7,8 @@ import {
   MessageId,
   NodeId,
   RunId,
+  RuntimeRequestId,
+  ThreadId,
   TurnItemId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
@@ -420,6 +422,126 @@ describe("derived thread state through a streamed message", () => {
     checkpointId: null,
     contextHandoffId: null,
   };
+  it("keeps an agent report out of chat without losing a question, a result or a user joining the run", () => {
+    const threadId = ThreadId.make("orchestrator:maple");
+    const news = MessageId.make("message:orchestrator-news:build");
+    const item = { ...assistant, runId, threadId };
+    const notice = {
+      ...item,
+      id: TurnItemId.make("notice"),
+      type: "notification",
+      source: { kind: "subagent" },
+      summary: "Build finished",
+      outcome: "completed",
+    } as const;
+    const progress = {
+      ...item,
+      phase: "commentary",
+      status: "completed",
+      streaming: false,
+    } as const;
+    const check = {
+      ...item,
+      id: TurnItemId.make("check"),
+      type: "dynamic_tool",
+      toolName: "read_file",
+      input: { path: "checks.md" },
+    } as const;
+    const decision = {
+      ...item,
+      id: TurnItemId.make("decision"),
+      type: "user_input_request",
+      requestId: RuntimeRequestId.make("confirm-build"),
+      questions: [{ id: "build", header: "Build", question: "Install this build?", options: [] }],
+    } as const;
+    const final = {
+      ...progress,
+      id: TurnItemId.make("final"),
+      phase: "final_answer",
+      text: "",
+    } as const;
+    const question = {
+      ...item,
+      ...queuedMessage,
+      id: TurnItemId.make("question"),
+      messageId: MessageId.make("question"),
+      type: "user_message",
+      inputIntent: "steer",
+      runId,
+      threadId,
+    } as const;
+    const state = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
+    const details = createEnvironmentThreadDetailAtoms(() => state);
+    const target = { ...ref, threadId };
+    const timeline = details.timelineVisibleTurnItemsAtom(target);
+    const registry = AtomRegistry.make();
+    registry.mount(timeline);
+    const sent = {
+      ...queuedMessage,
+      threadId,
+      runId,
+      senderThreadId: v2ThreadId,
+      createdBy: "agent",
+      creationSource: "mcp",
+    } as const;
+    const show = (status: "running" | "completed", ...items: OrchestrationV2TurnItem[]) => {
+      const userMessageId = items[0]?.type === "user_message" ? items[0].messageId : news;
+      const projection = {
+        ...v2Projection,
+        thread: { ...v2Projection.thread, id: threadId },
+        messages: userMessageId === news ? [] : [sent],
+        runs: [{ ...queuedRun, id: runId, threadId, userMessageId, status }],
+        turnItems: items,
+        visibleTurnItems: items.map((entry, position) => ({
+          visibility: "local" as const,
+          sourceThreadId: threadId,
+          sourceItemId: entry.id,
+          item: { ...entry, ordinal: position },
+          position,
+        })),
+      };
+      registry.set(
+        state,
+        AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+      );
+      return registry.get(timeline).map(({ item }) => item.id);
+    };
+    expect(show("running", notice, item)).toEqual([]);
+    expect(registry.get(details.backgroundRunIdAtom(target))).toBe(runId);
+    expect(registry.get(details.streamingAssistantAtom(target))).toBeNull();
+    registry.set(details.showOrchestratorActivityAtom(target), true);
+    expect(registry.get(timeline)).toHaveLength(2);
+    registry.set(details.showOrchestratorActivityAtom(target), false);
+    const sourceQuestion = { threadId: v2ThreadId, requestId: decision.requestId };
+    expect(show("completed", { ...notice, outcome: "failed" }, progress)).toEqual([notice.id]);
+    expect(show("completed", { ...notice, sourceQuestion }, progress)).toEqual([notice.id]);
+    expect(show("running", notice, progress, check, decision)).toEqual([decision.id]);
+    expect(show("running", notice, { ...progress, delivery: "async" })).toEqual([progress.id]);
+    expect(show("completed", notice, progress, check, final)).toEqual([]);
+    const unphased = { ...item, streaming: false };
+    expect(show("completed", notice, unphased, check)).toEqual([]);
+    expect(show("completed", notice, check, unphased)).toEqual([unphased.id]);
+    const answer = { ...final, text: "Build 72" };
+    expect(show("completed", notice, progress, answer)).toEqual([answer.id]);
+    const previous = { ...answer, id: TurnItemId.make("previous"), runId: RunId.make("direct") };
+    expect(show("completed", previous, notice, answer)).toEqual([previous.id, answer.id]);
+    expect(show("running", notice, progress, question, answer)).toEqual([question.id, answer.id]);
+    expect(registry.get(details.backgroundRunIdAtom(target))).toBeNull();
+    const relay = { ...question, ...sent, id: TurnItemId.make("relay"), messageId: sent.id };
+    expect(show("completed", relay, progress, check)).toEqual([]);
+    const proof = {
+      type: "image",
+      id: "proof",
+      name: "proof.png",
+      mimeType: "image/png",
+      sizeBytes: 64,
+    } as const;
+    expect(show("completed", { ...relay, attachments: [proof] }, progress, check)).toEqual([
+      relay.id,
+    ]);
+    expect(show("completed", question, relay, answer)).toEqual([question.id, answer.id]);
+    registry.dispose();
+  });
   const checkpoint = (ordinal: number): OrchestrationV2Checkpoint => ({
     id: CheckpointId.make(`checkpoint-${ordinal}`),
     threadId: v2ThreadId,

@@ -236,6 +236,25 @@ describe("resolveThreadListV2Status", () => {
     },
   );
 
+  it("keeps lead reports quiet without clearing a worker's unread badge or a manual mark", () => {
+    const raw = makeRawThreadShell({
+      latestRunId: RunId.make("run-report"),
+      status: "completed",
+      quietCompletion: true,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-06-02T00:00:00.000Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+    });
+    expect(threadHasUnseenCompletion(presentThreadShell(environmentId, raw))).toBe(true);
+    const lead = presentThreadShell(environmentId, {
+      ...raw,
+      id: ThreadId.make("orchestrator:maple"),
+    });
+    expect(threadHasUnseenCompletion(lead)).toBe(false);
+    expect(threadHasUnseenCompletion({ ...lead, lastVisitedAt: "2026-06-01T23:59:59.999Z" })).toBe(
+      true,
+    );
+  });
+
   it.each(["interrupted", "cancelled"] as const)(
     "does not present a %s run as an unseen completion",
     (status) => {

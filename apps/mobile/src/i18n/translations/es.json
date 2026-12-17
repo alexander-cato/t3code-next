@@ -14623,5 +14623,14 @@
       }
     ]
   ],
-  "db6e0c7c9317f35e": "No hay chats que coincidan"
+  "db6e0c7c9317f35e": "No hay chats que coincidan",
+  "7d28294d1c92c2d8": "Ocultar actividad en segundo plano",
+  "71c9074d8c980c92": "Mostrar actividad en segundo plano",
+  "df424c8358afd852": "Pendiente de lectura",
+  "6c4ff8bb37ba5229": "Rechazar y enviar",
+  "1a29b435526393b6": "Al enviar se rechazará la solicitud pendiente.",
+  "96cb1de72813b3bb": "Interrumpir y enviar",
+  "38520b8d613c17f4": "Si envías ahora, se interrumpirá el turno actual.",
+  "f87b838ae2b43f05": "Enviar (puede interrumpir)",
+  "c17ffd6f7f004fb1": "Si envías ahora, podrías interrumpir el turno actual."
 }

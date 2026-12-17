@@ -41,7 +41,7 @@ const done = Schema.Struct({ message: Schema.String });
 
 const create = Tool.make("vm_create", {
   description:
-    "Create and boot a local macOS VM with Cua desktop control. Uses one of two slots. Clone with from or download Tahoe with Command Line Tools (~60 GB, slow). For macOS 27 use a fully shut down base without saved memory. Returns immediately. Check device_list for progress or failure.",
+    "Request a macOS VM. For copies (from), omit mode for same-thread reuse even for disposable tests. Fully shut down macOS 27 bases. Without from installs Tahoe (~60 GB, kept). Check device_list.",
   parameters: VirtualMachineCreateInput,
   success: done,
   failure,
@@ -51,7 +51,7 @@ const create = Tool.make("vm_create", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const remove = Tool.make("vm_delete", {
   description:
-    "Permanently delete a managed VM and its files only on user request. First suspend with device_close shutdown:true.",
+    "Delete a managed VM and its files only on user request. First device_close with its exact virtualMachine name and shutdown=true.",
   parameters: VirtualMachineTarget,
   success: done,
   failure,

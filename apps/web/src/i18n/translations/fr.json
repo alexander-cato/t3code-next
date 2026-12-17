@@ -24727,12 +24727,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "Conserver la VM",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "Conserver la VM",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -25004,5 +25004,40 @@
   "5ab64f8f5ef464a3": "Rechercher des tâches",
   "7396d44bd1e6a2d7": "Effacer la recherche",
   "726238e4463d9d75": "Aucune tâche pour le moment.",
-  "e4a8231595b1df3b": "Justificatifs"
+  "e4a8231595b1df3b": "Justificatifs",
+  "380d0e68bf5b2bb7": ["Temporaire · Nettoyage après ", ["time"], " une fois libérée"],
+  "ef1265feed401740": [
+    "CCode supprime les copies inutilisées ou libérées après ",
+    ["hours"],
+    " heures. Choisissez « Conserver la VM » pour garder vos fichiers."
+  ],
+  "04174fb5b634eeee": [
+    "Réutiliser ",
+    ["name"],
+    " avec ses anciens fichiers et réglages ? Créez une copie vierge pour les tests isolés ou de premier lancement."
+  ],
+  "4ea2008cc469f2c8": "Réutiliser la VM",
+  "5f6412f745f17956": "Créer une copie vierge",
+  "50faed2ee9b10258": "Libérer pour le nettoyage",
+  "6c4ff8bb37ba5229": "Refuser et envoyer",
+  "1a29b435526393b6": "L’envoi refusera la demande en attente.",
+  "96cb1de72813b3bb": "Interrompre et envoyer",
+  "38520b8d613c17f4": "Envoyer maintenant interrompra le tour en cours.",
+  "f87b838ae2b43f05": "Envoyer (interruption possible)",
+  "c17ffd6f7f004fb1": "Envoyer maintenant risque d’interrompre le tour en cours.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + clic ou ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + clic)"],
+  "c747a404bf967a16": "Tour interrompu pour envoyer un message",
+  "df424c8358afd852": "En attente de lecture",
+  "7d28294d1c92c2d8": "Masquer l’activité en arrière-plan",
+  "71c9074d8c980c92": "Afficher l’activité en arrière-plan"
 }

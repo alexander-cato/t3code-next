@@ -14650,5 +14650,14 @@
       }
     ]
   ],
-  "db6e0c7c9317f35e": "Keine passenden Chats"
+  "db6e0c7c9317f35e": "Keine passenden Chats",
+  "7d28294d1c92c2d8": "Hintergrundaktivität ausblenden",
+  "71c9074d8c980c92": "Hintergrundaktivität anzeigen",
+  "df424c8358afd852": "Noch nicht gelesen",
+  "6c4ff8bb37ba5229": "Ablehnen und senden",
+  "1a29b435526393b6": "Beim Senden wird die offene Anfrage abgelehnt.",
+  "96cb1de72813b3bb": "Unterbrechen und senden",
+  "38520b8d613c17f4": "Wenn du jetzt sendest, wird der laufende Schritt unterbrochen.",
+  "f87b838ae2b43f05": "Senden (evtl. Unterbrechung)",
+  "c17ffd6f7f004fb1": "Wenn du jetzt sendest, wird der laufende Schritt möglicherweise unterbrochen."
 }

@@ -263,6 +263,16 @@ const make = Effect.gen(function* () {
         for (const holder of busy) owners.add(holder);
         continue;
       }
+      if (
+        resource.kind === "vm" &&
+        resource.target &&
+        !(yield* (yield* Vms.VirtualMachineService).reserve(
+          resource.target,
+          owner.id,
+          now + LEASE_MS,
+        ))
+      )
+        continue;
       const lease = {
         ...(existing?.lease ?? {
           ...resource,
