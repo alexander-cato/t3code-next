@@ -520,6 +520,10 @@ import {
   OrchestratorError,
   OrchestratorFileContent,
   OrchestratorList,
+  OrchestratorHistory,
+  OrchestratorHistoryInput,
+  ProjectTaskPage,
+  ProjectTasksInput,
   OrchestratorOpenInput,
   OrchestratorOpenResult,
   OrchestratorReadFileInput,
@@ -820,6 +824,8 @@ export const WS_METHODS = {
 
   orchestratorsSubscribe: "orchestrators.subscribe",
   orchestratorsOpen: "orchestrators.open",
+  orchestratorsHistory: "orchestrators.history",
+  orchestratorsProjectTasks: "orchestrators.projectTasks",
   orchestratorsBrief: "orchestrators.brief",
   orchestratorsSetAgent: "orchestrators.setAgent",
   orchestratorsSetAgentLimit: "orchestrators.setAgentLimit",
@@ -2932,6 +2938,16 @@ const WsOrchestratorsSubscribeRpc = Rpc.make(WS_METHODS.orchestratorsSubscribe, 
   error: OrchestratorRpcError,
   stream: true,
 });
+const WsOrchestratorsProjectTasksRpc = Rpc.make(WS_METHODS.orchestratorsProjectTasks, {
+  payload: ProjectTasksInput,
+  success: ProjectTaskPage,
+  error: OrchestratorRpcError,
+});
+const WsOrchestratorsHistoryRpc = Rpc.make(WS_METHODS.orchestratorsHistory, {
+  payload: OrchestratorHistoryInput,
+  success: OrchestratorHistory,
+  error: OrchestratorRpcError,
+});
 const WsOrchestratorsOpenRpc = Rpc.make(WS_METHODS.orchestratorsOpen, {
   payload: OrchestratorOpenInput,
   success: OrchestratorOpenResult,
@@ -3245,6 +3261,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsDeleteDefinitionRpc,
   WsOrchestratorsSubscribeRpc,
   WsOrchestratorsOpenRpc,
+  WsOrchestratorsHistoryRpc,
+  WsOrchestratorsProjectTasksRpc,
   WsOrchestratorsBriefRpc,
   WsOrchestratorsSetAgentRpc,
   WsOrchestratorsSetAgentLimitRpc,

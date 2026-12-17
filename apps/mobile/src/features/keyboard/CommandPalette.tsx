@@ -10,7 +10,11 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { isOrchestratorThreadId, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import {
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t3tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -83,6 +87,11 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import {
+  globalOrchestratorHostsAtom,
+  useCanReadProjectTasks,
+  useOrchestratorOwner,
+} from "../../state/orchestrators";
 import { useOpenOrchestrator } from "../orchestrators/useOrchestratorActions";
 import { ORCHESTRATOR_SYMBOL } from "../orchestrators/projectStatus";
 import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
@@ -111,10 +120,12 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
   openOrchestrator: ORCHESTRATOR_SYMBOL,
+  projectTasks: "checklist",
 };
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
   if (item.kind === "thread") return "text.bubble";
+  if (item.key.startsWith("global-orchestrator:")) return ORCHESTRATOR_SYMBOL;
   return ACTION_ICONS[item.key] ?? "ellipsis";
 }
 
@@ -252,6 +263,8 @@ export function CommandPalette(props: {
   const threads = useVisibleThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useThreadShell(activeThreadRef);
+  const canReadTasks = useCanReadProjectTasks(activeThreadRef?.environmentId ?? null);
+  const taskOwner = useOrchestratorOwner(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -312,6 +325,7 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const openOrchestrator = useOpenOrchestrator();
+  const globalHosts = useAtomValue(globalOrchestratorHostsAtom);
   const { projects: orchestratorProjects } = useOrchestratorList();
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
@@ -418,9 +432,20 @@ export function CommandPalette(props: {
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
-    const activeProject = activeThread
-      ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
-      : null;
+    for (const [environmentId, host] of globalHosts) {
+      actions.push({
+        key: `global-orchestrator:${environmentId}`,
+        kind: "action",
+        title: gt`Global orchestrator`,
+        detail: savedConnectionsById[environmentId]?.environmentLabel ?? environmentId,
+        searchTerms: ["orchestrator", "agents", "status", "inbox", "history"],
+        run: () => void openOrchestrator({ environmentId, projectId: host.id }, null, true),
+      });
+    }
+    const activeProject =
+      activeThread && !isGlobalOrchestratorThreadId(activeThread.id)
+        ? projectByKey.get(scopedProjectKey(activeThread.environmentId, activeThread.projectId))
+        : null;
     if (activeProject) {
       actions.unshift({
         key: "newThread",
@@ -442,6 +467,20 @@ export function CommandPalette(props: {
       });
     }
     if (activeThreadRef) {
+      if (activeProject && canReadTasks) {
+        actions.push({
+          key: "projectTasks",
+          kind: "action",
+          title: gt`Project tasks`,
+          detail: taskOwner?.title ?? activeProject.title,
+          searchTerms: ["tasks", "progress", "status", "history"],
+          run: () =>
+            navigation.navigate("ProjectTasks", {
+              environmentId: activeProject.environmentId,
+              projectId: taskOwner?.projectId ?? activeProject.id,
+            }),
+        });
+      }
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
         ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
@@ -590,10 +629,13 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    canReadTasks,
+    taskOwner,
     environments.length,
     canTriage,
     canShareWithGuest,
     openOrchestrator,
+    globalHosts,
     canMoveThreads,
     canMoveWorkspace,
     orchestratorProjects,

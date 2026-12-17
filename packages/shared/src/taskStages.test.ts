@@ -1,7 +1,12 @@
-import type { TaskStage, ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type OrchestratorTask,
+  type TaskStage,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTaskStages, taskStagePosition } from "./taskStages.ts";
+import { deliveryFacts, resolveTaskStages, taskStagePosition } from "./taskStages.ts";
 
 const pr = (state: "open" | "merged" | "closed") =>
   ({ source: "agent", snapshot: { state } }) as unknown as ThreadPullRequestLink;
@@ -91,5 +96,45 @@ describe("taskStagePosition", () => {
       steps: 4,
     });
     expect(taskStagePosition({ settled: false, started: false }, stages)).toBeNull();
+  });
+});
+
+describe("delivery evidence", () => {
+  const at = "2026-12-15T12:00:00.000Z";
+  const task: OrchestratorTask = {
+    outcome: "merged",
+    nextAction: "Check the merge",
+    evidence: [],
+    attempts: 0,
+    updatedAt: at,
+  };
+  it("requires the task's own PRs to merge and never infers release or device confirmation", () => {
+    const watched = pr("merged");
+    const own = { ...pr("merged"), source: "created" as const };
+    const chat = { branch: null, pullRequests: [own] };
+    expect(deliveryFacts(task, { ...chat, pullRequests: [watched] }).complete).toBe(false);
+    expect(
+      deliveryFacts(task, { ...chat, pullRequests: [own, { ...pr("open"), source: "manual" }] })
+        .complete,
+    ).toBe(false);
+    expect(deliveryFacts(task, chat)).toMatchObject({ complete: true, stage: "merged" });
+    expect(deliveryFacts({ ...task, outcome: "released" }, chat)).toMatchObject({
+      complete: false,
+      stage: "merged",
+    });
+    expect(
+      deliveryFacts(
+        {
+          ...task,
+          outcome: "confirmed",
+          target: "Phone",
+          evidence: [{ stage: "installed", target: "Phone", at, detail: "Build 4" }],
+        },
+        chat,
+      ),
+    ).toMatchObject({ complete: false, stage: "installed" });
+    expect(
+      deliveryFacts({ ...task, dependsOn: [ThreadId.make("prerequisite")] }, chat).complete,
+    ).toBe(false);
   });
 });

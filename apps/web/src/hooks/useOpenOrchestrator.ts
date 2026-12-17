@@ -1,15 +1,25 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 
+import { useOrchestratorPanelStore } from "../components/orchestrator/orchestratorPanelStore";
 import { ensureOrchestrator } from "../orchestratorActions";
+import { useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 
-/** Opens a project's orchestrator chat, creating it the first time. */
+/** Opens an orchestrator chat, creating it the first time. */
 export function useOpenOrchestrator() {
   const router = useRouter();
-  return async (projectRef: ScopedProjectRef) => {
-    const threadRef = await ensureOrchestrator(projectRef);
+  return async (
+    projectRef: ScopedProjectRef,
+    scope: "project" | "global" = "project",
+    view?: "work" | "history",
+  ) => {
+    const threadRef = await ensureOrchestrator(projectRef, scope);
     if (threadRef === null) return;
+    if (view) {
+      useOrchestratorPanelStore.getState().setView(threadRef, view);
+      useRightPanelStore.getState().open(threadRef, "hub");
+    }
     await router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
