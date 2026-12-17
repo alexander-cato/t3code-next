@@ -28,15 +28,18 @@ export const layerStandard = McpToolAccess.toLayer(VmStandardToolkit, {
     ),
   ),
   vm_create: McpToolAccess.actsAsCaller((input) =>
-    useMachine(input.from ?? input.name, (vms) =>
-      vms.create(input).pipe(
-        Effect.as({
-          message:
-            input.from === undefined
-              ? "VM creation started. device_list reports progress and any failure."
-              : `Cloning ${input.from} started. device_list reports progress and any failure.`,
-        }),
-      ),
+    useMachine(input.from ?? input.name, (vms, threadId) =>
+      Effect.gen(function* () {
+        yield* vms.create({ ...input, threadId });
+        const temporary = input.from && input.mode !== "keep";
+        return {
+          message: `VM creation started. Check device_list for progress and failures. ${
+            temporary
+              ? `Temporary copy. Export results and confirm jobs finished with vm_job. Then call device_close with virtualMachine: "${input.name}", shutdown: true to allow cleanup after 24 hours. Keep VM in Devices cancels it.`
+              : "This VM will be kept."
+          }`,
+        };
+      }),
     ),
   ),
   vm_delete: McpToolAccess.actsAsCaller((input) =>

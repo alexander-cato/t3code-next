@@ -7,6 +7,7 @@ import { SettingsSecretValue } from "./settingsSecretValue.ts";
 import {
   VirtualMachineGuest,
   VirtualMachineHostInventory,
+  VirtualMachineInventoryTarget,
   VirtualMachineName,
   VirtualMachineState,
 } from "./virtualMachine.ts";
@@ -727,6 +728,7 @@ export const DeviceToolOpenInput = Schema.Struct({
     DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
   ),
   virtualMachine: Schema.optional(virtualMachineTarget),
+  reuseIdentity: Schema.optionalKey(VirtualMachineInventoryTarget.fields.identity),
 });
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 

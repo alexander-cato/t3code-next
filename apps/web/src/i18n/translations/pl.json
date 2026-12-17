@@ -26316,12 +26316,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "Zachowaj maszynę",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "Zachowaj maszynę",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -26598,5 +26598,19 @@
   "5ab64f8f5ef464a3": "Szukaj zadań",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
   "726238e4463d9d75": "Nie ma jeszcze zadań.",
-  "e4a8231595b1df3b": "Dowody"
+  "e4a8231595b1df3b": "Dowody",
+  "380d0e68bf5b2bb7": ["Tymczasowa · Sprzątanie po ", ["time"], " po zwolnieniu"],
+  "ef1265feed401740": [
+    "CCode usuwa nieużywane lub zwolnione kopie po ",
+    ["hours"],
+    " godz. Wybierz „Zachowaj maszynę”, aby zachować pliki."
+  ],
+  "04174fb5b634eeee": [
+    "Użyć ponownie ",
+    ["name"],
+    " z poprzednimi plikami i ustawieniami? Do testów w izolacji lub pierwszego uruchomienia utwórz czystą kopię."
+  ],
+  "4ea2008cc469f2c8": "Użyj ponownie maszyny",
+  "5f6412f745f17956": "Utwórz czystą kopię",
+  "50faed2ee9b10258": "Zwolnij do usunięcia"
 }
