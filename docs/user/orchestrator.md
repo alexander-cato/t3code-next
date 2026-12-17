@@ -1,32 +1,55 @@
 # Orchestrator
 
-Every project has an orchestrator. It is the place to see where the project stands and to direct its work, especially when you come back after working on something else.
+Use **Global orchestrator** to catch up across projects on one environment. Ask what shipped, what needs your input or which changes still need verification. Each environment has its own conversation. Open a project’s orchestrator to direct the agents responsible for that project.
+
+## Find a project’s tasks
+
+Open **Tasks** beside a project chat, or choose **Project tasks** in the project menu or command palette. On mobile, use the task list in the chat header or open the project’s actions. You can do this before you’ve opened an orchestrator.
+
+Search current and older work together by title, owner, branch, pull request, next action or delivery evidence. Choose **All states** to narrow the results and use the page arrows to go further back. The list includes tasks you started yourself, agents and queued launches. Conversations without task activity stay out of the list.
+
+A row shows the task’s status, its reported stage when available, and who manages it. Open the row to continue in its chat. A queued launch opens the project orchestrator that owns the queue. You can find snoozed work here without waking it. To resume an archived chat, unarchive it first. Stopping or archiving work doesn’t confirm that it shipped.
 
 ## See where projects stand
 
-**Orchestrators**, at the top of the sidebar, lists your projects. Each row shows the most pressing thing in it: chats that need you, failures, chats at work, or chats that finished and are waiting for a check. This covers every chat in the project, including the ones you started yourself.
+Open **Work** in the global or project orchestrator to see what needs attention.
+
+- **Inbox** contains questions, approvals and decisions you can act on. Open the source chat to respond. Answered requests leave the inbox.
+- **In progress** separates working agents from waits for checks, dependencies or a provider reset. Blocked work shows what prevented it from continuing.
+- **Ready** includes changes awaiting review, release or installation.
+- **History** searches past work. Recently delivered items highlight outcomes with evidence.
 
 Choose **Show summary** to get a short project summary with links to the chats it mentions. Summaries start collapsed. Expanding a summary lets your text generation model write it and refresh it as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
 
-The orchestrator conversation shows project activity, such as chats working or CI checks pending, even while the orchestrator is idle or the summary is collapsed. Open the Hub’s **Chats** view for each chat’s current phase. **Needs you** lists questions, approvals, and other requests that need your input. Open a chat from that section to respond.
+The project conversation shows activity even while the orchestrator is idle or the summary is collapsed. Open **Chats** in the project panel to manage agents and their queue.
 
 On web and desktop, open **+ → Agents** beside the orchestrator. **This chat** shows work delegated by the current conversation. **Project** opens the Hub with project chats, queued work and shared files. When only one section is available it opens directly. In the picker, press **A** for this chat or **H** for the project. Choose **Side chat** to ask a separate question.
 
 ## Direct the work
 
-Tell the orchestrator what you want done, or ask it a question such as "what should I pick up first?". It answers questions itself and starts an agent for each piece of work. In a Git project, each agent gets its own worktree from the default branch.
+Tell the global orchestrator which projects need to work together. It hands each part to that project’s lead. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
 
-Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It then checks the work and tells you the result. If you press **Stop** on the orchestrator, it stays still until your next message.
+You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. Your chat’s steer or queue setting and the provider’s ability to steer still apply. Agent reports are grouped while the lead is busy. In a Git project, agents normally get their own worktrees from the default branch.
 
-Six of its agents work at once by default. Work it starts beyond that waits in a queue at the top of its panel and starts by itself when a working agent finishes. Launches using automatic thread grouping start immediately. Change the number with **Agents at once** in the panel, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
+Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
+
+Six of its agents work at once by default. Additional launches wait for a free slot. A task with an outstanding prerequisite waits for it too. Automatic thread grouping bypasses the concurrency limit but still waits for prerequisites and approvals. Change the number with **Agents at once** in the panel, or tell the orchestrator. Remove a waiting item to cancel it. While the orchestrator's chat is archived, its queue waits.
 
 To have it follow a chat you started, choose **Add to orchestrator** in that chat's menu. **Remove from orchestrator** undoes it.
+
+If a tracked task ends early, the lead can follow up with its owner within the scope you authorized. Repeated attempts are bounded. Waiting on checks, an external dependency or an approval keeps the task visible. Provider resets follow your existing automatic resume settings.
+
+Agents can reserve a device, VM, exclusive display or heavy build slot across projects in the same environment. Reservations coordinate participating agents. They do not prevent unrelated programs from using the machine. Releasing a reservation leaves the resource running unless the agent also requests cleanup of a session it started.
 
 ## Task stages
 
 Each agent shows how far its task has come, such as **Building 3/7**, beside its current activity. The stages are Queued, Planning, Building, Testing, In review, Done and Released. Done reads **Merged** once the agent's pull request merges.
 
-Agents report Planning, Building and Testing as they work. Opening a pull request moves a task to In review, and merging it moves the task to Merged. No report can move a task below that. Released is never set for you: an agent sets it when asked, or you can set it yourself.
+Agents report Planning, Building and Testing as they work. Opening a pull request moves a task to In review, and merging it moves the task to Merged. No report can move a task below that. An agent can report Released when asked, or you can set it yourself.
+
+Describe the result you need. For example, “Install this release on my test phone and check that I can sign in.” A merge leaves that task open. The installation and the check on the named phone each need evidence. Open the task to see what was recorded. Stage numbers show the order of the project’s steps, not a percentage of the effort.
+
+To count a merge, link the pull request to the task’s chat. Earlier evidence and pull requests don’t automatically complete a new task in the same chat. If an earlier merge belongs to the new task, ask the project orchestrator to verify and record that pull request. Pausing and resuming the same task keeps its evidence.
 
 To correct a stage on web or desktop, open the agent's chat and choose a stage from the menu in its header. **Use automatic stage** clears the correction.
 
@@ -34,14 +57,9 @@ To correct a stage on web or desktop, open the agent's chat and choose a stage f
 
 ## Shared context
 
-The orchestrator and its agents share a folder of notes, kept on the project's environment and outside your repository:
+Use **Context** in the global orchestrator for preferences that apply across this environment. Use the project orchestrator’s `preferences.md` for conventions specific to that project. Keep one-time constraints with the task. A preference never grants permission to merge, release or install a change.
 
-- `preferences.md`: how you want work done. Correct the orchestrator once and it adds the rule here.
-- `notes.md`: the plan and what is queued, in progress and done.
-- `workflows/`: steps agents can reuse, such as how to run or test the app.
-- `library/`: what agents deliver besides code, such as reports, specs and research.
-
-Open **Context** in the orchestrator's panel to read the files. You can edit them on web and desktop.
+Each project also has a shared folder outside the repository. Agents use `notes.md` for the plan and progress, `workflows/` for repeatable steps, and `library/` for deliverables such as reports and specs. Read these files in the project’s **Context** view. You can edit them on web and desktop.
 
 ## Start over
 

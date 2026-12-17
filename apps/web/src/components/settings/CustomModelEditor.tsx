@@ -166,7 +166,7 @@ export function CustomModelEditor({
         className="min-w-0 flex-1"
         aria-label={gt`Choice label`}
       />
-      <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
+      <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
         <Switch
           size="sm"
           checked={choice.isDefault}
@@ -178,7 +178,7 @@ export function CustomModelEditor({
         {gt({ context: "marks the default choice" })`Default`}
       </label>
       <Button
-        size="icon-micro"
+        size="icon-xs"
         variant="ghost-muted"
         aria-label={gt`Remove choice`}
         onClick={() =>
@@ -187,7 +187,7 @@ export function CustomModelEditor({
           })
         }
       >
-        <XIcon className="size-3" />
+        <XIcon />
       </Button>
     </div>
   );
@@ -198,7 +198,7 @@ export function CustomModelEditor({
       className="flex flex-col gap-2 rounded-md border border-border/60 bg-background/40 p-2.5"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-14 shrink-0 text-2xs text-muted-foreground">
+        <span className="w-16 shrink-0 text-xs text-muted-foreground">
           {gt`Option ${{ number: index + 1 }}`}
         </span>
         {presets.length > 0 ? (
@@ -269,12 +269,12 @@ export function CustomModelEditor({
           </SelectPopup>
         </Select>
         <Button
-          size="icon-micro"
+          size="icon-xs"
           variant="ghost-muted"
           aria-label={gt`Remove option ${{ number: index + 1 }}`}
           onClick={() => removeDescriptor(descriptor.key)}
         >
-          <XIcon className="size-3" />
+          <XIcon />
         </Button>
       </div>
       {descriptor.type === "select" ? (

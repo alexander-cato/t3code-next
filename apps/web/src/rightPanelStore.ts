@@ -31,6 +31,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "project-pull-requests",
+  "project-tasks",
   "hub",
   "notes",
   "design",
@@ -107,6 +108,7 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "project-pull-requests"; kind: "project-pull-requests" }
+  | { id: "project-tasks"; kind: "project-tasks" }
   /** An orchestrator's agents and shared files. Saved state keeps the old "hub" name. */
   | { id: "hub"; kind: "hub" }
   /** The thread's notes, pinned messages and backlinks. */
@@ -383,6 +385,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "project-pull-requests":
       return { id: "project-pull-requests", kind };
+    case "project-tasks":
+      return { id: "project-tasks", kind };
     case "hub":
       return { id: "hub", kind };
     case "notes":

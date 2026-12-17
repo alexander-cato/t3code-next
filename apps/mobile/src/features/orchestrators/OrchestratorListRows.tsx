@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  PROJECT_SHELF_LABELS,
   projectWaitingExactLabel,
   projectWaitingLabel,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -18,6 +19,8 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { orchestratorEnvironment, useCanReadProjectTasks } from "../../state/orchestrators";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-registry";
@@ -114,29 +117,26 @@ function OrchestratorsHeader(props: {
   readonly item: OrchestratorsHeaderListItem;
   readonly pane: Pane;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const toggle = useToggleOrchestratorsCollapsed();
-  const { collapsed, needsYouCount } = props.item;
+  const { collapsed, shelf, count } = props.item;
   const sidebar = props.pane === "sidebar";
-  const needsYou =
-    collapsed && needsYouCount > 0
-      ? m(PROJECT_CHAT_STATE_COPY["needs-you"].count(needsYouCount))
-      : null;
+  const label = m(PROJECT_SHELF_LABELS[shelf]);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[gt`Orchestrators`, needsYou].filter(Boolean).join(", ")}
+      accessibilityLabel={label}
+      accessibilityValue={{ text: String(count) }}
       accessibilityState={{ expanded: !collapsed }}
       className={cn(
-        "min-h-11 flex-row items-center gap-2.5 active:opacity-60",
+        "min-h-[44px] flex-row items-center gap-2.5 active:opacity-60",
         sidebar ? "px-3" : "px-5",
       )}
-      onPress={toggle}
+      onPress={() => toggle(shelf)}
     >
-      <SectionLabel pane={props.pane} label={gt`Orchestrators`} />
-      {needsYou === null ? null : (
-        <Text className="text-xs font-t3-bold text-warning-foreground">{needsYou}</Text>
+      <SectionLabel pane={props.pane} label={label} />
+      {!collapsed ? null : (
+        <Text className="text-xs font-t3-medium text-foreground-muted">{count}</Text>
       )}
       <SymbolView
         name="chevron.down"
@@ -194,8 +194,15 @@ function OrchestratorRow(
   const { item, selected } = props;
   const { project, threadId } = item;
   const { environmentId } = project;
+  const title = item.global ? gt`Global orchestrator` : project.title;
   const projectRef = { environmentId, projectId: project.id };
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canOpen = useAtomValue(orchestratorEnvironment.open.permissionAtom(environmentId));
+  const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
+  const tasks = useCanReadProjectTasks(environmentId) && !item.global;
+  const openTasks = () => navigation.navigate("ProjectTasks", projectRef);
+  const tasksOnly = tasks && threadId === null && !canOpen;
+  const disabled = threadId === null && ((!canOpen && !tasks) || !connected);
   const environmentLabel = useAtomValue(savedConnectionsByIdAtom, (connections) =>
     item.showsEnvironment ? (connections[environmentId]?.environmentLabel ?? null) : null,
   );
@@ -222,29 +229,45 @@ function OrchestratorRow(
   const toggleLabel = item.expanded ? gt`Hide agents` : gt`Show agents`;
   const content = (
     <View className="min-h-6 flex-row items-center gap-2.5">
-      <ProjectFavicon
-        environmentId={environmentId}
-        faviconPath={project.faviconPath}
-        projectIcon={project.projectIcon}
-        size={20}
-        projectTitle={project.title}
-        workspaceRoot={project.workspaceRoot}
-      />
-      <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-        <Text
-          numberOfLines={1}
-          className={cn(
-            "min-w-0 shrink text-base font-t3-medium",
-            selected ? selectedThreadRowColors.foregroundClassName : appearance.foregroundClassName,
-          )}
-        >
-          {project.title}
-        </Text>
-        {environmentLabel === null ? null : (
-          <Text numberOfLines={1} className={cn("min-w-0 shrink text-xs", mutedClassName)}>
-            {environmentLabel}
+      {item.global ? (
+        <SymbolView
+          name={ORCHESTRATOR_SYMBOL}
+          size={20}
+          tintColorClassName={
+            selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : appearance.mutedIconTintClassName
+          }
+        />
+      ) : (
+        <ProjectFavicon
+          environmentId={environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={20}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+        />
+      )}
+      <View className="min-w-0 flex-1">
+        <View className="min-w-0 flex-row items-baseline gap-1.5">
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "min-w-0 shrink text-base font-t3-medium",
+              selected
+                ? selectedThreadRowColors.foregroundClassName
+                : appearance.foregroundClassName,
+            )}
+          >
+            {title}
           </Text>
-        )}
+          {environmentLabel === null ? null : (
+            <Text numberOfLines={1} className={cn("min-w-0 shrink text-xs", mutedClassName)}>
+              {environmentLabel}
+            </Text>
+          )}
+        </View>
       </View>
       {status !== null ? (
         <Text
@@ -285,7 +308,7 @@ function OrchestratorRow(
       ) : null}
     </View>
   );
-  const accessibilityLabel = [project.title, environmentLabel, exactWait ?? status]
+  const accessibilityLabel = [title, environmentLabel, exactWait ?? status]
     .filter(Boolean)
     .join(", ");
   const row = (
@@ -294,30 +317,51 @@ function OrchestratorRow(
       key={item.key}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityHint={gt`Opens the project's orchestrator`}
-      accessibilityState={{ selected, ...(item.hasAgents ? { expanded: item.expanded } : {}) }}
-      accessibilityActions={item.hasAgents ? [{ name: "toggleAgents", label: toggleLabel }] : []}
+      accessibilityHint={
+        tasksOnly
+          ? gt`Project tasks`
+          : item.global
+            ? gt`All projects`
+            : gt`Opens the project's orchestrator`
+      }
+      accessibilityState={{
+        selected,
+        disabled,
+        ...(item.hasAgents ? { expanded: item.expanded } : {}),
+      }}
+      disabled={disabled}
+      accessibilityActions={[
+        ...(item.hasAgents ? [{ name: "toggleAgents", label: toggleLabel }] : []),
+        ...(tasks && !tasksOnly ? [{ name: "projectTasks", label: gt`Project tasks` }] : []),
+      ]}
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "toggleAgents") toggle();
+        if (event.nativeEvent.actionName === "projectTasks" && tasks) openTasks();
       }}
-      className={appearance.className}
+      className={cn(appearance.className, disabled && "opacity-45")}
       interactionClassName={appearance.interactionClassName}
       interactionOpacity={appearance.interactionOpacity}
-      style={appearance.cardStyle}
-      onPress={() => void openOrchestrator(projectRef, threadId)}
+      style={[appearance.cardStyle, { minHeight: 44, justifyContent: "center" }]}
+      onPress={() =>
+        tasksOnly ? openTasks() : void openOrchestrator(projectRef, threadId, item.global)
+      }
     >
       {sidebar ? content : <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{content}</View>}
     </RowPressable>
   );
-  if (threadId === null) return <View style={appearance.swipeContainerStyle}>{row}</View>;
+  if (threadId === null && (!tasks || tasksOnly))
+    return <View style={appearance.swipeContainerStyle}>{row}</View>;
   return (
     <View style={appearance.swipeContainerStyle}>
       <Menu
         shouldOpenOnLongPress
         accessibilityLabel={accessibilityLabel}
         actions={[
-          { id: "details", title: gt`Chats and context`, image: ORCHESTRATOR_SYMBOL },
-          ...(canOperate
+          ...(tasks ? [{ id: "tasks", title: gt`Project tasks`, image: "checklist" }] : []),
+          ...(threadId === null
+            ? []
+            : [{ id: "details", title: gt`Chats and context`, image: ORCHESTRATOR_SYMBOL }]),
+          ...(canOperate && threadId !== null
             ? [
                 {
                   id: "archive",
@@ -334,6 +378,8 @@ function OrchestratorRow(
             : []),
         ]}
         onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === "tasks") return openTasks();
+          if (threadId === null) return;
           if (nativeEvent.event === "details") {
             navigation.navigate("ThreadOrchestrator", { environmentId, threadId });
             return;

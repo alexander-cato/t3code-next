@@ -54,6 +54,7 @@ import {
 import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
+import { useCanReadProjectTasks } from "../state/orchestrators";
 import { OrchestratorStanding } from "./orchestrator/OrchestratorStanding";
 import { OrchestratorComposerActivity } from "./orchestrator/OrchestratorComposerActivity";
 import { NextActions } from "./orchestrator/NextActions";
@@ -85,7 +86,11 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { isOrchestratorThreadId, type UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import {
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
+  type UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -3467,6 +3472,17 @@ export default function ChatView(props: ChatViewProps) {
     activeThread !== undefined &&
     isOrchestratorThreadId(activeThread.id) &&
     serverConfig?.environment.capabilities.orchestrators === true;
+  const canReadProjectTasks = useCanReadProjectTasks(activeProjectRef?.environmentId ?? null);
+  const projectTasksOffered =
+    canReadProjectTasks &&
+    !embedded &&
+    activeThreadRef !== null &&
+    activeProject != null &&
+    !activeProject.isScratch &&
+    !isGlobalOrchestratorThreadId(activeThreadRef.threadId);
+  const openProjectTasksStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "project-tasks");
+  });
   const openHubStable = useStableCallback(() => {
     if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
   });
@@ -4093,7 +4109,11 @@ export default function ChatView(props: ChatViewProps) {
               ? addPullRequestsSurfaceStable
               : undefined,
         },
-        orchestratorProject: isOrchestratorChat ? activeProjectRef : null,
+        tasksProject: projectTasksOffered ? activeProjectRef : null,
+        orchestratorProject:
+          isOrchestratorChat && !isGlobalOrchestratorThreadId(activeThread.id)
+            ? activeProjectRef
+            : null,
         issuesSupported: serverConfig?.environment.capabilities.issues === true,
         files: {
           projectId: activeProject?.id,
@@ -4250,6 +4270,9 @@ export default function ChatView(props: ChatViewProps) {
                   : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
               }
               activeProject={activeProject ?? null}
+              projectTasksOpen={
+                projectTasksOffered ? activeRightPanelKind === "project-tasks" : undefined
+              }
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
@@ -5055,6 +5078,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           onAddHub={isOrchestratorChat ? openHubStable : undefined}
           hubThreadRef={isOrchestratorChat ? activeThreadRef : null}
+          onAddProjectTasks={projectTasksOffered ? openProjectTasksStable : undefined}
           onAddNotes={notesOffered ? openNotesStable : undefined}
           onAddDesign={designOffered ? openDesignStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

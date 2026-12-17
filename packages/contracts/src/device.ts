@@ -276,6 +276,7 @@ const deviceServiceStateFields = {
   supportsToolInspection: Schema.optional(Schema.Boolean),
   /** Servers from before Expo hosts ignore `easDeviceHosts`, so clients offer them only when set. */
   supportsEasHosts: Schema.optional(Schema.Boolean),
+  supportsIosManagement: Schema.optional(Schema.Boolean),
   /** Servers from before Simlock hosts ignore `simlockDeviceHosts`. */
   supportsSimlockHosts: Schema.optional(Schema.Boolean),
   hostStatus: DeviceHostStatus,
@@ -370,6 +371,36 @@ export const DeviceCloseInput = Schema.Struct({
   shutdown: Schema.optional(Schema.Boolean),
 });
 export type DeviceCloseInput = typeof DeviceCloseInput.Type;
+
+const simulatorName = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(100),
+  Schema.isPattern(/^[^-\p{Cc}][^\p{Cc}]*$/u),
+);
+const simulatorTarget = {
+  hostId: DeviceHostId,
+  deviceId: DeviceId.check(Schema.isPattern(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i)),
+};
+export const IosSimulatorInput = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("catalog"), hostId: DeviceHostId }),
+  Schema.Struct({
+    type: Schema.Literal("create"),
+    hostId: DeviceHostId,
+    name: simulatorName,
+    runtime: TrimmedNonEmptyString,
+    model: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ type: Schema.Literal("rename"), ...simulatorTarget, name: simulatorName }),
+  Schema.Struct({ type: Schema.Literals(["erase", "delete"]), ...simulatorTarget }),
+]);
+export type IosSimulatorInput = typeof IosSimulatorInput.Type;
+export const IosSimulatorCatalog = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    models: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  }),
+);
+export type IosSimulatorCatalog = typeof IosSimulatorCatalog.Type;
 
 export const DeviceShutdownInput = Schema.Struct({
   hostId: Schema.optional(DeviceHostId),
@@ -602,10 +633,16 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       "package_manager_missing",
     ]),
     exitCode: Schema.optional(Schema.Number),
+    timeoutMs: Schema.optional(Schema.Number),
+    httpStatus: Schema.optional(Schema.Number),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
+    if (this.timeoutMs !== undefined)
+      return `Device ${this.operation} timed out after ${this.timeoutMs / 1000} seconds. The hub may still be working. Refresh devices before retrying.`;
+    if (this.httpStatus !== undefined)
+      return `Device ${this.operation} failed. The device hub returned HTTP ${this.httpStatus}.`;
     const explanation = {
       command_failed: `The device command failed${this.exitCode === undefined ? "" : ` (exit code ${this.exitCode})`}.`,
       request_failed: "Could not communicate with device support. Try refreshing devices.",

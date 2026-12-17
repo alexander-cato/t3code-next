@@ -1,6 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   isAtomCommandInterrupted,
@@ -38,20 +37,28 @@ function failureToast(title: string, error: unknown): void {
 
 const opening = new Map<string, Promise<ScopedThreadRef | null>>();
 
-/** The project's orchestrator chat, created the first time. Null once a failure was shown. */
-export function ensureOrchestrator(projectRef: ScopedProjectRef): Promise<ScopedThreadRef | null> {
+/** An orchestrator chat, created the first time. Null once a failure was shown. */
+export function ensureOrchestrator(
+  projectRef: ScopedProjectRef,
+  scope: "project" | "global" = "project",
+): Promise<ScopedThreadRef | null> {
   const { environmentId, projectId } = projectRef;
-  const key = projectStandingKey(projectRef);
-  const existing = readOrchestratorArrangement().orchestrators.find(
-    (orchestrator) => projectStandingKey(orchestrator) === key,
-  );
+  const { orchestrators, globalByEnvironmentId } = readOrchestratorArrangement();
+  const global = scope === "global";
+  const key = JSON.stringify([scope, environmentId, global ? null : projectId]);
+  const existing = global
+    ? globalByEnvironmentId.get(environmentId)
+    : orchestrators.find(
+        (owner) => owner.environmentId === environmentId && owner.projectId === projectId,
+      );
   if (existing) return Promise.resolve(scopeThreadRef(environmentId, existing.threadId));
+  if (global && existing === undefined) return Promise.resolve(null);
   const pending = opening.get(key);
   if (pending) return pending;
   const open = runAtomCommand(
     appAtomRegistry,
     orchestratorEnvironment.open,
-    { environmentId, input: { projectId } },
+    { environmentId, input: { projectId, ...(global ? { global: true } : {}) } },
     { label: "open orchestrator", reportFailure: false },
   ).then((result) => {
     opening.delete(key);
@@ -93,15 +100,19 @@ export async function setOrchestratorAgents(
   agents: ReadonlyArray<{
     readonly ref: ScopedThreadRef;
     readonly orchestratorThreadId: ThreadId | null;
+    readonly queuedOnly?: true;
   }>,
 ): Promise<void> {
   const results = await Promise.all(
-    agents.map(async ({ ref: { environmentId, threadId }, orchestratorThreadId }) => ({
+    agents.map(async ({ ref: { environmentId, threadId }, orchestratorThreadId, queuedOnly }) => ({
       orchestratorThreadId,
       result: await runAtomCommand(
         appAtomRegistry,
         orchestratorEnvironment.setAgent,
-        { environmentId, input: { threadId, orchestratorThreadId } },
+        {
+          environmentId,
+          input: { threadId, orchestratorThreadId, ...(queuedOnly ? { queuedOnly } : {}) },
+        },
         { label: "set orchestrator agent", reportFailure: false },
       ),
     })),

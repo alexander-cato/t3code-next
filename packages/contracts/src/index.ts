@@ -48,6 +48,7 @@ export * from "./guestShare.ts";
 export * from "./guestStream.ts";
 export * from "./applicationEvent.ts";
 export * from "./orchestrators.ts";
+export * from "./orchestratorResources.ts";
 export * from "./orchestratorMcp.ts";
 export * from "./peerLink.ts";
 export * from "./taskStage.ts";

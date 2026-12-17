@@ -1,3 +1,5 @@
+import { presentPullRequestMonitor } from "@t3tools/client-runtime/state/thread-execution";
+import { pullRequestMonitorProgress } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import type {
@@ -240,15 +242,17 @@ function LinkRowImpl({
           signals={
             open ? (
               <>
-                {watching ? (
+                {link.watch ? (
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
                     label={
                       <>
-                        <T>
-                          Watching: the agent wakes when checks finish, someone comments, or the
-                          branch conflicts
-                        </T>
+                        {
+                          presentPullRequestMonitor(
+                            pullRequestMonitorProgress(link, link.watch),
+                            resolve,
+                          ).detail
+                        }
                       </>
                     }
                   >

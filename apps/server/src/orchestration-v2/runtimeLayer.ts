@@ -503,6 +503,7 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
+  layerOrchestratorStoreProvided,
   layerOrchestratorServiceProvided,
   layerProjectOrchestratorProvisioning,
   layerWorkflowsProvided,

@@ -19,6 +19,7 @@ import {
   type ReactNode,
   type RefObject,
   useDeferredValue,
+  useId,
   useReducer,
   useRef,
   useState,
@@ -244,7 +245,7 @@ function WarningTooltipIcon({
           tabIndex={focusable ? 0 : undefined}
           aria-label={label}
           className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-warning/25",
+            "inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             className,
           )}
         />
@@ -597,6 +598,7 @@ function WhenExpressionBuilder({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const parseErrorId = useId();
   const expression = whenAstToExpression(value);
   const [expressionDraft, setExpressionDraft] = useState(expression);
   const parseResult = parseWhenExpressionDraft(expressionDraft, m);
@@ -675,6 +677,8 @@ function WhenExpressionBuilder({
             onChange={(event) => updateExpressionDraft(event.currentTarget.value)}
             placeholder={gt`Always`}
             aria-invalid={hasParseError}
+            aria-errormessage={hasParseError ? parseErrorId : undefined}
+            aria-describedby={hasParseError ? parseErrorId : undefined}
             aria-label={gt`When expression`}
             size="compact"
             font="mono"
@@ -686,10 +690,14 @@ function WhenExpressionBuilder({
           ) : null}
         </InputGroup>
         {parseError ? (
-          <div className="flex items-center gap-1.5 text-2xs text-destructive">
-            <CircleXIcon className="size-3.5" />
+          <p
+            id={parseErrorId}
+            role="alert"
+            className="flex items-start gap-1.5 text-xs leading-relaxed text-destructive"
+          >
+            <CircleXIcon className="mt-0.5 size-3.5 shrink-0" />
             {parseError}
-          </div>
+          </p>
         ) : null}
       </div>
 
@@ -919,7 +927,7 @@ function KeybindingKeyControl({
               : formatShortcutLabel(row.binding.shortcut),
           }}`}
           className={cn(
-            "inline-flex h-8 cursor-pointer items-center rounded-md border border-transparent px-1.5 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/24",
+            "inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-md border border-transparent px-2 sm:h-7 outline-none transition-colors hover:border-border/70 hover:bg-accent focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             pillClassName,
           )}
         >
@@ -1486,8 +1494,8 @@ function BrowserKeybindingNotice() {
       <TooltipTrigger
         delay={200}
         render={
-          <Button size="icon-micro" variant="ghost-muted" aria-label={message}>
-            <TriangleAlertIcon className="size-3.5 text-warning" />
+          <Button size="icon-xs" variant="ghost-muted" aria-label={message}>
+            <TriangleAlertIcon className="text-warning" />
           </Button>
         }
       />

@@ -75,6 +75,12 @@ export function createDeviceEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    iosSimulator: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:ios-simulator",
+      tag: WS_METHODS.deviceIosSimulator,
+      scheduler,
+      concurrency,
+    }),
     shutdown: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:shutdown",
       tag: WS_METHODS.deviceShutdown,

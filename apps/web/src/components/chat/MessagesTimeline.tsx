@@ -9,6 +9,7 @@ import {
   isUnreadHistoryMissing,
   isUnreadMessage,
   messageReadTarget,
+  orchestratorReadThrough,
   unreadGapBefore,
 } from "@t3tools/client-runtime/state/thread-visits";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -1780,6 +1781,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const unreadEntry = unreadRows[0];
   const readAnchor = readWindow?.position;
+  const lastUnread = unreadRows.at(-1);
+  const summary = orchestratorReadThrough(
+    readThreadRef?.threadId,
+    latestRun,
+    readAnchor,
+    lastUnread?.kind === "message" ? lastUnread.message : undefined,
+    lastUnread && targets.get(lastUnread.id)?.receipt,
+  );
   const gapBeforeUnread = unreadGapBefore(
     historyControls?.gaps,
     readAnchor?.ordinal,
@@ -1852,6 +1861,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
         if (point !== undefined) target = { ...point, completedAt: latestRun.completedAt };
       }
     }
+    if (
+      readWindow?.enabled &&
+      !restoringThreadPosition &&
+      !syncing &&
+      !resetBlocked &&
+      summary &&
+      lastUnread &&
+      visible.has(lastUnread.id)
+    )
+      target = summary;
     reader.observe(target, readWindow?.resetId);
   });
   const onReadViewability: OnViewableItemsChanged<MessagesTimelineRow> = useStableCallback(
@@ -1875,6 +1894,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the observer can stay still while the visible read boundary changes
     firstUnreadId,
+    summary?.itemId,
     readWindow?.enabled,
     readWindow?.resetId,
     resetBlocked,
@@ -1945,7 +1965,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           {canOperateThread && readThreadRef && targets.has(item.id) ? (
             <button
               type="button"
-              className="block text-muted-foreground text-xs opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/read-message:opacity-100"
+              className="mb-1 inline-flex min-h-7 items-center rounded-sm px-1 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 group-hover/read-message:opacity-100"
               onClick={() => {
                 const target = targets.get(item.id);
                 if (target === undefined) return;
@@ -2020,7 +2040,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             </div>
           )}
           {hideEmptyPlaceholder ? null : (
-            <p className="text-sm text-muted-foreground">
+            <p className="max-w-sm px-6 text-center text-sm leading-relaxed text-balance text-muted-foreground">
               <T>Send a message to start the conversation.</T>
             </p>
           )}
@@ -2130,7 +2150,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             (unreadEntry && (resetBlocked || firstUnreadVisible !== unreadEntry.id)) ? (
               <button
                 type="button"
-                className="absolute top-2 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-background px-3 py-1 text-xs shadow-sm hover:bg-muted"
+                className="absolute top-2 left-1/2 z-10 inline-flex min-h-8 -translate-x-1/2 items-center rounded-full border border-border bg-background px-3.5 text-xs shadow-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={jumpToUnread}
                 disabled={historyLoading}
               >
@@ -2180,7 +2200,10 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
           </TimelineHistoryDivider>
         ) : null}
         {props.error !== null ? (
-          <p role="status" className="wrap-anywhere text-center text-muted-foreground text-xs">
+          <p
+            role="status"
+            className="wrap-anywhere px-2 py-1 text-center text-xs leading-relaxed text-destructive"
+          >
             {threadErrorText(props.error, messages)}
           </p>
         ) : null}
@@ -2233,7 +2256,7 @@ function TimelineHistoryDivider({
     <button
       type="button"
       {...props}
-      className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
+      className="flex min-h-8 w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-default"
     >
       <span aria-hidden="true" className={rule} />
       <span className="shrink-0">{children}</span>
@@ -2530,10 +2553,16 @@ function useDeferredWorkLoading(
 function WorkHistorySkeleton() {
   const gt = useGT();
   return (
-    <div role="status" aria-label={gt`Loading work history`} className="space-y-2 px-1 pb-1 pt-3">
+    <div
+      role="status"
+      aria-label={gt`Loading work history`}
+      className="flex flex-col gap-1 px-1 pt-2 pb-1"
+    >
       {[0, 1, 2].map((index) => (
-        <div key={index} className="flex items-center gap-2" aria-hidden="true">
-          <Skeleton className="size-3 shrink-0" />
+        <div key={index} className="flex min-h-7 items-center gap-1.5" aria-hidden="true">
+          <span className="flex w-6 shrink-0 justify-center">
+            <Skeleton className="size-4 shrink-0" />
+          </span>
           <Skeleton
             shape="pill"
             className={index === 0 ? "h-2.5 w-2/5" : index === 1 ? "h-2.5 w-3/5" : "h-2.5 w-1/3"}
@@ -2559,11 +2588,11 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           data-scroll-anchor-ignore
           onClick={toggle}
           aria-busy={loading}
-          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex min-h-7 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           <span>
             {row.label}
-            {error ? ` · ${error}` : ""}
+            {error ? <span className="text-destructive">{` · ${error}`}</span> : null}
           </span>
           {row.expanded ? (
             <ChevronDownIcon className="size-3.5" />
@@ -2606,7 +2635,7 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         )}
         <span className="text-xs font-medium text-foreground/80">
           {row.label}
-          {error ? ` · ${error}` : ""}
+          {error ? <span className="font-normal text-destructive">{` · ${error}`}</span> : null}
         </span>
         <span className="text-2xs text-muted-foreground">
           <T>Cut off by a steer</T>

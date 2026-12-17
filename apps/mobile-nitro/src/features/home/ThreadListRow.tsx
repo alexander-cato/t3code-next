@@ -219,6 +219,7 @@ const OPACITY_SYNC_STYLE = { opacity: 0.76 } as const;
 const FADE_OPACITY = 0.55;
 const SLIM_ICON_OPACITY = 0.4;
 const SLIM_WAKE_LAYOUT = {
+  flexShrink: 1,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 4,
@@ -1524,7 +1525,7 @@ function ThreadListRowView(props: ThreadRowData) {
           m,
         )}
         {outline && snoozedRow && item.snoozeWakeLabelText ? (
-          <Text fontSize={13} color={tone.muted}>
+          <Text fontSize={13} lineHeight={17} color={tone.muted} numberOfLines={2}>
             {item.snoozeWakeLabelText}
           </Text>
         ) : null}
@@ -1597,12 +1598,17 @@ function ThreadListRowView(props: ThreadRowData) {
               size={12}
               color={tone.status === null ? theme.working : tone.muted}
             />
-            <Text fontSize={14} color={tone.status === null ? theme.working : tone.muted}>
+            <Text
+              fontSize={14}
+              color={tone.status === null ? theme.working : tone.muted}
+              numberOfLines={1}
+              layout={{ flexShrink: 1 }}
+            >
               {item.snoozeWakeLabelText}
             </Text>
           </View>
         ) : (
-          <Text fontSize={14} color={tone.tertiary}>
+          <Text fontSize={14} color={tone.tertiary} numberOfLines={1}>
             {item.timeLabel}
           </Text>
         )}

@@ -723,6 +723,20 @@ it.effect("an orchestrator's agent joins it, in a worktree from the remote's def
         })
         .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
+    for (const target of [{ projectId: ProjectId.make("project:other") }, { scratch: true }]) {
+      const denied = yield* toolkit
+        .handle("t3_thread_launch", {
+          ...target,
+          title: "Foreign worker",
+          modelSelection,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(denied.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("handoff"),
+      });
+    }
+    expect(launched).toHaveLength(0);
     yield* launch();
     yield* git.execute({
       operation: "test.commit",

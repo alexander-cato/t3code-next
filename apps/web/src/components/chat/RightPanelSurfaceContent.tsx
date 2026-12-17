@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { isGlobalOrchestratorThreadId } from "@t3tools/contracts";
 import type {
   EditorId,
   EnvironmentId,
@@ -44,6 +45,7 @@ import {
 import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
 
+const ProjectTasksPanel = lazy(() => import("../orchestrator/ProjectTasksPanel"));
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
@@ -114,6 +116,7 @@ export interface RightPanelSurfaceContentProps {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly orchestratorProject: ScopedProjectRef | null;
+  readonly tasksProject?: ScopedProjectRef | null;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
@@ -329,6 +332,17 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
       );
     case "project-pull-requests":
       return null;
+    case "project-tasks":
+      return props.tasksProject ? (
+        <Suspense fallback={null}>
+          <ProjectTasksPanel projectRef={props.tasksProject} />
+        </Suspense>
+      ) : (
+        <p
+          role="status"
+          className="p-4 text-sm text-muted-foreground"
+        >{gt`Project tasks are unavailable.`}</p>
+      );
     case "hub":
     case "subagents": {
       const project = props.hasProjectAgents && (!props.hasChatAgents || surface.kind === "hub");
@@ -347,7 +361,11 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
                 }}
               >
                 <Toggle value="subagents">{gt`This chat`}</Toggle>
-                <Toggle value="hub">{gt`Project`}</Toggle>
+                <Toggle value="hub">
+                  {isGlobalOrchestratorThreadId(threadRef.threadId)
+                    ? gt`All projects`
+                    : gt`Project`}
+                </Toggle>
               </ToggleGroup>
             </div>
           ) : null}

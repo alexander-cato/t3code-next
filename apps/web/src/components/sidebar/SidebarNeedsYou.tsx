@@ -76,7 +76,7 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
           <button
             type="button"
             data-sidebar-needs-you
-            className="mt-1 flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-foreground hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
+            className="mt-1.5 flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-(--sidebar-row-content-inset) text-left text-xs font-medium text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
       >

@@ -3086,11 +3086,40 @@ it.effect("projects quiet managed outcomes without removing the thread or its ac
     yield* assertOutcome(ordinary, "completed", false);
     yield* assertOutcome(owner, "completed", false);
     yield* endRun(owner, "completed", true);
+    const reply = {
+      id: MessageId.make("notification-reply"),
+      threadId: owner,
+      runId: RunId.make(`run:notification-test:${ordinal}`),
+      nodeId: null,
+      role: "assistant",
+      createdBy: "agent",
+      creationSource: "provider",
+      text: "Done. ".repeat(100),
+      attachments: [],
+      streaming: false,
+      createdAt: recordsAt(ordinal),
+      updatedAt: recordsAt(ordinal),
+    } as const;
+    yield* store.apply({
+      id: EventId.make("event:notification-reply"),
+      type: "message.updated",
+      threadId: owner,
+      occurredAt: reply.updatedAt,
+      payload: reply,
+    });
+    const preview = (yield* store.getThreadShell(owner))?.latestVisibleMessage;
+    assert.equal(preview?.text, reply.text.slice(0, 180));
+    assert.deepEqual(
+      preview,
+      ProjectionStore.threadShellFromProjection((yield* store.getThreadProjection(owner))!)
+        .latestVisibleMessage,
+    );
     yield* assertOutcome(owner, "completed", true);
     yield* endRun(owned, "failed");
     yield* assertOutcome(owned, "failed", false);
     yield* endRun(owner, "failed", true);
     yield* assertOutcome(owner, "failed", false);
+    assert.isNull((yield* store.getThreadShell(owner))?.latestVisibleMessage);
     yield* endRun(owned, "failed");
     yield* assertOutcome(owned, "failed", false);
     yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${owned}`;
@@ -11514,7 +11543,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
           description: "Watching pull request #7",
           kind: "monitor",
-          pullRequest: { number: 7, url: "https://github.com/pingdotgg/t3code/pull/7" },
+          pullRequest: {
+            number: 7,
+            url: "https://github.com/pingdotgg/t3code/pull/7",
+            progress: { repository: link.repository, until: "checks", status: "reading" },
+          },
           awaited: true,
         },
       ]);

@@ -1,19 +1,27 @@
 import { buildDailyRecap, localDayOf } from "@t3tools/client-runtime/daily-recap";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { partitionInbox } from "@t3tools/client-runtime/state/inbox-buckets";
+import { orchestratorInbox } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
-import type { DailyRecap, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type DailyRecap,
+  type EnvironmentId,
+  isGlobalOrchestratorThreadId,
+} from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, GlobeIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { useProjects, useThreadShells } from "~/state/entities";
+import { useOpenOrchestrator } from "~/hooks/useOpenOrchestrator";
+import { useProjects, useThreadShells, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { useEnvironmentsWithScope } from "~/state/session";
+import { useGlobalOrchestrators } from "~/state/orchestrators";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadNotesEnvironment } from "~/state/threadNotes";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -69,11 +77,42 @@ export function InboxPage() {
         </WorkspacePageHeader>
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-4">
-            {tab === "work" ? <InboxWork /> : <InboxRecaps />}
+            {tab === "work" ? (
+              <>
+                <GlobalWorkLinks />
+                <InboxWork />
+              </>
+            ) : (
+              <InboxRecaps />
+            )}
           </div>
         </div>
       </div>
     </SidebarInset>
+  );
+}
+
+function GlobalWorkLinks() {
+  const gt = useGT();
+  const globals = useGlobalOrchestrators();
+  const open = useOpenOrchestrator();
+  if (globals.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {globals.map(({ ref, environmentLabel }) => (
+        <Button
+          key={ref.environmentId}
+          variant="outline"
+          size="xs"
+          onClick={() => void open(ref, "global", "work")}
+        >
+          <GlobeIcon aria-hidden />
+          <span className="truncate">
+            {gt`Global orchestrator`} · {environmentLabel}
+          </span>
+        </Button>
+      ))}
+    </div>
   );
 }
 
@@ -95,24 +134,16 @@ function useNowIso() {
 function InboxWork() {
   const gt = useGT();
   const now = useNowIso();
-  const threads = useThreadShells();
-  const buckets = partitionInbox(threads, now);
-  const empty =
-    buckets.waiting.length === 0 && buckets.running.length === 0 && buckets.review.length === 0;
-  if (empty) {
+  const { environments } = useEnvironments();
+  const writers = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
+  const requests = orchestratorInbox(useQuietThreadShells(), now, writers);
+  if (requests.length === 0)
     return (
       <p className="py-12 text-center text-sm text-muted-foreground">
-        <T>Nothing needs you right now. Running, waiting and finished work shows up here.</T>
+        {gt`Nothing needs you right now.`}
       </p>
     );
-  }
-  return (
-    <>
-      <InboxSection title={gt`Waiting on you`} threads={buckets.waiting} />
-      <InboxSection title={gt`Running`} threads={buckets.running} />
-      <InboxSection title={gt`Ready for review`} threads={buckets.review} />
-    </>
-  );
+  return <InboxSection title={gt`Waiting on you`} threads={requests} />;
 }
 
 function threadActivityAt(thread: EnvironmentThreadShell): string {
@@ -124,6 +155,7 @@ function InboxSection(props: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
 }) {
   const navigate = useNavigate();
+  const gt = useGT();
   const projectName = useProjectName();
   const { environments } = useEnvironments();
   const showEnvironment = environments.length > 1;
@@ -149,7 +181,9 @@ function InboxSection(props: {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{thread.title}</span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {projectName(thread)}
+                  {isGlobalOrchestratorThreadId(thread.id)
+                    ? gt`Global orchestrator`
+                    : projectName(thread)}
                   {showEnvironment
                     ? ` · ${
                         environments.find(

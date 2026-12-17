@@ -9,6 +9,7 @@ import Designs from "./ForkMigrations/128_Designs.ts";
 import ProjectOrchestratorProvisioning from "./ForkMigrations/129_ProjectOrchestratorProvisioning.ts";
 import OrchestratorQueue from "./ForkMigrations/130_OrchestratorQueue.ts";
 import ScheduledTaskRunHistory from "./ForkMigrations/131_ScheduledTaskRunHistory.ts";
+import OrchestratorTasks from "./ForkMigrations/132_OrchestratorTasks.ts";
 
 export const forkLedger = "t3_fork_migrations";
 export const forkEntries = [
@@ -21,6 +22,7 @@ export const forkEntries = [
   [129, "ProjectOrchestratorProvisioning", ProjectOrchestratorProvisioning],
   [130, "OrchestratorQueue", OrchestratorQueue],
   [131, "ScheduledTaskRunHistory", ScheduledTaskRunHistory],
+  [132, "OrchestratorTasks", OrchestratorTasks],
 ] as const;
 
 export const forkManifest = forkEntries.map(([id, name]) => [id, name] as const);

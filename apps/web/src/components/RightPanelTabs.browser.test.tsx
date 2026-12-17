@@ -139,6 +139,7 @@ describe("add surface launcher", () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const chat = vi.fn();
     const project = vi.fn();
+    const tasks = vi.fn();
     const launcher = (hasChat: boolean, hasProject: boolean) => (
       <RightPanelTabs
         {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
@@ -149,6 +150,7 @@ describe("add surface launcher", () => {
         onAddSubagents={chat}
         subagentsAvailable={hasChat}
         onAddHub={hasProject ? project : undefined}
+        onAddProjectTasks={tasks}
       >
         {null}
       </RightPanelTabs>
@@ -164,10 +166,13 @@ describe("add surface launcher", () => {
     expect(chat).toHaveBeenCalledTimes(1);
     await screen.rerender(launcher(true, true));
     await expect.element(agents).toHaveAttribute("aria-keyshortcuts", "A H");
+    await userEvent.keyboard("k");
+    expect(tasks).toHaveBeenCalledTimes(1);
     await userEvent.keyboard("a");
     expect(chat).toHaveBeenCalledTimes(2);
     expect(await pressModT()).toBe(true);
     await expect.element(page.getByRole("menuitem", { name: /^Agents/ })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^Tasks/ })).toBeVisible();
     await userEvent.keyboard("h");
     expect(project).toHaveBeenCalledTimes(2);
     expect(chat).toHaveBeenCalledTimes(2);
