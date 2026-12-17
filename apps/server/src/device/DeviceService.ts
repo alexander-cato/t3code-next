@@ -1,3 +1,4 @@
+import { runIosSimulator } from "./IosSimulator.ts";
 import {
   DeviceActionUnavailableError,
   type DeviceActionInput,
@@ -16,6 +17,8 @@ import {
   DevicePlatformUnavailableError,
   type DeviceServiceState,
   type DeviceSession,
+  type IosSimulatorInput,
+  type IosSimulatorCatalog,
   type DeviceShutdownInput,
   type DeviceSummary,
   type DeviceEasAccount,
@@ -253,6 +256,9 @@ export class DeviceService extends Context.Service<
         readonly allowAgentShutdown?: (session: DeviceSession) => Effect.Effect<boolean>;
       },
     ) => Effect.Effect<void, DeviceError>;
+    readonly iosSimulator: (
+      input: IosSimulatorInput,
+    ) => Effect.Effect<IosSimulatorCatalog, DeviceError>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
@@ -391,6 +397,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       supportsToolInspection: true,
       supportsEasHosts: true,
       supportsSimlockHosts: true,
+      supportsIosManagement: true,
       hosts: initialHosts,
       hostStatus: initialSettings.enabled ? "idle" : "disabled",
       hostStatuses: {},
@@ -1186,10 +1193,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       ? simulatorLifecycle.withLock(input.deviceId, openDevice(input, context))
       : openDevice(input, context);
 
-  const refreshAfterShutdown = (ready: DeviceReadiness) =>
+  const refreshAfterMutation = (ready: DeviceReadiness) =>
     refresh(ready).pipe(
       Effect.catch((cause) =>
-        Effect.logWarning("Device discovery unavailable after shutdown", { cause }),
+        Effect.logWarning("Device discovery unavailable after device change", { cause }),
       ),
     );
 
@@ -1337,7 +1344,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           closing,
           (session) =>
             currentReadiness(session.hostId).pipe(
-              Effect.flatMap((ready) => (ready ? refreshAfterShutdown(ready) : Effect.void)),
+              Effect.flatMap((ready) => (ready ? refreshAfterMutation(ready) : Effect.void)),
             ),
           { discard: true },
         );
@@ -1348,6 +1355,38 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     input.hostId === LOCAL_DEVICE_HOST_ID && input.deviceId !== undefined
       ? simulatorLifecycle.withLock(input.deviceId, closeSessions(input, options))
       : closeSessions(input, options);
+
+  const manageIos = Effect.fn("DeviceService.manageIos")(function* (input: IosSimulatorInput) {
+    const host = yield* resolveHost(input.hostId);
+    const summary = yield* host.summary;
+    if (
+      (summary.kind !== "local" && summary.kind !== "ssh") ||
+      !summary.platforms.some((p) => p.platform === "ios" && p.available)
+    ) {
+      return yield* new DeviceActionUnavailableError({
+        operation: input.type,
+        platform: "ios",
+        reason: "unsupported",
+      });
+    }
+    const ready = yield* readiness(host.id);
+    if ("deviceId" in input) {
+      const { state } = yield* SynchronizedRef.get(stateRef);
+      if (
+        [...state.sessions, ...(state.bootingDevices ?? [])].some(
+          (s) => s.hostId === host.id && ("deviceId" in s ? s.deviceId : s.id) === input.deviceId,
+        )
+      )
+        return yield* new DeviceOperationError({
+          operation: "management of an active simulator",
+          reason: "hub_rejected",
+          cause: "Close the simulator first.",
+        });
+    }
+    const catalog = yield* runIosSimulator(ready.run, input);
+    if (input.type !== "catalog") yield* refreshAfterMutation(ready);
+    return catalog;
+  });
 
   // Sessions retire before the power-off, while their agent-device sessions can still close the app;
   // agent-device keeps a claim whose app close fails.
@@ -1378,7 +1417,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }));
       const ready = yield* readiness(host.id);
       yield* shutdownDevice(ready, input.deviceId, input.platform);
-      yield* refreshAfterShutdown(ready);
+      yield* refreshAfterMutation(ready);
     },
   );
 
@@ -1729,6 +1768,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       list,
       open,
       close,
+      iosSimulator: Effect.fn("DeviceService.iosSimulator")((input: IosSimulatorInput) =>
+        "deviceId" in input && input.hostId === LOCAL_DEVICE_HOST_ID
+          ? simulatorLifecycle.withLock(input.deviceId, manageIos(input))
+          : manageIos(input),
+      ),
       shutdown,
       detail,
       action,
