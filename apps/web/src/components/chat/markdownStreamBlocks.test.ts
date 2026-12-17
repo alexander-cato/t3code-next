@@ -2,7 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { resolveMarkdownHeadingSlug, splitMarkdownBlocks } from "./markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -21,6 +21,17 @@ const renderMarkdown = (source: string, math = false) =>
 const html = (source: string) => renderMarkdown(source);
 
 const punctuatedHeadings = ["Step 1: Install"];
+
+const headingSlugMarkdown = {
+  math: false,
+  breaks: false,
+  escapeHtml: false,
+  insights: false,
+  extensions: {},
+};
+
+const resolveHeadingSlug = (headingText: string): string | undefined =>
+  resolveMarkdownHeadingSlug(headingText, headingSlugMarkdown);
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -68,6 +79,61 @@ describe("splitMarkdownBlocks", () => {
     ]);
     expect(splitMarkdownBlocks("a\n\n---\n\nb")).toEqual(["a\n\n", "---\n\n", "b"]);
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
+  });
+
+  it.each([
+    "## `foo_bar`\n\nNext paragraph.",
+    "## **Step 1**: a & b\n\nNext paragraph.",
+    "## `foo`\n\n## foo\n\n[second](#foo-1)",
+  ])(
+    "renders headings with inline formatting as whole text without resolveHeadingSlug: %j",
+    (text) => {
+      for (let end = 0; end <= text.length; end++) {
+        const source = text.slice(0, end);
+        const blocks = splitMarkdownBlocks(source) ?? [source];
+        expect(blocks.join("")).toBe(source);
+        expect(blocks.map(html).join("")).toBe(html(source));
+      }
+    },
+  );
+
+  it.each([
+    "## `foo_bar`\n\nFirst body.\n\n## **Step 1**: a & b\n\nSecond body.",
+    "## `foo`\n\nFirst.\n\n## foo\n\nSecond.",
+  ])(
+    "renders technical headings with resolveHeadingSlug across every streamed prefix: %j",
+    (text) => {
+      for (let end = 0; end <= text.length; end++) {
+        const source = text.slice(0, end);
+        const blocks = splitMarkdownBlocks(source, { resolveHeadingSlug }) ?? [source];
+        expect(blocks.join("")).toBe(source);
+        expect(blocks.map(html).join("")).toBe(html(source));
+      }
+    },
+  );
+
+  it("splits single and resolved distinct technical headings while keeping colliding headings whole", () => {
+    expect(splitMarkdownBlocks("## `foo_bar`\n\nNext paragraph.")).toEqual([
+      "## `foo_bar`\n\n",
+      "Next paragraph.",
+    ]);
+    expect(
+      splitMarkdownBlocks("## `foo_bar`\n\nOne.\n\n## **Step 1**: a & b\n\nTwo.", {
+        resolveHeadingSlug,
+      }),
+    ).toEqual(["## `foo_bar`\n\n", "One.\n\n", "## **Step 1**: a & b\n\n", "Two."]);
+    expect(
+      splitMarkdownBlocks("## `foo`\n\nOne.\n\n## foo\n\nTwo.", {
+        resolveHeadingSlug,
+      }),
+    ).toBeNull();
+    expect(splitMarkdownBlocks("## `foo`\n\nOne.\n\n## foo\n\nTwo.")).toBeNull();
+    expect(resolveHeadingSlug('Title <span id="other">x</span>')).toBeUndefined();
+    expect(
+      splitMarkdownBlocks('## Title <span id="other">x</span>\n\nOne.\n\n## Other\n\nTwo.', {
+        resolveHeadingSlug,
+      }),
+    ).toBeNull();
   });
 
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(

@@ -1,4 +1,6 @@
+import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 import { githubHeadingSlug } from "./markdownFragments";
+import { hastPlainTextDeep } from "./markdownHast.logic";
 
 // Footnotes, raw HTML, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
@@ -45,12 +47,66 @@ function stripCodeSpans(line: string): string {
   return kept + line.slice(from);
 }
 
+export interface SplitMarkdownBlocksOptions {
+  readonly resolveHeadingSlug?: (headingText: string) => string | undefined;
+}
+
+const MAX_HEADING_SLUG_CACHE_ENTRIES = 512;
+const headingSlugCaches = new WeakMap<WordsHastOptions, Map<string, string | null>>();
+
+function hastElementHasExplicitId(node: unknown): boolean {
+  if (typeof node !== "object" || node === null) return false;
+  const candidate = node as {
+    readonly type?: unknown;
+    readonly properties?: { readonly id?: unknown };
+    readonly children?: ReadonlyArray<unknown>;
+  };
+  if (candidate.type === "element" && candidate.properties?.id !== undefined) return true;
+  return candidate.children?.some(hastElementHasExplicitId) ?? false;
+}
+
+export function resolveMarkdownHeadingSlug(
+  headingText: string,
+  markdown: WordsHastOptions,
+): string | undefined {
+  let cache = headingSlugCaches.get(markdown);
+  if (!cache) {
+    cache = new Map();
+    headingSlugCaches.set(markdown, cache);
+  }
+  const cached = cache.get(headingText);
+  if (cached !== undefined) return cached ?? undefined;
+  const tree = wordsHast(`# ${headingText}`, markdown);
+  const heading = tree.children.length === 1 ? tree.children[0] : undefined;
+  let slug: string | null = null;
+  if (
+    heading?.type === "element" &&
+    heading.tagName === "h1" &&
+    !heading.children.some(hastElementHasExplicitId)
+  ) {
+    const computedSlug = githubHeadingSlug(hastPlainTextDeep(heading));
+    const expectedId = computedSlug ? `user-content-${computedSlug}` : undefined;
+    if (heading.properties?.id === expectedId) {
+      slug = computedSlug;
+    }
+  }
+  if (cache.size >= MAX_HEADING_SLUG_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(headingText, slug);
+  return slug ?? undefined;
+}
+
 /**
  * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
  * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
  * headings with the same slug, whose ids are numbered across the whole text.
  */
-export function splitMarkdownBlocks(text: string): string[] | null {
+export function splitMarkdownBlocks(
+  text: string,
+  options?: SplitMarkdownBlocksOptions,
+): string[] | null {
   // remark-parse strips a leading BOM before recognizing the first heading.
   if (
     text.startsWith("\ufeff") ||
@@ -67,13 +123,22 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   const headingKeys = new Set<string>();
+  let sawUnknownHeading = false;
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
     // Inline syntax and path/directive colons need the renderer before their slug is known.
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(headingText)) return true;
-    const key = githubHeadingSlug(headingText);
+    const complex = /[`*_~[\]<&\\!$]|:(?!\s|$)/.test(headingText);
+    const key = complex
+      ? options?.resolveHeadingSlug?.(headingText)
+      : githubHeadingSlug(headingText);
+    if (key === undefined) {
+      // One unresolved heading cannot collide with another unless another heading appears.
+      if (sawUnknownHeading || headingKeys.size > 0) return true;
+      sawUnknownHeading = true;
+      return false;
+    }
     if (!key) return false;
-    if (headingKeys.has(key)) return true;
+    if (sawUnknownHeading || headingKeys.has(key)) return true;
     headingKeys.add(key);
     return false;
   };

@@ -117,7 +117,7 @@ import {
   useDiffPanelStore,
 } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
-import { serverEnvironment } from "~/state/server";
+import { EMPTY_AVAILABLE_EDITORS, serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -1030,11 +1030,15 @@ function CheckoutGitActionsControl({
     AuthSourceControlWriteScope,
   );
   const canOperateThread = useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(activeEnvironmentId));
-  const openInPreferredEditor = useOpenInPreferredEditor(
-    activeEnvironmentId,
-    serverConfig?.availableEditors ?? [],
+  const availableEditors = useAtomValue(
+    serverEnvironment.configValueAtom(activeEnvironmentId),
+    (config) => config?.availableEditors ?? EMPTY_AVAILABLE_EDITORS,
   );
+  const offeredSourceControlProviders = useAtomValue(
+    serverEnvironment.configValueAtom(activeEnvironmentId),
+    (config) => config?.settings.offeredSourceControlProviders,
+  );
+  const openInPreferredEditor = useOpenInPreferredEditor(activeEnvironmentId, availableEditors);
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
   const [isCommitDialogOpen, setIsCommitDialogOpen] = useState(false);
@@ -2109,7 +2113,7 @@ function CheckoutGitActionsControl({
           environmentId={activeEnvironmentId}
           threadRef={activeThreadRef}
           gitCwd={gitCwd}
-          offeredProviders={serverConfig?.settings.offeredSourceControlProviders}
+          offeredProviders={offeredSourceControlProviders}
         />
       ) : null}
 

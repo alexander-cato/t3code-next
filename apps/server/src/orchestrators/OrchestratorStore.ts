@@ -28,6 +28,7 @@ import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -298,6 +299,28 @@ const make = Effect.gen(function* () {
   const shellOf = (threadId: ThreadId) =>
     projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
 
+  const shellsOf = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
+    if (threadIds.length === 0) return new Map<ThreadId, OrchestrationV2ThreadShell>();
+    if (threadIds.length === 1) {
+      const shell = yield* shellOf(threadIds[0]!);
+      return shell === null ? new Map() : new Map([[shell.id, shell]]);
+    }
+    const snapshot = yield* projections
+      .getShellSnapshot({ threadIds })
+      .pipe(Effect.orElseSucceed(() => null));
+    return new Map(
+      snapshot === null ? [] : snapshot.threads.map((shell) => [shell.id, shell] as const),
+    );
+  });
+
+  const ownedThreadIds = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
+    if (threadIds.length === 0) return new Set<ThreadId>();
+    const rows = yield* sql<{ readonly threadId: ThreadId }>`
+      SELECT thread_id AS threadId FROM orchestrator_agents WHERE thread_id IN ${sql.in(threadIds)}
+    `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
+    return new Set(rows.map((row) => row.threadId));
+  });
+
   const directory = (id: ProjectId) =>
     path.join(stateDir, "orchestrators", id.replaceAll(/[^\w-]/g, "-"));
   const globalDirectory = path.join(stateDir, "global-orchestrator");
@@ -334,6 +357,7 @@ const make = Effect.gen(function* () {
         ELSE updated_at END DESC
       LIMIT ${limit}
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.orDie,
       Effect.map((rows) => rows.map((row) => row.threadId)),
     );
@@ -352,6 +376,7 @@ const make = Effect.gen(function* () {
     WHERE thread.archived_at IS NULL AND thread.deleted_at IS NULL
     ORDER BY agent.added_at DESC, agent.rowid DESC
   `.pipe(
+    NodeSqliteClient.readOnly,
     Effect.orDie,
     Effect.map((rows) =>
       rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task), settled: row.settled === 1 })),
@@ -362,6 +387,7 @@ const make = Effect.gen(function* () {
     sql<{ readonly owner: ThreadId }>`
       SELECT orchestrator_thread_id AS owner FROM orchestrator_agents WHERE thread_id = ${threadId}
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.orDie,
       Effect.map(([row]) => row?.owner ?? null),
     );
@@ -388,6 +414,7 @@ const make = Effect.gen(function* () {
     FROM orchestrator_queue
     ORDER BY id
   `.pipe(
+    NodeSqliteClient.readOnly,
     Effect.orDie,
     Effect.flatMap((rows) =>
       Effect.forEach(rows, ({ task, ...row }) =>
@@ -409,6 +436,7 @@ const make = Effect.gen(function* () {
   const agentLimits = sql<{ readonly projectId: ProjectId; readonly agentLimit: number }>`
     SELECT project_id AS projectId, agent_limit AS agentLimit FROM orchestrator_agent_limits
   `.pipe(
+    NodeSqliteClient.readOnly,
     Effect.orDie,
     Effect.map((rows) => new Map(rows.map((row) => [row.projectId, row.agentLimit]))),
   );
@@ -424,11 +452,17 @@ const make = Effect.gen(function* () {
     `- ${JSON.stringify(shell.title)} ${shell.id}: ${chatState(shell)}`;
 
   const roster = Effect.fnUntraced(function* (id: ThreadId) {
+    const candidates = (yield* listedAgents).filter(
+      (row) => row.orchestratorThreadId === id && !row.settled,
+    );
+    const [shells, queuedRows] = yield* Effect.all([
+      shellsOf(candidates.map((row) => row.threadId)),
+      queue,
+    ]);
     const lines: string[] = [];
     let more = 0;
-    for (const row of yield* listedAgents) {
-      if (row.orchestratorThreadId !== id || row.settled) continue;
-      const shell = yield* shellOf(row.threadId);
+    for (const row of candidates) {
+      const shell = shells.get(row.threadId) ?? null;
       if (!isLive(shell)) continue;
       if (lines.length >= ROSTER_LIMIT) {
         more++;
@@ -443,15 +477,19 @@ const make = Effect.gen(function* () {
       );
     }
     if (more > 0) lines.push(`- and ${more} more: t3_orchestrator action list`);
-    for (const row of yield* queue)
+    for (const row of queuedRows)
       if (row.orchestratorThreadId === id) lines.push(describeQueued(row));
     return lines;
   });
 
   const otherChats = Effect.fnUntraced(function* (projectId: ProjectId) {
+    const ids = yield* projectChats(projectId, false, ROSTER_LIMIT);
+    const owned = yield* ownedThreadIds(ids);
+    const unowned = ids.filter((id) => !owned.has(id));
+    const shells = yield* shellsOf(unowned);
     const lines: string[] = [];
-    for (const id of yield* projectChats(projectId, false, ROSTER_LIMIT)) {
-      const shell = (yield* ownerOf(id)) === null ? yield* shellOf(id) : null;
+    for (const id of unowned) {
+      const shell = shells.get(id) ?? null;
       if (shell !== null && !isFenced(shell)) lines.push(describeChat(shell));
     }
     return lines;
@@ -590,6 +628,7 @@ const make = Effect.gen(function* () {
         AND archived_at IS NULL AND deleted_at IS NULL
       ORDER BY created_at DESC
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.orDie,
       // Unarchiving an old one leaves two; the newest is the project's.
       Effect.map((rows) =>
@@ -606,7 +645,7 @@ const make = Effect.gen(function* () {
         WHERE project_id = ${projectId}
           AND thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
         LIMIT 1
-      `.pipe(Effect.orDie);
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
         return rows.length > 0;
       },
     ),
@@ -616,6 +655,7 @@ const make = Effect.gen(function* () {
              added_by AS addedBy, reported,report_digest AS reportDigest,task
       FROM orchestrator_agents
     `.pipe(
+      NodeSqliteClient.readOnly,
       Effect.orDie,
       Effect.map((rows) => rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task) }))),
     ),
@@ -664,13 +704,16 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<{ readonly threadId: ThreadId }>`
         SELECT thread_id AS threadId FROM orchestrator_queue
         WHERE orchestrator_thread_id = ${orchestratorThreadId}
-      `.pipe(Effect.orDie);
+      `.pipe(NodeSqliteClient.readOnly, Effect.orDie);
       return rows.map((row) => row.threadId);
     }),
     queuedAssignment: Effect.fnUntraced(function* (id) {
       const [entry] = yield* sql<{
         task: string | null;
-      }>`SELECT task FROM orchestrator_queue WHERE id = ${id}`.pipe(Effect.orDie);
+      }>`SELECT task FROM orchestrator_queue WHERE id = ${id}`.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orDie,
+      );
       return entry ? taskOf(entry.task) : null;
     }),
     enqueue: Effect.fnUntraced(function* (orchestratorThreadId, launch, assignment) {

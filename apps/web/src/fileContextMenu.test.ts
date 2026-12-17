@@ -10,14 +10,18 @@ const state = vi.hoisted(() => ({
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
 }));
 
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
+vi.mock("@effect/atom-react", () => {
+  const config = {
     availableEditors: ["cursor", "file-manager"],
     shellRevealInFileManager: true,
     shellRevealInFileManagerKind: "xdg-open",
     environment: { platform: { os: "linux" } },
-  }),
-}));
+  };
+  return {
+    useAtomValue: (_atom: unknown, select?: (value: typeof config) => unknown) =>
+      select === undefined ? config : select(config),
+  };
+});
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
   return { ...gt, useMessages: () => gt.mFallback };
