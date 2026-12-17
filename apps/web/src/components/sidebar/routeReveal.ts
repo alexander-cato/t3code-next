@@ -105,30 +105,35 @@ export function useActiveRowReveal(
   return revealRow;
 }
 
-type RevealableThread = VisibleThreadListThread;
-
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
 // scroll never changes a scope the user chose.
-export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
+export function resolveSidebarRouteReveal(input: {
   readonly reveal: SidebarRouteReveal;
   readonly routeKey: string | null;
   readonly routeKeyInPlace: boolean;
   readonly isSearching: boolean;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly findThread: (key: string) => T | undefined;
+  readonly findTarget: (
+    key: string,
+  ) => VisibleThreadListThread | { readonly projectKey: string } | undefined;
 }): { readonly pendingKey: string | null; readonly widensScope: boolean } {
-  const { reveal, routeKey, isSearching, scopedProjectKeys, delegatedUnderParent, findThread } =
+  const { reveal, routeKey, isSearching, scopedProjectKeys, delegatedUnderParent, findTarget } =
     input;
   const pendingKey = pendingSidebarRouteReveal(reveal, routeKey, input.routeKeyInPlace);
   // Search results replace the thread list; the reveal waits for it to return.
-  const thread = pendingKey === null || isSearching ? undefined : findThread(pendingKey);
+  const target =
+    pendingKey === null || isSearching || scopedProjectKeys === null
+      ? undefined
+      : findTarget(pendingKey);
   const widensScope =
-    thread !== undefined &&
+    target !== undefined &&
     scopedProjectKeys !== null &&
-    filterVisibleThreadListThreads([thread], { scopedProjectKeys, delegatedUnderParent }).length ===
-      0 &&
-    filterVisibleThreadListThreads([thread], { delegatedUnderParent }).length === 1;
+    ("projectKey" in target
+      ? !scopedProjectKeys.has(target.projectKey)
+      : filterVisibleThreadListThreads([target], { delegatedUnderParent }).length === 1 &&
+        filterVisibleThreadListThreads([target], { scopedProjectKeys, delegatedUnderParent })
+          .length === 0);
   return { pendingKey, widensScope };
 }

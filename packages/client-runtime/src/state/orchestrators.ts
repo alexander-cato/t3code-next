@@ -39,6 +39,9 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     label: "environment-data:orchestrators:list",
     tag: WS_METHODS.orchestratorsSubscribe,
   });
+  const listPendingAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => AsyncResult.isInitial(get(live({ environmentId, input: {} })))),
+  );
   const listedOrchestrator = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
@@ -120,6 +123,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
 
   return {
     arrangementAtom,
+    listPendingAtom,
     isListedOrchestratorAtom: (ref: ScopedThreadRef) => listedOrchestrator(threadKey(ref)),
     projectStandingsAtom,
     /** The project's orchestrator chat. No agent runs until it gets a message. */
