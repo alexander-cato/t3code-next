@@ -9,6 +9,7 @@ import {
   arrangeOrchestrators,
   type EnvironmentOrchestrator,
   type OrchestratorArrangement,
+  orchestratorWork,
   type ProjectStanding,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -18,9 +19,11 @@ import {
   EnvironmentId,
   type OrchestratorBrief,
   type OrchestratorContextFile,
+  type OrchestratorHistoryItem,
   ProjectId,
   ProviderDriverKind,
   RunId,
+  type ScopedThreadRef,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -60,11 +63,14 @@ const mockState = vi.hoisted(() => ({
   standings: new Map<string, ProjectStanding>(),
   arrangement: {
     orchestrators: [] as EnvironmentOrchestrator[],
+    globalByEnvironmentId: new Map<EnvironmentId, EnvironmentOrchestrator | null>(),
     ownerByThreadKey: new Map<string, EnvironmentOrchestrator>(),
     ownedThreadTitleByKey: new Map<string, string>(),
     nestedThreadKeys: new Set<string>(),
   } as OrchestratorArrangement,
   shells: [] as EnvironmentThreadShell[],
+  history: [] as OrchestratorHistoryItem[],
+  historyQuery: vi.fn(),
   quietShell: null as EnvironmentThreadShell | null,
   brief: null as OrchestratorBrief | null,
   contextData: {
@@ -110,6 +116,10 @@ vi.mock("../../state/orchestrators", () => {
     orchestratorEnvironment: {
       isListedOrchestratorAtom: () => listedOrchestrator,
       brief: (args: unknown) => ({ kind: "brief", args }),
+      history: (args: unknown) => {
+        mockState.historyQuery(args);
+        return { kind: "history" };
+      },
       context: (args: unknown) => ({ kind: "context", args }),
       readFile: (args: unknown) => ({ kind: "readFile", args }),
       writeFile: {
@@ -125,10 +135,22 @@ vi.mock("../../state/orchestrators", () => {
         permissionAtom: () => (mockState.canSetAgent ? permissionTrue : permissionFalse),
       },
     },
-    useOrchestrator: () =>
-      mockState.arrangement.orchestrators.find(
-        (orchestrator) => orchestrator.threadId === orchestratorThreadId,
-      ) ?? null,
+    useOrchestrator: (ref: ScopedThreadRef) => mockOrchestrator(ref),
+    useOrchestratorWork: (ref: ScopedThreadRef) => {
+      const host = mockOrchestrator(ref);
+      return {
+        items: host
+          ? orchestratorWork(
+              host,
+              mockState.shells,
+              mockState.arrangement,
+              mockState.canOperate,
+              new Set(),
+            )
+          : [],
+        queue: [],
+      };
+    },
     useProjectStandings: () => mockState.standings,
     useOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorShells: () => mockState.shells,
@@ -187,6 +209,13 @@ vi.mock("../../state/query", () => ({
     useSyncExternalStore(subscribeToMockQueries, () => mockState.queryRevision);
     if (query === null) return { data: null, error: null, refresh: vi.fn() };
     if (query.kind === "brief") return { data: mockState.brief, error: null, refresh: vi.fn() };
+    if (query.kind === "history") {
+      return {
+        data: { items: mockState.history, nextOffset: null },
+        error: null,
+        refresh: vi.fn(),
+      };
+    }
     if (query.kind === "context") {
       return { data: mockState.contextData, error: null, refresh: vi.fn() };
     }
@@ -229,17 +258,29 @@ vi.mock("../../hooks/useOpenOrchestrator", () => ({
   useOpenOrchestrator: () => mockState.openOrchestratorMock,
 }));
 
+function mockOrchestrator(ref: ScopedThreadRef) {
+  const global = mockState.arrangement.globalByEnvironmentId.get(ref.environmentId);
+  return global?.threadId === ref.threadId
+    ? global
+    : (mockState.arrangement.orchestrators.find(
+        (owner) => owner.environmentId === ref.environmentId && owner.threadId === ref.threadId,
+      ) ?? null);
+}
+
 function setup() {
   useRightPanelStore.getState().removeThread(orchestratorRef);
   useOrchestratorPanelStore.setState(useOrchestratorPanelStore.getInitialState(), true);
   mockState.standings = new Map();
   mockState.arrangement = {
     orchestrators: [],
+    globalByEnvironmentId: new Map(),
     ownerByThreadKey: new Map(),
     ownedThreadTitleByKey: new Map(),
     nestedThreadKeys: new Set(),
   };
   mockState.shells = [];
+  mockState.history = [];
+  mockState.historyQuery.mockClear();
   mockState.quietShell = makeThreadFixture({
     environmentId,
     id: orchestratorThreadId,
@@ -758,6 +799,77 @@ describe("OrchestratorWorkspace", () => {
     ]);
   });
 
+  it("keeps global work in one environment and gives live chats precedence over archived history", async () => {
+    setup();
+    const { waitingAgent, owner } = seedProjectChats();
+    const global = { ...owner, threadId: ThreadId.make("orchestrator:global:1"), agents: [] };
+    const globalRef = scopeThreadRef(environmentId, global.threadId);
+    const shipped = makeThreadFixture({
+      environmentId,
+      projectId: ProjectId.make("project-2"),
+      id: ThreadId.make("shipped"),
+      title: "Publish docs",
+      settledOverride: "settled",
+    });
+    mockState.arrangement = arrangeOrchestrators([
+      [environmentId, { orchestrators: [owner], global }],
+    ]);
+    mockState.quietShell = makeThreadFixture({ environmentId, projectId, id: global.threadId });
+    mockState.shells = [
+      waitingAgent,
+      shipped,
+      makeThreadFixture({
+        environmentId: EnvironmentId.make("env-2"),
+        id: ThreadId.make("other-request"),
+        title: "Remote approval",
+        hasPendingApprovals: true,
+      }),
+    ];
+    const updatedAt = owner.createdAt;
+    mockState.history = [
+      { threadId: waitingAgent.id, projectId, title: "Stale approval", archived: true, updatedAt },
+      { threadId: shipped.id, projectId: shipped.projectId, title: "Old title", updatedAt },
+      {
+        threadId: ThreadId.make("archived"),
+        projectId,
+        title: "Install build",
+        archived: true,
+        updatedAt,
+        task: {
+          outcome: "confirmed",
+          target: "Studio",
+          nextAction: "Complete",
+          attempts: 0,
+          updatedAt,
+          evidence: [
+            { stage: "confirmed", target: "Studio", detail: "Verified build 24", at: updatedAt },
+          ],
+        },
+      },
+    ];
+    mockState.canOperate = false;
+    await using screen = await render(<OrchestratorPanel threadRef={globalRef} />);
+    await expect
+      .element(screen.getByRole("region", { name: "Inbox" }).getByText(waitingAgent.title))
+      .toBeVisible();
+    await expect.element(screen.getByText("Remote approval")).not.toBeInTheDocument();
+    expect(mockState.historyQuery).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("History", { exact: true }));
+    await expect.element(screen.getByRole("link", { name: shipped.title })).toBeVisible();
+    await expect.element(screen.getByText("Old title")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Stale approval")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Install build")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Unarchive/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText(/Evidence/));
+    await expect.element(screen.getByText("Verified build 24")).toBeVisible();
+    await userEvent.fill(screen.getByRole("searchbox", { name: "Search history" }), "Studio");
+    await expect.element(screen.getByText(shipped.title)).not.toBeInTheDocument();
+    expect(mockState.historyQuery).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { orchestratorThreadId: global.threadId, query: "Studio", offset: 0 },
+    });
+  });
+
   it("lists queued launches above the chats and changes how many agents work at once", async () => {
     setup();
     const { owner } = seedProjectChats();
@@ -790,7 +902,7 @@ describe("OrchestratorWorkspace", () => {
       screen.getByRole("button", { name: "Remove Fix the export from the queue" }),
     );
     expect(mockState.setOrchestratorAgentsMock).toHaveBeenCalledWith([
-      { ref: scopeThreadRef(environmentId, queued), orchestratorThreadId: null },
+      { ref: scopeThreadRef(environmentId, queued), orchestratorThreadId: null, queuedOnly: true },
     ]);
   });
 

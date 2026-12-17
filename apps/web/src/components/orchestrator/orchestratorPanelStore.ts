@@ -4,7 +4,7 @@ import { create } from "zustand";
 
 import type { OrchestratorChatsFilter } from "./orchestratorWorkspace.logic";
 
-type OrchestratorPanelView = "chats" | "context";
+type OrchestratorPanelView = "work" | "history" | "chats" | "context";
 
 interface ContextFileDraft {
   readonly text: string;

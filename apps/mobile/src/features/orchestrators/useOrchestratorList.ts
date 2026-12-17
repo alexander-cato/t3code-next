@@ -9,6 +9,7 @@ import { useMemo } from "react";
 
 import { useProjects } from "../../state/entities";
 import {
+  globalOrchestratorHostsAtom,
   orchestratorEnvironmentIdsAtom,
   useOrchestratorArrangement,
 } from "../../state/orchestrators";
@@ -30,6 +31,7 @@ export const showAllOrchestratorsAtom = Atom.make(false).pipe(
 /** What the thread lists need to show the Orchestrators section. */
 export function useOrchestratorList(): OrchestratorListInput {
   const arrangement = useOrchestratorArrangement();
+  const globalHosts = useAtomValue(globalOrchestratorHostsAtom);
   const environmentIds = useAtomValue(orchestratorEnvironmentIdsAtom);
   const sourceControlWriters = useEnvironmentsWithScope(
     // The hook builds an atom per list it is given, so the list keeps its identity.
@@ -66,6 +68,7 @@ export function useOrchestratorList(): OrchestratorListInput {
   });
   return {
     arrangement,
+    globalHosts,
     projects,
     scopes,
     collapsed,

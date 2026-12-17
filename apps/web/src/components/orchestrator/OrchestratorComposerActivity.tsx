@@ -9,10 +9,12 @@ import {
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityOverflowLabel,
   orchestratorProjectActivityPreview,
+  orchestratorWorkGroups,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   AuthSourceControlWriteScope,
+  isGlobalOrchestratorThreadId,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -21,7 +23,11 @@ import { HourglassIcon, NetworkIcon, RadioIcon } from "lucide-react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
-import { orchestratorEnvironment, useProjectStandings } from "../../state/orchestrators";
+import {
+  orchestratorEnvironment,
+  useOrchestratorWork,
+  useProjectStandings,
+} from "../../state/orchestrators";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import {
@@ -56,15 +62,31 @@ export function OrchestratorComposerActivity({
     AuthSourceControlWriteScope,
   );
   const listening = useOrchestratorListening(threadRef);
-  const chats = orchestratorHubChats(standing, host, canWriteSourceControl);
+  const global = isGlobalOrchestratorThreadId(threadRef.threadId);
+  const chats = orchestratorHubChats(global ? undefined : standing, host, canWriteSourceControl);
+  const groups = orchestratorWorkGroups(useOrchestratorWork(threadRef).items);
+  const working = global
+    ? [
+        ...new Set([
+          ...chats.working,
+          ...[...groups.working, ...groups.waiting].map(({ chat }) => chat),
+        ]),
+      ]
+    : chats.working;
   const preview =
     listed && shellStatus === "live"
-      ? orchestratorProjectActivityPreview(chats.working, threadRef.threadId, 3)
+      ? orchestratorProjectActivityPreview(working, threadRef.threadId, 3)
       : null;
   const hostStatus = preview?.host ? orchestratorChatStatus(preview.host) : null;
   const hostLabel = preview?.host
     ? orchestratorProjectActivityHostLabel(preview.host, messages)
     : undefined;
+  // Agents run in their own chats, so their list says what the orchestrator itself is doing.
+  const ownHost = orchestratorHubHost(host);
+  const ownLabel =
+    ownHost?.latestRun == null
+      ? undefined
+      : orchestratorProjectActivityHostLabel(ownHost, messages);
   const hostHasPullRequestGate = hostStatus !== null && "pr" in hostStatus;
   const linked = [
     ...(orchestratorHubHost(host)?.pullRequests ?? []),
@@ -84,9 +106,9 @@ export function OrchestratorComposerActivity({
       id: "agents",
       label: gt`Agents`,
       count: count > 0 ? count : undefined,
-      icon: chats.working.some(isChatRunning) ? <NetworkIcon /> : <HourglassIcon />,
+      icon: working.some(isChatRunning) ? <NetworkIcon /> : <HourglassIcon />,
       title: count > 0 ? orchestratorHubChatCount("working", count, messages) : hostLabel,
-      summary: count > 0 && !hostHasPullRequestGate ? hostLabel : undefined,
+      summary: count > 0 && !hostHasPullRequestGate ? ownLabel : undefined,
       actions:
         preview.remaining > 0 ? (
           <InlineButton
@@ -118,7 +140,8 @@ export function OrchestratorComposerActivity({
     <ComposerActivity
       items={entries}
       goal={goal}
-      announcement={preview ? orchestratorProjectActivityLabel(chats.working, messages) : null}
+      // Every project's progress would talk over the conversation; the global Hub holds it.
+      announcement={preview && !global ? orchestratorProjectActivityLabel(working, messages) : null}
     />
   );
 }

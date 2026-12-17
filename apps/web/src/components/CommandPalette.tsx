@@ -53,6 +53,7 @@ import {
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
+  isGlobalOrchestratorThreadId,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
@@ -934,7 +935,10 @@ function OpenCommandPaletteDialog(props: {
       ?.serverConfig?.threadFind === true;
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
-  const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
+  const currentProjectId =
+    activeThread && isGlobalOrchestratorThreadId(activeThread.id)
+      ? null
+      : (activeThread?.projectId ?? activeDraftThread?.projectId ?? null);
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -955,7 +959,10 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId,
     currentProjectId,
   );
-  const orchestratorItems = useCommandPaletteOrchestratorItems(currentProject ?? null);
+  const orchestratorItems = useCommandPaletteOrchestratorItems(
+    currentProject ?? null,
+    activeThreadRefForSubagents,
+  );
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentThreadActionItems = useCommandPaletteThreadActions({
     threadRef: activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,

@@ -1,3 +1,4 @@
+import { IosSimulatorDialog } from "./IosSimulatorDialog";
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type {
   DevicePlatform,
@@ -156,6 +157,14 @@ export function DevicePanel(props: {
     ? state.hosts.find((host) => host.id === activeDevice.hostId)
     : undefined;
 
+  const simulatorHosts = state.supportsIosManagement
+    ? state.hosts.filter(
+        (host) =>
+          (host.kind === "local" || host.kind === "ssh") &&
+          state.hostStatuses[host.id]?.status === "ready" &&
+          host.platforms.some((p) => p.platform === "ios" && p.available),
+      )
+    : [];
   const grouped = groupDevices(state);
   const stoppable = state.devices.filter((device) => device.booted && !device.physical);
 
@@ -444,6 +453,11 @@ export function DevicePanel(props: {
                     </p>
                   </>
                 ) : null}
+                {simulatorHosts.map((host) => (
+                  <div key={JSON.stringify([scope, host.id])}>
+                    <IosSimulatorDialog environmentId={environmentId} host={host} />
+                  </div>
+                ))}
                 {hostReady && grouped.length > 0 ? (
                   <div className="w-full space-y-6 text-left">
                     {grouped.map((group) => (
@@ -482,6 +496,19 @@ export function DevicePanel(props: {
                                   </span>
                                 </span>
                               </div>
+                              {device.platform === "ios" &&
+                                !device.booted &&
+                                !device.physical &&
+                                simulatorHosts
+                                  .filter((h) => h.id === device.hostId)
+                                  .map((host) => (
+                                    <IosSimulatorDialog
+                                      key={scope}
+                                      environmentId={environmentId}
+                                      host={host}
+                                      device={device}
+                                    />
+                                  ))}
                               {device.booted && !device.physical ? (
                                 <Tooltip>
                                   <TooltipTrigger

@@ -1,33 +1,64 @@
 import { useAtomValue } from "@effect/atom-react";
-import { chatTaskStage } from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  chatTaskStage,
+  createOrchestratorRequestRowsAtom,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
-import { DEFAULT_SERVER_SETTINGS, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  DEFAULT_SERVER_SETTINGS,
+  isGlobalOrchestratorThreadId,
+  type ProjectId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveTaskStages } from "@t3tools/shared/taskStages";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
-import { serverEnvironment } from "./server.ts";
-import { environmentThreadShells } from "./threads.ts";
+import { serverEnvironment, useEnvironmentScope } from "./server.ts";
+import { environmentThreadDetails, environmentThreadShells } from "./threads.ts";
 
-const environmentIdsAtom = Atom.make((get) =>
+export const orchestratorEnvironmentIdsAtom = Atom.make((get) =>
   [...get(environmentPresentations.serverConfigsAtom)].flatMap(([id, config]) =>
     config.environment.capabilities.orchestrators === true ? [id] : [],
   ),
 );
 
 export const orchestrators = createOrchestratorEnvironmentAtoms(connectionAtomRuntime, {
-  environmentIdsAtom,
+  environmentIdsAtom: orchestratorEnvironmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
+});
+
+export const orchestratorRequestRowsAtom = createOrchestratorRequestRowsAtom({
+  quietThreadAtom: environmentThreadDetails.quietThreadAtom,
+  childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+  quietVisibleTurnItemsAtom: environmentThreadDetails.quietVisibleTurnItemsAtom,
 });
 
 export function useOrchestratorOwnedThreadTitle(ref: ScopedThreadRef) {
   return useAtomValue(orchestrators.arrangementAtom, ({ ownedThreadTitleByKey }) =>
     ownedThreadTitleByKey.get(threadKey(ref)),
+  );
+}
+
+export function useTasksProjectId(ref: ScopedThreadRef | null, projectId: ProjectId | null) {
+  const canRead = useEnvironmentScope(ref?.environmentId ?? null, AuthOrchestrationReadScope);
+  return useAtomValue(
+    orchestrators.arrangementAtom,
+    ({ ownerByThreadKey, globalByEnvironmentId }) =>
+      canRead &&
+      ref &&
+      !isGlobalOrchestratorThreadId(ref.threadId) &&
+      globalByEnvironmentId.has(ref.environmentId)
+        ? (ownerByThreadKey.get(threadKey(ref))?.projectId ?? projectId)
+        : null,
   );
 }
 

@@ -11,6 +11,12 @@ Open the right panel in a project thread and choose **Device** (first-time setup
 - **Tools drawer**: Inspect the foreground app, toggle dark mode, text size, accessibility overlays, mock location, app permissions, iOS VoiceOver / test push notifications, and Android orientation / network toggles.
 - Closing a tab stops streaming without powering off the device. Turn off **Settings → Devices → Simulators and emulators** to stop helper processes.
 
+## Manage iOS simulators
+
+With environment maintenance access, choose **Create iOS simulator** in the Device panel on a local or SSH Mac. Pick an installed iOS runtime and a compatible iPhone or iPad. Leave the name blank to use the model name. Choose **Start** when you’re ready to use it.
+
+Stop a simulator and open **…** beside its name to rename, erase, or delete it. Erasing resets the simulator and removes its apps and data. Deleting removes the simulator itself. Both actions require confirmation and also affect simulators created in Xcode.
+
 ## Host prerequisites
 
 Devices run on the environment's server machine (or an SSH/Simlock device host):

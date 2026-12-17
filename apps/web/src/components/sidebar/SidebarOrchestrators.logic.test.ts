@@ -122,7 +122,7 @@ describe("arrangeSidebarOrchestrators", () => {
   const ids = Array.from({ length: 20 }, (_, index) => `p${index}`);
   const statuses: Record<string, OrchestratorRowStatus> = {
     p1: { kind: "needs-you", count: 2 },
-    p10: { kind: "inbox", completedAt: "2026-12-01T00:00:00.000Z", preview: "Finished" },
+    p10: { kind: "waiting", count: 1, wait: "ci" },
     p12: { kind: "working", count: 1 },
     p14: { kind: "failed", count: 1 },
     p16: { kind: "needs-you", count: 1 },
@@ -152,10 +152,10 @@ describe("arrangeSidebarOrchestrators", () => {
     const short = shown(null);
     expect(short.rows.map((row) => row.project.title)).toEqual([
       "p1",
-      "p14",
       "p16",
-      "p12",
       "p10",
+      "p12",
+      "p14",
       ...first,
     ]);
     expect(short).toMatchObject({ moreCount: 7, needsYouCount: 3 });

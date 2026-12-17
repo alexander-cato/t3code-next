@@ -18,6 +18,7 @@ type CommandResult =
   | { _tag: "Success"; value: { hostId: string; deviceId: string } }
   | { _tag: "Failure"; cause: unknown };
 const mocks = vi.hoisted(() => ({
+  simulator: vi.fn(),
   open: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   close: vi.fn<(request: unknown) => Promise<CommandResult>>(),
   list: vi.fn<(request: unknown) => Promise<CommandResult>>(),
@@ -71,8 +72,15 @@ let currentState = deviceState;
 vi.mock("~/state/device", async () => {
   const Effect = await import("effect/Effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
   return {
-    deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
+    deviceEnvironment: {
+      iosSimulator: { permissionAtom: () => allowed },
+      list: "list",
+      open: "open",
+      close: "close",
+      shutdown: "shutdown",
+    },
     deviceHostProbeAtom: Atom.family((environmentId: string) =>
       Atom.make(() => Effect.promise(() => mocks.list({ environmentId, input: {} }))),
     ),
@@ -81,18 +89,20 @@ vi.mock("~/state/device", async () => {
   };
 });
 vi.mock("~/state/use-atom-command", () => ({
-  useAtomCommand: (command: string) =>
-    command === "vm-list"
-      ? mocks.listVirtualMachines
-      : command === "open"
-        ? mocks.open
-        : command === "close"
-          ? mocks.close
-          : command === "list"
-            ? mocks.list
-            : command === "shutdown"
-              ? mocks.shutdown
-              : () => Promise.resolve({ _tag: "Success", value: {} }),
+  useAtomCommand: (command: string | object) =>
+    typeof command === "object"
+      ? mocks.simulator
+      : command === "vm-list"
+        ? mocks.listVirtualMachines
+        : command === "open"
+          ? mocks.open
+          : command === "close"
+            ? mocks.close
+            : command === "list"
+              ? mocks.list
+              : command === "shutdown"
+                ? mocks.shutdown
+                : () => Promise.resolve({ _tag: "Success", value: {} }),
 }));
 vi.mock("~/state/query", () => ({
   formatEnvironmentQueryError: () => "Device failed",
@@ -368,5 +378,36 @@ describe("DevicePanel stopping devices", () => {
     await vi.waitFor(() =>
       expect(mocks.shutdown.mock.calls).toEqual([shutdownOf(runningPhone), shutdownOf(tablet)]),
     );
+  });
+});
+
+it("creates a simulator on an empty host and requires confirmation before deleting", async () => {
+  setup();
+  currentState = { ...deviceState, devices: [], sessions: [], supportsIosManagement: true };
+  mocks.simulator
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: [{ id: "ios", name: "iOS 27", models: [{ id: "phone", name: "iPhone 17" }] }],
+    })
+    .mockResolvedValue({ _tag: "Success", value: [] });
+  await using screen = await render(devicePanel(threadA), { container });
+  const button = (text: string) =>
+    Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text) ??
+    null;
+  await click(button("Create iOS simulator · This Mac"));
+  await click(button("Create"));
+  expect(mocks.simulator).toHaveBeenLastCalledWith({
+    environmentId: threadA.environmentId,
+    input: { type: "create", hostId: "local", runtime: "ios", model: "phone", name: "iPhone 17" },
+  });
+  currentState = { ...currentState, devices: [phone] };
+  await screen.rerender(devicePanel(threadA));
+  await click(container.querySelector('[aria-label="Manage Phone"]'));
+  await click(button("Delete…"));
+  expect(mocks.simulator).toHaveBeenCalledTimes(2);
+  await click(button("Delete"));
+  expect(mocks.simulator).toHaveBeenLastCalledWith({
+    environmentId: threadA.environmentId,
+    input: { type: "delete", hostId: "local", deviceId: phone.id },
   });
 });

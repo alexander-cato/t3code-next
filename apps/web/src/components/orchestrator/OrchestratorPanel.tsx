@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  ORCHESTRATOR_WORK_LABELS,
   isChatRunning,
   orchestratorChatStatus,
   orchestratorChatStatusLabel,
@@ -13,6 +14,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  isGlobalOrchestratorThreadId,
   type OrchestratorAgent,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -26,6 +28,7 @@ import {
   orchestratorEnvironment,
   useOrchestrator,
   useOrchestratorArrangement,
+  useOrchestratorWork,
   useProjectStandings,
 } from "../../state/orchestrators";
 import { formatEnvironmentQueryError } from "../../state/query";
@@ -45,34 +48,62 @@ import {
   type OrchestratorChatEntry,
 } from "./orchestratorWorkspace.logic";
 import { OrchestratorQueue } from "./OrchestratorQueue";
+import { OrchestratorWork } from "./OrchestratorWork";
 
 /** The right panel of an orchestrator's chat: its project's chats and the files agents share. */
 export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const key = threadKey(threadRef);
-  const view = useOrchestratorPanelStore((state) => state.viewByThreadKey[key] ?? "chats");
+  const global = isGlobalOrchestratorThreadId(threadRef.threadId);
+  const hasWork = useOrchestratorArrangement().globalByEnvironmentId.has(threadRef.environmentId);
+  const selected = useOrchestratorPanelStore((state) => state.viewByThreadKey[key]);
+  const view =
+    selected === "context"
+      ? "context"
+      : !hasWork || (selected === "chats" && !global)
+        ? "chats"
+        : selected === "history"
+          ? "history"
+          : "work";
+  const messages = useMessages();
   const orchestrator = useOrchestrator(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const archived = shell?.archivedAt != null;
   const standings = useProjectStandings();
-  const standing = shell?.projectId
-    ? standings.get(
-        projectStandingKey({ environmentId: threadRef.environmentId, projectId: shell.projectId }),
-      )
-    : undefined;
+  const standing =
+    !global && shell?.projectId
+      ? standings.get(
+          projectStandingKey({
+            environmentId: threadRef.environmentId,
+            projectId: shell.projectId,
+          }),
+        )
+      : undefined;
   const canWriteSourceControl = useEnvironmentScope(
     threadRef.environmentId,
     AuthSourceControlWriteScope,
   );
   const chats = orchestratorHubChats(standing, shell, canWriteSourceControl);
   const totalOpenCount = OPEN_CHAT_STATES.reduce((sum, state) => sum + chats[state].length, 0);
-  const needsYouCount = chats["needs-you"].length;
+  const { items: work } = useOrchestratorWork(threadRef);
+  const needsYouCount = hasWork
+    ? work.filter(({ section }) => section === "inbox").length
+    : chats["needs-you"].length;
+  const attention =
+    needsYouCount > 0 ? (
+      <>
+        <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+        <span className="sr-only">{orchestratorNeedsYouCount(needsYouCount, messages)}</span>
+      </>
+    ) : null;
 
   if (orchestrator === null) {
     return (
       <p className="p-6 text-center text-muted-foreground text-sm">
         {archived
-          ? gt`This orchestrator is archived. Open the project's current one from the sidebar.`
+          ? global
+            ? gt`Archived`
+            : gt`This orchestrator is archived. Open the project's current one from the sidebar.`
           : gt`Chats show here once this environment is connected.`}
       </p>
     );
@@ -82,34 +113,47 @@ export function OrchestratorPanel({ threadRef }: { readonly threadRef: ScopedThr
       <div className="border-border/60 border-b p-2">
         <ToggleGroup
           aria-label={gt`Orchestrator section`}
-          className="w-full *:flex-1"
+          className="w-full flex-wrap *:flex-auto"
           value={[view]}
           onValueChange={([next]) => {
-            if (next === "chats" || next === "context") {
+            if (next === "work" || next === "history" || next === "chats" || next === "context") {
               useOrchestratorPanelStore.getState().setView(threadRef, next);
             }
           }}
         >
-          <Toggle value="chats">
-            <span className="inline-flex items-center gap-1.5">
-              <span>
-                <T>Chats</T>
+          {hasWork ? (
+            <>
+              <Toggle value="work">
+                <span className="inline-flex items-center gap-1.5">
+                  <span>{gt({ context: "current orchestrator tasks" })`Work`}</span>
+                  {attention}
+                </span>
+              </Toggle>
+              <Toggle value="history">{messages(ORCHESTRATOR_WORK_LABELS.history)}</Toggle>
+            </>
+          ) : null}
+          {!global ? (
+            <Toggle value="chats">
+              <span className="inline-flex items-center gap-1.5">
+                <span>
+                  <T>Chats</T>
+                </span>
+                {totalOpenCount > 0 ? (
+                  <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
+                ) : null}
+                {hasWork ? null : attention}
               </span>
-              {totalOpenCount > 0 ? (
-                <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
-              ) : null}
-              {needsYouCount > 0 ? (
-                <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
-              ) : null}
-            </span>
-          </Toggle>
+            </Toggle>
+          ) : null}
           <Toggle value="context">
             {gt({ context: "folder of files an orchestrator shares with its agents" })`Context`}
           </Toggle>
         </ToggleGroup>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {view === "chats" ? (
+      <div key={view} className="min-h-0 flex-1 overflow-y-auto">
+        {view === "work" || view === "history" ? (
+          <OrchestratorWork key={key} threadRef={threadRef} history={view === "history"} />
+        ) : view === "chats" ? (
           <>
             <OrchestratorQueue threadRef={threadRef} />
             <ProjectChats threadRef={threadRef} chats={chats} />

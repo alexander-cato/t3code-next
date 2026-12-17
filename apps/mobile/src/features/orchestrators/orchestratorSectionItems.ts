@@ -20,6 +20,8 @@ export interface OrchestratorsHeaderListItem {
 export interface OrchestratorListItem extends ProjectStatus {
   readonly type: "v2-orchestrator";
   readonly key: string;
+  /** The global chat uses this project only as its initial workspace. */
+  readonly global?: boolean;
   readonly project: EnvironmentProject;
   /** Another listed project has the same name. */
   readonly showsEnvironment: boolean;

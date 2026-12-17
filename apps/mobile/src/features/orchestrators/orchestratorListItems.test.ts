@@ -90,6 +90,7 @@ const build = ({
   buildOrchestratorListItems({
     orchestrators: {
       arrangement: arrangeOrchestrators([]),
+      globalHosts: new Map(),
       projects,
       scopes: buildHomeProjectScopes({
         projects: orchestrators?.projects ?? projects,
@@ -182,6 +183,66 @@ describe("threads listed under their orchestrator", () => {
 });
 
 describe("project rows", () => {
+  it("keeps the global chat separate from its host project and follows the environment filter", () => {
+    const other = EnvironmentId.make("environment-2");
+    const project = arrangement(home).orchestrators[0]!;
+    const globalId = makeOrchestratorThreadId("global:one");
+    const orchestrators = {
+      projects: [projects[0]!, projects[1]!, { ...projects[0]!, environmentId: other }],
+      globalHosts: new Map([
+        [environmentId, projects[0]!],
+        [other, { ...projects[0]!, environmentId: other }],
+      ]),
+      arrangement: arrangeOrchestrators([
+        [environmentId, { orchestrators: [project], global: { ...project, threadId: globalId } }],
+        [other, { orchestrators: [], global: null }],
+      ]),
+    };
+    const listed = rows(build({ orchestrators }));
+    expect(listed.filter((row) => row.global).map((row) => row.threadId)).toEqual([globalId, null]);
+    expect(listed.find((row) => !row.global && row.project === projects[0])?.threadId).toBe(
+      orchestratorId,
+    );
+    expect(
+      rows(build({ orchestrators, environmentId: other })).map((row) => row.project.environmentId),
+    ).toEqual([other, other]);
+    expect(
+      rows(build({ orchestrators, projectRefs: [{ environmentId, projectId: projectId(1) }] })).map(
+        (row) => row.threadId,
+      ),
+    ).toEqual([globalId, null]);
+    const requests = rows(
+      build({
+        orchestrators,
+        threads: [
+          thread("review", { hasPendingApprovals: true }),
+          thread("answer", { projectId: projectId(1), hasPendingUserInput: true }),
+          thread(globalId, { hasPendingUserInput: true }),
+          thread("review", { environmentId: other, hasPendingApprovals: true }),
+        ],
+      }),
+    ).filter((row) => row.global);
+    expect(requests).toMatchObject([
+      { threadId: globalId, state: "needs-you", count: 3 },
+      { threadId: null, state: "needs-you", count: 1 },
+    ]);
+    const archivedHost = { ...projects[0]!, archivedAt: NOW };
+    const onlyGlobal = arrangeOrchestrators([
+      [environmentId, { orchestrators: [], global: { ...project, threadId: globalId } }],
+    ]);
+    expect(
+      rows(
+        build({
+          orchestrators: {
+            projects: [],
+            globalHosts: new Map([[environmentId, archivedHost]]),
+            arrangement: onlyGlobal,
+          },
+        }),
+      ).map((row) => row.threadId),
+    ).toEqual([globalId]);
+  });
+
   it("lists the first 8 projects and any later one with something going on or open", () => {
     const items = build({
       orchestrators: { arrangement: arrangement(projectId(11)) },
@@ -236,8 +297,8 @@ describe("project rows", () => {
         },
       });
     expect(status([finished("2000-01-01T00:00:00.000Z")])).toMatchObject({
-      state: "inbox",
-      count: 1,
+      state: null,
+      count: 0,
     });
     expect(status([finished(NOW)])).toMatchObject({ state: null });
   });
