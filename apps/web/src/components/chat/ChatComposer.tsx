@@ -310,6 +310,9 @@ import {
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
+import { useAtomValue } from "@effect/atom-react";
+import { orchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
+import { environmentThreadDetails } from "../../state/threads";
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -1463,11 +1466,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isComposerApprovalState = activePendingApproval !== null;
   // A send declines the approvals shown here to redirect the agent, so it steers the waiting
   // turn instead of queueing behind it. Approvals the typing guard holds stay unseen and pending.
-  const followUpBehavior = pendingApprovals.some(
+  const redirectsApproval = pendingApprovals.some(
     (approval) => !heldRequestIds.has(approval.requestId),
-  )
-    ? "steer"
-    : settings.followUpBehavior;
+  );
+  const followUpBehavior = redirectsApproval ? "steer" : settings.followUpBehavior;
+  const lead = useAtomValue(
+    environmentThreadDetails.orchestratorThreadAtom(
+      activeThreadId ? scopeThreadRef(environmentId, activeThreadId) : null,
+    ),
+  );
+  const leadAction = orchestratorFollowUp(
+    {
+      projection: lead?.projection,
+      selection: selectedModelSelection,
+      hasAttachments: composerImages.length + composerFiles.length > 0,
+      redirectsApproval,
+    },
+    m,
+  );
   const composerSuggestionsVisible = composerMenuOpen;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
@@ -4659,6 +4675,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   />
                 )}
 
+              {leadAction?.warning &&
+              hasMessageToSend &&
+              !draftRunsLocally &&
+              !isEditingQueuedMessage &&
+              !activePendingProgress &&
+              (phase === "running" || phase === "connecting") &&
+              (redirectsApproval || (canSteer && followUpBehavior === "steer")) ? (
+                <div role="status" className="mx-4 mb-2 text-xs text-muted-foreground">
+                  {leadAction.warning}
+                </div>
+              ) : null}
               {composerAttachmentMediaRow}
 
               {composerAttachmentFileList}
@@ -4862,6 +4889,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     canInterrupt={canInterrupt}
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}
+                    leadAction={leadAction}
                     canSteer={canSteer}
                     alternateShortcutLabel={alternateSendShortcutLabel}
                     voiceInputActive={voiceInputActive}

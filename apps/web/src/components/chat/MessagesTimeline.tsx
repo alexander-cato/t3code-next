@@ -40,6 +40,7 @@ import {
   type AssistantCitation,
   type CommandId,
   type EnvironmentId,
+  isOrchestratorThreadId,
   type MessageId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadReadPosition,
@@ -2613,6 +2614,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
 
 function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "attempt-fold" }> }) {
   const ctx = use(TimelineRowCtx);
+  const orchestrator = isOrchestratorThreadId(ctx.threadRef?.threadId ?? "");
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleAttemptFold(row.attemptId),
   );
@@ -2634,12 +2636,14 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
           <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
         )}
         <span className="text-xs font-medium text-foreground/80">
-          {row.label}
+          {orchestrator ? <T>Interrupted to send a message</T> : row.label}
           {error ? <span className="font-normal text-destructive">{` · ${error}`}</span> : null}
         </span>
-        <span className="text-2xs text-muted-foreground">
-          <T>Cut off by a steer</T>
-        </span>
+        {!orchestrator && (
+          <span className="text-2xs text-muted-foreground">
+            <T>Cut off by a steer</T>
+          </span>
+        )}
       </button>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>

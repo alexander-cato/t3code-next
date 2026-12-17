@@ -26612,5 +26612,26 @@
   ],
   "4ea2008cc469f2c8": "Użyj ponownie maszyny",
   "5f6412f745f17956": "Utwórz czystą kopię",
-  "50faed2ee9b10258": "Zwolnij do usunięcia"
+  "50faed2ee9b10258": "Zwolnij do usunięcia",
+  "6c4ff8bb37ba5229": "Odrzuć i wyślij",
+  "1a29b435526393b6": "Wysłanie wiadomości odrzuci oczekującą prośbę.",
+  "96cb1de72813b3bb": "Przerwij i wyślij",
+  "38520b8d613c17f4": "Wysłanie teraz przerwie bieżącą turę.",
+  "f87b838ae2b43f05": "Wyślij (może przerwać turę)",
+  "c17ffd6f7f004fb1": "Wysłanie teraz może przerwać bieżącą turę.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + kliknięcie lub ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + kliknięcie)"],
+  "c747a404bf967a16": "Przerwano, aby wysłać wiadomość",
+  "df424c8358afd852": "Czeka na odczytanie",
+  "7d28294d1c92c2d8": "Ukryj aktywność w tle",
+  "71c9074d8c980c92": "Pokaż aktywność w tle"
 }

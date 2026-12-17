@@ -6,6 +6,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import type { OrchestrationV2ConversationMessage } from "./orchestrationV2.ts";
 
 const ORCHESTRATOR_THREAD_PREFIX = "orchestrator:";
 const GLOBAL_ORCHESTRATOR_PREFIX = "orchestrator:global:";
@@ -14,6 +15,32 @@ export const makeOrchestratorThreadId = (id: string) =>
 export const isOrchestratorThreadId = (id: string) => id.startsWith(ORCHESTRATOR_THREAD_PREFIX);
 export const isGlobalOrchestratorThreadId = (id: string) =>
   id.startsWith(GLOBAL_ORCHESTRATOR_PREFIX);
+
+/** Keep assignments between leads visible. A worker can also write directly from another environment. */
+export function isOrchestratorWorkerMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "senderThreadId" | "linkedSender"
+  >,
+) {
+  const sender = message.senderThreadId ?? message.linkedSender?.threadId;
+  return message.createdBy === "agent" && sender !== undefined && !isOrchestratorThreadId(sender);
+}
+
+/** The starter can be outside the loaded history page. A failed launch stays visible. */
+export function isOrchestratorReport(
+  message: OrchestrationV2ConversationMessage | Pick<OrchestrationV2ConversationMessage, "id">,
+) {
+  if (message.id.startsWith("message:orchestrator-unstarted:")) return false;
+  if (message.id.startsWith("message:orchestrator-news:")) return true;
+  if (!("createdBy" in message)) return false;
+  return (
+    isOrchestratorWorkerMessage(message) ||
+    message.notification?.source.kind === "subagent" ||
+    message.notification?.source.kind === "delegated_task" ||
+    message.delegatedCompletion !== undefined
+  );
+}
 
 export const DeliveryStage = Schema.Literals([
   "implemented",

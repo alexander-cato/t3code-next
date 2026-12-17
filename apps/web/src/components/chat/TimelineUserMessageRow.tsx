@@ -6,6 +6,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
+  isOrchestratorThreadId,
   isThreadMoveMessage,
   type MessageId,
   type ScheduledTaskId,
@@ -509,6 +510,8 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
 
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const conversation =
+    isOrchestratorThreadId(ctx.threadRef?.threadId ?? "") && row.message.createdBy === "user";
   const gt = useGT();
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
@@ -988,10 +991,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       ) : null}
       {(row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
-      !row.continuesSteer ? (
+      (!row.continuesSteer || (conversation && row.projectedItem?.item.status === "pending")) ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
           unread={row.projectedItem?.item.status === "pending"}
+          conversation={conversation}
         />
       ) : null}
       {mediaAboveText ? (
@@ -1208,11 +1212,20 @@ const ACTIONS_REVEAL_CLASS_NAME =
 function UserMessageIntentMarker({
   intent,
   unread,
+  conversation,
 }: {
   readonly intent: "steer" | "promoted_queued_to_steer";
   readonly unread: boolean;
+  readonly conversation?: boolean;
 }) {
   const gt = useGT();
+  if (conversation) {
+    return unread ? (
+      <span className="me-1 text-xs text-muted-foreground" role="status">
+        {gt`Waiting to be read`}
+      </span>
+    ) : null;
+  }
   return (
     <SharedTooltipTrigger
       render={

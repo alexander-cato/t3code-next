@@ -15727,5 +15727,14 @@
       }
     ]
   ],
-  "db6e0c7c9317f35e": "Brak pasujących czatów"
+  "db6e0c7c9317f35e": "Brak pasujących czatów",
+  "7d28294d1c92c2d8": "Ukryj aktywność w tle",
+  "71c9074d8c980c92": "Pokaż aktywność w tle",
+  "df424c8358afd852": "Czeka na odczytanie",
+  "6c4ff8bb37ba5229": "Odrzuć i wyślij",
+  "1a29b435526393b6": "Wysłanie wiadomości odrzuci oczekującą prośbę.",
+  "96cb1de72813b3bb": "Przerwij i wyślij",
+  "38520b8d613c17f4": "Wysłanie teraz przerwie bieżącą turę.",
+  "f87b838ae2b43f05": "Wyślij (może przerwać turę)",
+  "c17ffd6f7f004fb1": "Wysłanie teraz może przerwać bieżącą turę."
 }

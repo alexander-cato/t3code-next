@@ -4,6 +4,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  orchestratorFollowUp,
   resolveLatestMergeBackRun,
   threadCanSteer,
   threadSupportsProviderHandoff,
@@ -34,12 +35,18 @@ const capabilities = (input?: {
 
 describe("thread workflows", () => {
   it.each([
-    ["queue only", { queued: true }, false, false, false],
-    ["session still attaching", undefined, false, false, true],
-    ["native steering", { steer: true }, false, false, true],
-    ["interrupt and restart", { interrupt: true, restartSteer: true }, false, false, true],
-    ["explicit compaction", { steer: true }, true, false, false],
-    ["a run Stop has reached", { steer: true }, false, true, false],
+    ["queue only", { queued: true }, false, false, null],
+    ["session still attaching", undefined, false, false, "Send (may interrupt)"],
+    ["native steering", { steer: true }, false, false, "Send"],
+    [
+      "interrupt and restart",
+      { interrupt: true, restartSteer: true },
+      false,
+      false,
+      "Interrupt and send",
+    ],
+    ["explicit compaction", { steer: true }, true, false, null],
+    ["a run Stop has reached", { steer: true }, false, true, null],
   ] as const)(
     "gates composer steering for %s",
     (_, turns, compactCommandIsActive, stopRequested, expected) => {
@@ -62,7 +69,19 @@ describe("thread workflows", () => {
           compactionRunning: false,
           activeRunId: projection.runs[0]!.id,
         }),
-      ).toBe(expected);
+      ).toBe(expected !== null);
+      if (expected !== null) {
+        const input = {
+          projection,
+          selection: null,
+          hasAttachments: false,
+          redirectsApproval: false,
+        };
+        expect(orchestratorFollowUp(input)?.label).toBe(expected);
+        expect(orchestratorFollowUp({ ...input, redirectsApproval: true })?.label).toBe(
+          "Decline and send",
+        );
+      }
     },
   );
 

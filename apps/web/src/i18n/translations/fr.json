@@ -25018,5 +25018,26 @@
   ],
   "4ea2008cc469f2c8": "Réutiliser la VM",
   "5f6412f745f17956": "Créer une copie vierge",
-  "50faed2ee9b10258": "Libérer pour le nettoyage"
+  "50faed2ee9b10258": "Libérer pour le nettoyage",
+  "6c4ff8bb37ba5229": "Refuser et envoyer",
+  "1a29b435526393b6": "L’envoi refusera la demande en attente.",
+  "96cb1de72813b3bb": "Interrompre et envoyer",
+  "38520b8d613c17f4": "Envoyer maintenant interrompra le tour en cours.",
+  "f87b838ae2b43f05": "Envoyer (interruption possible)",
+  "c17ffd6f7f004fb1": "Envoyer maintenant risque d’interrompre le tour en cours.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + clic ou ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + clic)"],
+  "c747a404bf967a16": "Tour interrompu pour envoyer un message",
+  "df424c8358afd852": "En attente de lecture",
+  "7d28294d1c92c2d8": "Masquer l’activité en arrière-plan",
+  "71c9074d8c980c92": "Afficher l’activité en arrière-plan"
 }

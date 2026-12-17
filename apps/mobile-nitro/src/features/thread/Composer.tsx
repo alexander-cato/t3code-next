@@ -1,3 +1,4 @@
+import { orchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -105,7 +106,12 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
+import {
+  environmentProjects,
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -273,8 +279,13 @@ function SendButton(props: {
             accessibilityTitle={m(msg("Choose how to send this message"))}
             items={actions.map((action) => ({
               id: action,
-              title: m(FOLLOW_UP_ACTION_LABEL[action]),
-              subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
+              title:
+                action === "steer" && presentation.leadAction
+                  ? presentation.leadAction.label
+                  : m(FOLLOW_UP_ACTION_LABEL[action]),
+              ...(action === "steer" && presentation.leadAction
+                ? {}
+                : { subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]) }),
               group: "",
               on: action === presentation.action,
             }))}
@@ -685,8 +696,18 @@ export function Composer(props: {
     codexFeedback: local.codexFeedback && !redirectsApproval,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
+  const lead = useAtomValue(environmentThreadDetails.orchestratorThreadAtom(props.threadRef));
   const presentation = resolveComposerSendPresentation(
     {
+      leadAction: orchestratorFollowUp(
+        {
+          projection: lead?.projection,
+          selection: picks.selection,
+          hasAttachments: attachments.length > 0,
+          redirectsApproval,
+        },
+        m,
+      ),
       editingQueuedMessage: queuedEdit !== null,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
@@ -1205,6 +1226,17 @@ export function Composer(props: {
           {advisory.message}
         </Text>
       ) : null}
+      {canSend && presentation.action === "steer" && presentation.leadAction?.warning ? (
+        <Text
+          fontSize={12}
+          lineHeight={16}
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ paddingLeft: 16, paddingRight: 16 }}
+        >
+          {presentation.leadAction.warning}
+        </Text>
+      ) : null}
       {modelUnavailable ? (
         <Pressable
           onPress={() => openModelPicker(props.threadRef)}
@@ -1359,7 +1391,9 @@ export function Composer(props: {
                     alternateSubmitTitle={
                       presentation.alternate === null
                         ? presentation.label
-                        : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
+                        : presentation.alternate === "steer" && presentation.leadAction
+                          ? presentation.leadAction.label
+                          : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
                     }
                     textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                     maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}

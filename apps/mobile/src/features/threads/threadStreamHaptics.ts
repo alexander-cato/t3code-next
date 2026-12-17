@@ -1,6 +1,5 @@
 // @effect-diagnostics globalDate:off - The tracker runs in an atom subscription, outside an Effect runtime.
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
@@ -14,19 +13,6 @@ export interface StreamingMessageMark {
 }
 
 const STREAM_HAPTIC_THROTTLE_MS = 320;
-
-function latestStreamingAssistantMessage(
-  thread: EnvironmentThread | null,
-): StreamingMessageMark | null {
-  const messages = thread?.projection.messages ?? [];
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role === "assistant" && message.streaming) {
-      return { id: message.id, textLength: message.text.length };
-    }
-  }
-  return null;
-}
 
 /**
  * A new stream always ticks; growth of the same stream ticks at most once per
@@ -66,9 +52,8 @@ const streamHapticsFamily = Atom.family((key: string) => {
     );
     // `subscribe`, not `get`: a rebuild per streaming tick would reset the mark.
     get.subscribe(
-      environmentThreadDetails.threadAtom(ref),
-      (thread) => {
-        const latest = latestStreamingAssistantMessage(thread);
+      environmentThreadDetails.streamingAssistantAtom(ref),
+      (latest) => {
         const now = Date.now();
         const tick =
           seeded && shouldTickStreamHaptic({ enabled, previous, latest, lastTickAt, now });
