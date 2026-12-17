@@ -182,6 +182,7 @@ function planRead(
   // branch clears a watch's answer, so either alone prompts a read.
   const checksDue = group.targets.some(
     ({ watch }) =>
+      watch.readIssue !== undefined ||
       watch.checksPending === undefined ||
       (watch.checksAwaitedSince != null &&
         now - Date.parse(watch.checksAwaitedSince) >= PULL_REQUEST_WATCH_NO_CHECKS_MS),
@@ -233,6 +234,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
     left.pendingCheckCount === right.pendingCheckCount &&
+    left.readIssue === right.readIssue &&
+    (left.pendingCheckNames ?? []).join("\n") === (right.pendingCheckNames ?? []).join("\n") &&
     left.viewerCanApproveWorkflows === right.viewerCanApproveWorkflows &&
     left.until === right.until
   );
@@ -618,6 +621,13 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  const markUnavailable = (group: WatchGroup, readIssue: "unavailable" | "rate-limited") =>
+    eachTarget(group, (target) =>
+      target.watch.readIssue === readIssue
+        ? Effect.void
+        : record(target, { ...target.watch, readIssue }),
+    );
+
   const referenceOf = (group: WatchGroup) => {
     const first = group.targets[0]!;
     return { projectId: first.thread.projectId, ...identityOf(first.link) };
@@ -678,7 +688,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       const reason = providerFailureReason(detailRead.cause);
-      if (reason === "rate-limited") return;
+      if (reason === "rate-limited") return yield* markUnavailable(unended, "rate-limited");
+      yield* markUnavailable(unended, "unavailable");
       // Transport and host failures can outlast the failure limit; keep the watch for recovery.
       if (reason === "failed") {
         readFailures.delete(group.key);
@@ -870,7 +881,10 @@ export const make = Effect.gen(function* () {
           }),
           Effect.flatMap((fingerprint) =>
             fingerprint === "paused"
-              ? endMergedSnapshots(group).pipe(Effect.asVoid)
+              ? endMergedSnapshots(group).pipe(
+                  Effect.flatMap((remaining) => markUnavailable(remaining, "rate-limited")),
+                  Effect.asVoid,
+                )
               : reads.withPermit(
                   readGroup(group, fingerprint).pipe(
                     Effect.catchCause(

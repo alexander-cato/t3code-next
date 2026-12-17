@@ -15115,7 +15115,6 @@
       }
     ]
   ],
-  "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
   "a4e0e1e0bad3dcd8": "Keine verknüpften Pull Requests",
   "973b668999e33451": "Pull Requests, die der Agent aus diesem Thread öffnet, landen hier. Verknüpfe selbst einen über URL oder Nummer.",
@@ -24872,5 +24871,20 @@
   "d7fd5405856262ab": "Posteingang",
   "102b9b80aea4d98b": "Chats",
   "89e97f6ce9412b22": "Weitere Projekte",
-  "a91cc6e129cab524": "Threads"
+  "a91cc6e129cab524": "Threads",
+  "707d0b5c8fe0cd29": "Pull Request wird geprüft…",
+  "b23f85a777e5e54b": "Merge-Konflikt",
+  "259fbb31042afc1f": "Workflow-Freigabe erforderlich",
+  "31267e9436f284dd": "Prüfungen fehlgeschlagen",
+  "e4069c27c3532b77": "Prüfungen laufen",
+  "1e8d0c0252502564": "Warten auf den Start der Prüfungen",
+  "f932f388907dace5": "Prüfungen bestanden",
+  "bc6e0e852bcdaa3a": "Host nicht erreichbar · neuer Versuch",
+  "b3f32625bd7befee": "Anfragelimit erreicht · neuer Versuch",
+  "9f0f677643f984df": "Prüfdaten unvollständig · neuer Versuch",
+  "0f5b427987aa98b9": "Entwurf",
+  "4b2597080f549879": ["Ausstehende Prüfungen · ", ["count"]],
+  "ae94084802fea4a0": "Beobachtung bis zum Merge oder Schließen",
+  "7c412a0a5dcdd772": "Warten auf Abschluss der Prüfungen",
+  "6c37db7a7d4a669a": "Änderungen werden beobachtet"
 }

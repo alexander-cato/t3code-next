@@ -14601,5 +14601,19 @@
     ]
   ],
   "4b4347a583a51a97": "Braucht dich",
-  "d7fd5405856262ab": "Posteingang"
+  "d7fd5405856262ab": "Posteingang",
+  "707d0b5c8fe0cd29": "Pull Request wird geprüft…",
+  "b23f85a777e5e54b": "Merge-Konflikt",
+  "259fbb31042afc1f": "Workflow-Freigabe erforderlich",
+  "31267e9436f284dd": "Prüfungen fehlgeschlagen",
+  "1e8d0c0252502564": "Warten auf den Start der Prüfungen",
+  "f932f388907dace5": "Prüfungen bestanden",
+  "bc6e0e852bcdaa3a": "Host nicht erreichbar · neuer Versuch",
+  "b3f32625bd7befee": "Anfragelimit erreicht · neuer Versuch",
+  "9f0f677643f984df": "Prüfdaten unvollständig · neuer Versuch",
+  "0f5b427987aa98b9": "Entwurf",
+  "4b2597080f549879": ["Ausstehende Prüfungen · ", ["count"]],
+  "ae94084802fea4a0": "Beobachtung bis zum Merge oder Schließen",
+  "7c412a0a5dcdd772": "Warten auf Abschluss der Prüfungen",
+  "6c37db7a7d4a669a": "Änderungen werden beobachtet"
 }

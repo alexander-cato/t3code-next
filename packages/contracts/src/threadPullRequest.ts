@@ -84,6 +84,12 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+export const PullRequestWatchReadIssue = Schema.Literals([
+  "unavailable",
+  "rate-limited",
+  "incomplete",
+]);
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   headSha: Schema.NullOr(TrimmedNonEmptyString),
@@ -110,10 +116,7 @@ export const ThreadPullRequestWatch = Schema.Struct({
   mergeQueueRemovalId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Consecutive comment-only wakes; limited to prevent bot loops. */
   wakes: NonNegativeInt,
-  /**
-   * What is already on the pull request is recorded, not reported: conflicts on the first read, and
-   * checks on the first read that can be trusted to show them (one with a head and a full check read).
-   */
+  /** Until the first complete checks read. Merge blockers are actionable even on the first read. */
   awaitingBaseline: Schema.optional(Schema.Literals(["all", "checks"])),
   /**
    * When the head was first read without any check, until a check shows up or the agent is told
@@ -127,6 +130,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** Pending checks counted on the watched head, when the host returned a complete read. */
   pendingCheckCount: Schema.optional(PositiveInt),
+  pendingCheckNames: Schema.optional(Schema.Array(Schema.String)),
+  readIssue: Schema.optional(PullRequestWatchReadIssue),
   /** The forge viewer on the last watch read can approve a workflow currently on hold. */
   viewerCanApproveWorkflows: Schema.optional(Schema.Literal(true)),
   /** How long the watch holds its thread. Absent means until every check finished. */

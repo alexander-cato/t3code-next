@@ -5081,12 +5081,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           }
           return;
         }
-        assert.isDefined(thread?.pullRequests?.[0]?.watch);
+        assert.equal(thread?.pullRequests?.[0]?.watch?.readIssue, "unavailable");
         assert.deepEqual(yield* summaries, []);
         disconnected = false;
         genericFailure = false;
         passed = true;
         yield* sweep;
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.readIssue,
+        );
         assert.deepEqual(yield* summaries, ["#8: required checks passed"]);
         yield* TestClock.adjust("10 minutes");
         yield* sweep;
@@ -5938,7 +5941,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, []);
+      const initialNews = approval ? ["#12: checks await approval"] : [];
+      assert.deepEqual(yield* summaries, initialNews);
 
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.[
@@ -5950,7 +5954,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const restarted = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, []);
+      assert.deepEqual(yield* summaries, initialNews);
 
       // A new watch on the same pull request knows what the last one told, and that its checks
       // were still running. A finished answer may be an older head's, so it reads again.
@@ -5962,7 +5966,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, []);
+      assert.deepEqual(yield* summaries, initialNews);
 
       assert.deepEqual(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch?.[
@@ -5994,11 +5998,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, [`#12: ${approval ? "required" : "all"} checks passed`]);
+      assert.deepEqual(yield* summaries, [
+        ...initialNews,
+        `#12: ${approval ? "required" : "all"} checks passed`,
+      ]);
       yield* TestClock.adjust("10 minutes");
       yield* restarted.sweep;
       yield* worker.drain();
-      assert.deepEqual(yield* summaries, [`#12: ${approval ? "required" : "all"} checks passed`]);
+      assert.deepEqual(yield* summaries, [
+        ...initialNews,
+        `#12: ${approval ? "required" : "all"} checks passed`,
+      ]);
       const refreshedWatch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]
         ?.watch;
       assert.deepEqual(refreshedWatch?.owedChecks, []);
