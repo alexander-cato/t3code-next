@@ -94,7 +94,7 @@ function BackgroundWorkRow(props: {
           {pullRequest?.label ?? item.label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {m(KIND_LABELS[item.kind])}
+          {item.pullRequest?.detail ?? m(KIND_LABELS[item.kind])}
         </Text>
       </View>
       {pullRequest ? (

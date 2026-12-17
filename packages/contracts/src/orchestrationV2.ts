@@ -1306,6 +1306,35 @@ function kindUnionWithFallback<
   return Schema.Union([...members, unknownKind]);
 }
 
+export const PullRequestMonitorProgress = Schema.Struct({
+  repository: ThreadPullRequestLink.fields.repository,
+  title: Schema.optional(Schema.String),
+  head: Schema.optional(Schema.String),
+  until: PullRequestWatchUntil,
+  status: Schema.Literals([
+    "reading",
+    "conflicting",
+    "rebase",
+    "approval",
+    "failed",
+    "pending",
+    "starting",
+    "passed",
+    "no-checks",
+    "unavailable",
+    "rate-limited",
+    "incomplete",
+    "review-required",
+    "changes-requested",
+    "draft",
+    "merged",
+    "closed",
+  ]),
+  pending: Schema.optional(PositiveInt),
+  checks: Schema.optional(Schema.Array(Schema.String)),
+});
+export type PullRequestMonitorProgress = typeof PullRequestMonitorProgress.Type;
+
 const PendingBackgroundTaskFields = {
   command: Schema.optional(Schema.String),
   itemId: Schema.optional(TurnItemId),
@@ -1349,6 +1378,7 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
         Schema.Struct({
           number: ThreadPullRequestLink.fields.number,
           url: ThreadPullRequestLink.fields.url,
+          progress: Schema.optional(PullRequestMonitorProgress),
         }),
       ),
     }),
