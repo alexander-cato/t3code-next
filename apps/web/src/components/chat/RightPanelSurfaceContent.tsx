@@ -43,6 +43,7 @@ import {
 import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
 
+const ProjectTasksPanel = lazy(() => import("../orchestrator/ProjectTasksPanel"));
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
@@ -113,6 +114,7 @@ export interface RightPanelSurfaceContentProps {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly orchestratorProject: ScopedProjectRef | null;
+  readonly tasksProject?: ScopedProjectRef | null;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
@@ -326,6 +328,17 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
       );
     case "project-pull-requests":
       return null;
+    case "project-tasks":
+      return props.tasksProject ? (
+        <Suspense fallback={null}>
+          <ProjectTasksPanel projectRef={props.tasksProject} />
+        </Suspense>
+      ) : (
+        <p
+          role="status"
+          className="p-4 text-sm text-muted-foreground"
+        >{gt`Project tasks are unavailable.`}</p>
+      );
     case "hub":
       return <OrchestratorPanel threadRef={threadRef} />;
     case "notes":

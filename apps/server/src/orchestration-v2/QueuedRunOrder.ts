@@ -1,9 +1,36 @@
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+
+export function isClientSend(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "creationSource" | "scheduledTaskId"
+  >,
+) {
+  return (
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile") &&
+    message.scheduledTaskId === undefined
+  );
+}
+
+export function isLeadUpdate(message: OrchestrationV2ConversationMessage) {
+  return (
+    isOrchestratorThreadId(message.threadId) &&
+    !isBufferedProviderNotification(message) &&
+    (message.notification !== undefined ||
+      message.delegatedCompletion !== undefined ||
+      message.scheduledTaskId !== undefined ||
+      message.senderThreadId !== undefined)
+  );
+}
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
 // across lanes, so each lane is ordered by itself.
@@ -60,8 +87,27 @@ export function queuedRunsInDeliveryOrder(
         next = { lane, run };
       }
     }
-    if (next === undefined) return ordered;
+    if (next === undefined) break;
     ordered.push(next.run);
     next.lane.index += 1;
   }
+  if (ordered.length < 2 || !isOrchestratorThreadId(ordered[0]?.threadId ?? "")) return ordered;
+  // Preserve manual order among user messages. Provider output already in flight keeps its slot.
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  const input: OrchestrationV2Run[] = [];
+  const updates: OrchestrationV2Run[] = [];
+  const slots: number[] = [];
+  for (const [index, run] of ordered.entries()) {
+    const message = messages.get(run.userMessageId);
+    if (message === undefined) continue;
+    if (isLeadUpdate(message)) updates.push(run);
+    else if (isClientSend(message)) input.push(run);
+    else continue;
+    slots.push(index);
+  }
+  if (updates.length && input.length) {
+    const prioritized = [...input, ...updates];
+    for (const [i, slot] of slots.entries()) ordered[slot] = prioritized[i]!;
+  }
+  return ordered;
 }

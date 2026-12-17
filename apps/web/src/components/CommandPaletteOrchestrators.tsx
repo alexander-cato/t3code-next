@@ -1,11 +1,17 @@
-import type { ProjectId, EnvironmentId } from "@t3tools/contracts";
+import type { ProjectId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { NetworkIcon } from "lucide-react";
+import { GlobeIcon, ListChecksIcon, NetworkIcon } from "lucide-react";
 
+import { useRightPanelStore } from "../rightPanelStore";
 import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { orchestratorProjects } from "../orchestratorProjects";
-import { useOrchestratorArrangement, useOrchestratorEnvironmentIds } from "../state/orchestrators";
+import {
+  useCanReadProjectTasks,
+  useGlobalOrchestrators,
+  useOrchestratorArrangement,
+  useOrchestratorEnvironmentIds,
+} from "../state/orchestrators";
 import {
   ADDON_ICON_CLASS,
   type CommandPaletteActionItem,
@@ -17,21 +23,46 @@ import { ProjectFavicon } from "./ProjectFavicon";
 /** Opens the current project's orchestrator, or any project's by its name. */
 export function useCommandPaletteOrchestratorItems(
   currentProject: { readonly environmentId: EnvironmentId; readonly id: ProjectId } | null,
+  activeThread: ScopedThreadRef | null,
 ): ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   const gt = useGT();
   const openOrchestrator = useOpenOrchestrator();
+  const globals = useGlobalOrchestrators().map(({ ref, environmentLabel }) => ({
+    kind: "action" as const,
+    value: `action:global-orchestrator:${ref.environmentId}`,
+    searchTerms: ["global", "orchestrator", "all projects", "inbox", "history", environmentLabel],
+    title: gt`Global orchestrator`,
+    description: environmentLabel,
+    icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+    run: () => openOrchestrator(ref, "global"),
+  }));
+  const canReadProjectTasks = useCanReadProjectTasks(activeThread?.environmentId ?? null);
   const projects = orchestratorProjects({
     groups: useSidebarProjectGroups(),
     environmentIds: useOrchestratorEnvironmentIds(),
     orchestrators: useOrchestratorArrangement().orchestrators,
   });
-  if (projects.length === 0) return [];
+  if (projects.length === 0) return globals;
   const current = projects.find(
     ({ ref }) =>
       ref.environmentId === currentProject?.environmentId && ref.projectId === currentProject.id,
   );
   const icon = <NetworkIcon className={ITEM_ICON_CLASS} />;
   return [
+    ...globals,
+    ...(current && activeThread && canReadProjectTasks
+      ? [
+          {
+            kind: "action" as const,
+            value: "action:project-tasks",
+            searchTerms: ["tasks", "project", "progress", "status", "history", "work"],
+            title: gt`Project tasks`,
+            description: current.project.title,
+            icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
+            run: async () => useRightPanelStore.getState().open(activeThread, "project-tasks"),
+          },
+        ]
+      : []),
     ...(current
       ? [
           {
@@ -56,15 +87,18 @@ export function useCommandPaletteOrchestratorItems(
         {
           value: "orchestrators",
           label: gt`Orchestrators`,
-          items: projects.map(({ key, ref, project, environmentLabel }) => ({
-            kind: "action" as const,
-            value: `orchestrator:${key}`,
-            searchTerms: [project.title],
-            title: project.title,
-            ...(environmentLabel ? { description: environmentLabel } : {}),
-            icon: <ProjectFavicon project={project} className="size-4" />,
-            run: () => openOrchestrator(ref),
-          })),
+          items: [
+            ...globals,
+            ...projects.map(({ key, ref, project, environmentLabel }) => ({
+              kind: "action" as const,
+              value: `orchestrator:${key}`,
+              searchTerms: [project.title],
+              title: project.title,
+              ...(environmentLabel ? { description: environmentLabel } : {}),
+              icon: <ProjectFavicon project={project} className="size-4" />,
+              run: () => openOrchestrator(ref),
+            })),
+          ],
         },
       ],
     },

@@ -1,17 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   chatTaskStage,
-  isChatRunning,
+  matchesOrchestratorWork,
+  ORCHESTRATOR_WORK_LABELS,
+  ORCHESTRATOR_WORK_SECTIONS,
   orchestratorChatStatus,
   orchestratorChatStatusDetail,
-  orchestratorChatStatusLabel,
-  orchestratorHubChats,
-  orchestratorNeedsYouCount,
+  orchestratorDeliveryLabel,
   orchestratorNeedsYouRequestCount,
+  orchestratorWorkLabel,
+  type OrchestratorWorkItem,
   orchestratorRequestRowCopy,
   taskStageCompactLabel,
+  uniqueOrchestratorHistory,
   type EnvironmentOrchestrator,
   type OrchestratorSubscription,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -23,7 +26,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
-  AuthSourceControlWriteScope,
+  isGlobalOrchestratorThreadId,
+  type OrchestratorHistoryItem,
+  type ProjectId,
   type EnvironmentId,
   ORCHESTRATOR_MAX_AGENT_LIMIT,
   type ThreadId,
@@ -31,13 +36,14 @@ import {
 import type { TaskStagePosition } from "@t3tools/shared/taskStages";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
@@ -46,6 +52,7 @@ import { ListSection } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { relativeTime } from "../../lib/time";
@@ -56,9 +63,10 @@ import {
   useOrchestratorArrangement,
   useCanSetOrchestratorAgent,
   useOrchestrator,
-  useOrchestratorHubHost,
-  useProjectStanding,
+  useOrchestratorWork,
 } from "../../state/orchestrators";
+import { useDebouncedValue } from "../../state/queries";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -69,33 +77,28 @@ import { useReturnToThread } from "../threads/thread-inspector-navigation";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { describeSchedule } from "../settings/SettingsScheduledTasksRouteScreen";
 import { useTaskStagesOf } from "./taskStages";
+import { TaskRow, Evidence, chatDescription, taskIcons } from "./TaskRow";
 import { useOrchestratorOwnershipLabel } from "./OrchestratorOwnership";
-import {
-  PROJECT_CHAT_STATE_COPY,
-  PROJECT_CHAT_STATES,
-  type ProjectChatState,
-} from "./projectStatus";
 import { canBeAgent, useSetOrchestratorAgent } from "./useOrchestratorActions";
 import { useOrchestratorSubscriptions } from "./useOrchestratorSubscriptions";
 
 type Tab = "chats" | "listening" | "context";
 
-/** A project's open chats, what wakes its orchestrator, and the files shared with its agents. */
+/** Work, subscriptions, and context for a project or the whole environment. */
 export function ThreadOrchestratorSheet({
   route,
 }: StaticScreenProps<{
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly tab?: Tab;
-  /** Opens on the chats in one state only. */
-  readonly state?: ProjectChatState;
+  readonly section?: OrchestratorWorkItem["section"];
 }>) {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const orchestrator = useOrchestrator(route.params);
   const [tab, setTab] = useState<Tab>(route.params.tab ?? "chats");
-  const [state, setState] = useState(route.params.state ?? null);
+  const global = isGlobalOrchestratorThreadId(route.params.threadId);
   const project = useProject(
     orchestrator && {
       environmentId: orchestrator.environmentId,
@@ -104,10 +107,14 @@ export function ThreadOrchestratorSheet({
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={project?.title ?? gt`Orchestrator`} onClose={() => navigation.goBack()} />
+      <SheetHeader
+        title={global ? gt`Global orchestrator` : (project?.title ?? gt`Orchestrator`)}
+        onClose={() => navigation.goBack()}
+      />
       <ScreenContent>
         <ScrollView
           nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="gap-5 px-4 pt-3"
@@ -140,7 +147,7 @@ export function ThreadOrchestratorSheet({
               ) : tab === "listening" ? (
                 <Listening orchestrator={orchestrator} />
               ) : (
-                <Chats orchestrator={orchestrator} state={state} onShowAll={() => setState(null)} />
+                <Chats orchestrator={orchestrator} initialSection={route.params.section} />
               )}
             </>
           )}
@@ -158,7 +165,7 @@ function Note(props: { readonly children: ReactNode }) {
 function ActionRow(props: {
   readonly icon: AppSymbolName;
   readonly label: string;
-  readonly description?: string;
+  readonly description?: string | undefined;
   readonly ownerTitle?: string | undefined;
   readonly meta?: ReactNode;
   readonly request?: { readonly action: string; readonly detail: string | undefined };
@@ -234,199 +241,323 @@ function ActionRow(props: {
   );
 }
 
-const chatDescription = (...parts: ReadonlyArray<string | null | undefined>) =>
-  parts.filter(Boolean).join(" · ") || undefined;
-
 const stageLabel = (position: TaskStagePosition | null, m: ReturnType<typeof useMessages>) =>
   position === null ? null : taskStageCompactLabel(position, m);
 
 function Chats(props: {
   readonly orchestrator: EnvironmentOrchestrator;
-  readonly state: ProjectChatState | null;
-  readonly onShowAll: () => void;
+  readonly initialSection: OrchestratorWorkItem["section"] | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
-  const projects = useProjects();
-  const { environmentId, projectId, threadId } = props.orchestrator;
-  const standing = useProjectStanding({ environmentId, projectId });
-  const { ownedThreadTitleByKey } = useOrchestratorArrangement();
-  const host = useOrchestratorHubHost(useQuietThreadShell(props.orchestrator));
-  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const chatsByState = orchestratorHubChats(standing, host, canWriteSourceControl);
-  const openPullRequest = useNavigateToPullRequest({ replace: true });
-  const settled = props.orchestrator.agents.filter((agent) => agent.settled);
-  const [showSettled, setShowSettled] = useState(false);
-  const canSet = useCanSetOrchestratorAgent(environmentId);
-  const setAgent = useSetOrchestratorAgent();
-  const agentIds = new Set(props.orchestrator.agents.map((agent) => agent.threadId));
-  const stagesOf = useTaskStagesOf(environmentId);
-  const sections = PROJECT_CHAT_STATES.flatMap((state) => {
-    const chats = chatsByState[state];
-    return chats.length === 0 || (props.state !== null && props.state !== state)
-      ? []
-      : [{ state, chats }];
-  });
-  const hostStatus = host === null ? null : orchestratorChatStatus(host);
+  const { orchestrator } = props;
+  const { items: work, queue } = useOrchestratorWork(orchestrator);
+  const [section, setSection] = useState(
+    props.initialSection ??
+      ORCHESTRATOR_WORK_SECTIONS.find(
+        (key) =>
+          work.some((item) => item.section === key) || (key === "progress" && queue.length > 0),
+      ) ??
+      "inbox",
+  );
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<TextInputInstance>(null);
+  const search = useDebouncedValue(query.trim(), 200);
+  const history = section === "history";
   return (
     <>
-      {props.state === null ? <Queue orchestrator={props.orchestrator} /> : null}
-      {sections.length > 0 || (props.state === null && settled.length > 0) ? null : props.state ===
-        null ? (
+      <View className="flex-row flex-wrap gap-2">
+        {ORCHESTRATOR_WORK_SECTIONS.map((key) => {
+          const items = work.filter((item) => item.section === key);
+          const count =
+            key === "inbox"
+              ? orchestratorNeedsYouRequestCount(items.map((item) => item.chat))
+              : items.length + (key === "progress" ? queue.length : 0);
+          const title = m(ORCHESTRATOR_WORK_LABELS[key]);
+          return (
+            <Chip
+              key={key}
+              label={key === "history" || !count ? title : `${title} · ${count}`}
+              selected={section === key}
+              onPress={() => setSection(key)}
+            />
+          );
+        })}
+      </View>
+      {history ? (
+        <View className="flex-row">
+          <SearchField
+            inputRef={searchRef}
+            autoFocus={false}
+            maxLength={256}
+            accessibilityLabel={gt`Search history`}
+            placeholder={gt`Search history`}
+            clearAccessibilityLabel={gt`Clear search`}
+            value={query}
+            onChangeText={setQuery}
+          />
+        </View>
+      ) : null}
+      <WorkRows
+        key={history ? `history:${search}` : section}
+        orchestrator={orchestrator}
+        work={work}
+        queue={queue}
+        section={section}
+        query={history ? search : ""}
+      />
+    </>
+  );
+}
+
+const PAGE_SIZE = 30;
+
+function WorkRows({
+  orchestrator,
+  work,
+  queue,
+  section,
+  query,
+}: {
+  readonly orchestrator: EnvironmentOrchestrator;
+  readonly work: readonly OrchestratorWorkItem[];
+  readonly queue: ReturnType<typeof useOrchestratorWork>["queue"];
+  readonly section: OrchestratorWorkItem["section"];
+  readonly query: string;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const returnToThread = useReturnToThread();
+  const { environmentId, projectId, threadId } = orchestrator;
+  const global = isGlobalOrchestratorThreadId(threadId);
+  const { ownerByThreadKey, globalByEnvironmentId } = useOrchestratorArrangement();
+  const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
+  const openPullRequest = useNavigateToPullRequest({ replace: true });
+  const canSet = useCanSetOrchestratorAgent(environmentId);
+  const setAgent = useSetOrchestratorAgent();
+  const stagesOf = useTaskStagesOf(environmentId);
+  const projects = useProjects();
+  const titles = new Map(
+    projects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => [project.id, project.title]),
+  );
+  const projectTitle = (id: ProjectId) => (global || id !== projectId ? titles.get(id) : undefined);
+  const history = section === "history";
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [previous, setPrevious] = useState<readonly OrchestratorHistoryItem[]>([]);
+  const [offset, setOffset] = useState(0);
+  const matches = work.filter(
+    (item) =>
+      item.section === section &&
+      matchesOrchestratorWork(item, query, {
+        projectTitle: isGlobalOrchestratorThreadId(item.chat.id)
+          ? undefined
+          : titles.get(item.projectId),
+        m,
+      }),
+  );
+  const pages = useEnvironmentQuery(
+    history && connected && globalByEnvironmentId.has(environmentId)
+      ? orchestratorEnvironment.history({
+          environmentId,
+          input: { orchestratorThreadId: threadId, query, offset },
+        })
+      : null,
+  );
+  const past = [...previous, ...(pages.data?.items ?? [])];
+  const older = history ? uniqueOrchestratorHistory(work, past) : [];
+  const results = history
+    ? [...matches, ...older].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    : matches;
+  const legacy =
+    history && !globalByEnvironmentId.has(environmentId)
+      ? orchestrator.agents.filter(
+          (agent) =>
+            agent.settled &&
+            agent.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()) &&
+            !work.some(({ chat }) => chat.id === agent.threadId),
+        )
+      : [];
+  const nextOffset = pages.data?.nextOffset;
+  const more = results.length > limit || nextOffset != null;
+  const empty = !results.length && !legacy.length;
+  return (
+    <>
+      {!connected ? <Note>{gt`Environment offline`}</Note> : null}
+      {section === "progress" && !global ? <Queue orchestrator={orchestrator} /> : null}
+      {section === "progress" && global && queue.length ? (
+        <ListSection title={gt({ context: "launches waiting for a free agent" })`Queue`}>
+          {queue.map(({ entry, owner }) => (
+            <ListRow
+              key={entry.threadId}
+              label={entry.title}
+              description={chatDescription(
+                titles.get(owner.projectId),
+                owner.title,
+                relativeTime(entry.queuedAt, undefined, m),
+              )}
+              onPress={() => returnToThread({ environmentId, threadId: owner.threadId })}
+            />
+          ))}
+        </ListSection>
+      ) : null}
+      {connected &&
+      empty &&
+      !(section === "progress" && queue.length) &&
+      !pages.isPending &&
+      pages.error === null &&
+      !more ? (
         <Note>
-          <T>No open chats. Tell the orchestrator what you want done.</T>
-        </Note>
-      ) : (
-        <Note>
-          {props.state === "needs-you" ? (
+          {section === "inbox" ? (
             <T>Nothing needs you right now.</T>
+          ) : history && query ? (
+            <T>No matching chats</T>
           ) : (
             <T>No chats in this state now.</T>
           )}
         </Note>
-      )}
-      {props.state === null &&
-      host?.latestRun &&
-      hostStatus !== null &&
-      !chatsByState["needs-you"].includes(host) &&
-      !chatsByState.working.includes(host) &&
-      !chatsByState.failed.includes(host) ? (
-        <Note>{gt`Orchestrator · ${{ status: orchestratorChatStatusLabel(hostStatus, m) }}`}</Note>
       ) : null}
-      {sections.map(({ state, chats }) => (
-        <ListSection
-          key={state}
-          title={
-            state === "working"
-              ? gt`In progress`
-              : state === "needs-you"
-                ? orchestratorNeedsYouCount(
-                    orchestratorNeedsYouRequestCount(chats),
-                    m,
-                    chats.length,
-                  )
-                : state === "idle"
-                  ? gt`Other open chats`
-                  : m(PROJECT_CHAT_STATE_COPY[state].label)
-          }
-        >
-          {chats.map((chat) => {
+      {!empty || more ? (
+        <ListSection>
+          {results.slice(0, limit).map((item) => {
+            if (!("chat" in item))
+              return (
+                <TaskRow
+                  key={item.threadId}
+                  environmentId={environmentId}
+                  entry={item}
+                  projectTitle={projectTitle(item.projectId)}
+                  connected={connected}
+                />
+              );
+            const { chat, task } = item;
             const ref = { environmentId, threadId: chat.id };
-            const isAgent = agentIds.has(chat.id);
-            const taskStage = isAgent
+            const key = threadKey(ref);
+            const owner = ownerByThreadKey.get(key);
+            const taskStage = owner
               ? stageLabel(chatTaskStage(chat, stagesOf(chat.projectId)), m)
               : null;
             const ownChat = threadId === chat.id;
             const status = orchestratorChatStatus(chat);
-            const ownerTitle = ownedThreadTitleByKey.get(threadKey(ref));
-            const projectTitle =
-              chat.projectId === projectId
-                ? undefined
-                : projects.find(
-                    (project) =>
-                      project.environmentId === environmentId && project.id === chat.projectId,
-                  )?.title;
+            const ownerTitle = owner?.title;
+            const project = isGlobalOrchestratorThreadId(chat.id)
+              ? undefined
+              : projectTitle(item.projectId);
             const action =
-              !canSet || ownChat
+              !canSet || ownChat || global
                 ? null
-                : isAgent
+                : owner?.threadId === threadId
                   ? {
                       title: gt`Remove from orchestrator`,
                       destructive: true,
                       run: () => void setAgent.remove(ref),
                     }
-                  : canBeAgent(chat)
+                  : !owner && canBeAgent(chat)
                     ? {
                         title: gt`Add to orchestrator`,
                         run: () => void setAgent.add(ref, projectId),
                       }
                     : null;
-            return state === "needs-you" ? (
-              <RequestChatRows
-                key={chat.id}
-                chat={chat}
-                ownerTitle={ownerTitle}
-                projectTitle={projectTitle}
-                taskStage={taskStage}
-                action={action}
-              />
-            ) : (
-              <ActionRow
-                key={chat.id}
-                icon={
-                  state === "working" && !isChatRunning(chat)
-                    ? "clock"
-                    : PROJECT_CHAT_STATE_COPY[state].icon
-                }
-                label={chat.title}
-                ownerTitle={ownerTitle}
-                description={chatDescription(
-                  taskStage,
-                  orchestratorChatStatusLabel(status, m),
-                  "pr" in status && status.pr ? `#${status.pr.number}` : null,
-                  projectTitle,
+            return (
+              <View key={chat.id}>
+                {section === "inbox" ? (
+                  <RequestChatRows
+                    chat={chat}
+                    ownerTitle={ownerTitle}
+                    projectTitle={project}
+                    taskStage={orchestratorDeliveryLabel(item, m) ?? taskStage}
+                    action={action}
+                  />
+                ) : (
+                  <ActionRow
+                    icon={taskIcons[item.state]}
+                    label={
+                      isGlobalOrchestratorThreadId(chat.id) ? gt`Global orchestrator` : chat.title
+                    }
+                    ownerTitle={ownerTitle}
+                    description={chatDescription(
+                      project,
+                      orchestratorWorkLabel(item, m),
+                      orchestratorDeliveryLabel(item, m) ?? taskStage,
+                      "pr" in status && status.pr ? `#${status.pr.number}` : null,
+                      relativeTime(item.updatedAt, undefined, m),
+                    )}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      if ("pr" in status && status.pr && ownChat) {
+                        void openPullRequest(status.pr.url, {
+                          environmentId,
+                          projectId: chat.projectId,
+                        });
+                        return;
+                      }
+                      returnToThread(ref);
+                    }}
+                    meta={
+                      <ChatReason
+                        detail={
+                          !history
+                            ? (task?.nextAction ?? orchestratorChatStatusDetail(status))
+                            : undefined
+                        }
+                      />
+                    }
+                    action={action}
+                  />
                 )}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  if ("pr" in status && status.pr && ownChat) {
-                    void openPullRequest(status.pr.url, {
-                      environmentId,
-                      projectId: chat.projectId,
-                    });
-                    return;
-                  }
-                  if (ownChat) {
-                    navigation.goBack();
-                    return;
-                  }
-                  // Replaces this sheet, so Back returns to the page under it.
-                  navigation.dispatch(StackActions.replace("Thread", ref));
-                }}
-                meta={<ChatReason detail={orchestratorChatStatusDetail(status)} />}
-                action={action}
-              />
+                {task ? <Evidence task={task} /> : null}
+                {!history
+                  ? task?.dependsOn?.map((id) => (
+                      <Dependency key={id} environmentId={environmentId} threadId={id} />
+                    ))
+                  : null}
+              </View>
             );
           })}
-        </ListSection>
-      ))}
-      {props.state === null && settled.length > 0 ? (
-        <ListSection>
-          <ListActionRow
-            icon="checkmark.circle"
-            label={
-              showSettled
-                ? gt`Hide settled agents`
-                : gt`Show settled agents (${{ count: settled.length }})`
-            }
-            onPress={() => setShowSettled(!showSettled)}
-          />
-          {showSettled
-            ? settled.map((agent) => (
-                <ListRow
-                  key={agent.threadId}
-                  label={agent.title}
-                  onPress={() =>
-                    navigation.dispatch(
-                      StackActions.replace("Thread", { environmentId, threadId: agent.threadId }),
-                    )
-                  }
-                />
-              ))
-            : null}
+          {legacy.map((agent) => (
+            <ListRow
+              key={agent.threadId}
+              label={agent.title}
+              onPress={() => returnToThread({ environmentId, threadId: agent.threadId })}
+            />
+          ))}
+          {more ? (
+            <ListActionRow
+              label={gt`Show more`}
+              onPress={() => {
+                setLimit(limit + PAGE_SIZE);
+                if (limit >= results.length && nextOffset != null) {
+                  setPrevious(older);
+                  setOffset(nextOffset);
+                }
+              }}
+            />
+          ) : null}
         </ListSection>
       ) : null}
-      {props.state === null ? null : (
-        <ListSection>
-          <ListActionRow
-            icon="bubble.left.and.bubble.right"
-            label={gt`Show all chats`}
-            onPress={props.onShowAll}
-          />
+      {pages.isPending ? <AppActivityIndicator /> : null}
+      {pages.error ? (
+        <ListSection footer={pages.error}>
+          <ListActionRow label={gt`Retry`} onPress={pages.refresh} />
         </ListSection>
-      )}
+      ) : null}
     </>
   );
+}
+
+function Dependency({
+  environmentId,
+  threadId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const ref = { environmentId, threadId };
+  const shell = useQuietThreadShell(ref);
+  const returnToThread = useReturnToThread();
+  if (!shell || shell.archivedAt || shell.deletedAt) return null;
+  return <ListActionRow icon="link" label={shell.title} onPress={() => returnToThread(ref)} />;
 }
 
 function RequestChatRows({
@@ -453,9 +584,9 @@ function RequestChatRows({
       <ActionRow
         icon="exclamationmark.circle"
         label={chat.title}
-        description={chatDescription(taskStage, gt`Request unavailable`)}
+        description={chatDescription(projectTitle, taskStage, gt`Open chat`)}
         ownerTitle={ownerTitle}
-        onPress={undefined}
+        onPress={() => returnToThread({ environmentId: chat.environmentId, threadId: chat.id })}
         action={action}
       />
     );
@@ -545,10 +676,7 @@ function Queue({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrato
     );
   };
   return (
-    <ListSection
-      title={gt({ context: "launches waiting for a free agent" })`Queue`}
-      footer={queue.length > 0 ? gt`Each starts when a working agent finishes.` : undefined}
-    >
+    <ListSection title={gt({ context: "launches waiting for a free agent" })`Queue`}>
       <View className="min-h-14 flex-row items-center gap-3 px-4">
         <Text className="min-w-0 flex-1 text-base text-foreground">
           <T>Agents at once</T>
@@ -594,7 +722,8 @@ function Queue({ orchestrator }: { readonly orchestrator: EnvironmentOrchestrato
               ? {
                   title: gt`Remove from queue`,
                   destructive: true,
-                  run: () => void setAgent.remove({ environmentId, threadId: entry.threadId }),
+                  run: () =>
+                    void setAgent.cancelLaunch({ environmentId, threadId: entry.threadId }),
                 }
               : null
           }

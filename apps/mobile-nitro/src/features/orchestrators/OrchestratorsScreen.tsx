@@ -1,0 +1,774 @@
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  matchesOrchestratorWork,
+  chatNeedsYouRequestCount,
+  orchestratorInbox,
+  ORCHESTRATOR_WORK_LABELS,
+  ORCHESTRATOR_WORK_SECTIONS,
+  orchestratorDeliveryLabel,
+  orchestratorEvidenceLabel,
+  orchestratorQueue,
+  orchestratorRequestRowCopy,
+  taskStageCompactLabel,
+  orchestratorWorkLabel,
+  projectTaskStateLabel,
+  projectTaskDetails,
+  type OrchestratorWorkItem,
+  uniqueOrchestratorHistory,
+} from "@t3tools/client-runtime/orchestrator-presentation";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  isGlobalOrchestratorThreadId,
+  type OrchestratorHistoryItem,
+  type OrchestratorTask,
+  type ProjectId,
+  type ProjectTask,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Text, View } from "nitro-ui-renderer";
+import { type ReactNode, useState } from "react";
+
+import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import {
+  orchestratorEnvironmentIdsAtom,
+  orchestratorRequestRowsAtom,
+  useOwnedThreadStage,
+  orchestrators,
+} from "../../state/orchestrators.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
+import { relativeTime } from "../home/threadRowStatus.ts";
+import { openThreadPullRequest } from "../thread/git/threadGit.ts";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
+
+const description = (...parts: ReadonlyArray<string | null | undefined>) =>
+  parts.filter(Boolean).join(" · ");
+
+export function OrchestratorsScreen() {
+  const ref = useRoute().params as DetailRoutes["Orchestrators"];
+  const theme = useTheme();
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {ref ? <Work thread={ref} /> : <Directory />}
+    </View>
+  );
+}
+
+function Directory() {
+  const m = useMessages();
+  const ids = useAtomValue(orchestratorEnvironmentIdsAtom);
+  const environments = useAtomValue(environmentPresentations.presentationsAtom);
+  const { globalByEnvironmentId, orchestrators: leads } = useAtomValue(
+    orchestrators.arrangementAtom,
+  );
+  const projects = useAtomValue(environmentProjects.projectsAtom).filter(
+    (project) =>
+      (!project.isScratch || globalByEnvironmentId.has(project.environmentId)) &&
+      ids.includes(project.environmentId) &&
+      (project.archivedAt == null ||
+        globalByEnvironmentId.get(project.environmentId)?.projectId === project.id ||
+        leads.some(
+          (lead) => lead.environmentId === project.environmentId && lead.projectId === project.id,
+        )),
+  );
+  return (
+    <ScrollPage paddingTop={16} paddingHorizontal={16} paddingBottom={24} gap={20}>
+      {projects.length === 0 ? <Note text={m(msg("No projects"))} /> : null}
+      {ids.map((id) => {
+        const environment = environments.get(id);
+        const live = projects.filter((project) => project.environmentId === id);
+        return !environment || !live.length ? null : (
+          <EnvironmentRows
+            key={id}
+            environmentId={id}
+            title={environment.entry.target.label}
+            connected={environment.connection.phase === "connected"}
+            projects={live}
+          />
+        );
+      })}
+    </ScrollPage>
+  );
+}
+
+function EnvironmentRows(props: {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly connected: boolean;
+  readonly projects: readonly EnvironmentProject[];
+}) {
+  const { environmentId, projects } = props;
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const canCreate = useAtomValue(orchestrators.open.permissionAtom(environmentId));
+  const arrangement = useAtomValue(orchestrators.arrangementAtom);
+  const global = arrangement.globalByEnvironmentId.get(environmentId);
+  const read = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const now = useNowMinuteMs();
+  const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const requests = new Map<ProjectId, number>();
+  let total = 0;
+  for (const chat of orchestratorInbox(
+    shells.filter((entry) => entry.environmentId === environmentId),
+    new Date(now).toISOString(),
+    new Set(canWrite ? [environmentId] : []),
+  )) {
+    const count = chatNeedsYouRequestCount(chat);
+    total += count;
+    if (isGlobalOrchestratorThreadId(chat.id)) continue;
+    const owner = arrangement.ownerByThreadKey.get(threadKey({ environmentId, threadId: chat.id }));
+    const id = owner?.projectId ?? chat.projectId;
+    requests.set(id, (requests.get(id) ?? 0) + count);
+  }
+  const inbox = (count: number) => description(m(ORCHESTRATOR_WORK_LABELS.inbox), String(count));
+  const leads = new Map(
+    arrangement.orchestrators
+      .filter((lead) => lead.environmentId === environmentId)
+      .map((lead) => [lead.projectId, lead.threadId]),
+  );
+  const [opening, setOpening] = useState(false);
+  const open = async (project: EnvironmentProject, known: ThreadId | undefined, all = false) => {
+    if (opening) return;
+    let threadId = known;
+    if (!threadId) {
+      if (!canCreate || !props.connected) return;
+      setOpening(true);
+      const result = await runAtomCommand(appAtomRegistry, orchestrators.open, {
+        environmentId,
+        input: { projectId: project.id, ...(all ? { global: true } : {}) },
+      });
+      setOpening(false);
+      if (result._tag !== "Success") {
+        if (!isAtomCommandInterrupted(result))
+          void showAlert(
+            m(msg("Could not open the orchestrator")),
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+          );
+        return;
+      }
+      threadId = result.value.threadId;
+    }
+    navigation.push("Thread", {
+      environmentId,
+      threadId,
+      title: all ? m(msg("Global orchestrator")) : m(msg("Orchestrator")),
+      subtitle: all ? m(msg("All projects")) : project.title,
+    });
+  };
+  const live = projects.filter((project) => project.archivedAt == null);
+  const host = global ? projects[0] : (live.find((project) => !project.isScratch) ?? live[0]);
+  return (
+    <GroupedSection title={props.title}>
+      {global !== undefined && host ? (
+        <GroupedRow
+          title={m(msg("Global orchestrator"))}
+          subtitle={total ? inbox(total) : m(msg("All projects"))}
+          icon="globe"
+          chevron
+          disabled={opening || (!global && (!canCreate || !props.connected))}
+          onPress={() => void open(host, global?.threadId, true)}
+        />
+      ) : null}
+      {projects
+        .filter(
+          (project) => !project.isScratch && (project.archivedAt == null || leads.has(project.id)),
+        )
+        .map((project) => (
+          <View key={project.id} layout={{ flexDirection: "row", alignItems: "center" }}>
+            <View layout={{ flex: 1 }}>
+              <GroupedRow
+                title={project.title}
+                {...(requests.has(project.id)
+                  ? { subtitle: inbox(requests.get(project.id)!) }
+                  : {})}
+                icon="folder"
+                chevron
+                disabled={opening || (!leads.has(project.id) && (!canCreate || !props.connected))}
+                onPress={() => void open(project, leads.get(project.id))}
+              />
+            </View>
+            {global !== undefined && read ? (
+              <View layout={{ maxWidth: "44%" }}>
+                <Button
+                  compact
+                  tone="text"
+                  label={m(msg("Project tasks"))}
+                  onPress={() =>
+                    navigation.push("ProjectTasks", { environmentId, projectId: project.id })
+                  }
+                />
+              </View>
+            ) : null}
+          </View>
+        ))}
+    </GroupedSection>
+  );
+}
+
+function Note({ text }: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <Text
+      fontSize={14}
+      color={theme.secondary}
+      numberOfLines={0}
+      layout={{ paddingLeft: 14, paddingRight: 14 }}
+    >
+      {text}
+    </Text>
+  );
+}
+
+function Work({ thread }: { readonly thread: ScopedThreadRef }) {
+  const m = useMessages();
+  const { environmentId, threadId } = thread;
+  const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const work = useAtomValue(orchestrators.workAtom(thread, canWrite));
+  const arrangement = useAtomValue(orchestrators.arrangementAtom);
+  const global = isGlobalOrchestratorThreadId(threadId);
+  const lead = global
+    ? arrangement.globalByEnvironmentId.get(environmentId)
+    : arrangement.orchestrators.find(
+        (row) => row.environmentId === environmentId && row.threadId === threadId,
+      );
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const titles = new Map(
+    projects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => [project.id, project.title]),
+  );
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const queue = orchestratorQueue(thread, arrangement);
+  const [section, setSection] = useState(
+    () =>
+      ORCHESTRATOR_WORK_SECTIONS.find(
+        (key) =>
+          work.some((item) => item.section === key) || (key === "progress" && queue.length > 0),
+      ) ?? "inbox",
+  );
+  const [search, setSearch] = useState("");
+  const query = section === "history" ? search.trim().slice(0, 256) : "";
+  const connected = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (all) => all.get(environmentId)?.connection.phase === "connected",
+  );
+  const matches = work.filter(
+    (item) =>
+      item.section === section &&
+      matchesOrchestratorWork(item, query, {
+        projectTitle: isGlobalOrchestratorThreadId(item.chat.id)
+          ? undefined
+          : titles.get(item.projectId),
+        m,
+      }),
+  );
+  const remote =
+    connected && section === "history" && arrangement.globalByEnvironmentId.has(environmentId);
+  if (!lead || lead.threadId !== threadId)
+    return (
+      <Note text={m(msg("This orchestrator is not available. It may be archived or offline."))} />
+    );
+  const tabs = (
+    <SegmentedControl
+      options={ORCHESTRATOR_WORK_SECTIONS.map((key) => ({
+        value: key,
+        label: m(ORCHESTRATOR_WORK_LABELS[key]),
+      }))}
+      selected={section}
+      onSelect={(value) => {
+        setSearch("");
+        setSection(value);
+      }}
+      compact
+    />
+  );
+  return (
+    <>
+      <NavigationBar
+        key={section === "history" ? "history" : "work"}
+        title={{
+          text: global ? m(msg("Global orchestrator")) : (titles.get(lead.projectId) ?? lead.title),
+        }}
+        {...(section === "history"
+          ? {
+              search: {
+                placeholder: m(msg("Search history")),
+                debounceMs: 200,
+                onChange: setSearch,
+              },
+            }
+          : {})}
+      />
+      {remote ? (
+        <History
+          key={query}
+          thread={thread}
+          query={query}
+          titles={titles}
+          work={work}
+          matches={matches}
+          tabs={tabs}
+        />
+      ) : (
+        <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+          {tabs}
+          {!connected ? <Note text={m(msg("Environment offline"))} /> : null}
+          {section === "progress"
+            ? queue.map(({ entry, owner }) => (
+                <GroupedSection key={entry.threadId}>
+                  <GroupedRow
+                    title={entry.title}
+                    subtitle={description(m(msg("Queued")), titles.get(owner.projectId))}
+                    {...(global
+                      ? {
+                          chevron: true,
+                          onPress: () =>
+                            navigation.push("Thread", {
+                              environmentId,
+                              threadId: owner.threadId,
+                              title: owner.title,
+                              subtitle: titles.get(owner.projectId) ?? "",
+                            }),
+                        }
+                      : {})}
+                  />
+                  <CancelLaunch
+                    environmentId={environmentId}
+                    threadId={entry.threadId}
+                    title={entry.title}
+                  />
+                </GroupedSection>
+              ))
+            : null}
+          {matches.map((item) => (
+            <WorkRow key={item.chat.id} item={item} project={titles.get(item.projectId) ?? ""} />
+          ))}
+          {connected && !matches.length && !(section === "progress" && queue.length) ? (
+            <Note
+              text={
+                section === "inbox"
+                  ? m(msg("Nothing needs you right now."))
+                  : m(msg("No chats in this state now."))
+              }
+            />
+          ) : null}
+        </ScrollPage>
+      )}
+    </>
+  );
+}
+
+function CancelLaunch({
+  environmentId,
+  threadId,
+  title,
+}: ScopedThreadRef & { readonly title: string }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const allowed = useAtomValue(orchestrators.setAgent.permissionAtom(environmentId));
+  const connected = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (all) => all.get(environmentId)?.connection.phase === "connected",
+  );
+  const [pending, setPending] = useState(false);
+  if (!allowed || !connected) return null;
+  const label = m(msg("Remove from queue"));
+  const cancel = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      if (
+        !(await confirmAlert({
+          title: label,
+          message: title,
+          confirmTitle: label,
+          destructive: true,
+        }))
+      )
+        return;
+      const result = await runAtomCommand(appAtomRegistry, orchestrators.setAgent, {
+        environmentId,
+        input: { threadId, orchestratorThreadId: null, queuedOnly: true },
+      });
+      if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+        void showAlert(
+          m(msg("Could not remove the chat")),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+        );
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <GroupedRow
+      title={label}
+      tint={theme.danger}
+      disabled={pending}
+      onPress={() => void cancel()}
+    />
+  );
+}
+
+function WorkRow({
+  item,
+  project,
+}: {
+  readonly item: OrchestratorWorkItem;
+  readonly project: string;
+}) {
+  const { chat, task } = item;
+  const owner = useAtomValue(orchestrators.arrangementAtom, ({ ownerByThreadKey }) =>
+    ownerByThreadKey.get(threadKey({ environmentId: chat.environmentId, threadId: chat.id })),
+  );
+  const stage = useOwnedThreadStage(chat, owner !== undefined);
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const now = useNowMinuteMs();
+  const scope = isGlobalOrchestratorThreadId(chat.id) ? m(msg("All projects")) : project;
+  const open = () =>
+    navigation.push("Thread", {
+      environmentId: chat.environmentId,
+      threadId: chat.id,
+      title: chat.title,
+      subtitle: project,
+    });
+  return (
+    <GroupedSection>
+      {item.section === "inbox" ? (
+        <Requests item={item} project={scope} onOpen={open} />
+      ) : (
+        <GroupedRow
+          title={isGlobalOrchestratorThreadId(chat.id) ? m(msg("Global orchestrator")) : chat.title}
+          subtitle={description(
+            scope,
+            orchestratorWorkLabel(item, m),
+            stage && !task ? taskStageCompactLabel(stage, m) : null,
+            relativeTime(item.updatedAt, now, m),
+          )}
+          chevron
+          onPress={open}
+        />
+      )}
+      {owner ? (
+        <View layout={{ paddingTop: 8, paddingBottom: 8 }}>
+          <Note text={m(msg`Owned by ${{ orchestrator: owner.title }}`)} />
+        </View>
+      ) : null}
+      {task ? (
+        <Delivery
+          task={task}
+          label={orchestratorDeliveryLabel(item, m)}
+          next={item.section !== "history"}
+        />
+      ) : null}
+      {item.section !== "history"
+        ? task?.dependsOn?.map((id) => (
+            <Dependency key={id} thread={{ environmentId: chat.environmentId, threadId: id }} />
+          ))
+        : null}
+    </GroupedSection>
+  );
+}
+
+function Dependency({ thread }: { readonly thread: ScopedThreadRef }) {
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(thread));
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  if (!shell || shell.archivedAt || shell.deletedAt) return null;
+  return (
+    <GroupedRow
+      icon="link"
+      title={shell.title}
+      chevron
+      onPress={() => navigation.push("Thread", { ...thread, title: shell.title, subtitle: "" })}
+    />
+  );
+}
+
+function Requests({
+  item,
+  project,
+  onOpen,
+}: {
+  readonly item: OrchestratorWorkItem;
+  readonly project: string;
+  readonly onOpen: () => void;
+}) {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const requests = useAtomValue(orchestratorRequestRowsAtom(item.chat));
+  if (!requests.length)
+    return (
+      <GroupedRow
+        title={item.chat.title}
+        subtitle={description(project, orchestratorWorkLabel(item, m))}
+        chevron
+        onPress={onOpen}
+      />
+    );
+  return (
+    <>
+      {requests.map((request) => {
+        const { source, status } = request;
+        const copy = orchestratorRequestRowCopy(request, m);
+        const { environmentId, projectId } = source;
+        return (
+          <GroupedRow
+            key={source.id}
+            title={description(copy.action, source.title)}
+            subtitle={description(project, copy.kind, copy.count, request.detail)}
+            chevron
+            onPress={() => {
+              if (status.phase === "ci-approval")
+                openThreadPullRequest(navigation, { environmentId, projectId }, status.pr.url);
+              else
+                navigation.push("Thread", {
+                  environmentId,
+                  threadId: source.id,
+                  title: source.title,
+                  subtitle: project,
+                });
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function Delivery({
+  task,
+  label,
+  next,
+}: {
+  readonly task: OrchestratorTask;
+  readonly label: string | null;
+  readonly next?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const latest = task.evidence.at(-1);
+  const now = useNowMinuteMs();
+  return (
+    <View layout={{ paddingTop: 10, paddingBottom: 10, gap: 6 }}>
+      {label ? <Note text={label} /> : null}
+      {next ? (
+        <Note
+          text={description(
+            m(msg({ context: "label before a task's next step" })`Next`),
+            task.nextAction,
+          )}
+        />
+      ) : null}
+      {latest ? (
+        <Pressable
+          onPress={() => setExpanded(!expanded)}
+          layout={{ gap: 5, paddingLeft: 14, paddingRight: 14, paddingTop: 6, paddingBottom: 6 }}
+        >
+          {(expanded ? task.evidence : [latest]).map((proof) => (
+            <Text
+              key={`${proof.stage}:${proof.target ?? ""}:${proof.at}`}
+              color={theme.primary}
+              fontSize={14}
+              numberOfLines={expanded ? 0 : 1}
+            >
+              {description(
+                orchestratorEvidenceLabel(proof.stage, m),
+                proof.target,
+                proof.detail,
+                expanded ? relativeTime(proof.at, now, m) : null,
+              )}
+            </Text>
+          ))}
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function History(props: {
+  readonly thread: ScopedThreadRef;
+  readonly query: string;
+  readonly titles: ReadonlyMap<ProjectId, string>;
+  readonly work: readonly OrchestratorWorkItem[];
+  readonly matches: readonly OrchestratorWorkItem[];
+  readonly tabs: ReactNode;
+}) {
+  const { environmentId, threadId: orchestratorThreadId } = props.thread;
+  const [offset, setOffset] = useState(0);
+  const [previous, setPrevious] = useState<readonly OrchestratorHistoryItem[]>([]);
+  const history = orchestrators.history({
+    environmentId,
+    input: { orchestratorThreadId, query: props.query, offset },
+  });
+  const result = useAtomValue(history);
+  const retry = useAtomRefresh(history);
+  const page = AsyncResult.getOrElse(result, () => null);
+  const rows = uniqueOrchestratorHistory(props.work, [...previous, ...(page?.items ?? [])]);
+  const next = page?.nextOffset;
+  const ordered = [...props.matches, ...rows].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  const m = useMessages();
+  return (
+    <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+      {props.tabs}
+      {ordered.map((row) =>
+        "chat" in row ? (
+          <WorkRow key={row.chat.id} item={row} project={props.titles.get(row.projectId) ?? ""} />
+        ) : (
+          <TaskCard
+            key={row.threadId}
+            environmentId={environmentId}
+            row={row}
+            project={props.titles.get(row.projectId) ?? ""}
+          />
+        ),
+      )}
+      {result._tag === "Failure" ? (
+        <GroupedRow
+          title={m(msg("Retry"))}
+          subtitle={
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again."))
+          }
+          onPress={retry}
+        />
+      ) : result.waiting ? (
+        <Note text={m(msg("Loading…"))} />
+      ) : next != null ? (
+        <GroupedRow
+          title={m(msg("Show more"))}
+          onPress={() => {
+            setPrevious(rows);
+            setOffset(next);
+          }}
+        />
+      ) : ordered.length === 0 ? (
+        <Note text={m(msg("No matching chats"))} />
+      ) : null}
+    </ScrollPage>
+  );
+}
+
+export function TaskCard({
+  row,
+  environmentId,
+  project,
+}: {
+  readonly row: OrchestratorHistoryItem | ProjectTask;
+  readonly environmentId: EnvironmentId;
+  readonly project: string;
+}) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const theme = useTheme();
+  const m = useMessages();
+  const now = useNowMinuteMs();
+  const canRestore = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const item = "state" in row ? row : null;
+  const archived = row.archived === true || item?.state === "archived";
+  const open = async () => {
+    const { threadId, title } = row;
+    if (archived) {
+      if (
+        !canRestore ||
+        !(await confirmAlert({
+          title: m(msg`Unarchive ${{ title }}`),
+          message: "",
+          confirmTitle: m(msg({ context: "verb, swipe action" })`Unarchive`),
+        }))
+      )
+        return;
+      const restored = await runAtomCommand(appAtomRegistry, threadEnvironment.unarchive, {
+        environmentId,
+        input: { threadId },
+      });
+      if (restored._tag !== "Success") {
+        if (!isAtomCommandInterrupted(restored))
+          void showAlert(
+            m(msg("Could not unarchive thread")),
+            errorDisplayMessage(squashAtomCommandFailure(restored), m) ?? m(msg("Try again.")),
+          );
+        return;
+      }
+    }
+    navigation.push("Thread", {
+      environmentId,
+      threadId: item?.queuedLaunch ? item.ownerThreadId : threadId,
+      title: item?.queuedLaunch ? (item.ownerTitle ?? m(msg("Orchestrator"))) : title,
+      subtitle: project,
+    });
+  };
+  const details = item ? projectTaskDetails(item, m).join(" · ") : null;
+  const owner =
+    item && item.ownerThreadId !== item.threadId
+      ? m(msg`Owned by ${{ orchestrator: item.ownerTitle ?? m(msg("Orchestrator")) }}`)
+      : item?.userStarted
+        ? m(msg("You"))
+        : null;
+  return (
+    <GroupedSection>
+      <GroupedRow
+        title={row.title}
+        {...(item?.state === "needs-you"
+          ? { icon: "exclamationmark.circle", iconColor: theme.warningForeground }
+          : item?.state === "blocked"
+            ? { icon: "exclamationmark.triangle", iconColor: theme.danger }
+            : {})}
+        subtitle={description(
+          item ? projectTaskStateLabel(item.state, m) : archived ? m(msg("Archived")) : null,
+          item ? owner : project,
+          relativeTime(row.updatedAt, now, m),
+        )}
+        disabled={archived && !canRestore}
+        chevron
+        onPress={() => void open()}
+      />
+      {row.task ? (
+        <Delivery
+          task={row.task}
+          label={details ?? orchestratorDeliveryLabel(row, m)}
+          next={item !== null && item.state !== "complete" && item.state !== "stopped" && !archived}
+        />
+      ) : details ? (
+        <View layout={{ paddingTop: 8, paddingBottom: 8 }}>
+          <Note text={details} />
+        </View>
+      ) : null}
+      {item?.queuedLaunch ? (
+        <CancelLaunch environmentId={environmentId} threadId={row.threadId} title={row.title} />
+      ) : null}
+    </GroupedSection>
+  );
+}

@@ -47,6 +47,7 @@ import {
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
+  AuthSourceControlWriteScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
@@ -3218,8 +3219,14 @@ export const layerWsRpc = (
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.orchestratorsSubscribe]: () => orchestrators.subscribe,
-        [WS_METHODS.orchestratorsOpen]: ({ projectId }) =>
-          orchestrators.open(projectId).pipe(Effect.map((threadId) => ({ threadId }))),
+        [WS_METHODS.orchestratorsHistory]: (input) => orchestrators.history(input),
+        [WS_METHODS.orchestratorsProjectTasks]: (input) =>
+          orchestrators.projectTasks(
+            input,
+            currentSession.scopes.includes(AuthSourceControlWriteScope),
+          ),
+        [WS_METHODS.orchestratorsOpen]: ({ projectId, global }) =>
+          orchestrators.open(projectId, global).pipe(Effect.map((threadId) => ({ threadId }))),
         [WS_METHODS.orchestratorsBrief]: ({ projectId }) => orchestratorBriefs.watch(projectId),
         [WS_METHODS.orchestratorsSetAgent]: (input) => orchestrators.setAgent(input),
         [WS_METHODS.orchestratorsSetAgentLimit]: (input) => orchestrators.setAgentLimit(input),

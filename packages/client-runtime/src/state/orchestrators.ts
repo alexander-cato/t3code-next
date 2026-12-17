@@ -12,10 +12,11 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   arrangeOrchestrators,
   orchestratorsFromThreads,
+  orchestratorWork,
   EMPTY_ORCHESTRATOR_ARRANGEMENT,
   projectStandings,
 } from "../orchestratorPresentation.ts";
-import { parseThreadKey, threadKey } from "./entities.ts";
+import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   createEnvironmentRpcCommand,
@@ -48,7 +49,8 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
       const result = get(live({ environmentId, input: {} }));
       return (
         AsyncResult.isSuccess(result) &&
-        result.value.orchestrators.some((orchestrator) => orchestrator.threadId === threadId)
+        (result.value.global?.threadId === threadId ||
+          result.value.orchestrators.some((orchestrator) => orchestrator.threadId === threadId))
       );
     });
   });
@@ -57,13 +59,15 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     tag: WS_METHODS.orchestratorsContext,
     // Agents edit the folder directly, so the list says when it last changed.
     refreshTrigger: ({ environmentId, input }) =>
-      Atom.make(
-        (get) =>
-          Option.getOrUndefined(
-            AsyncResult.value(get(live({ environmentId, input: {} }))),
-          )?.orchestrators.find(({ threadId }) => threadId === input.orchestratorThreadId)
-            ?.contextUpdatedAt,
-      ),
+      Atom.make((get) => {
+        const list = Option.getOrUndefined(
+          AsyncResult.value(get(live({ environmentId, input: {} }))),
+        );
+        return list?.global?.threadId === input.orchestratorThreadId
+          ? list.global.contextUpdatedAt
+          : list?.orchestrators.find(({ threadId }) => threadId === input.orchestratorThreadId)
+              ?.contextUpdatedAt;
+      }),
   });
   const readFile = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestrators:read-file",
@@ -97,8 +101,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     return arrangement;
   }).pipe(Atom.withLabel("environment-orchestrator-arrangement"));
 
-  /** Where every project stands, by `projectStandingKey`. */
-  const projectStandingsAtom = Atom.make((get) => {
+  const visibleThreads = Atom.make((get) => {
     const underParent = get(options.delegatedUnderParentAtom);
     const threads = get(options.threadShellsAtom).filter(
       ({ environmentId, id }) => !underParent.has(threadKey({ environmentId, threadId: id })),
@@ -118,12 +121,68 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
         ),
       );
     }
-    return projectStandings(threads, get(arrangementAtom).ownerByThreadKey);
-  }).pipe(Atom.withLabel("environment-project-standings"));
+    return threads;
+  });
+  const projectStandingsAtom = Atom.make((get) =>
+    projectStandings(get(visibleThreads), get(arrangementAtom).ownerByThreadKey),
+  ).pipe(Atom.withLabel("environment-project-standings"));
+
+  const work = Atom.family((canWrite: boolean) =>
+    Atom.family((key: string) => {
+      const { environmentId, threadId } = parseThreadKey(key);
+      return Atom.make((get) => {
+        const all = get(arrangementAtom);
+        const global = all.globalByEnvironmentId.get(environmentId);
+        const host =
+          global?.threadId === threadId
+            ? global
+            : all.orchestrators.find(
+                (entry) => entry.environmentId === environmentId && entry.threadId === threadId,
+              );
+        if (!host) return [];
+        return orchestratorWork(host, get(visibleThreads), all, canWrite);
+      });
+    }),
+  );
 
   return {
     arrangementAtom,
     listPendingAtom,
+    workAtom: (ref: ScopedThreadRef, canWriteSourceControl: boolean) =>
+      work(canWriteSourceControl)(threadKey(ref)),
+    projectTasks: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestrators:project-tasks",
+      tag: WS_METHODS.orchestratorsProjectTasks,
+      staleTimeMs: 0,
+      // Search and pagination stay on the server. Only changes affecting a task row refresh the visible page.
+      refreshTrigger: ({ environmentId, input: { projectId } }) =>
+        Atom.make((get) => {
+          const leads = get(arrangementAtom);
+          const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+          const lead = leads.orchestrators.find(
+            (entry) => entry.environmentId === environmentId && entry.projectId === projectId,
+          );
+          // These quiet shells keep their identity through streaming ticks and recorded opens.
+          const members = get(visibleThreads).filter(
+            (chat) =>
+              chat.environmentId === environmentId &&
+              (chat.projectId === projectId ||
+                leads.ownerByThreadKey.get(threadKey({ environmentId, threadId: chat.id }))
+                  ?.projectId === projectId),
+          );
+          const snoozed = members.filter(
+            ({ snoozedUntil }) => snoozedUntil && Date.parse(snoozedUntil) > now,
+          ).length;
+          const signal = [lead, snoozed, ...members];
+          const previous = Option.getOrNull(get.self<typeof signal>());
+          return previous && arrayElementsEqual(previous, signal) ? previous : signal;
+        }),
+    }),
+    history: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestrators:history",
+      tag: WS_METHODS.orchestratorsHistory,
+      staleTimeMs: 0,
+    }),
     isListedOrchestratorAtom: (ref: ScopedThreadRef) => listedOrchestrator(threadKey(ref)),
     projectStandingsAtom,
     /** The project's orchestrator chat. No agent runs until it gets a message. */

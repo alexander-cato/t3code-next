@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   type ScopedThreadRef,
   type ThreadId,
@@ -17,7 +18,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, GlobeIcon, ListChecksIcon } from "lucide-react";
 import {
   memo,
   useRef,
@@ -28,12 +29,15 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
+import { useEnvironmentIdentities } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
@@ -64,11 +68,30 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
+  projectTasksOpen?: boolean | undefined;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
   accountControl?: ReactNode;
   cliAgentControl?: ReactNode;
+}
+
+function GlobalEnvironmentBreadcrumb({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const label = useEnvironmentIdentities().find(
+    (item) => item.environmentId === environmentId,
+  )?.label;
+  if (!label) return null;
+  return (
+    <>
+      <WorkspaceBreadcrumbItem className="max-w-56 min-w-0 shrink gap-1.5 font-normal">
+        <GlobeIcon aria-hidden className="size-3.5 shrink-0" />
+        <WorkspaceBreadcrumbText dir="auto" title={label}>
+          {label}
+        </WorkspaceBreadcrumbText>
+      </WorkspaceBreadcrumbItem>
+      <WorkspaceBreadcrumbSeparator />
+    </>
+  );
 }
 
 function resolveRenameCommit(input: {
@@ -95,6 +118,7 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
+  projectTasksOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -103,7 +127,12 @@ export const ChatHeader = memo(function ChatHeader({
 }: ChatHeaderProps) {
   const gt = useGT();
   const isOrchestrator = isOrchestratorThreadId(activeThreadId);
-  const activeThreadTitle = isOrchestrator ? gt`Orchestrator` : threadTitle;
+  const isGlobal = isGlobalOrchestratorThreadId(activeThreadId);
+  const activeThreadTitle = isGlobal
+    ? gt`Global orchestrator`
+    : isOrchestrator
+      ? gt`Orchestrator`
+      : threadTitle;
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -111,7 +140,7 @@ export const ChatHeader = memo(function ChatHeader({
       ? gt`No project`
       : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : undefined;
-  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const activeProjectCwd = isGlobal ? null : (activeProject?.workspaceRoot ?? null);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
@@ -240,14 +269,19 @@ export const ChatHeader = memo(function ChatHeader({
   };
   return (
     <div
-      className={cn("flex min-w-0 flex-1 items-center gap-2", rightPanelOpen ? "pr-10" : "pr-24")}
+      className={cn(
+        "@container/chat-header flex min-w-0 flex-1 items-center gap-2",
+        rightPanelOpen ? "pr-10" : "pr-24",
+      )}
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
         className="min-w-0 flex-1 overflow-clip [overflow-clip-margin:4px]"
       >
-        {activeProject ? (
+        {isGlobal ? (
+          <GlobalEnvironmentBreadcrumb environmentId={activeThreadEnvironmentId} />
+        ) : activeProject ? (
           <>
             {/* The open thread keeps a readable floor; the project name yields first. */}
             <WorkspaceBreadcrumbItem className="max-w-56 min-w-0 shrink font-normal">
@@ -395,6 +429,25 @@ export const ChatHeader = memo(function ChatHeader({
         {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
         {isServerThread && !isOrchestrator ? (
           <ThreadTaskStageMenu threadRef={activeThreadRef} />
+        ) : null}
+        {projectTasksOpen !== undefined ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="xs"
+                variant={projectTasksOpen ? "secondary" : "ghost-muted"}
+                aria-pressed={projectTasksOpen}
+                aria-label={gt`Project tasks`}
+                onClick={() =>
+                  useRightPanelStore.getState().toggle(activeThreadRef, "project-tasks")
+                }
+              />
+            }
+            label={gt`Project tasks`}
+          >
+            <ListChecksIcon aria-hidden />
+            <span className="hidden @min-[38rem]/chat-header:inline">{gt`Tasks`}</span>
+          </SharedTooltipTrigger>
         ) : null}
         {isServerThread && !isOrchestrator && activeProject && !activeProject.isScratch ? (
           <ThreadOrchestratorButton
