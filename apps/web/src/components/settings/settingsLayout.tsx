@@ -175,11 +175,21 @@ export function SettingsSearchTarget({
   children,
   // `searchableSetting` names the target for search; as an HTML title it shows a native tooltip.
   title: _searchTitle,
+  className,
   ...targetProps
 }: ComponentPropsWithoutRef<"div">) {
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(targetProps.id);
   return (
-    <div {...targetProps} ref={targetRef} tabIndex={targetProps.id ? -1 : targetProps.tabIndex}>
+    <div
+      {...targetProps}
+      ref={targetRef}
+      tabIndex={targetProps.id ? -1 : targetProps.tabIndex}
+      className={cn(
+        targetProps.id &&
+          "rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        className,
+      )}
+    >
       {children}
     </div>
   );
@@ -196,12 +206,8 @@ export function PolicyTooltip({ children }: { readonly children: string }) {
       <TooltipTrigger
         delay={200}
         render={
-          <Button
-            size="icon-micro"
-            variant="ghost-muted"
-            aria-label={gt`Background policy details`}
-          >
-            <InfoIcon className="size-3.5" />
+          <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Background policy details`}>
+            <InfoIcon />
           </Button>
         }
       />
@@ -239,7 +245,11 @@ export function SettingsSection({
       {...sectionProps}
       ref={targetRef}
       tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
-      className={cn(!hideTitle && "space-y-2.5", className)}
+      className={cn(
+        "rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        !hideTitle && "space-y-3",
+        className,
+      )}
     >
       {hideTitle ? (
         <h2 className="sr-only">{title}</h2>
@@ -259,7 +269,7 @@ export function SettingsSection({
             <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
           ) : null}
           {description ? (
-            <p className="w-full text-xs text-muted-foreground">{description}</p>
+            <p className="w-full text-sm leading-relaxed text-muted-foreground">{description}</p>
           ) : null}
         </div>
       )}
@@ -280,9 +290,9 @@ export function SettingsUnavailableGroup({
   if (message === undefined) return children;
 
   return (
-    <div className="border-border/60 bg-muted/20 py-1.5">
-      <div className="flex items-start gap-2 px-3 py-2 text-xs leading-relaxed text-muted-foreground sm:px-4">
-        <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
+    <div className="border-border/60 bg-muted/20 py-2">
+      <div className="flex items-start gap-2.5 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground sm:px-4">
+        <InfoIcon className="mt-0.5 size-4 shrink-0 text-warning" />
         <p>{message}</p>
       </div>
       <div className="[&_h3]:opacity-64 [&_p]:opacity-64">{children}</div>
@@ -561,24 +571,24 @@ export function SettingsRow({
       tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
       className={cn(
-        "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+        "group/settings-row @container/settings-row rounded-xl px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
         children ? "pt-3 pb-1" : "py-3",
         className,
       )}
     >
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
+          <div className="flex min-h-7 items-center gap-1.5 sm:min-h-6">
             <h3 className="min-w-0 text-sm font-medium text-foreground">{title}</h3>
             {renderedReset ? (
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+              <span className="inline-flex size-7 shrink-0 items-center justify-center sm:size-6">
                 {renderedReset}
               </span>
             ) : null}
             {renderedInheritance ? (
               <span
                 className={cn(
-                  "inline-flex h-5 w-5 shrink-0 items-center justify-center",
+                  "inline-flex size-7 shrink-0 items-center justify-center sm:size-6",
                   // Values set right here explain nothing new, so their marker waits for hover or focus.
                   (inheritance.state === "default" || inheritance.state === "environment") &&
                     overridingProjects.length === 0 &&
@@ -590,12 +600,14 @@ export function SettingsRow({
             ) : null}
           </div>
           {description ? (
-            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
+            <p className="max-w-2xl text-pretty text-xs leading-relaxed text-muted-foreground">
               {description}
             </p>
           ) : null}
           {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
+            <div className="pt-1 text-xs leading-relaxed text-muted-foreground">
+              {renderedStatus}
+            </div>
           ) : null}
         </div>
         {renderedControl ? (
@@ -632,7 +644,7 @@ export function SettingResetButton({
       <TooltipTrigger
         render={
           <Button
-            size="icon-micro"
+            size="icon-xs"
             variant="ghost-muted"
             aria-label={ariaLabel}
             disabled={disabled}
@@ -646,7 +658,7 @@ export function SettingResetButton({
               onClick();
             }}
           >
-            <Undo2Icon className="size-3" />
+            <Undo2Icon />
           </Button>
         }
       />

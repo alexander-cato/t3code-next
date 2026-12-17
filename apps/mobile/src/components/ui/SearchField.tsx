@@ -6,6 +6,7 @@ import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export interface SearchFieldProps {
   readonly autoFocus?: boolean;
+  readonly maxLength?: number;
   readonly inputRef: RefObject<TextInputInstance | null>;
   readonly accessibilityLabel: string;
   readonly clearAccessibilityLabel: string;
@@ -19,6 +20,7 @@ export interface SearchFieldProps {
 export function SearchField({
   inputRef,
   autoFocus = true,
+  maxLength,
   accessibilityLabel,
   clearAccessibilityLabel,
   placeholder,
@@ -61,6 +63,7 @@ export function SearchField({
         ref={inputRef}
         accessibilityLabel={accessibilityLabel}
         autoFocus={autoFocus}
+        maxLength={maxLength}
         autoCapitalize="none"
         autoCorrect={false}
         returnKeyType="search"

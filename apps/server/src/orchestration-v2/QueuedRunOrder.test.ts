@@ -71,6 +71,46 @@ describe("queued run delivery order", () => {
     ]);
   });
 
+  it.each(["orchestrator:lead", "orchestrator:global:one", "thread:ordinary"])(
+    "orders people ahead of automated work only in lead chats (%s)",
+    (threadId) => {
+      const messages = [
+        { id: "report", notification, createdBy: "agent", creationSource: "server" },
+        { id: "buffered", notification, createdBy: "agent", creationSource: "provider" },
+        {
+          id: "handoff",
+          senderThreadId: "orchestrator:other",
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+        {
+          id: "scheduled",
+          scheduledTaskId: "scheduled:task",
+          createdBy: "user",
+          creationSource: "server",
+        },
+        { id: "completion", delegatedCompletion, createdBy: "agent", creationSource: "server" },
+        { id: "second", createdBy: "user", creationSource: "web" },
+        { id: "first", createdBy: "user", creationSource: "mobile" },
+      ].map((message) => ({ ...message, threadId }));
+      const runs = messages.map(({ id }, ordinal) => ({
+        threadId,
+        id,
+        userMessageId: id,
+        ordinal,
+        queuePosition: id === "first" ? 5 : id === "second" ? 6 : ordinal,
+        requestedAt: at(`10:00:0${ordinal}`),
+        status: "queued",
+      }));
+      const ordered = queuedRunsInDeliveryOrder({ messages, runs } as never).map((run) => run.id);
+      expect(ordered).toEqual(
+        threadId === "thread:ordinary"
+          ? ["report", "buffered", "handoff", "scheduled", "completion", "first", "second"]
+          : ["first", "buffered", "second", "report", "handoff", "scheduled", "completion"],
+      );
+    },
+  );
+
   it("keeps request order for a wake saved behind a later completion", () => {
     // Positions an older server saved after moving the message to the end of the queue: it put
     // completions first and counted the wake as a message.

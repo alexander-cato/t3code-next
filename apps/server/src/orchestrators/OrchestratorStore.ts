@@ -1,6 +1,12 @@
 import {
   CommandId,
   isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
+  OrchestratorTask,
+  type OrchestratorHistory,
+  type OrchestratorHistoryInput,
+  type OrchestratorHistoryItem,
+  type ProjectTasksInput,
   linkOriginIsFenced,
   MessageId,
   ModelSelection,
@@ -39,7 +45,8 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type { ThreadLaunchInput } from "../orchestration-v2/ThreadLaunchService.ts";
 import { importHubs } from "./hubImport.ts";
-import { agentNote, orchestratorNote } from "./orchestratorPrompt.ts";
+import * as OrchestratorContext from "./OrchestratorContext.ts";
+import { agentNote, globalOrchestratorNote, orchestratorNote } from "./orchestratorPrompt.ts";
 
 /** Marks an agent whose past the orchestrator never asked about: only later news is reported. */
 export const BASELINE = "baseline";
@@ -50,6 +57,8 @@ export interface AgentRow {
   readonly addedBy: OrchestratorAgent["addedBy"];
   /** The last news the orchestrator was told, as `OrchestratorService` keys it. */
   readonly reported: string | null;
+  readonly reportDigest?: string | null;
+  readonly task?: OrchestratorTask;
 }
 
 export interface ListedAgent extends OrchestratorAgent {
@@ -182,6 +191,25 @@ const sameModes = (left: DispatchModes, right: DispatchModes) =>
   exceededDispatchModeLimit(right, left) === undefined;
 
 const ROSTER_LIMIT = 30;
+export const PAGE_SIZE = 40;
+
+export interface ProjectTaskRow extends OrchestratorHistoryItem {
+  readonly ownerThreadId: ThreadId | null;
+  readonly ownerTitle: string | null;
+  readonly queuedLaunch: number;
+  readonly queuedRun: number;
+  readonly held: number;
+  readonly hasWork: number;
+}
+const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+const taskJson = Schema.fromJsonString(OrchestratorTask);
+const decodeTask = Schema.decodeUnknownOption(taskJson);
+const encodeTask = Schema.encodeSync(taskJson);
+const taskOf = (text: string | null) => {
+  const task = text === null ? undefined : decodeTask(text);
+  return task?._tag === "Some" ? { task: task.value } : {};
+};
+type Coordinator = Pick<Orchestrator, "threadId" | "projectId" | "title" | "createdAt">;
 
 /**
  * Which chats work for which orchestrator, and each orchestrator's shared folder. Sits below the
@@ -191,9 +219,26 @@ export class OrchestratorStore extends Context.Service<
   OrchestratorStore,
   {
     /** The orchestrator in use in each project that has one. */
-    readonly orchestrators: Effect.Effect<
-      ReadonlyArray<Pick<Orchestrator, "threadId" | "projectId" | "title" | "createdAt">>
-    >;
+    readonly orchestrators: Effect.Effect<ReadonlyArray<Coordinator>>;
+    readonly global: Effect.Effect<Coordinator | null>;
+    readonly globalDirectory: string;
+    readonly projectTaskRows: (
+      input: ProjectTasksInput,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<ProjectTaskRow>>;
+    readonly workPage: (
+      input: Pick<OrchestratorHistoryInput, "query" | "offset">,
+      projectId: ProjectId | null,
+      history: boolean,
+    ) => Effect.Effect<{
+      readonly items: ReadonlyArray<
+        OrchestratorHistoryItem & { readonly ownerThreadId: ThreadId | null }
+      >;
+      readonly nextOffset: OrchestratorHistory["nextOffset"];
+    }>;
+    readonly task: (threadId: ThreadId) => Effect.Effect<OrchestratorTask | undefined>;
+    readonly saveTask: (threadId: ThreadId, task: OrchestratorTask | null) => Effect.Effect<void>;
+    readonly saveQueuedTask: (id: number, task: OrchestratorTask | null) => Effect.Effect<void>;
     readonly hasOrchestratorHistory: (projectId: ProjectId) => Effect.Effect<boolean>;
     /** Their unarchived agents, newest first. One query, since the list is read on every change. */
     readonly listedAgents: Effect.Effect<ReadonlyArray<ListedAgent>>;
@@ -209,15 +254,23 @@ export class OrchestratorStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ThreadId>>;
     readonly add: (row: AgentRow) => Effect.Effect<void>;
     readonly remove: (threadId: ThreadId) => Effect.Effect<void>;
-    readonly setReported: (row: AgentRow, reported: string | null) => Effect.Effect<void>;
+    readonly setReported: (
+      row: AgentRow,
+      reported: string | null,
+      digest?: string | null,
+    ) => Effect.Effect<void>;
     /** Every orchestrator's queued launches, oldest first. */
     readonly queue: Effect.Effect<ReadonlyArray<QueueRow>>;
     readonly queuedThreadIds: (
       orchestratorThreadId: ThreadId,
     ) => Effect.Effect<readonly ThreadId[]>;
-    readonly isQueued: (id: number) => Effect.Effect<boolean>;
+    readonly queuedAssignment: (id: number) => Effect.Effect<Pick<QueueRow, "task"> | null>;
     /** Keeps the first launch queued under its thread id, so a retried launch queues once. */
-    readonly enqueue: (orchestratorThreadId: ThreadId, launch: QueuedLaunch) => Effect.Effect<void>;
+    readonly enqueue: (
+      orchestratorThreadId: ThreadId,
+      launch: QueuedLaunch,
+      task?: OrchestratorTask,
+    ) => Effect.Effect<void>;
     readonly dequeue: (threadId: ThreadId) => Effect.Effect<boolean>;
     /** How many of the project's orchestrator agents may work at once. */
     readonly agentLimit: (projectId: ProjectId) => Effect.Effect<number>;
@@ -247,6 +300,23 @@ const make = Effect.gen(function* () {
 
   const directory = (id: ProjectId) =>
     path.join(stateDir, "orchestrators", id.replaceAll(/[^\w-]/g, "-"));
+  const globalDirectory = path.join(stateDir, "global-orchestrator");
+  const global = sql<Coordinator>`
+    SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
+    FROM orchestration_v2_projection_threads
+    WHERE thread_id GLOB 'orchestrator:global:*' AND archived_at IS NULL AND deleted_at IS NULL
+    ORDER BY created_at DESC, thread_id DESC LIMIT 1
+  `.pipe(
+    Effect.orDie,
+    Effect.map(([row]) => row ?? null),
+  );
+  const task = (threadId: ThreadId) =>
+    sql<{ task: string | null }>`
+    SELECT task FROM orchestrator_agents WHERE thread_id = ${threadId}
+  `.pipe(
+      Effect.orDie,
+      Effect.map(([row]) => taskOf(row?.task ?? null).task),
+    );
   // Before any turn can create the folders.
   yield* importHubs(stateDir, directory);
 
@@ -268,9 +338,14 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.threadId)),
     );
 
-  const listedAgents = sql<Omit<ListedAgent, "settled"> & { readonly settled: number }>`
+  const listedAgents = sql<
+    Omit<ListedAgent, "settled" | "task"> & {
+      readonly settled: number;
+      readonly task: string | null;
+    }
+  >`
     SELECT agent.thread_id AS threadId, agent.orchestrator_thread_id AS orchestratorThreadId,
-           agent.added_by AS addedBy, thread.project_id AS projectId, thread.title,
+           agent.added_by AS addedBy, agent.task, thread.project_id AS projectId, thread.title,
            json_extract(thread.payload_json, '$.settledOverride') IS 'settled' AS settled
     FROM orchestrator_agents agent
     JOIN orchestration_v2_projection_threads thread ON thread.thread_id = agent.thread_id
@@ -278,7 +353,9 @@ const make = Effect.gen(function* () {
     ORDER BY agent.added_at DESC, agent.rowid DESC
   `.pipe(
     Effect.orDie,
-    Effect.map((rows) => rows.map((row) => ({ ...row, settled: row.settled === 1 }))),
+    Effect.map((rows) =>
+      rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task), settled: row.settled === 1 })),
+    ),
   );
 
   const ownerOf = (threadId: ThreadId) =>
@@ -292,6 +369,7 @@ const make = Effect.gen(function* () {
   /** The orchestrator this chat is or works for, while that orchestrator is in use. */
   const liveOrchestrator = Effect.fnUntraced(function* (threadId: ThreadId) {
     const id = isOrchestratorThreadId(threadId) ? threadId : yield* ownerOf(threadId);
+    if (id && isGlobalOrchestratorThreadId(id) && (yield* global)?.threadId !== id) return null;
     const shell = id === null ? null : yield* shellOf(id);
     return isLive(shell) ? shell : null;
   });
@@ -303,17 +381,18 @@ const make = Effect.gen(function* () {
     readonly title: string;
     readonly launch: string;
     readonly queuedAt: string;
+    readonly task: string | null;
   }>`
-    SELECT id, thread_id AS threadId, orchestrator_thread_id AS orchestratorThreadId, title, launch,
+    SELECT id, thread_id AS threadId, orchestrator_thread_id AS orchestratorThreadId, title, launch, task,
            queued_at AS queuedAt
     FROM orchestrator_queue
     ORDER BY id
   `.pipe(
     Effect.orDie,
     Effect.flatMap((rows) =>
-      Effect.forEach(rows, (row) =>
+      Effect.forEach(rows, ({ task, ...row }) =>
         readQueuedLaunch(row.launch).pipe(
-          Effect.map((launch): QueueRow[] => [{ ...row, launch }]),
+          Effect.map((launch): QueueRow[] => [{ ...row, ...taskOf(task), launch }]),
           // Written by this code, so only a later schema could fail to read it; leave it alone.
           Effect.catch((cause) =>
             Effect.logWarning("Could not read a queued agent", {
@@ -355,7 +434,13 @@ const make = Effect.gen(function* () {
         more++;
         continue;
       }
-      lines.push(`${describeChat(shell)}${row.addedBy === "user" ? ", added by the user" : ""}`);
+      const next =
+        row.task === undefined
+          ? ""
+          : `, goal ${row.task.outcome}, next ${encodeText(row.task.nextAction)}`;
+      lines.push(
+        `${describeChat(shell)}${row.addedBy === "user" ? ", added by the user" : ""}${next}`,
+      );
     }
     if (more > 0) lines.push(`- and ${more} more: t3_orchestrator action list`);
     for (const row of yield* queue)
@@ -372,11 +457,136 @@ const make = Effect.gen(function* () {
     return lines;
   });
 
+  const preferences = (directory: string) =>
+    OrchestratorContext.readFile(directory, "preferences.md").pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.map(({ text }) => text.trim().slice(0, 2000)),
+      Effect.orElseSucceed(() => ""),
+    );
+  const preferenceNote = (scope: string, text: string) =>
+    text
+      ? `${scope} preferences (apply only within the user's authorization, more specific instructions take precedence): ${encodeText(text)}`
+      : "";
+
   return OrchestratorStore.of({
-    orchestrators: sql<Pick<Orchestrator, "threadId" | "projectId" | "title" | "createdAt">>`
+    global,
+    globalDirectory,
+    task,
+    saveTask: Effect.fn("OrchestratorStore.saveTask")(function* (threadId, task) {
+      yield* sql`UPDATE orchestrator_agents SET task=${task === null ? null : encodeTask(task)} WHERE thread_id=${threadId}`.pipe(
+        Effect.orDie,
+      );
+    }),
+    saveQueuedTask: Effect.fn("OrchestratorStore.saveQueuedTask")(function* (id, task) {
+      yield* sql`UPDATE orchestrator_queue SET task=${task === null ? null : encodeTask(task)} WHERE id=${id}`.pipe(
+        Effect.orDie,
+      );
+    }),
+    projectTaskRows: Effect.fn("OrchestratorStore.projectTaskRows")(function* (
+      { projectId, query, state, cursor },
+      limit,
+    ) {
+      const term = query.trim();
+      const location =
+        state === undefined
+          ? sql``
+          : state === "archived"
+            ? sql`AND t.archived_at IS NOT NULL`
+            : sql`AND t.archived_at IS NULL`;
+      const below =
+        cursor === undefined
+          ? sql``
+          : sql`AND (updatedAt < ${cursor.updatedAt} OR (updatedAt=${cursor.updatedAt} AND threadId>${cursor.threadId}))`;
+      const rows = yield* sql<Omit<ProjectTaskRow, "task"> & { task: string | null }>`
+        WITH candidates AS (
+          SELECT t.thread_id AS threadId,t.title,agent.task,
+            max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt,
+            owner.thread_id AS ownerThreadId,owner.title AS ownerTitle,0 AS queuedLaunch,
+            json_extract(t.payload_json,'$.branch') AS branch,
+            json_extract(t.payload_json,'$.pullRequests') AS pullRequests
+          FROM orchestration_v2_projection_threads t
+          LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
+          LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id=agent.orchestrator_thread_id AND owner.deleted_at IS NULL
+          WHERE (t.project_id=${projectId} OR owner.project_id=${projectId})
+            AND t.deleted_at IS NULL AND t.thread_id NOT GLOB 'orchestrator:global:*'
+            AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
+            AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
+            AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
+            ${location}
+          UNION ALL
+          SELECT q.thread_id,q.title,q.task,max(q.queued_at,coalesce(json_extract(q.task,'$.updatedAt'),'')),
+            owner.thread_id,owner.title,1,NULL,NULL
+          FROM orchestrator_queue q
+          JOIN orchestration_v2_projection_threads owner ON owner.thread_id=q.orchestrator_thread_id
+          WHERE ${!state || state === "queued" || state === "blocked" ? 1 : 0} AND owner.deleted_at IS NULL AND owner.archived_at IS NULL
+            AND (owner.project_id=${projectId} OR json_extract(q.launch,'$.projectId')=${projectId})
+            AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads t WHERE t.thread_id=q.thread_id)
+        ), page AS MATERIALIZED (
+          SELECT threadId,title,updatedAt,ownerThreadId,ownerTitle,queuedLaunch,task
+          FROM candidates WHERE (${term}='' OR instr(lower(title),lower(${term}))
+            OR instr(lower(ownerTitle),lower(${term})) OR instr(lower(branch),lower(${term}))
+            OR instr(lower(pullRequests),lower(${term}))
+            OR instr(lower(json_remove(task,'$.instructions')),lower(${term})))
+          ${below}
+          ORDER BY updatedAt DESC,threadId LIMIT ${limit}
+        )
+        SELECT page.*,${projectId} AS projectId,
+          EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued') AS queuedRun,
+          EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=page.threadId AND r.status='queued'
+            AND json_extract(r.payload_json,'$.queueHeld')=1) AS held,
+          EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=page.threadId
+            AND i.type IN ('file_change','command_execution','proposed_plan','todo_list','file_search','web_search','tool_call')) AS hasWork
+        FROM page ORDER BY updatedAt DESC,threadId
+      `.pipe(Effect.orDie);
+      return rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task) }));
+    }),
+    workPage: Effect.fn("OrchestratorStore.workPage")(function* (
+      { query, offset },
+      projectId,
+      history,
+    ) {
+      const search = query.trim();
+      const rows = yield* sql<
+        Omit<OrchestratorHistoryItem, "task" | "archived"> & {
+          task: string | null;
+          archived: number;
+          ownerThreadId: ThreadId | null;
+        }
+      >`
+        SELECT t.thread_id AS threadId, COALESCE(owner.project_id,t.project_id) AS projectId, t.title,
+          t.archived_at IS NOT NULL AS archived, agent.task, owner.thread_id AS ownerThreadId,
+          max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt
+        FROM orchestration_v2_projection_threads t
+        LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
+        LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id=agent.orchestrator_thread_id
+        LEFT JOIN projection_projects p ON p.project_id=COALESCE(owner.project_id,t.project_id)
+        WHERE t.deleted_at IS NULL AND t.thread_id NOT GLOB 'orchestrator:global:*'
+          AND (${projectId} IS NULL OR COALESCE(owner.project_id,t.project_id)=${projectId})
+          AND (t.archived_at IS NOT NULL OR json_extract(t.payload_json,'$.settledOverride') IS 'settled') = ${history ? 1 : 0}
+          AND json_extract(t.payload_json,'$.lineage.relationshipToParent') IS NOT 'subagent'
+          AND json_extract(t.payload_json,'$.lineage.sideChat') IS NOT 1
+          AND json_extract(t.payload_json,'$.lineage.workflowStep') IS NOT 1
+          AND (${search}='' OR instr(lower(t.title),lower(${search})) OR instr(lower(p.title),lower(${search}))
+            OR instr(lower(json_remove(agent.task,'$.instructions')),lower(${search}))
+            OR instr(lower(json_extract(t.payload_json,'$.branch')),lower(${search}))
+            OR instr(lower(json_extract(t.payload_json,'$.pullRequests')),lower(${search})))
+        ORDER BY updatedAt DESC, t.thread_id
+        LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
+      `.pipe(Effect.orDie);
+      return {
+        items: rows.slice(0, PAGE_SIZE).map(({ task, archived, ...row }) => ({
+          ...row,
+          ...taskOf(task),
+          ...(archived ? { archived: true } : {}),
+        })),
+        nextOffset: rows.length > PAGE_SIZE ? offset + PAGE_SIZE : null,
+      };
+    }),
+    orchestrators: sql<Coordinator>`
       SELECT thread_id AS threadId, project_id AS projectId, title, created_at AS createdAt
       FROM orchestration_v2_projection_threads
-      WHERE thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;'
+      WHERE thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
         AND archived_at IS NULL AND deleted_at IS NULL
       ORDER BY created_at DESC
     `.pipe(
@@ -394,18 +604,21 @@ const make = Effect.gen(function* () {
         SELECT 1
         FROM orchestration_v2_projection_threads
         WHERE project_id = ${projectId}
-          AND thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;'
+          AND thread_id >= 'orchestrator:' AND thread_id < 'orchestrator;' AND thread_id NOT GLOB 'orchestrator:global:*'
         LIMIT 1
       `.pipe(Effect.orDie);
         return rows.length > 0;
       },
     ),
     listedAgents,
-    agents: sql<AgentRow>`
+    agents: sql<Omit<AgentRow, "task"> & { task: string | null }>`
       SELECT thread_id AS threadId, orchestrator_thread_id AS orchestratorThreadId,
-             added_by AS addedBy, reported
+             added_by AS addedBy, reported,report_digest AS reportDigest,task
       FROM orchestrator_agents
-    `.pipe(Effect.orDie),
+    `.pipe(
+      Effect.orDie,
+      Effect.map((rows) => rows.map(({ task, ...row }) => ({ ...row, ...taskOf(task) }))),
+    ),
     ownerOf,
     adopt: Effect.fnUntraced(function* (id, projectId) {
       yield* sql`
@@ -429,17 +642,20 @@ const make = Effect.gen(function* () {
     add: Effect.fnUntraced(function* (row) {
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
-        INSERT OR REPLACE INTO orchestrator_agents
-          (thread_id, orchestrator_thread_id, added_by, added_at, reported)
-        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported})
+        INSERT INTO orchestrator_agents
+          (thread_id, orchestrator_thread_id, added_by, added_at, reported, task)
+        VALUES (${row.threadId}, ${row.orchestratorThreadId}, ${row.addedBy}, ${now}, ${row.reported}, ${row.task ? encodeTask(row.task) : null})
+        ON CONFLICT(thread_id) DO UPDATE SET
+          orchestrator_thread_id=excluded.orchestrator_thread_id, added_by=excluded.added_by,
+          added_at=excluded.added_at, reported=excluded.reported, report_digest=NULL
       `.pipe(Effect.orDie);
     }),
     remove: Effect.fnUntraced(function* (threadId) {
       yield* sql`DELETE FROM orchestrator_agents WHERE thread_id = ${threadId}`.pipe(Effect.orDie);
     }),
-    setReported: Effect.fnUntraced(function* (row, reported) {
+    setReported: Effect.fnUntraced(function* (row, reported, digest = null) {
       yield* sql`
-        UPDATE orchestrator_agents SET reported = ${reported}
+        UPDATE orchestrator_agents SET reported = ${reported}, report_digest=${digest}
         WHERE thread_id = ${row.threadId} AND orchestrator_thread_id = ${row.orchestratorThreadId}
       `.pipe(Effect.orDie);
     }),
@@ -451,17 +667,19 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       return rows.map((row) => row.threadId);
     }),
-    isQueued: Effect.fnUntraced(function* (id) {
-      const rows = yield* sql`SELECT 1 FROM orchestrator_queue WHERE id = ${id}`.pipe(Effect.orDie);
-      return rows.length > 0;
+    queuedAssignment: Effect.fnUntraced(function* (id) {
+      const [entry] = yield* sql<{
+        task: string | null;
+      }>`SELECT task FROM orchestrator_queue WHERE id = ${id}`.pipe(Effect.orDie);
+      return entry ? taskOf(entry.task) : null;
     }),
-    enqueue: Effect.fnUntraced(function* (orchestratorThreadId, launch) {
+    enqueue: Effect.fnUntraced(function* (orchestratorThreadId, launch, assignment) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const encoded = yield* writeQueuedLaunch(launch);
       yield* sql`
         INSERT OR IGNORE INTO orchestrator_queue
-          (thread_id, orchestrator_thread_id, title, launch, queued_at)
-        VALUES (${launch.threadId}, ${orchestratorThreadId}, ${launch.title}, ${encoded}, ${now})
+          (thread_id, orchestrator_thread_id, title, launch, queued_at, task)
+        VALUES (${launch.threadId}, ${orchestratorThreadId}, ${launch.title}, ${encoded}, ${now}, ${assignment ? encodeTask(assignment) : null})
       `;
     }, Effect.orDie),
     dequeue: Effect.fnUntraced(function* (threadId) {
@@ -487,7 +705,9 @@ const make = Effect.gen(function* () {
           const agent = yield* shellOf(threadId);
           if (agent === null || !sameModes(agent, orchestrator)) return [];
         }
-        const root = directory(orchestrator.projectId);
+        const root = isGlobalOrchestratorThreadId(threadId)
+          ? globalDirectory
+          : directory(orchestrator.projectId);
         yield* fs.makeDirectory(root, { recursive: true });
         // Provider sandboxes compare real paths, and the state directory may sit behind a link.
         return [...new Set([root, yield* fs.realPath(root)])];
@@ -502,22 +722,48 @@ const make = Effect.gen(function* () {
       function* (threadId) {
         const orchestrator = yield* liveOrchestrator(threadId);
         if (orchestrator === null) return undefined;
+        if (isGlobalOrchestratorThreadId(threadId))
+          return [
+            globalOrchestratorNote(globalDirectory),
+            preferenceNote("Environment", yield* preferences(globalDirectory)),
+          ]
+            .filter(Boolean)
+            .join("\n");
         const context = directory(orchestrator.projectId);
-        if (orchestrator.id === threadId) {
-          return orchestratorNote(
-            context,
-            yield* agentLimit(orchestrator.projectId),
-            yield* roster(threadId),
-            yield* otherChats(orchestrator.projectId),
-          );
-        }
-        const agent = yield* shellOf(threadId);
-        return agentNote(
-          orchestrator,
-          agent === null || exceededDispatchModeLimit(orchestrator, agent) !== undefined
-            ? null
-            : { path: context, writable: sameModes(agent, orchestrator) },
-        );
+        const self = orchestrator.id === threadId;
+        const agent = self ? orchestrator : yield* shellOf(threadId);
+        const mayRead =
+          agent !== null && exceededDispatchModeLimit(orchestrator, agent) === undefined;
+        const note = self
+          ? orchestratorNote(
+              context,
+              yield* agentLimit(orchestrator.projectId),
+              yield* roster(threadId),
+              yield* otherChats(orchestrator.projectId),
+            )
+          : agentNote(
+              orchestrator,
+              mayRead ? { path: context, writable: sameModes(agent, orchestrator) } : null,
+            );
+        if (!mayRead) return note;
+        const lead = yield* global;
+        const source = lead ? yield* shellOf(lead.threadId) : null;
+        const environmentPreferences =
+          source && !isFenced(source) && exceededDispatchModeLimit(source, agent) === undefined
+            ? yield* preferences(globalDirectory)
+            : "";
+        const projectPreferences = yield* preferences(context);
+        const assignment = self ? undefined : yield* task(threadId);
+        return [
+          note,
+          preferenceNote("Environment", environmentPreferences),
+          preferenceNote("Project", projectPreferences),
+          assignment
+            ? `This assignment only, subject to the user's authorization: ${encodeTask(assignment)}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
       },
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not read the chat's orchestrator", { cause }).pipe(

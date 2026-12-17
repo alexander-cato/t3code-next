@@ -1,4 +1,5 @@
 // @effect-diagnostics globalTimers:off globalDate:off - The tracker runs in atom subscriptions, outside an Effect runtime.
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import type {
   CommandId,
   EnvironmentId,
@@ -61,6 +62,35 @@ export function isUnreadMessage(
   return (
     visitedAt === null || (visitedAt !== undefined && Date.parse(target.at) > Date.parse(visitedAt))
   );
+}
+
+// An orchestrator's final answer summarizes the intervening agent reports. Reading it
+// can advance past an offscreen backlog, unless the reader bookmarked a specific message.
+export function orchestratorReadThrough(
+  threadId: ThreadId | undefined,
+  run:
+    | { readonly runId: string; readonly status: string; readonly completedAt: string | null }
+    | null
+    | undefined,
+  position: OrchestrationV2ThreadReadPosition | undefined,
+  message:
+    | { readonly role: string; readonly runId?: string | null; readonly streaming?: boolean }
+    | undefined,
+  target: MessageReadTarget | undefined,
+) {
+  if (
+    !threadId ||
+    !isOrchestratorThreadId(threadId) ||
+    position?.before ||
+    run?.status !== "completed" ||
+    !run.completedAt ||
+    message?.role !== "assistant" ||
+    message.runId !== run.runId ||
+    message.streaming ||
+    target === undefined
+  )
+    return undefined;
+  return { ...target, completedAt: run.completedAt };
 }
 
 export function isUnreadHistoryMissing(

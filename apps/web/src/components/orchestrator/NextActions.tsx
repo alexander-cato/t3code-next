@@ -122,7 +122,11 @@ function Decision({
           });
     if (result._tag === "Failure") setSending(false);
   };
-  const disabled = sending || !canOperate;
+  // Native disabling blurs the submitting button before delayed removal can restore focus.
+  const pendingProps = {
+    "aria-disabled": sending || undefined,
+    tabIndex: sending ? -1 : undefined,
+  };
   return (
     <div data-decision-answers ref={restoreComposerActivityFocusOnRemoval} className="space-y-2.5">
       {card.links?.length ? (
@@ -149,7 +153,8 @@ function Decision({
             aria-label={
               label === card.recommended ? gt`${{ option: label }} (recommended)` : undefined
             }
-            disabled={disabled}
+            {...pendingProps}
+            disabled={!canOperate}
             onClick={() => void send(label)}
           >
             <span className="wrap-anywhere">{label}</span>
@@ -159,7 +164,7 @@ function Decision({
           <Button
             variant="ghost"
             size="sm"
-            disabled={disabled}
+            disabled={!canOperate || sending}
             aria-expanded={custom !== null}
             onClick={() => setCustom(custom === null ? "" : null)}
           >
@@ -172,7 +177,8 @@ function Decision({
                 size="icon-xs"
                 variant="ghost"
                 aria-label={gt`Dismiss`}
-                disabled={disabled}
+                {...pendingProps}
+                disabled={!canOperate}
                 onClick={() => void send()}
               />
             }
@@ -191,13 +197,15 @@ function Decision({
         >
           <Input
             aria-label={gt`Custom answer`}
+            readOnly={sending}
             value={custom}
             onChange={(event) => setCustom(event.target.value)}
           />
           <Button
             type="submit"
             size="xs"
-            disabled={disabled || !custom.trim()}
+            {...pendingProps}
+            disabled={!canOperate || !custom.trim()}
           >{gt`Send answer`}</Button>
         </form>
       ) : null}

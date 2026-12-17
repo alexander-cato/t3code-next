@@ -2,6 +2,17 @@ import {
   CommandId,
   isListedThreadLineage,
   isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
+  type OrchestratorHistory,
+  type OrchestratorHistoryInput,
+  type OrchestratorTask,
+  type OrchestratorEvidence,
+  type OrchestratorTaskPlan,
+  type OrchestratorWorkPage,
+  type ProjectTasksInput,
+  type ProjectTaskPage,
+  type ProjectTask,
+  ORCHESTRATOR_RECOVERY_LIMIT,
   isProviderAvailable,
   makeOrchestratorThreadId,
   MessageId,
@@ -25,6 +36,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { deliveryFacts, taskPullRequests, resolveTaskStages } from "@t3tools/shared/taskStages";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -45,7 +57,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import { WORKSPACE_PREPARATION_INPUT } from "../orchestration-v2/Orchestrator.ts";
+import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -60,7 +74,15 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as OrchestratorContext from "./OrchestratorContext.ts";
 import {
+  changeAssignment,
+  observeTaskLinks,
+  taskStatus,
+  publicTask,
+  projectTask,
+} from "./OrchestratorTasks.ts";
+import {
   type AgentRow,
+  PAGE_SIZE,
   BASELINE,
   isAgentBusy,
   isFenced,
@@ -74,7 +96,7 @@ const SETTLE_DELAY = 2 * 60_000;
 const QUIET_AFTER = 20 * 60_000;
 /** Between tries to message an orchestrator that refuses, such as one switching providers. */
 const RETRY_AFTER = 5 * 60_000;
-const SWEEP_INTERVAL = "15 seconds";
+const SWEEP_INTERVAL = 15_000;
 const LISTED_SETTLED_AGENTS = 20;
 const REPORTED_RESULT_CHARS = 2_000;
 
@@ -85,7 +107,14 @@ const WATCHED_EVENTS: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set(
   "thread.deleted",
   "thread.settled",
   "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.runtime-mode-updated",
+  "thread.interaction-mode-updated",
+  "thread.provider-switched",
   "thread.metadata-updated",
+  "thread.pull-request-synced",
+  "thread.pull-request-link-updated",
   "run.created",
   "run.updated",
   "runtime-request.updated",
@@ -124,6 +153,64 @@ interface News {
   readonly resultRunId?: RunId;
   readonly sourceQuestion?: NonNullable<OrchestrationV2Notification["sourceQuestion"]>;
   readonly dueAt: number;
+  readonly recovery?: boolean;
+}
+
+const progressKey = (shell: OrchestrationV2ThreadShell, task?: OrchestratorTask) =>
+  OrchestratorContext.digest(
+    JSON.stringify([
+      shell.id,
+      shell.latestUserAuthoredMessageAt &&
+        DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
+      shell.stage,
+      task?.outcome,
+      task?.target,
+      task?.evidence,
+      task?.waitFor,
+      task?.dependsOn,
+      taskPullRequests(shell, task).map(({ url, snapshot, watch }) => [
+        url,
+        snapshot?.state,
+        snapshot?.checksState,
+        snapshot?.reviewDecision,
+        snapshot?.mergeability,
+        snapshot?.isDraft,
+        snapshot?.rebaseRequired,
+        watch?.headSha,
+        watch?.awaitingApproval,
+        watch?.failedChecks,
+      ]),
+    ]),
+  );
+const reportDigest = (
+  shell: OrchestrationV2ThreadShell,
+  news: News,
+  text: string,
+  task?: OrchestratorTask,
+) =>
+  OrchestratorContext.digest(
+    JSON.stringify([
+      news.outcome,
+      news.text,
+      text,
+      shell.lastError,
+      shell.pendingRuntimeRequest?.id,
+      shell.pendingDecisionCount,
+      task?.nextAction,
+      progressKey(shell, task),
+    ]),
+  );
+
+function canReceiveReports(lead: OrchestrationV2ThreadShell, now: number) {
+  return (
+    lead.latestRunId !== null &&
+    !lead.latestRunStopRequested &&
+    lead.settledOverride !== "settled" &&
+    !isFenced(lead) &&
+    !isSnoozed(lead, now) &&
+    !isAgentBusy(lead) &&
+    !(lead.status === "failed" && lead.lastErrorClass === "usage_limit")
+  );
 }
 
 const quote = (text: string) =>
@@ -138,7 +225,33 @@ export class OrchestratorService extends Context.Service<
     readonly list: Effect.Effect<OrchestratorList>;
     readonly subscribe: Stream.Stream<OrchestratorList>;
     /** The project's orchestrator chat, created when it has none in use. Starts no turn. */
-    readonly open: (projectId: ProjectId) => Effect.Effect<ThreadId, OrchestratorError>;
+    readonly open: (
+      projectId: ProjectId,
+      global?: boolean,
+    ) => Effect.Effect<ThreadId, OrchestratorError>;
+    readonly projectTasks: (
+      input: ProjectTasksInput,
+      canWriteSourceControl?: boolean,
+    ) => Effect.Effect<ProjectTaskPage, OrchestratorError>;
+    readonly history: (
+      input: OrchestratorHistoryInput,
+    ) => Effect.Effect<OrchestratorHistory, OrchestratorError>;
+    readonly status: (
+      input: OrchestratorHistoryInput,
+      history: boolean,
+      projectId?: ProjectId,
+    ) => Effect.Effect<OrchestratorWorkPage, OrchestratorError>;
+    readonly handoff: (
+      caller: ThreadId,
+      projectId: ProjectId,
+      key: string,
+      message: string,
+    ) => Effect.Effect<ThreadId, OrchestratorError>;
+    readonly updateTask: (
+      caller: ThreadId,
+      threadId: ThreadId,
+      change: { plan: OrchestratorTaskPlan | null } | { evidence: OrchestratorEvidence },
+    ) => Effect.Effect<OrchestratorTask | null, OrchestratorError>;
     /** True once the request is satisfied. A project awaiting a provider may try again. */
     readonly provision: (projectId: ProjectId) => Effect.Effect<boolean, OrchestratorError>;
     /** With `caller`, an agent's request: it may drop only the launches its own chat queued. */
@@ -156,7 +269,8 @@ export class OrchestratorService extends Context.Service<
       launch: Effect.Effect<A, E, R>,
       queued?: QueuedLaunch,
       bypassLimit?: boolean,
-    ) => Effect.Effect<A | null, E, R>;
+      plan?: OrchestratorTaskPlan,
+    ) => Effect.Effect<A | null, E | OrchestratorError, R>;
     readonly setAgentLimit: (
       input: OrchestratorSetAgentLimitInput,
     ) => Effect.Effect<void, OrchestratorError>;
@@ -214,7 +328,11 @@ const make = Effect.gen(function* () {
 
   const requireOrchestrator = Effect.fnUntraced(function* (id: ThreadId) {
     const shell = isOrchestratorThreadId(id) ? yield* liveShell(id) : null;
-    if (shell === null) {
+    if (
+      shell === null ||
+      isFenced(shell) ||
+      (isGlobalOrchestratorThreadId(id) && (yield* store.global)?.threadId !== id)
+    ) {
       return yield* new OrchestratorError({ message: "This orchestrator is no longer available." });
     }
     return shell;
@@ -225,23 +343,30 @@ const make = Effect.gen(function* () {
     const queue = yield* store.queue;
     const limits = yield* store.agentLimits;
     const wakes = yield* Ref.get(nextWakeAt);
-    const orchestrators = yield* Effect.forEach(
-      yield* store.orchestrators,
+    const global = yield* store.global;
+    const entries = yield* Effect.forEach(
+      [...(yield* store.orchestrators), ...(global ? [global] : [])],
       Effect.fnUntraced(function* (orchestrator) {
-        const own = agents.flatMap(({ orchestratorThreadId, ...agent }) =>
-          orchestratorThreadId === orchestrator.threadId ? [agent] : [],
+        const own = agents.flatMap(({ orchestratorThreadId, task, ...agent }) =>
+          orchestratorThreadId === orchestrator.threadId
+            ? [{ ...agent, ...(task ? { task: publicTask(task) } : {}) }]
+            : [],
         );
         const settled = own.filter((agent) => agent.settled);
         const context = yield* OrchestratorContext.listFiles(
-          store.directory(orchestrator.projectId),
+          global?.threadId === orchestrator.threadId
+            ? store.globalDirectory
+            : store.directory(orchestrator.projectId),
         ).pipe(Effect.provide(files));
         const wakeAt = wakes.get(orchestrator.threadId);
         return {
           ...orchestrator,
           ...(wakeAt === undefined ? {} : { nextWakeAt: wakeAt }),
           agentLimit: limits.get(orchestrator.projectId) ?? ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
-          queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt }) =>
-            orchestratorThreadId === orchestrator.threadId ? [{ threadId, title, queuedAt }] : [],
+          queue: queue.flatMap(({ orchestratorThreadId, threadId, title, queuedAt, task }) =>
+            orchestratorThreadId === orchestrator.threadId
+              ? [{ threadId, title, queuedAt, ...(task ? { task: publicTask(task) } : {}) }]
+              : [],
           ),
           agents: [
             ...own.filter((agent) => !agent.settled),
@@ -256,7 +381,10 @@ const make = Effect.gen(function* () {
         } satisfies Orchestrator;
       }),
     );
-    return { orchestrators } satisfies OrchestratorList;
+    return {
+      orchestrators: entries.filter((entry) => entry.threadId !== global?.threadId),
+      global: entries.find((entry) => entry.threadId === global?.threadId) ?? null,
+    } satisfies OrchestratorList;
   });
   const current = yield* SubscriptionRef.make<OrchestratorList | null>(null);
   const publish = Effect.gen(function* () {
@@ -269,6 +397,7 @@ const make = Effect.gen(function* () {
 
   // Agents to look at on the next sweep: all of them after a start, then only ones with events.
   const watched = new Set<ThreadId>();
+  let queueWakeAt = Infinity;
   const notice = (id: ThreadId) =>
     Effect.sync(() => watched.add(id)).pipe(Effect.andThen(Queue.offer(wake, undefined)));
 
@@ -398,10 +527,7 @@ const make = Effect.gen(function* () {
     const text = turnItems
       .flatMap((item) => (item.type === "assistant_message" ? [item.text.trim()] : []))
       .findLast((text) => text !== "");
-    if (text === undefined) return null;
-    return text.length <= REPORTED_RESULT_CHARS
-      ? text
-      : `${text.slice(0, REPORTED_RESULT_CHARS)}… (cut off, read the thread for the rest)`;
+    return text ?? null;
   });
 
   const refusals = new Map<ThreadId, { readonly count: number; readonly retryAt: number }>();
@@ -414,23 +540,35 @@ const make = Effect.gen(function* () {
       readonly news: News;
     }>,
   ) {
-    const sections = yield* Effect.forEach(reports, ({ shell, news }) =>
-      (news.resultRunId === undefined
-        ? Effect.succeed(null)
-        : lastMessage(shell.id, news.resultRunId)
-      ).pipe(
-        Effect.map((result) => {
-          const link = formatThreadLink({ environmentId: null, threadId: shell.id }, shell.title);
-          return `Agent ${link} ${news.text}${result === null ? "" : `\n${quote(result)}`}`;
-        }),
-      ),
-    );
-    const [first] = reports;
+    const sections: string[] = [];
+    const fresh: ((typeof reports)[number] & { digest: string | null })[] = [];
+    for (const report of reports) {
+      const { shell, row, news } = report;
+      const text =
+        news.resultRunId === undefined ? null : yield* lastMessage(shell.id, news.resultRunId);
+      // Hash the complete result before clipping. A new request, changed evidence or PR state must still get through.
+      const digest =
+        news.resultRunId === undefined || news.recovery
+          ? null
+          : reportDigest(shell, news, text ?? "", row.task);
+      if (digest !== null && digest === row.reportDigest) {
+        yield* store.setReported(row, news.key, digest);
+        continue;
+      }
+      const result =
+        text !== null && text.length > REPORTED_RESULT_CHARS
+          ? `${text.slice(0, REPORTED_RESULT_CHARS)}… (cut off, read the thread for the rest)`
+          : text;
+      const link = formatThreadLink({ environmentId: null, threadId: shell.id }, shell.title);
+      sections.push(`Agent ${link} ${news.text}${result === null ? "" : `\n${quote(result)}`}`);
+      fresh.push({ ...report, digest });
+    }
+    const [first] = fresh;
     if (first === undefined) return;
     // Repeating the same report after a crash replays the command instead of waking it twice. A
     // refusal is replayed as well, so the next try needs another id.
     const refused = refusals.get(orchestrator.id)?.count ?? 0;
-    const keys = reports
+    const keys = fresh
       .map(({ news }) =>
         news.sourceQuestion === undefined
           ? news.key
@@ -440,52 +578,128 @@ const make = Effect.gen(function* () {
     const id = `orchestrator-news:${OrchestratorContext.digest(
       `${orchestrator.id} ${keys.join(" ")}${refused === 0 ? "" : ` ${refused}`}`,
     )}`;
-    const only = reports.length === 1 ? first : undefined;
+    const only = fresh.length === 1 ? first : undefined;
     const sourceQuestion = only?.news.sourceQuestion;
     const now = yield* Clock.currentTimeMillis;
-    yield* threads
-      .dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId: orchestrator.id,
-        messageId: MessageId.make(`message:${id}`),
-        text: sections.join("\n\n"),
-        notification: {
-          source: {
-            kind: "subagent",
-            ...(only === undefined ? {} : { childThreadId: only.shell.id }),
+    // The shell omits held messages. An unread steer can also still be turning into a queued run.
+    const sequence = yield* threads.getThreadEventSequence(orchestrator.id);
+    const lead = yield* liveShell(orchestrator.id);
+    if (!lead || lead.latestRunId !== orchestrator.latestRunId || !canReceiveReports(lead, now))
+      return;
+    const pending = yield* threads.getThreadRecords(lead.id, ["runs", "turnItems"], {
+      runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["pending"],
+    });
+    if (
+      pending.runs.length ||
+      pending.turnItems.some(
+        (item) =>
+          item.type === "user_message" &&
+          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+      )
+    )
+      return;
+    const sent = yield* threads
+      .dispatch(
+        {
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId: orchestrator.id,
+          messageId: MessageId.make(`message:${id}`),
+          text: sections.join("\n\n"),
+          notification: {
+            source: {
+              kind: "subagent",
+              ...(only === undefined ? {} : { childThreadId: only.shell.id }),
+            },
+            ...(sourceQuestion === undefined ? {} : { sourceQuestion }),
+            outcome: fresh.some(({ news }) => news.outcome === "failed")
+              ? "failed"
+              : (only?.news.outcome ?? "updated"),
+            summary:
+              only === undefined
+                ? `${fresh.length} agents have news`
+                : `${only.shell.title.trim() || "Agent"} ${
+                    sourceQuestion !== undefined
+                      ? "asked a question"
+                      : only.news.outcome === "completed"
+                        ? "finished"
+                        : only.news.outcome === "failed"
+                          ? "failed"
+                          : "needs attention"
+                  }`,
           },
-          ...(sourceQuestion === undefined ? {} : { sourceQuestion }),
-          outcome: reports.some(({ news }) => news.outcome === "failed")
-            ? "failed"
-            : (only?.news.outcome ?? "updated"),
-          summary:
-            only === undefined
-              ? `${reports.length} agents have news`
-              : `${only.shell.title.trim() || "Agent"} ${
-                  sourceQuestion !== undefined
-                    ? "asked a question"
-                    : only.news.outcome === "completed"
-                      ? "finished"
-                      : only.news.outcome === "failed"
-                        ? "failed"
-                        : "needs attention"
-                }`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
         },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
+        sequence,
+      )
       .pipe(
-        Effect.tapError(() =>
-          Effect.sync(() =>
-            refusals.set(orchestrator.id, { count: refused + 1, retryAt: now + RETRY_AFTER }),
-          ),
+        Effect.as(true),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // A person wrote while the report was being prepared. Keep the batch for the next idle event.
+            if ((yield* threads.getThreadEventSequence(orchestrator.id)) !== sequence) return false;
+            refusals.set(orchestrator.id, { count: refused + 1, retryAt: now + RETRY_AFTER });
+            return yield* cause;
+          }),
         ),
       );
+    if (!sent) return;
     refusals.delete(orchestrator.id);
-    for (const { row, news } of reports) yield* store.setReported(row, news.key);
+    for (const { row, news, digest } of fresh) {
+      // A later dependency check in this sweep may have recorded a merge since we built the report.
+      const task = news.recovery ? yield* store.task(row.threadId) : undefined;
+      if (task) {
+        yield* store.saveTask(row.threadId, {
+          ...task,
+          attempts: task.attempts + 1,
+          updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+        });
+      }
+      yield* store.setReported(row, news.key, digest);
+    }
+  });
+
+  const resolveDependencies = Effect.fnUntraced(function* (task: OrchestratorTask, now: number) {
+    if (!task.dependsOn?.length) return task;
+    const pending: ThreadId[] = [];
+    let missing: ThreadId | undefined;
+    for (const id of task.dependsOn) {
+      const dependency = yield* store.task(id);
+      if (!dependency && (yield* store.queue).some((row) => row.threadId === id && row.task)) {
+        pending.push(id);
+        continue;
+      }
+      const thread = dependency && (yield* threads.getThreadShell(id));
+      if (!dependency || !thread || thread.deletedAt !== null || isFenced(thread)) {
+        missing ??= id;
+      } else if (deliveryFacts(dependency, thread).complete) {
+        const observed = observeTaskLinks(dependency, thread);
+        if (observed !== dependency) yield* store.saveTask(id, observed);
+        continue;
+      } else if (
+        thread.archivedAt !== null ||
+        thread.settledOverride === "settled" ||
+        thread.latestRunStopRequested ||
+        thread.status === "rolled_back" ||
+        taskStatus(thread, dependency).state === "blocked"
+      )
+        missing ??= id;
+      pending.push(id);
+    }
+    if (pending.length === task.dependsOn.length && missing === task.missingDependency) return task;
+    const { dependsOn: _, missingDependency: __, ...plan } = task;
+    return {
+      ...plan,
+      ...(pending.length ? { dependsOn: pending } : {}),
+      ...(missing ? { missingDependency: missing } : {}),
+      attempts: 0,
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+    };
   });
 
   const sweepOrchestrator = Effect.fn("OrchestratorService.sweepOrchestrator")(function* (
@@ -497,37 +711,92 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     let siblingWorking = false;
     const reports: Parameters<typeof tell>[1][number][] = [];
-    for (const row of rows) {
-      const shell = yield* liveShell(row.threadId);
-      if (shell === null) {
-        watched.delete(row.threadId);
-        continue;
-      }
+    for (const candidate of rows) {
+      // Consume the notice before reading. An event during the read must survive this sweep.
+      watched.delete(candidate.threadId);
+      const shell = yield* liveShell(candidate.threadId);
+      if (shell === null || isFenced(shell)) continue;
       const busy = isAgentBusy(shell);
       siblingWorking ||= busy;
-      const news = yield* newsOf(shell, now);
-      if (row.reported === BASELINE) {
+      let row = candidate;
+      if (candidate.task) {
+        // Another row may have observed this worker's merge earlier in the same sweep.
+        const saved = (yield* store.task(candidate.threadId)) ?? candidate.task;
+        let task = observeTaskLinks(yield* resolveDependencies(saved, now), shell);
+        if (task.priorDelivery?.stage && task.priorDelivery.stage !== shell.stage) {
+          task = { ...task, priorDelivery: { ...task.priorDelivery, stage: null } };
+        }
+        if (
+          task.attempts > 0 &&
+          candidate.reported?.startsWith("recover:") &&
+          !candidate.reported.startsWith(`recover:${progressKey(shell, task)}:`)
+        ) {
+          task = { ...task, attempts: 0, updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)) };
+        }
+        if (task !== saved) yield* store.saveTask(candidate.threadId, task);
+        row = { ...candidate, task };
+      }
+      if (isSnoozed(shell, now)) {
+        watched.add(row.threadId);
+        continue;
+      }
+      let news: News | null = yield* newsOf(shell, now);
+      if (row.task && !busy) {
+        const task = row.task;
+        const status = taskStatus(shell, task);
+        const key = progressKey(shell, task);
+        const event = news?.key ?? `idle:${shell.id}`;
+        if (
+          shell.settledOverride === "settled" ||
+          status.state === "stopped" ||
+          status.state === "needs-you" ||
+          exceededDispatchModeLimit(orchestrator, shell) ||
+          exceededDispatchModeLimit(shell, orchestrator)
+        ) {
+          continue;
+        }
+        if (status.recover) {
+          news = {
+            ...news,
+            key: `recover:${key}:${event}`,
+            text: `has not reached the requested outcome (${task.outcome}${task.target ? ` on ${task.target}` : ""}). Recovery check ${task.attempts + 1} of ${ORCHESTRATOR_RECOVERY_LIMIT}. Verify the latest state and the user's authorization. Resume the same agent only within that scope. Next action: ${status.nextAction}`,
+            dueAt: Math.max(
+              news?.dueAt ?? 0,
+              task.attempts === 0 ? 0 : Date.parse(task.updatedAt) + RETRY_AFTER,
+            ),
+            outcome: "updated",
+            recovery: true,
+          };
+        } else if (status.state === "complete") {
+          news = {
+            ...news,
+            key: `delivered:${key}:${event}`,
+            text: `has evidence for ${task.outcome}. Check the evidence and combined result before accepting it.`,
+            outcome: "completed",
+            dueAt: news?.dueAt ?? 0,
+          };
+        } else {
+          // Provider recovery and PR watches already own their wakes. Passive waits run no turns.
+          continue;
+        }
+      }
+      if (!row.task && row.reported === BASELINE) {
         yield* store.setReported(row, news?.key ?? null);
       } else if (news !== null && news.key !== row.reported) {
         if (news.text === null) yield* store.setReported(row, news.key);
         else {
+          watched.add(row.threadId);
           if (now >= news.dueAt) reports.push({ row, shell, news });
           continue;
         }
       }
       // A busy agent stays watched, since going quiet raises no event.
-      if (!busy) watched.delete(row.threadId);
+      if (busy) watched.add(row.threadId);
     }
     if (reports.length === 0) return;
     // One turn covers everything that happened while it was busy. After the user presses Stop, or
     // before they first write, it stays still until their next message.
-    if (
-      orchestrator.latestRunId === null ||
-      orchestrator.latestRunStopRequested === true ||
-      orchestrator.activeRunId !== null ||
-      isAgentBusy(orchestrator) ||
-      now < (refusals.get(id)?.retryAt ?? 0)
-    ) {
+    if (!canReceiveReports(orchestrator, now) || now < (refusals.get(id)?.retryAt ?? 0)) {
       return;
     }
     // A short window lets siblings finish together. The oldest completion bounds the wait.
@@ -535,7 +804,7 @@ const make = Effect.gen(function* () {
       siblingWorking &&
       reports.every(
         ({ news, shell }) =>
-          news.outcome === "completed" &&
+          (news.outcome === "completed" || (news.recovery && shell.status === "completed")) &&
           shell.latestRunCompletedAt != null &&
           now - DateTime.toEpochMillis(shell.latestRunCompletedAt) < 45_000,
       )
@@ -551,6 +820,9 @@ const make = Effect.gen(function* () {
     const byOrchestrator = new Map<ThreadId, AgentRow[]>();
     const rows = yield* store.agents;
     for (const row of rows) {
+      if (row.task?.dependsOn?.some((id) => watched.has(id))) watched.add(row.threadId);
+    }
+    for (const row of rows) {
       if (!watched.has(row.threadId)) continue;
       const group = byOrchestrator.get(row.orchestratorThreadId);
       if (group) group.push(row);
@@ -560,9 +832,10 @@ const make = Effect.gen(function* () {
     for (const id of watched) if (!known.has(id)) watched.delete(id);
     for (const [id, group] of byOrchestrator) {
       yield* sweepOrchestrator(id, group).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not check an orchestrator's agents", { id, cause }),
-        ),
+        Effect.catchCause((cause) => {
+          for (const row of group) watched.add(row.threadId);
+          return Effect.logWarning("Could not check an orchestrator's agents", { id, cause });
+        }),
       );
     }
   }).pipe(lock.withPermits(1));
@@ -633,13 +906,16 @@ const make = Effect.gen(function* () {
         Effect.andThen(publish),
         Effect.catchCause((cause) => Effect.logWarning("Could not check orchestrators", { cause })),
         Effect.andThen(
-          Effect.suspend(() =>
-            watched.size === 0
-              ? Queue.take(wake)
-              : Queue.take(wake).pipe(
-                  Effect.timeoutOrElse({ duration: SWEEP_INTERVAL, orElse: () => Effect.void }),
-                ),
-          ),
+          Effect.gen(function* () {
+            if (!watched.size && !Number.isFinite(queueWakeAt)) return yield* Queue.take(wake);
+            const duration = Math.min(
+              watched.size ? SWEEP_INTERVAL : 2_147_483_647,
+              Math.max(0, queueWakeAt - (yield* Clock.currentTimeMillis)),
+            );
+            yield* Queue.take(wake).pipe(
+              Effect.timeoutOrElse({ duration, orElse: () => Effect.void }),
+            );
+          }),
         ),
         Effect.forever,
       );
@@ -647,15 +923,31 @@ const make = Effect.gen(function* () {
   );
 
   const ensureChat = Effect.fn("OrchestratorService.ensureChat")(
-    function* (projectId: ProjectId, automatic: boolean) {
-      const existing = (yield* store.orchestrators).find((row) => row.projectId === projectId);
-      if (existing !== undefined) return existing.threadId;
+    function* (
+      projectId: ProjectId,
+      automatic: boolean,
+      global = false,
+      caller?: OrchestrationV2ThreadShell,
+    ) {
+      const existing = global
+        ? yield* store.global
+        : (yield* store.orchestrators).find((row) => row.projectId === projectId);
+      if (existing != null && !caller) return existing.threadId;
       const project = yield* projects.getById(projectId);
       if (Option.isNone(project)) {
         if (automatic) return null;
         return yield* new OrchestratorError({ message: "This project is unavailable." });
       }
       if (automatic && project.value.archivedAt != null) return undefined;
+      if (existing != null && project.value.archivedAt == null) return existing.threadId;
+      if (
+        caller &&
+        (project.value.archivedAt != null || (yield* store.hasOrchestratorHistory(projectId)))
+      ) {
+        return yield* new OrchestratorError({
+          message: "Open this project's orchestrator before sending work to it.",
+        });
+      }
       if (automatic && (yield* store.hasOrchestratorHistory(projectId))) return null;
       const defaults = resolveProjectSettings(
         yield* serverSettings.getSettings,
@@ -694,22 +986,33 @@ const make = Effect.gen(function* () {
       )
         return undefined;
       const uuid = yield* randomUuidV4;
-      const threadId = makeOrchestratorThreadId(uuid);
+      if (
+        caller &&
+        exceededDispatchModeLimit(caller, {
+          runtimeMode: defaults.defaultRuntimeMode,
+          interactionMode: "default",
+        })
+      ) {
+        return yield* new OrchestratorError({
+          message: "The project's default modes exceed this chat's permissions.",
+        });
+      }
+      const threadId = makeOrchestratorThreadId(global ? `global:${uuid}` : uuid);
       yield* launches.launch({
         commandId: CommandId.make(`orchestrator-open:${uuid}`),
         threadId,
         projectId,
         // Notifications and search show it without its project.
-        title: `${project.value.title} orchestrator`,
+        title: global ? "Global orchestrator" : `${project.value.title} orchestrator`,
         titleRenamed: true,
         modelSelection: selection,
         runtimeMode: defaults.defaultRuntimeMode,
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
-        createdBy: automatic ? "system" : "user",
+        createdBy: caller ? "agent" : automatic ? "system" : "user",
         creationSource: "server",
       });
-      yield* store.adopt(threadId, projectId);
+      if (!global) yield* store.adopt(threadId, projectId);
       yield* keepUnsettled(threadId);
       yield* publish;
       return threadId;
@@ -718,8 +1021,11 @@ const make = Effect.gen(function* () {
     publicError("Could not open the orchestrator."),
   );
 
-  const open = Effect.fn("OrchestratorService.open")(function* (projectId: ProjectId) {
-    const threadId = yield* ensureChat(projectId, false);
+  const open = Effect.fn("OrchestratorService.open")(function* (
+    projectId: ProjectId,
+    global = false,
+  ) {
+    const threadId = yield* ensureChat(projectId, false, global);
     if (threadId != null) return threadId;
     return yield* new OrchestratorError({ message: "This project is unavailable." });
   });
@@ -731,6 +1037,14 @@ const make = Effect.gen(function* () {
       caller?: ThreadId,
     ) {
       const { threadId, orchestratorThreadId } = input;
+      if (
+        (orchestratorThreadId && isGlobalOrchestratorThreadId(orchestratorThreadId)) ||
+        (caller && isGlobalOrchestratorThreadId(caller))
+      ) {
+        return yield* new OrchestratorError({
+          message: "Only project orchestrators own agents. Hand the work to the project.",
+        });
+      }
       const queued =
         orchestratorThreadId === null
           ? (yield* store.queue).find((row) => row.threadId === threadId)
@@ -742,16 +1056,35 @@ const make = Effect.gen(function* () {
           });
         }
         yield* store.dequeue(threadId);
+        yield* notice(threadId);
         yield* publish;
         return;
       }
+      if (input.queuedOnly)
+        return yield* new OrchestratorError({ message: "This launch is no longer queued." });
       const owner = yield* store.ownerOf(threadId);
+      if (caller && orchestratorThreadId && caller !== orchestratorThreadId)
+        return yield* new OrchestratorError({
+          message:
+            "Only the project orchestrator may add its agents. Hand the work to that project.",
+        });
       if (owner === orchestratorThreadId) return;
+      if (caller && owner && caller !== owner) {
+        return yield* new OrchestratorError({
+          message:
+            "Ask the owning project orchestrator to release this agent before reassigning it.",
+        });
+      }
       if (orchestratorThreadId === null) {
         yield* store.remove(threadId);
+        yield* notice(threadId);
       } else {
-        yield* requireOrchestrator(orchestratorThreadId);
+        const lead = yield* requireOrchestrator(orchestratorThreadId);
         const shell = yield* liveShell(threadId);
+        if (caller && shell && shell.projectId !== lead.projectId)
+          return yield* new OrchestratorError({
+            message: "Hand work in another project to its project orchestrator.",
+          });
         if (
           shell === null ||
           isOrchestratorThreadId(threadId) ||
@@ -777,10 +1110,17 @@ const make = Effect.gen(function* () {
     agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
     launch: Effect.Effect<A, E, R>,
     cleanupOnFailure = true,
+    assignment?: OrchestratorTask,
   ) {
     // A retried launch keeps its row, and what was already reported.
     const joined = (yield* store.ownerOf(agent.threadId)) !== null;
-    if (!joined) yield* store.add({ ...agent, addedBy: "orchestrator", reported: null });
+    if (!joined)
+      yield* store.add({
+        ...agent,
+        addedBy: "orchestrator",
+        reported: null,
+        ...(assignment ? { task: assignment } : {}),
+      });
     const result = yield* launch.pipe(
       Effect.tapError(() =>
         cleanupOnFailure && !joined
@@ -823,36 +1163,102 @@ const make = Effect.gen(function* () {
     return active.size;
   });
 
+  const validateDependencies = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    next: OrchestratorTask | null,
+  ) {
+    if (!next?.dependsOn?.length) return;
+    const tasks = new Map((yield* store.agents).map((row) => [row.threadId, row.task]));
+    for (const row of yield* store.queue) tasks.set(row.threadId, row.task);
+    const seen = new Set<ThreadId>();
+    const pending = [...next.dependsOn];
+    for (const id of pending) {
+      if (id === threadId)
+        return yield* new OrchestratorError({
+          message: "This dependency would create a cycle.",
+        });
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const dependency = tasks.get(id);
+      if (!dependency)
+        return yield* new OrchestratorError({
+          message: "Track the prerequisite's outcome in its project before depending on it.",
+        });
+      pending.push(...(dependency.dependsOn ?? []));
+    }
+  });
+
   const launchAgent = Effect.fn("OrchestratorService.launchAgent")(function* <A, E, R>(
     agent: { readonly threadId: ThreadId; readonly orchestratorThreadId: ThreadId },
     launch: Effect.Effect<A, E, R>,
     queued?: QueuedLaunch,
     bypassLimit = false,
+    plan?: OrchestratorTaskPlan,
   ) {
+    const assigned = plan
+      ? changeAssignment(undefined, { plan }, DateTime.formatIso(yield* DateTime.now))
+      : null;
+    if (typeof assigned === "string") return yield* new OrchestratorError({ message: assigned });
+    const held =
+      !!assigned?.dependsOn?.length ||
+      assigned?.waitFor === "approval" ||
+      assigned?.waitFor === "external";
     return yield* Effect.acquireUseRelease(
       Effect.gen(function* () {
+        const orchestrator = yield* liveShell(agent.orchestratorThreadId).pipe(Effect.orDie);
+        if (
+          !orchestrator ||
+          isFenced(orchestrator) ||
+          !isOrchestratorThreadId(agent.orchestratorThreadId) ||
+          isGlobalOrchestratorThreadId(agent.orchestratorThreadId) ||
+          (queued && queued.projectId !== orchestrator.projectId)
+        )
+          return yield* new OrchestratorError({
+            message: "This project orchestrator cannot start an agent here now.",
+          });
         const reservation = starting.get(agent.threadId);
         if (reservation !== undefined) {
+          if (reservation.owner !== agent.orchestratorThreadId)
+            return yield* new OrchestratorError({
+              message: "Another orchestrator is launching this agent.",
+            });
           reservation.attempts++;
           return "reserved" as const;
         }
         // The drain may have started this thread since the caller checked for a retry.
-        const existing = yield* threads.getThreadShell(agent.threadId);
-        if (existing !== null && existing.deletedAt === null) return "direct" as const;
+        const existing = yield* threads.getThreadShell(agent.threadId).pipe(Effect.orDie);
+        if (existing !== null && existing.deletedAt === null) {
+          if (existing.projectId !== orchestrator.projectId)
+            return yield* new OrchestratorError({
+              message: "Hand work in another project to its project orchestrator.",
+            });
+          return "direct" as const;
+        }
         const queue = yield* store.queuedThreadIds(agent.orchestratorThreadId);
         // A retry of a queued launch stays queued once.
         if (queue.includes(agent.threadId)) return "queued" as const;
+        if (orchestrator.latestRunStopRequested || orchestrator.settledOverride === "settled")
+          return yield* new OrchestratorError({
+            message: "Wait for the user to restart this orchestrator.",
+          });
+        yield* validateDependencies(agent.threadId, assigned);
+        const snoozed = isSnoozed(orchestrator, yield* Clock.currentTimeMillis);
+        if ((held || snoozed) && !queued)
+          return yield* new OrchestratorError({
+            message:
+              "A waiting launch needs a message and cannot hold attachments. Send the files after it starts.",
+          });
         if (queued === undefined) return "direct" as const;
-        const orchestrator = yield* liveShell(agent.orchestratorThreadId);
-        if (orchestrator === null) return "direct" as const;
         // Behind what already waits, so the queue keeps its order.
         if (
-          !bypassLimit &&
-          (queue.length > 0 ||
-            (yield* workingAgents(agent.orchestratorThreadId)) >=
-              (yield* store.agentLimit(orchestrator.projectId)))
+          held ||
+          snoozed ||
+          (!bypassLimit &&
+            (queue.length > 0 ||
+              (yield* workingAgents(agent.orchestratorThreadId).pipe(Effect.orDie)) >=
+                (yield* store.agentLimit(orchestrator.projectId))))
         ) {
-          yield* store.enqueue(agent.orchestratorThreadId, queued);
+          yield* store.enqueue(agent.orchestratorThreadId, queued, assigned ?? undefined);
           yield* Queue.offer(wake, undefined);
           return "queued" as const;
         }
@@ -862,11 +1268,11 @@ const make = Effect.gen(function* () {
           attempts: 1,
         });
         return "reserved" as const;
-      }).pipe(Effect.orDie, lock.withPermits(1)),
+      }).pipe(lock.withPermits(1)),
       (admission) =>
         admission === "queued"
           ? publish.pipe(Effect.ignore, Effect.as(null))
-          : startAgent(agent, launch, admission !== "reserved"),
+          : startAgent(agent, launch, admission !== "reserved", assigned ?? undefined),
       (admission) =>
         Effect.gen(function* () {
           if (admission !== "reserved") return;
@@ -915,19 +1321,39 @@ const make = Effect.gen(function* () {
 
   const drainRow = Effect.fnUntraced(function* (row: QueueRow) {
     const id = row.orchestratorThreadId;
-    // Canceling and requeueing keeps the thread ID but replaces the queue entry.
-    if (!(yield* store.isQueued(row.id))) return true;
+    // A cancellation or a change to the assignment can race the snapshot used by the drain.
+    const currentRow = yield* store.queuedAssignment(row.id);
+    if (!currentRow) return true;
     const orchestrator = yield* liveShell(id);
     if (
       orchestrator === null ||
-      (yield* workingAgents(id)) >= (yield* store.agentLimit(orchestrator.projectId))
+      orchestrator.latestRunStopRequested ||
+      orchestrator.settledOverride === "settled" ||
+      isFenced(orchestrator)
     ) {
       return false;
+    }
+    if (orchestrator.snoozedUntil && isSnoozed(orchestrator, yield* Clock.currentTimeMillis)) {
+      queueWakeAt = Math.min(queueWakeAt, DateTime.toEpochMillis(orchestrator.snoozedUntil));
+      return false;
+    }
+    if ((yield* workingAgents(id)) >= (yield* store.agentLimit(orchestrator.projectId)))
+      return false;
+    if (exceededDispatchModeLimit(orchestrator, row.launch)) return false;
+    let assignment = currentRow.task;
+    if (assignment) {
+      if (assignment.waitFor === "approval" || assignment.waitFor === "external") return true;
+      const resolved = yield* resolveDependencies(assignment, yield* Clock.currentTimeMillis);
+      if (resolved !== assignment) yield* store.saveQueuedTask(row.id, resolved);
+      assignment = resolved;
+      if (assignment.dependsOn?.length) return true;
     }
     // The launch replays its command id, so one repeated after a crash starts nothing twice.
     yield* startAgent(
       { threadId: row.threadId, orchestratorThreadId: id },
       launches.launch(row.launch),
+      true,
+      assignment,
     ).pipe(
       Effect.catchCause((cause) => {
         const error = Cause.squash(cause);
@@ -947,6 +1373,7 @@ const make = Effect.gen(function* () {
   }, lock.withPermits(1));
 
   const drain = Effect.gen(function* () {
+    queueWakeAt = Infinity;
     const blocked = new Set<ThreadId>();
     for (const row of yield* store.queue) {
       if (!blocked.has(row.orchestratorThreadId) && !(yield* drainRow(row))) {
@@ -955,12 +1382,248 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const pageShells = Effect.fnUntraced(function* (threadIds: ThreadId[]) {
+    const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    if (threadIds.length) {
+      const snapshot = yield* threads.getShellSnapshot({ threadIds });
+      for (const thread of [...snapshot.threads, ...snapshot.archivedThreads])
+        shells.set(thread.id, thread);
+    }
+    return shells;
+  });
+
+  const projectTasks = Effect.fn("OrchestratorService.projectTasks")(function* (
+    input: ProjectTasksInput,
+    canWriteSourceControl = false,
+  ) {
+    const project = yield* projects.getById(input.projectId);
+    if (Option.isNone(project))
+      return yield* new OrchestratorError({ message: "This project is no longer available." });
+    const settings = resolveProjectSettings(
+      yield* serverSettings.getSettings,
+      input.projectId,
+      project.value,
+    ).settings;
+    const stages = resolveTaskStages(settings.taskStages);
+    const now = yield* Clock.currentTimeMillis;
+    const items: ProjectTask[] = [];
+    let page = input;
+    // Hydrate in batches. A sparse state filter can skip whole pages of older work.
+    const limit = input.state ? PAGE_SIZE * 3 : PAGE_SIZE + 1;
+    for (;;) {
+      const rows = yield* store.projectTaskRows(page, limit);
+      const threadIds = rows.filter((row) => !row.queuedLaunch).map((row) => row.threadId);
+      const shells = yield* pageShells(threadIds);
+      for (const row of rows) {
+        const item = projectTask(row, shells.get(row.threadId), stages, now, canWriteSourceControl);
+        if (item === null || (input.state && input.state !== item.state)) continue;
+        if (items.length === PAGE_SIZE) {
+          const { updatedAt, threadId } = items[items.length - 1]!;
+          return { items, nextCursor: { updatedAt, threadId } };
+        }
+        items.push(item);
+      }
+      const last = rows.at(-1);
+      if (!last || rows.length < limit) return { items, nextCursor: null };
+      page = { ...input, cursor: { updatedAt: last.updatedAt, threadId: last.threadId } };
+    }
+  }, publicError("Could not load project tasks."));
+
+  const history = Effect.fn("OrchestratorService.history")(function* (
+    input: OrchestratorHistoryInput,
+  ) {
+    const host = yield* requireOrchestrator(input.orchestratorThreadId);
+    const page = yield* store.workPage(
+      input,
+      isGlobalOrchestratorThreadId(host.id) ? null : host.projectId,
+      true,
+    );
+    const shells = yield* pageShells(page.items.map((item) => item.threadId));
+    return {
+      ...page,
+      items: page.items.flatMap(({ ownerThreadId: _, ...row }) => {
+        const shell = shells.get(row.threadId);
+        if (!shell || shell.deletedAt !== null || isFenced(shell)) return [];
+        return [row.task ? { ...row, task: publicTask(row.task) } : row];
+      }),
+    };
+  }, publicError("Could not load work history."));
+
+  const status = Effect.fn("OrchestratorService.status")(function* (
+    input: OrchestratorHistoryInput,
+    history: boolean,
+    projectId?: ProjectId,
+  ) {
+    const host = yield* requireOrchestrator(input.orchestratorThreadId);
+    const scope = isGlobalOrchestratorThreadId(host.id) ? (projectId ?? null) : host.projectId;
+    const page = yield* store.workPage(input, scope, history);
+    const names = new Map(
+      (yield* projects.listShells({
+        projectIds: [...new Set(page.items.map((row) => row.projectId))],
+      })).map(({ id, title }) => [id, title]),
+    );
+    const items: OrchestratorWorkPage["items"][number][] = [];
+    const shells = yield* pageShells(page.items.map((item) => item.threadId));
+    const now = yield* Clock.currentTimeMillis;
+    for (const row of page.items) {
+      const shell = shells.get(row.threadId);
+      if (!shell || shell.deletedAt !== null || isFenced(shell)) continue;
+      const status = taskStatus(shell, row.task);
+      if (status.state === "idle" && !row.ownerThreadId && !shell.stage && !shell.goal) continue;
+      if (shell.id === host.id && status.state !== "needs-you" && !taskPullRequests(shell).length)
+        continue;
+      const { state, nextAction } =
+        !shell.archivedAt && isSnoozed(shell, now)
+          ? { state: "snoozed" as const, nextAction: "Wait for the snooze to end." }
+          : status;
+      const ownerThreadId = row.ownerThreadId ?? shell.id;
+      const stage = row.task ? deliveryFacts(row.task, shell).stage : shell.stage;
+      items.push({
+        ...row,
+        ...(row.task && ownerThreadId !== host.id ? { task: publicTask(row.task) } : {}),
+        state,
+        nextAction,
+        ownerThreadId,
+        project: names.get(row.projectId) ?? row.projectId,
+        ...(stage ? { stage } : {}),
+        pullRequests: taskPullRequests(shell, row.task).map(({ url, snapshot }) => ({
+          url,
+          state: snapshot?.state ?? "unknown",
+          ...(snapshot?.checksState ? { checks: snapshot.checksState } : {}),
+          ...(snapshot?.reviewDecision ? { review: snapshot.reviewDecision } : {}),
+          ...(snapshot?.mergedAt ? { mergedAt: snapshot.mergedAt } : {}),
+        })),
+      });
+    }
+    return { items, nextOffset: page.nextOffset };
+  }, publicError("Could not load the work summary."));
+
+  const handoff = Effect.fn("OrchestratorService.handoff")(function* (
+    caller: ThreadId,
+    projectId: ProjectId,
+    key: string,
+    message: string,
+  ) {
+    const sender = yield* requireOrchestrator(caller);
+    if (
+      sender.latestRunStopRequested ||
+      sender.activeRunId === null ||
+      sender.interactionMode === "plan" ||
+      sender.linkOrigin !== undefined
+    ) {
+      return yield* new OrchestratorError({ message: "This chat cannot direct project work." });
+    }
+    const targetId = yield* ensureChat(projectId, false, false, sender);
+    const sequence = targetId ? yield* threads.getThreadEventSequence(targetId) : undefined;
+    const target = targetId ? yield* requireOrchestrator(targetId) : null;
+    if (
+      !target ||
+      target.id === caller ||
+      target.latestRunStopRequested ||
+      target.settledOverride === "settled" ||
+      isSnoozed(target, yield* Clock.currentTimeMillis) ||
+      target.linkOrigin !== undefined ||
+      exceededDispatchModeLimit(sender, target) ||
+      (target.pendingRuntimeRequest?.blocking !== false && target.pendingRuntimeRequest !== null)
+    ) {
+      return yield* new OrchestratorError({
+        message:
+          "The project orchestrator cannot receive this handoff. Check its requests, stop state and permissions.",
+      });
+    }
+    const id = `orchestrator-handoff:${OrchestratorContext.digest([caller, projectId, key].map(encodeURIComponent).join("/"))}`;
+    yield* threads.dispatch(
+      {
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId: target.id,
+        messageId: MessageId.make(`message:${id}`),
+        senderThreadId: sender.id,
+        text: `Project handoff from ${formatThreadLink({ environmentId: null, threadId: caller }, sender.title)}. Keep ownership here. Check the user's authorization and existing assignments before acting.\n${quote(message)}`,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      },
+      sequence,
+    );
+    return target.id;
+  }, publicError("Could not send the project handoff."));
+
+  const updateTask = Effect.fn("OrchestratorService.updateTask")(
+    function* (
+      caller: ThreadId,
+      threadId: ThreadId,
+      change: { plan: OrchestratorTaskPlan | null } | { evidence: OrchestratorEvidence },
+    ) {
+      const agentOwner = yield* store.ownerOf(threadId);
+      const queued =
+        agentOwner === null
+          ? (yield* store.queue).find((entry) => entry.threadId === threadId)
+          : undefined;
+      const owner = agentOwner ?? queued?.orchestratorThreadId;
+      if (!owner || (caller !== owner && !(caller === threadId && "evidence" in change))) {
+        return yield* new OrchestratorError({
+          message:
+            "Only the owning project orchestrator may set an assignment. Its agent may report evidence.",
+        });
+      }
+      const lead = yield* requireOrchestrator(owner);
+      const shell = yield* liveShell(threadId);
+      const modes = shell ?? queued?.launch;
+      if (
+        !modes ||
+        (shell && isFenced(shell)) ||
+        isGlobalOrchestratorThreadId(owner) ||
+        exceededDispatchModeLimit(lead, modes) ||
+        (caller === threadId && exceededDispatchModeLimit(modes, lead))
+      ) {
+        return yield* new OrchestratorError({
+          message: "This chat cannot update the assignment in its current mode.",
+        });
+      }
+      if (queued && "evidence" in change)
+        return yield* new OrchestratorError({ message: "A queued launch has not started." });
+      const previous = queued ? queued.task : yield* store.task(threadId);
+      const next = changeAssignment(
+        previous,
+        change,
+        DateTime.formatIso(yield* DateTime.now),
+        shell,
+        caller === owner,
+      );
+      if (typeof next === "string") return yield* new OrchestratorError({ message: next });
+      if (next === previous) return previous ?? null;
+      yield* validateDependencies(threadId, next);
+      if (queued && next === null) yield* store.dequeue(threadId);
+      else if (queued) yield* store.saveQueuedTask(queued.id, next);
+      else yield* store.saveTask(threadId, next);
+      yield* notice(threadId);
+      return next;
+    },
+    lock.withPermits(1),
+    publicError("Could not update the assignment."),
+  );
+
+  const contextDirectory = Effect.fn("OrchestratorService.contextDirectory")(function* (
+    id: ThreadId,
+  ) {
+    const shell = yield* requireOrchestrator(id);
+    return isGlobalOrchestratorThreadId(id)
+      ? store.globalDirectory
+      : store.directory(shell.projectId);
+  });
   return OrchestratorService.of({
     list: readList,
     subscribe: SubscriptionRef.changes(current).pipe(
       Stream.filter((list): list is OrchestratorList => list !== null),
     ),
     open,
+    projectTasks,
+    history,
+    status,
+    handoff,
+    updateTask,
     provision: Effect.fn("OrchestratorService.provision")(function* (projectId) {
       return (yield* ensureChat(projectId, true)) !== undefined;
     }),
@@ -968,6 +1631,10 @@ const make = Effect.gen(function* () {
     launchAgent,
     setAgentLimit: Effect.fn("OrchestratorService.setAgentLimit")(
       function* ({ orchestratorThreadId, agentLimit }) {
+        if (isGlobalOrchestratorThreadId(orchestratorThreadId))
+          return yield* new OrchestratorError({
+            message: "Set the agent limit on a project orchestrator.",
+          });
         const { projectId } = yield* requireOrchestrator(orchestratorThreadId);
         yield* store.setAgentLimit(projectId, agentLimit);
         yield* Queue.offer(wake, undefined);
@@ -976,20 +1643,18 @@ const make = Effect.gen(function* () {
       publicError("Could not change how many agents work at once."),
     ),
     context: Effect.fn("OrchestratorService.context")(function* (id) {
-      const directory = store.directory((yield* requireOrchestrator(id)).projectId);
+      const directory = yield* contextDirectory(id);
       const listed = yield* OrchestratorContext.listFiles(directory).pipe(Effect.provide(files));
       return { directory, files: listed };
     }, publicError("Could not read the context folder.")),
     readFile: Effect.fn("OrchestratorService.readFile")(function* (id, path) {
-      const { projectId } = yield* requireOrchestrator(id);
-      return yield* OrchestratorContext.readFile(store.directory(projectId), path).pipe(
+      return yield* OrchestratorContext.readFile(yield* contextDirectory(id), path).pipe(
         Effect.provide(files),
       );
     }, publicError("Could not read this file.")),
     writeFile: Effect.fn("OrchestratorService.writeFile")(
       function* (input) {
-        const { projectId } = yield* requireOrchestrator(input.orchestratorThreadId);
-        const root = store.directory(projectId);
+        const root = yield* contextDirectory(input.orchestratorThreadId);
         const result = yield* OrchestratorContext.writeFile(root, input).pipe(
           Effect.provide(files),
         );

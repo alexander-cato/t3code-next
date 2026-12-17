@@ -30,10 +30,17 @@ import {
   orchestratorProjectActivityLabel,
   orchestratorProjectActivityPreview,
   orchestratorsFromThreads,
+  orchestratorWork,
+  orchestratorWorkGroups,
+  orchestratorInbox,
+  matchesOrchestratorWork,
   ownThreadPullRequests,
   type ProjectStanding,
   type ProjectWait,
   projectRowStatus,
+  projectTaskDetails,
+  projectTaskStateLabel,
+  orchestratorRecentDeliveries,
   projectWaitingExactLabel,
   projectWaitingLabel,
   taskChipStage,
@@ -725,21 +732,19 @@ it("tells running work from waits and the user's turn on a project row", () => {
       standing({ working: [awaitingMerge, running] }),
       {
         shell: delegated,
-        unread: false,
       },
       viewer,
     ),
   ).toEqual({ kind: "working", count: 2 });
   // An orchestrator that ended its turn with a question in prose has nothing structured to show.
   expect(
-    projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done, unread: true }, viewer),
-  ).toEqual({ kind: "idle", count: 1 });
+    projectRowStatus(standing({ working: [awaitingMerge] }), { shell: done }, viewer),
+  ).toMatchObject({ kind: "waiting" });
   expect(
     projectRowStatus(
       standing({ working: [running], idle: [done] }),
       {
         shell: asked,
-        unread: false,
       },
       viewer,
     ),
@@ -755,16 +760,25 @@ it("tells running work from waits and the user's turn on a project row", () => {
       }),
       {
         shell: { ...asked, id: ThreadId.make("orchestrator:release"), pendingDecisionCount: 3 },
-        unread: false,
       },
       viewer,
     ),
     // Each chat's open question counts beside its decision cards: 1, 1 + 2 and 1 + 3.
   ).toEqual({ kind: "needs-you", count: 8 });
-  expect(projectRowStatus(standing({}), { shell: done, unread: false }, viewer)).toEqual({
+  expect(projectRowStatus(standing({}), { shell: done }, viewer)).toEqual({
     kind: "quiet",
     activeAt: "2026-12-01T00:00:00.000Z",
   });
+
+  const idle = standing({ idle: [done] });
+  expect(projectRowStatus(idle, { shell: done }, viewer)?.kind).toBe("quiet");
+  const report = shell("orchestrator:release", { quietCompletion: true });
+  expect(
+    projectRowStatus(standing({ working: [awaitingMerge] }), { shell: report }, viewer)?.kind,
+  ).toBe("waiting");
+  expect(projectRowStatus(idle, { shell: report }, viewer)?.kind).toBe("quiet");
+  const progress = shell("orchestrator:release", { latestRunBackgroundWake: true });
+  expect(projectRowStatus(idle, { shell: progress }, viewer)?.kind).toBe("quiet");
 
   // A parked agent's workflow run waits on the viewer only when they may approve it, as in the Hub.
   const approvable = {
@@ -811,11 +825,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
   vi.setSystemTime(local(1, 9));
   try {
     expect(
-      projectRowStatus(
-        standing({}),
-        { shell: done, unread: false },
-        { ...viewer, nextWakeAt: wakeAt },
-      ),
+      projectRowStatus(standing({}), { shell: done }, { ...viewer, nextWakeAt: wakeAt }),
     ).toEqual({ kind: "waiting", count: 1, wait: { wakeAt } });
     expect(
       projectRowStatus(standing({ working: [awaitingMerge] }), null, {
@@ -824,18 +834,10 @@ it("tells running work from waits and the user's turn on a project row", () => {
       }),
     ).toEqual({ kind: "waiting", count: 1, wait: 3 });
     expect(
-      projectRowStatus(
-        standing({}),
-        { shell: done, unread: true },
-        { ...viewer, nextWakeAt: wakeAt },
-      ),
-    ).toEqual({ kind: "idle", count: 1 });
+      projectRowStatus(standing({}), { shell: done }, { ...viewer, nextWakeAt: wakeAt }),
+    ).toMatchObject({ kind: "waiting" });
     expect(
-      projectRowStatus(
-        standing({}),
-        { shell: done, unread: false },
-        { ...viewer, nextWakeAt: local(1, 8) },
-      ),
+      projectRowStatus(standing({}), { shell: done }, { ...viewer, nextWakeAt: local(1, 8) }),
     ).toEqual({ kind: "quiet", activeAt: "2026-12-01T00:00:00.000Z" });
 
     const today = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -911,14 +913,13 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
   const row = (
     workers: ReadonlyArray<EnvironmentThreadShell>,
     own: EnvironmentThreadShell | null = null,
-    unread = false,
   ) => {
     const standing = projectStandings(workers, new Map()).get(
       projectStandingKey({ environmentId, projectId }),
     );
     const hub = orchestratorHubChats(standing, own, true);
     return {
-      row: projectRowStatus(standing, own === null ? null : { shell: own, unread }, {
+      row: projectRowStatus(standing, own === null ? null : { shell: own }, {
         canWriteSourceControl: true,
       }),
       hub: Object.fromEntries(Object.entries(hub).map(([state, chats]) => [state, chats.length])),
@@ -944,7 +945,7 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
     },
   );
 
-  // An agent that stopped while its pull request waits shows the wait, never Working or To check.
+  // An agent that stopped while its pull request waits shows the wait, outside Working and Inbox.
   expect(row([shell("ci", pullRequest({ checksPending: true }))])).toEqual({
     row: { kind: "waiting", count: 1, wait: "ci" },
     hub: hub({ working: 1 }),
@@ -981,14 +982,10 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
     expect(
       row([], shell("orchestrator:own", { ...pullRequest({ failedChecks: ["lint"] }), ...extra })),
     ).toEqual({ row: { kind: "failed", count: 1 }, hub: hub({ failed: 1 }) });
-    // An unread finished turn comes first, watched or not.
+    // Finishing a turn doesn't turn a CI wait into an action for the user.
     expect(
-      row(
-        [],
-        shell("orchestrator:own", { ...pullRequest({ checksPending: true }), ...extra }),
-        true,
-      ).row,
-    ).toEqual({ kind: "idle", count: 1 });
+      row([], shell("orchestrator:own", { ...pullRequest({ checksPending: true }), ...extra })).row,
+    ).toMatchObject({ kind: "waiting" });
   }
   // A turn held on the user's answer is not running work.
   const held = shell("held", { status: "running", ...request("a", "command") });
@@ -1067,4 +1064,163 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps the global chat separate, scopes work to its environment and clears answered requests", () => {
+  const shell = (id: string, patch: Partial<typeof v2ThreadShell> = {}) =>
+    presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      projectId,
+      latestRunId: RunId.make(id),
+      status: "completed",
+      ...patch,
+    });
+  const host = shell("orchestrator:global:host");
+  const lead = shell("orchestrator:lead");
+  const other = ProjectId.make("other");
+  const waiting = shell("waiting", {
+    projectId: other,
+    pendingRuntimeRequest: { id: RuntimeRequestId.make("q"), kind: "user_input", createdAt: v2Now },
+  });
+  const shipped = shell("delivery", { stage: "released" });
+  const cached = orchestratorsFromThreads([host, lead], environmentId);
+  expect(cached.orchestrators.map((entry) => entry.threadId)).toEqual([lead.id]);
+  const arrangement = arrangeOrchestrators([
+    [
+      environmentId,
+      {
+        ...cached,
+        orchestrators: [
+          {
+            ...cached.orchestrators[0]!,
+            agents: [
+              {
+                ...agent("delivery", false),
+                task: {
+                  outcome: "confirmed",
+                  target: "Blue phone",
+                  nextAction: "Install build 5",
+                  waitFor: "install",
+                  priorDelivery: { stage: "released", links: [] },
+                  attempts: 0,
+                  updatedAt: shipped.updatedAt,
+                  evidence: [],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  ]);
+  const global = arrangement.globalByEnvironmentId.get(environmentId)!;
+  const rows = (entry: typeof global, question: EnvironmentThreadShell) =>
+    orchestratorWork(
+      entry,
+      [host, lead, question, shipped, { ...waiting, environmentId: EnvironmentId.make("remote") }],
+      arrangement,
+      false,
+      new Set(),
+    );
+  const work = rows(global, waiting);
+  expect(work.map((row) => row.section).sort()).toEqual(["inbox", "ready"]);
+  expect(work.find((row) => row.chat.id === "delivery")?.chat.stage).toBeUndefined();
+  expect(
+    rows(global, shell("pending", { stage: "testing" })).find((row) => row.chat.id === "pending"),
+  ).toMatchObject({ section: "progress", state: "waiting" });
+  expect(
+    rows(
+      global,
+      shell("stopped", { settledOverride: "settled", latestRunStopRequested: true }),
+    ).find((row) => row.chat.id === "stopped"),
+  ).toMatchObject({ section: "history", state: "blocked" });
+  expect(rows(arrangement.orchestrators[0]!, waiting).map((row) => row.chat.id)).toEqual([
+    shipped.id,
+  ]);
+  expect(
+    rows(global, shell("waiting", { projectId: other })).some(({ section }) => section === "inbox"),
+  ).toBe(false);
+  expect(
+    work.filter((row) => matchesOrchestratorWork(row, "blue phone")).map((row) => row.chat.id),
+  ).toEqual([shipped.id]);
+
+  // An orchestrator answering the user is the conversation, so only its agents count as work.
+  const active = { status: "running" as const, activeRunId: RunId.make("run") };
+  const groupsFor = (entry: typeof global) =>
+    orchestratorWorkGroups(
+      orchestratorWork(
+        entry,
+        [shell(host.id, active), shell(lead.id, active), shell("builder", active)],
+        arrangement,
+        false,
+        new Set(),
+      ),
+    )
+      .working.map((row) => row.chat.id)
+      .sort();
+  expect(groupsFor(arrangement.orchestrators[0]!)).toEqual(["builder"]);
+  expect(groupsFor(global)).toEqual(["builder", lead.id]);
+  const request = shell(host.id, {
+    ...active,
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("approval"),
+      kind: "permission",
+      createdAt: v2Now,
+    },
+  });
+  const inbox = orchestratorWorkGroups(orchestratorWork(global, [request], arrangement, false));
+  expect(
+    orchestratorInbox(
+      [request, waiting, shipped, shell("active", active), shell("failed", { status: "failed" })],
+      host.updatedAt,
+      new Set(),
+    ).map(({ id }) => id),
+  ).toEqual([host.id, waiting.id]);
+  expect(inbox.inbox.map((item) => item.chat.id)).toEqual([host.id]);
+  expect(orchestratorRecentDeliveries(work, 0)).toEqual([]);
+});
+
+it("shows the actual task stage alongside delivery evidence and the outstanding goal", () => {
+  const item = {
+    threadId: ThreadId.make("item"),
+    ownerThreadId: ThreadId.make("lead"),
+    projectId,
+    title: "Staged release",
+    updatedAt: "2026-12-15T12:00:00.000Z",
+    state: "ready",
+    stage: "testing",
+    delivery: "implemented",
+    task: {
+      outcome: "confirmed",
+      target: "Phone",
+      nextAction: "Verify on Phone",
+      attempts: 0,
+      evidence: [],
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    },
+    reason: "install",
+  } as const;
+  expect(projectTaskDetails(item, mFallback)).toEqual([
+    "Testing",
+    "Implemented",
+    "Goal: Confirmed on Phone",
+    "Awaiting installation",
+  ]);
+  const plain = {
+    threadId: item.threadId,
+    ownerThreadId: item.ownerThreadId,
+    projectId,
+    title: item.title,
+    updatedAt: item.updatedAt,
+  };
+  expect(projectTaskDetails({ ...plain, state: "complete", stage: "done" }, mFallback)).toEqual([]);
+  expect(
+    projectTaskDetails(
+      { ...plain, state: "complete", stage: "done", delivery: "merged" },
+      mFallback,
+    ),
+  ).toEqual(["Merged"]);
+  expect(projectTaskStateLabel("archived", mFallback)).toBe("Archived");
+  expect(projectTaskStateLabel("stopped", mFallback)).toBe("Stopped");
 });

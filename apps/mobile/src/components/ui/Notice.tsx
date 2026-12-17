@@ -25,7 +25,7 @@ export function Notice(props: {
   }, [props.message]);
 
   const content = (
-    <View className="flex-row items-start gap-3">
+    <View className={cn("flex-row gap-3", props.onDismiss ? "items-center" : "items-start")}>
       {props.icon ? (
         <View className="pt-0.5">
           <SymbolView
@@ -56,8 +56,7 @@ export function Notice(props: {
           accessibilityRole="button"
           accessibilityLabel={props.dismissLabel ?? gt`Dismiss message`}
           onPress={props.onDismiss}
-          hitSlop={10}
-          className="min-h-6 min-w-6 items-center justify-center active:opacity-60"
+          className="size-[44px] items-center justify-center active:opacity-60"
         >
           <SymbolView
             name="xmark"

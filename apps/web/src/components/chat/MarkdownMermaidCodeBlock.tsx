@@ -55,7 +55,7 @@ export function MarkdownMermaidCodeBlock({
             }
             label={toggleLabel}
           >
-            {showCode ? <WorkflowIcon className="size-3" /> : <CodeIcon className="size-3" />}
+            {showCode ? <WorkflowIcon className="size-3.5" /> : <CodeIcon className="size-3.5" />}
           </SharedTooltipTrigger>
         ) : null
       }

@@ -13,7 +13,12 @@ import { useMessages } from "gt-react";
 import { Atom } from "effect/reactivity";
 import { serverEnvironment } from "~/state/server";
 import type { TaskStatus } from "./ui/task-status-badge";
-export { RunningTaskGlyph, TaskStatusBadge, useTaskStatusChanges } from "./ui/task-status-badge";
+export {
+  animateSidebarResult,
+  RunningTaskGlyph,
+  TaskStatusBadge,
+  useTaskStatusChanges,
+} from "./ui/task-status-badge";
 
 const noSettings = Atom.make(null);
 

@@ -223,6 +223,17 @@ export function BackgroundWorkDetails(props: {
                         : gt({ context: "status of background work" })`Running`}
                     </span>
                   </div>
+                  {pullRequest?.progress && (
+                    <div className="space-y-1 break-words">
+                      {pullRequest.progress.title && <p dir="auto">{pullRequest.progress.title}</p>}
+                      <p className="text-muted-foreground">{pullRequest.detail}</p>
+                      {pullRequest.progress.head && (
+                        <code className="text-xs text-muted-foreground">
+                          {pullRequest.progress.head}
+                        </code>
+                      )}
+                    </div>
+                  )}
                   {command ? (
                     <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
                       <ShellCommandBlock command={command} />

@@ -46,15 +46,20 @@ export function restoreComposerActivityFocusOnRemoval(control: HTMLElement | nul
     // The ref detaches before removal. Wait for React to commit the surviving controls.
     queueMicrotask(() => {
       if (control.isConnected || ownerDocument.activeElement !== ownerDocument.body) return;
+      const answer = decision?.isConnected
+        ? decision.querySelector<HTMLElement>(
+            '[data-decision-answers] button:enabled:not([aria-disabled="true"])',
+          )
+        : null;
       const next =
-        (decision?.isConnected
-          ? decision.querySelector<HTMLElement>("[data-decision-answers] button:enabled")
-          : null) ??
+        answer ??
         (pillId ? ownerDocument.getElementById(pillId) : null) ??
         (activity?.isConnected
           ? activity.querySelector<HTMLElement>("[data-composer-activity-pill]")
-          : composer?.querySelector<HTMLElement>('[data-testid="composer-editor"]'));
-      if (next?.isConnected) next.focus({ preventScroll: true });
+          : composer?.querySelector<HTMLElement>(
+              'button[data-chat-composer-transition-prompt], [data-testid="composer-editor"]',
+            ));
+      if (next?.isConnected) next.focus({ preventScroll: next !== answer });
     });
   };
 }

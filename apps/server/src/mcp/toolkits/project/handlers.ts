@@ -6,6 +6,7 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
   type TaskFolderError,
@@ -306,6 +307,25 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      if (
+        caller &&
+        isOrchestratorThreadId(caller.id) &&
+        (isGlobalOrchestratorThreadId(caller.id) ||
+          input.scratch === true ||
+          (input.projectId !== undefined && input.projectId !== caller.projectId))
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Use t3_orchestrator action handoff to give the work to its project orchestrator.",
+        });
+      }
+      if (input.plan && (!caller || !isOrchestratorThreadId(caller.id) || !input.message?.trim())) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "A task plan needs a project orchestrator and an initial message.",
+        });
+      }
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
       // command it already accepted.
@@ -634,12 +654,23 @@ const launchesThread = McpToolAccess.startsThreads(
         ? launch
         : OrchestratorService.pipe(
             Effect.flatMap((orchestrators) =>
-              orchestrators.launchAgent(
-                { threadId, orchestratorThreadId },
-                launch,
-                replaying ? undefined : queueableLaunch(launchInput),
-                scope.threadGroups === true,
-              ),
+              orchestrators
+                .launchAgent(
+                  { threadId, orchestratorThreadId },
+                  launch,
+                  replaying ? undefined : queueableLaunch(launchInput),
+                  scope.threadGroups === true,
+                  input.plan,
+                )
+                .pipe(
+                  Effect.catchTags({
+                    OrchestratorError: (cause) =>
+                      new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: cause.message,
+                      }),
+                  }),
+                ),
             ),
           );
       if (result === null)

@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
+  isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   type PullRequestListState,
   type ScopedProjectRef,
@@ -58,6 +59,7 @@ export function ProjectPullRequestsSheet(
     selectedThread?.environmentId === environmentId &&
     selectedThread.id === props.route.params.threadId &&
     isOrchestratorThreadId(selectedThread.id) &&
+    !isGlobalOrchestratorThreadId(selectedThread.id) &&
     selectedThreadProject?.environmentId === environmentId &&
     selectedThreadProject.id === selectedThread.projectId
       ? selectedThreadProject

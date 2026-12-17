@@ -1901,6 +1901,13 @@ describe("agent session release on close", () => {
       const other = ThreadId.make("other");
       const session = yield* openClaim(service, threadId);
       yield* openClaim(service, other, session.deviceId);
+      expect(
+        yield* service
+          .close({ threadId, shutdown: true }, { allowAgentShutdown: () => Effect.succeed(true) })
+          .pipe(Effect.flip),
+      ).toMatchObject({
+        _tag: "DeviceHostUnavailableError",
+      });
       yield* service.close({ threadId, deviceId: session.deviceId });
       yield* service.close({ threadId, deviceId: session.deviceId });
       const name = yield* agentDeviceSession(threadId, session.hostId, session.deviceId).pipe(
@@ -1918,6 +1925,41 @@ describe("agent session release on close", () => {
       expect(state.sessions.map((entry) => entry.threadId)).toEqual([other]);
       expect(state.devices.find((entry) => entry.id === session.deviceId)?.booted).toBe(true);
       expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(false);
+    }),
+  );
+
+  it.effect("resource cleanup cannot claim a pre-existing or reopened device tab", () =>
+    Effect.gen(function* () {
+      const { service, closedSessions } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const target = {
+        threadId: ThreadId.make("reserved"),
+        deviceId: "Pixel_API_35",
+        platform: "android" as const,
+      };
+      const agent = { agentSession: true, agentLeaseId: "lease" };
+      const close = service.close(
+        { threadId: target.threadId },
+        { expectedLeaseId: "lease", shutdownExclusiveAgentBoot: true },
+      );
+      const { deviceId } = yield* service.open(target, agent);
+      expect(
+        yield* service
+          .close(
+            { threadId: target.threadId, shutdown: true },
+            { allowAgentShutdown: () => Effect.succeed(false) },
+          )
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "DeviceHostUnavailableError" });
+      expect((yield* service.state).sessions).toHaveLength(1);
+      yield* close;
+      expect((yield* service.state).sessions).toEqual([]);
+      yield* service.open({ ...target, deviceId }, agent);
+      yield* service.open({ ...target, deviceId });
+      yield* service.open({ ...target, deviceId }, agent);
+      yield* close;
+      expect((yield* service.state).sessions).toHaveLength(1);
+      expect(closedSessions).toHaveLength(1);
     }),
   );
 

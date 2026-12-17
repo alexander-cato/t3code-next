@@ -4,6 +4,7 @@ import type {
   AssetResource,
   EnvironmentId,
   ProjectId,
+  ScopedProjectRef,
   PullRequestActor,
   PullRequestListEntry,
   PullRequestReviewPosition,
@@ -62,6 +63,8 @@ export type DetailRoutes = AddProjectRoutes & {
   NewChatRepositories: undefined;
   NewChatProject: undefined;
   NewChatEnvironment: undefined;
+  Orchestrators: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | undefined;
+  ProjectTasks: ScopedProjectRef;
   Thread: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;

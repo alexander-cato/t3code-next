@@ -9,6 +9,7 @@ import {
   arrangeOrchestrators,
   type EnvironmentOrchestrator,
   type OrchestratorArrangement,
+  orchestratorWork,
   type ProjectStanding,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -18,17 +19,19 @@ import {
   EnvironmentId,
   type OrchestratorBrief,
   type OrchestratorContextFile,
+  type OrchestratorHistoryItem,
   ProjectId,
   ProviderDriverKind,
   RunId,
   RuntimeRequestId,
+  type ScopedThreadRef,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   selectActiveRightPanel,
@@ -47,7 +50,7 @@ import { OrchestratorComposerActivity } from "./OrchestratorComposerActivity";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { NextActions } from "./NextActions";
 import { OrchestratorStanding } from "./OrchestratorStanding";
 import { ThreadOrchestratorButton } from "./ThreadOrchestratorButton";
@@ -63,11 +66,14 @@ const mockState = vi.hoisted(() => ({
   standings: new Map<string, ProjectStanding>(),
   arrangement: {
     orchestrators: [] as EnvironmentOrchestrator[],
+    globalByEnvironmentId: new Map<EnvironmentId, EnvironmentOrchestrator | null>(),
     ownerByThreadKey: new Map<string, EnvironmentOrchestrator>(),
     ownedThreadTitleByKey: new Map<string, string>(),
     nestedThreadKeys: new Set<string>(),
   } as OrchestratorArrangement,
   shells: [] as EnvironmentThreadShell[],
+  history: [] as OrchestratorHistoryItem[],
+  historyQuery: vi.fn(),
   quietShell: null as EnvironmentThreadShell | null,
   brief: null as OrchestratorBrief | null,
   contextData: {
@@ -86,6 +92,8 @@ const mockState = vi.hoisted(() => ({
   fileError: null as string | null,
   refreshFile: vi.fn(),
   writeFileMock: vi.fn(),
+  respond: vi.fn(),
+  dismiss: vi.fn(),
   setOrchestratorAgentsMock: vi.fn(),
   setOrchestratorAgentLimitMock: vi.fn(),
   settleThreadMock: vi.fn(),
@@ -113,6 +121,10 @@ vi.mock("../../state/orchestrators", () => {
     orchestratorEnvironment: {
       isListedOrchestratorAtom: () => listedOrchestrator,
       brief: (args: unknown) => ({ kind: "brief", args }),
+      history: (args: unknown) => {
+        mockState.historyQuery(args);
+        return { kind: "history" };
+      },
       context: (args: unknown) => ({ kind: "context", args }),
       readFile: (args: unknown) => ({ kind: "readFile", args }),
       writeFile: {
@@ -128,10 +140,22 @@ vi.mock("../../state/orchestrators", () => {
         permissionAtom: () => (mockState.canSetAgent ? permissionTrue : permissionFalse),
       },
     },
-    useOrchestrator: () =>
-      mockState.arrangement.orchestrators.find(
-        (orchestrator) => orchestrator.threadId === orchestratorThreadId,
-      ) ?? null,
+    useOrchestrator: (ref: ScopedThreadRef) => mockOrchestrator(ref),
+    useOrchestratorWork: (ref: ScopedThreadRef) => {
+      const host = mockOrchestrator(ref);
+      return {
+        items: host
+          ? orchestratorWork(
+              host,
+              mockState.shells,
+              mockState.arrangement,
+              mockState.canOperate,
+              new Set(),
+            )
+          : [],
+        queue: [],
+      };
+    },
     useProjectStandings: () => mockState.standings,
     useOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorShells: () => mockState.shells,
@@ -190,6 +214,13 @@ vi.mock("../../state/query", () => ({
     useSyncExternalStore(subscribeToMockQueries, () => mockState.queryRevision);
     if (query === null) return { data: null, error: null, refresh: vi.fn() };
     if (query.kind === "brief") return { data: mockState.brief, error: null, refresh: vi.fn() };
+    if (query.kind === "history") {
+      return {
+        data: { items: mockState.history, nextOffset: null },
+        error: null,
+        refresh: vi.fn(),
+      };
+    }
     if (query.kind === "context") {
       return { data: mockState.contextData, error: null, refresh: vi.fn() };
     }
@@ -213,7 +244,12 @@ vi.mock("../../state/session", async (importOriginal) => ({
 vi.mock("../../lib/openPullRequestLink", () => ({ useOpenPrLink: () => () => false }));
 
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mockState.writeFileMock,
+  useAtomCommand: (command: unknown) =>
+    command === threadEnvironment.respondToUserInput
+      ? mockState.respond
+      : command === threadEnvironment.dismissUserInput
+        ? mockState.dismiss
+        : mockState.writeFileMock,
 }));
 
 vi.mock("../../orchestratorActions", () => ({
@@ -232,17 +268,29 @@ vi.mock("../../hooks/useOpenOrchestrator", () => ({
   useOpenOrchestrator: () => mockState.openOrchestratorMock,
 }));
 
+function mockOrchestrator(ref: ScopedThreadRef) {
+  const global = mockState.arrangement.globalByEnvironmentId.get(ref.environmentId);
+  return global?.threadId === ref.threadId
+    ? global
+    : (mockState.arrangement.orchestrators.find(
+        (owner) => owner.environmentId === ref.environmentId && owner.threadId === ref.threadId,
+      ) ?? null);
+}
+
 function setup() {
   useRightPanelStore.getState().removeThread(orchestratorRef);
   useOrchestratorPanelStore.setState(useOrchestratorPanelStore.getInitialState(), true);
   mockState.standings = new Map();
   mockState.arrangement = {
     orchestrators: [],
+    globalByEnvironmentId: new Map(),
     ownerByThreadKey: new Map(),
     ownedThreadTitleByKey: new Map(),
     nestedThreadKeys: new Set(),
   };
   mockState.shells = [];
+  mockState.history = [];
+  mockState.historyQuery.mockClear();
   mockState.quietShell = makeThreadFixture({
     environmentId,
     id: orchestratorThreadId,
@@ -272,6 +320,8 @@ function setup() {
   mockState.canSetAgent = true;
   mockState.canOperate = true;
   mockState.owner = null;
+  mockState.respond.mockReset();
+  mockState.dismiss.mockReset();
   mockState.writeFileMock = vi.fn().mockResolvedValue(AsyncResult.success({ version: "v2" }));
   mockState.setOrchestratorAgentsMock = vi.fn().mockResolvedValue(undefined);
   mockState.settleThreadMock = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
@@ -367,6 +417,25 @@ function seedProjectChats() {
   return { waitingAgent, idleAgent, otherProjectChat, owner };
 }
 
+function decisionRequests() {
+  return ["Release now?", "Update notes?"].map((question) => ({
+    requestId: RuntimeRequestId.make(question),
+    createdAt: "2026-12-08T14:30:00.000Z",
+    questions: [
+      {
+        id: "choice",
+        header: "Release",
+        question,
+        multiSelect: false,
+        options: [{ label: "Wait", description: "Check again later" }],
+      },
+    ],
+    responseCapability: "live" as const,
+    dismissible: true,
+    decisionCard: { recommended: "Wait" },
+  }));
+}
+
 describe("OrchestratorWorkspace", () => {
   it.each([false, true])(
     "reveals a plan in its desktop window (via panel: %s)",
@@ -445,22 +514,7 @@ describe("OrchestratorWorkspace", () => {
       hasPendingUserInput: true,
       pendingDecisionCount: 2,
     };
-    const decisions = ["Release now?", "Update notes?"].map((question) => ({
-      requestId: RuntimeRequestId.make(question),
-      createdAt: "2026-12-08T14:30:00.000Z",
-      questions: [
-        {
-          id: "choice",
-          header: "Release",
-          question,
-          multiSelect: false,
-          options: [{ label: "Wait", description: "Check again later" }],
-        },
-      ],
-      responseCapability: "live" as const,
-      dismissible: true,
-      decisionCard: { recommended: "Wait" },
-    }));
+    const decisions = decisionRequests();
     const pending = Atom.make({ approvals: [], userInputs: decisions });
     using _pending = vi
       .spyOn(environmentThreadDetails, "pendingRequestsAtom")
@@ -496,9 +550,115 @@ describe("OrchestratorWorkspace", () => {
     await screen.rerender(view());
     await expect.element(screen.getByRole("button", { name: /Wait .*recommended/i })).toHaveFocus();
     await expect.element(screen.getByRole("textbox")).toHaveValue("After review");
-    seedProjectChats();
+    const { owner, waitingAgent } = seedProjectChats();
     await screen.rerender(view());
     await expect.element(screen.getByRole("button", { name: "1 chat needs you" })).toBeVisible();
+
+    const global = { ...owner, threadId: ThreadId.make("orchestrator:global:1"), agents: [] };
+    mockState.arrangement = arrangeOrchestrators([
+      [environmentId, { orchestrators: [owner], global }],
+    ]);
+    await screen.rerender(view());
+    await expect.element(screen.getByRole("button", { name: "1 chat needs you" })).toBeVisible();
+    mockState.quietShell = { ...mockState.quietShell!, hasPendingApprovals: true };
+    mockState.shells = [mockState.quietShell, waitingAgent];
+    await screen.rerender(view());
+    await userEvent.click(screen.getByRole("button", { name: "2 chats need you" }));
+    await expect
+      .element(page.getByRole("button", { name: "Open approval in Server orchestrator" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: `Open question in ${waitingAgent.title}` }))
+      .toBeVisible();
+  });
+
+  it("submits decisions once and respects focus through retries and delayed removal", async () => {
+    setup();
+    const decisions = decisionRequests();
+    const pending = Atom.make({ approvals: [], userInputs: decisions });
+    using _pending = vi
+      .spyOn(environmentThreadDetails, "pendingRequestsAtom")
+      .mockReturnValue(pending);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <div data-chat-composer-overlay>
+          <NextActions threadRef={orchestratorRef} />
+          <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Draft" />
+        </div>
+      </AppAtomRegistryProvider>,
+    );
+    const choice = screen.getByRole("button", { name: /Wait .*recommended/i });
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    const answer = Promise.withResolvers<AsyncResult.AsyncResult<void, Error>>();
+    mockState.respond.mockReturnValueOnce(answer.promise);
+    choice.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(choice).toHaveAttribute("aria-disabled", "true");
+    await expect.element(choice).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(mockState.respond).toHaveBeenCalledTimes(1);
+    expect(mockState.respond).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: orchestratorThreadId,
+        requestId: "Release now?",
+        answers: { choice: "Wait" },
+      },
+    });
+    await act(async () => answer.resolve(AsyncResult.fail(new Error("Retry"))));
+    await expect.element(choice).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: "Other…" }));
+    const custom = screen.getByRole("textbox", { name: "Custom answer" });
+    await userEvent.fill(custom, "After review");
+    const submit = screen.getByRole("button", { name: "Send answer" });
+    const retry = Promise.withResolvers<AsyncResult.AsyncResult<void, Error>>();
+    mockState.respond.mockReturnValueOnce(retry.promise);
+    submit.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(submit).toHaveAttribute("aria-disabled", "true");
+    await expect.element(submit).toHaveFocus();
+    draft.element().focus();
+    await act(async () => retry.resolve(AsyncResult.fail(new Error("Retry"))));
+    await expect.element(draft).toHaveFocus();
+    await expect.element(submit).toBeEnabled();
+    await expect.element(custom).toHaveValue("After review");
+
+    mockState.respond.mockResolvedValueOnce(AsyncResult.success(undefined));
+    submit.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(submit).toHaveFocus();
+    expect(mockState.respond).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId: orchestratorThreadId,
+        requestId: "Release now?",
+        answers: { choice: "After review" },
+      },
+    });
+    await act(() =>
+      appAtomRegistry.set(pending, { approvals: [], userInputs: decisions.slice(1) }),
+    );
+    await expect.element(choice).toHaveFocus();
+    await expect.element(screen.getByRole("heading", { name: "Update notes?" })).toBeVisible();
+
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    const removal = Promise.withResolvers<AsyncResult.AsyncResult<void>>();
+    mockState.dismiss.mockReturnValueOnce(removal.promise);
+    dismiss.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dismiss).toHaveAttribute("aria-disabled", "true");
+    await expect.element(dismiss).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(mockState.dismiss).toHaveBeenCalledTimes(1);
+    await act(async () => removal.resolve(AsyncResult.success(undefined)));
+    expect(mockState.respond).toHaveBeenCalledTimes(3);
+    expect(mockState.dismiss).toHaveBeenCalledWith({
+      environmentId,
+      input: { threadId: orchestratorThreadId, requestId: "Update notes?" },
+    });
+    await act(() => appAtomRegistry.set(pending, { approvals: [], userInputs: [] }));
+    await expect.element(draft).toHaveFocus();
   });
 
   it("switches composer activity without hiding requests and preserves worker and Hub navigation", async () => {
@@ -823,6 +983,77 @@ describe("OrchestratorWorkspace", () => {
     ]);
   });
 
+  it("keeps global work in one environment and gives live chats precedence over archived history", async () => {
+    setup();
+    const { waitingAgent, owner } = seedProjectChats();
+    const global = { ...owner, threadId: ThreadId.make("orchestrator:global:1"), agents: [] };
+    const globalRef = scopeThreadRef(environmentId, global.threadId);
+    const shipped = makeThreadFixture({
+      environmentId,
+      projectId: ProjectId.make("project-2"),
+      id: ThreadId.make("shipped"),
+      title: "Publish docs",
+      settledOverride: "settled",
+    });
+    mockState.arrangement = arrangeOrchestrators([
+      [environmentId, { orchestrators: [owner], global }],
+    ]);
+    mockState.quietShell = makeThreadFixture({ environmentId, projectId, id: global.threadId });
+    mockState.shells = [
+      waitingAgent,
+      shipped,
+      makeThreadFixture({
+        environmentId: EnvironmentId.make("env-2"),
+        id: ThreadId.make("other-request"),
+        title: "Remote approval",
+        hasPendingApprovals: true,
+      }),
+    ];
+    const updatedAt = owner.createdAt;
+    mockState.history = [
+      { threadId: waitingAgent.id, projectId, title: "Stale approval", archived: true, updatedAt },
+      { threadId: shipped.id, projectId: shipped.projectId, title: "Old title", updatedAt },
+      {
+        threadId: ThreadId.make("archived"),
+        projectId,
+        title: "Install build",
+        archived: true,
+        updatedAt,
+        task: {
+          outcome: "confirmed",
+          target: "Studio",
+          nextAction: "Complete",
+          attempts: 0,
+          updatedAt,
+          evidence: [
+            { stage: "confirmed", target: "Studio", detail: "Verified build 24", at: updatedAt },
+          ],
+        },
+      },
+    ];
+    mockState.canOperate = false;
+    await using screen = await render(<OrchestratorPanel threadRef={globalRef} />);
+    await expect
+      .element(screen.getByRole("region", { name: "Inbox" }).getByText(waitingAgent.title))
+      .toBeVisible();
+    await expect.element(screen.getByText("Remote approval")).not.toBeInTheDocument();
+    expect(mockState.historyQuery).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("History", { exact: true }));
+    await expect.element(screen.getByRole("link", { name: shipped.title })).toBeVisible();
+    await expect.element(screen.getByText("Old title")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Stale approval")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Install build")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Unarchive/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText(/Evidence/));
+    await expect.element(screen.getByText("Verified build 24")).toBeVisible();
+    await userEvent.fill(screen.getByRole("searchbox", { name: "Search history" }), "Studio");
+    await expect.element(screen.getByText(shipped.title)).not.toBeInTheDocument();
+    expect(mockState.historyQuery).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { orchestratorThreadId: global.threadId, query: "Studio", offset: 0 },
+    });
+  });
+
   it("lists queued launches above the chats and changes how many agents work at once", async () => {
     setup();
     const { owner } = seedProjectChats();
@@ -855,7 +1086,7 @@ describe("OrchestratorWorkspace", () => {
       screen.getByRole("button", { name: "Remove Fix the export from the queue" }),
     );
     expect(mockState.setOrchestratorAgentsMock).toHaveBeenCalledWith([
-      { ref: scopeThreadRef(environmentId, queued), orchestratorThreadId: null },
+      { ref: scopeThreadRef(environmentId, queued), orchestratorThreadId: null, queuedOnly: true },
     ]);
   });
 

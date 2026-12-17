@@ -87,22 +87,28 @@ function ActivityRow({
         });
       })}
     >
-      {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
-      <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">
-        {chat.title}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+        <span className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+          {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
+          <span dir="auto" className="min-w-0 flex-1 truncate text-foreground">
+            {chat.title}
+          </span>
+        </span>
+        <span className="flex min-w-0 items-center gap-2">
+          {isAgent ? <ChatTaskStage chat={chat} compact /> : null}
+          <span className="min-w-0 wrap-anywhere text-muted-foreground">
+            {orchestratorChatStatusLabel(status, messages)}
+          </span>
+          {status.phase === "working" &&
+          chat.latestRun?.status === "running" &&
+          chat.latestRun.startedAt ? (
+            <AgentElapsed
+              agent={{ status: "running", startedAt: chat.latestRun.startedAt, completedAt: null }}
+              compact
+            />
+          ) : null}
+        </span>
       </span>
-      {isAgent ? <ChatTaskStage chat={chat} compact /> : null}
-      <span className="max-w-1/2 wrap-anywhere text-end text-muted-foreground">
-        {orchestratorChatStatusLabel(status, messages)}
-      </span>
-      {status.phase === "working" &&
-      chat.latestRun?.status === "running" &&
-      chat.latestRun.startedAt ? (
-        <AgentElapsed
-          agent={{ status: "running", startedAt: chat.latestRun.startedAt, completedAt: null }}
-          compact
-        />
-      ) : null}
       <ChevronRightIcon
         aria-hidden
         className="size-3 shrink-0 text-muted-foreground rtl:rotate-180"

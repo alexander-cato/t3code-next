@@ -194,8 +194,8 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
   const [closing, setClosing] = useState(false);
   if (share === null) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-      <UserIcon aria-hidden className="size-3.5" />
+    <div className="flex h-8 min-w-0 max-w-64 shrink items-center gap-1.5 text-xs text-muted-foreground">
+      <UserIcon aria-hidden className="size-3.5 shrink-0" />
       <GuestShareStatus share={share} />
       <Button
         size="xs"
@@ -222,13 +222,13 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (
-      <span>
+      <span className="min-w-0 truncate">
         <T>Guest link expired</T>
       </span>
     );
   }
   return (
-    <span>
+    <span className="min-w-0 truncate">
       {share.guestName !== null
         ? gt`${{ guestName: share.guestName }} is a guest`
         : gt`Guest link active`}

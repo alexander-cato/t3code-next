@@ -108,6 +108,7 @@ import {
   pendingTasksAtom,
   withLaunchingThreads,
 } from "../../state/threadOutbox.ts";
+import { orchestratorEnvironmentIdsAtom } from "../../state/orchestrators.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -426,6 +427,10 @@ function ChatsContent() {
   const allPendingTasks = useAtomValue(pendingTasksAtom);
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
+  const supportsOrchestrators = useAtomValue(
+    orchestratorEnvironmentIdsAtom,
+    (ids) => ids.length > 0,
+  );
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -1351,6 +1356,22 @@ function ChatsContent() {
           placeholder: m(msg("Search threads")),
           onChange: handleSearchChange,
         }}
+        {...(supportsOrchestrators && !selectionMode
+          ? {
+              actions: {
+                items: [
+                  { id: "orchestrators", title: m(msg("Orchestrators")), systemImage: "person.2" },
+                ],
+                onSelect: () =>
+                  selectSplitDetail<DetailRoutes, "Orchestrators">(
+                    stackNavigation,
+                    splitRole,
+                    "Orchestrators",
+                    undefined,
+                  ),
+              },
+            }
+          : {})}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
         {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
           ? {
