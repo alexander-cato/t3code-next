@@ -16,7 +16,7 @@ import {
   readOrchestratorMenu,
   runOrchestratorMenuAction,
 } from "../orchestratorActions";
-import { useOrchestratorArrangement } from "../state/orchestrators";
+import { useOrchestratorArrangement, useOrchestratorListPending } from "../state/orchestrators";
 import {
   SidebarActiveOrchestrators,
   useSidebarOrchestrators,
@@ -1230,6 +1230,11 @@ export default function Sidebar({
         );
   const routeRowRef = routeThreadRef && resolveListedAncestorThreadRef(routeThreadRef, threads);
   const routeRowThreadKey = routeRowRef && scopedThreadKey(routeRowRef);
+  // The shell can arrive before membership. Wait before letting a temporary worker row
+  // complete the reveal or widen the scope using the worker's project.
+  const routeOrchestratorListPending = useOrchestratorListPending(
+    routeRowRef?.environmentId ?? null,
+  );
   const routeMembershipKey = routeRowRef && orchestratorThreadKey(routeRowRef);
   const routeOwner =
     routeMembershipKey && orchestratorArrangement.ownedThreadTitleByKey.has(routeMembershipKey)
@@ -1241,12 +1246,10 @@ export default function Sidebar({
     routeWorker?.settledOverride === "settled" &&
     serverConfigs.has(routeWorker.environmentId) &&
     !effectiveSnoozed(routeWorker, { now: new Date(snoozeWakeClock).toISOString() });
-  const projectRevealAnchor =
-    routeOwner &&
-    !routeWorkerOnSettledShelf &&
-    chosenScopeProjectKeys?.has(projectStandingKey(routeOwner)) !== false
-      ? scopedThreadKey(scopeThreadRef(routeOwner.environmentId, routeOwner.threadId))
-      : null;
+  const projectRevealOwner = routeWorkerOnSettledShelf ? undefined : routeOwner;
+  const projectRevealAnchor = projectRevealOwner
+    ? scopedThreadKey(scopeThreadRef(projectRevealOwner.environmentId, projectRevealOwner.threadId))
+    : null;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1273,13 +1276,15 @@ export default function Sidebar({
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
-    findThread: (key) => {
-      if (key !== routeRowThreadKey) return undefined;
-      const thread = threads.find((candidate) => threadShellKey(candidate) === key);
-      return projectRevealAnchor === null
-        ? thread
-        : (threads.find((candidate) => threadShellKey(candidate) === projectRevealAnchor) ??
-            thread);
+    findTarget: (key) => {
+      if (routeOrchestratorListPending || key !== routeRowThreadKey) return undefined;
+      if (projectRevealOwner) {
+        const { environmentId, projectId } = projectRevealOwner;
+        const projectKey = `${environmentId}:${projectId}` as const;
+        const project = projectByKey.get(projectKey);
+        return project && !project.isScratch ? { projectKey } : undefined;
+      }
+      return threads.find((candidate) => threadShellKey(candidate) === key);
     },
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
@@ -3860,7 +3865,9 @@ export default function Sidebar({
                 <SidebarActiveOrchestrators
                   section={orchestratorSection}
                   openThreadKey={routeRowThreadKey}
-                  revealThreadKey={projectRevealAnchor ?? routeRowThreadKey}
+                  revealThreadKey={
+                    routeOrchestratorListPending ? null : (projectRevealAnchor ?? routeRowThreadKey)
+                  }
                   revealRef={(row, key) =>
                     revealActiveRow(
                       row,
@@ -4047,7 +4054,9 @@ export default function Sidebar({
                               wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                               isActive={routeRowThreadKey === threadKey}
                               revealRef={
-                                routeRowThreadKey === threadKey ? revealActiveRow : undefined
+                                !routeOrchestratorListPending && routeRowThreadKey === threadKey
+                                  ? revealActiveRow
+                                  : undefined
                               }
                               isRouteThread={routeThreadKey === threadKey}
                               readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}

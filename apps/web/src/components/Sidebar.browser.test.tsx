@@ -7,7 +7,11 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentPresentation,
+  EnvironmentServerConfig,
+} from "@t3tools/client-runtime/connection";
+import { RegistryContext } from "@effect/atom-react";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -29,7 +33,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -54,10 +58,12 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import {
+  orchestratorEnvironment,
   useOrchestratorArrangement,
   useOrchestratorEnvironmentIds,
   useProjectStandings,
 } from "../state/orchestrators";
+import { environmentPresentations } from "../state/presentation";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -1253,6 +1259,115 @@ describe("sidebar thread card layout", () => {
 });
 
 describe("sidebar project orchestrator integration", () => {
+  it("reveals a linked worker's owner without its chat shell after reconnect", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const previousScope = useUiStateStore.getState().sidebarProjectScopeKeys;
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.getState().setSidebarProjectScopeKeys(previousScope));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const ownerProject = project("owner-project");
+    const workerProject = project("worker-project");
+    const owner = makeThreadFixture({
+      environmentId: ownerProject.environmentId,
+      projectId: ownerProject.id,
+      id: ThreadId.make("orchestrator:owner-project"),
+    });
+    const worker = makeThreadFixture({
+      environmentId: workerProject.environmentId,
+      projectId: workerProject.id,
+      id: ThreadId.make("linked-worker"),
+      title: "Linked worker",
+    });
+    const workerRef = scopeThreadRef(worker.environmentId, worker.id);
+    const scope = [`${worker.environmentId}:${workerProject.workspaceRoot}`];
+    useUiStateStore.getState().setSidebarProjectScopeKeys(scope);
+    vi.mocked(useProjects).mockReturnValue([ownerProject, workerProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([worker]);
+    vi.mocked(useOrchestratorEnvironmentIds).mockReturnValue([owner.environmentId]);
+    vi.mocked(useProjectStandings).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: workerRef });
+    vi.mocked(useOrchestratorArrangement).mockReturnValue(arrangeOrchestrators([]));
+    const connecting = {
+      entry: { enabled: true },
+      connection: { phase: "reconnecting", error: null, traceId: null },
+      serverConfig: null,
+    } as EnvironmentPresentation;
+    const presentation = Atom.make<EnvironmentPresentation | null>(connecting);
+    const listPending = Atom.make(true);
+    using _presentation = vi
+      .spyOn(environmentPresentations, "presentationAtom")
+      .mockReturnValue(presentation);
+    using _listPending = vi
+      .spyOn(orchestratorEnvironment, "listPendingAtom")
+      .mockReturnValue(listPending);
+    const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+    using _timers = fakeTimers();
+
+    const routeReveal = { observedKey: null, pendingKey: null };
+    const sidebar = () => (
+      <RegistryContext.Provider value={registry}>
+        <SidebarProvider>
+          <Sidebar routeReveal={routeReveal} />
+        </SidebarProvider>
+      </RegistryContext.Provider>
+    );
+    await using screen = await render(sidebar());
+    const workerRow = screen.getByRole("button", { name: /Linked worker/ });
+    await expect.element(workerRow).toBeVisible();
+    await act(() => vi.advanceTimersToNextFrame());
+    expect(routeReveal.pendingKey).toBe(scopedThreadKey(workerRef));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual(scope);
+
+    await act(() =>
+      registry.set(presentation, {
+        ...connecting,
+        connection: { ...connecting.connection, phase: "connected" },
+        serverConfig: {
+          environment: { capabilities: { orchestrators: true } },
+        } as EnvironmentServerConfig,
+      }),
+    );
+    expect(routeReveal.pendingKey).toBe(scopedThreadKey(workerRef));
+
+    vi.mocked(useOrchestratorArrangement).mockReturnValue(
+      arrangeOrchestrators([
+        [
+          owner.environmentId,
+          {
+            orchestrators: [
+              {
+                threadId: owner.id,
+                projectId: owner.projectId,
+                title: owner.title,
+                createdAt: owner.createdAt,
+                agents: [
+                  {
+                    threadId: worker.id,
+                    projectId: worker.projectId,
+                    title: worker.title,
+                    settled: false,
+                    addedBy: "orchestrator",
+                  },
+                ],
+                olderAgentCount: 0,
+                contextUpdatedAt: null,
+              },
+            ],
+          },
+        ],
+      ]),
+    );
+    await act(() => registry.set(listPending, false));
+    await expect
+      .element(screen.getByRole("button", { name: "owner-project", exact: true }))
+      .toBeVisible();
+    await expect.element(workerRow).not.toBeInTheDocument();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+    await act(() => vi.advanceTimersToNextFrame());
+    expect(routeReveal.pendingKey).toBeNull();
+  });
+
   it("lists workspaces and places attached conversations by their own project membership", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
