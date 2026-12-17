@@ -24637,5 +24637,16 @@
   "0597eb802c14758e": "Uppdatera appen när den är inaktiv",
   "6dca4797adc4c89d": "Avbryt uppdatering vid inaktivitet",
   "4b4347a583a51a97": "Kräver din uppmärksamhet",
-  "d7fd5405856262ab": "Inkorg"
+  "d7fd5405856262ab": "Inkorg",
+  "1b4d8bc6c79483ce": "Hantera iOS-simulator",
+  "bc330cec662e2689": "Skapa iOS-simulator",
+  "657813e2d07ddac2": ["Hantera ", ["name"]],
+  "6ef4db6677ac7ce6": "Radera simulatorn och alla dess data permanent?",
+  "0369dff950acacb5": "Rensa alla appar, inställningar och data på den här simulatorn?",
+  "eaac3f56e092f93d": "Enhetsmodell",
+  "c62b4d5a967ed9bf": "Läser in simulatorer…",
+  "11d5bdfa47e6ab87": "Installera en iOS-körmiljö i Xcode för att skapa en simulator.",
+  "afa7b730d37fa263": "Nollställ…",
+  "1499142ea86a5946": "Radera…",
+  "82dd7347894db51a": "Nollställ"
 }

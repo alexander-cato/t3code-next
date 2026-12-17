@@ -24477,5 +24477,16 @@
   "0597eb802c14758e": "Update this app when idle",
   "6dca4797adc4c89d": "Cancel update when idle",
   "4b4347a583a51a97": "Needs you",
-  "d7fd5405856262ab": "Inbox"
+  "d7fd5405856262ab": "Inbox",
+  "1b4d8bc6c79483ce": "Manage iOS simulator",
+  "bc330cec662e2689": "Create iOS simulator",
+  "657813e2d07ddac2": ["Manage ", ["name"]],
+  "6ef4db6677ac7ce6": "Permanently delete this simulator and all its data?",
+  "0369dff950acacb5": "Erase all apps, settings, and data on this simulator?",
+  "eaac3f56e092f93d": "Device model",
+  "c62b4d5a967ed9bf": "Loading simulators…",
+  "11d5bdfa47e6ab87": "Install an iOS runtime in Xcode to create a simulator.",
+  "afa7b730d37fa263": "Erase…",
+  "1499142ea86a5946": "Delete…",
+  "82dd7347894db51a": "Erase"
 }

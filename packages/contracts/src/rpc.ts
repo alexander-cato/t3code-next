@@ -421,6 +421,8 @@ import {
   DeviceOpenInput,
   DeviceServiceState,
   DeviceSession,
+  IosSimulatorInput,
+  IosSimulatorCatalog,
   DeviceShutdownInput,
 } from "./device.ts";
 import {
@@ -742,6 +744,7 @@ export const WS_METHODS = {
   deviceSimlockIdentity: "device.simlockIdentity",
   deviceOpen: "device.open",
   deviceClose: "device.close",
+  deviceIosSimulator: "device.iosSimulator",
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
@@ -2604,6 +2607,12 @@ const WsDeviceCloseRpc = Rpc.make(WS_METHODS.deviceClose, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDeviceIosSimulatorRpc = Rpc.make(WS_METHODS.deviceIosSimulator, {
+  payload: IosSimulatorInput,
+  success: IosSimulatorCatalog,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceShutdownRpc = Rpc.make(WS_METHODS.deviceShutdown, {
   payload: DeviceShutdownInput,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
@@ -3440,6 +3449,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceSimlockIdentityRpc,
   WsDeviceOpenRpc,
   WsDeviceCloseRpc,
+  WsDeviceIosSimulatorRpc,
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,

@@ -26514,5 +26514,16 @@
   "0597eb802c14758e": "Zaktualizuj tę aplikację po zakończeniu pracy",
   "6dca4797adc4c89d": "Anuluj aktualizację po zakończeniu pracy",
   "4b4347a583a51a97": "Wymaga uwagi",
-  "d7fd5405856262ab": "Skrzynka odbiorcza"
+  "d7fd5405856262ab": "Skrzynka odbiorcza",
+  "1b4d8bc6c79483ce": "Zarządzaj symulatorem iOS",
+  "bc330cec662e2689": "Utwórz symulator iOS",
+  "657813e2d07ddac2": ["Zarządzaj ", ["name"]],
+  "6ef4db6677ac7ce6": "Trwale usunąć ten symulator i wszystkie jego dane?",
+  "0369dff950acacb5": "Wymazać wszystkie aplikacje, ustawienia i dane z tego symulatora?",
+  "eaac3f56e092f93d": "Model urządzenia",
+  "c62b4d5a967ed9bf": "Ładowanie symulatorów…",
+  "11d5bdfa47e6ab87": "Zainstaluj środowisko uruchomieniowe iOS w Xcode, aby utworzyć symulator.",
+  "afa7b730d37fa263": "Wyzeruj…",
+  "1499142ea86a5946": "Usuń…",
+  "82dd7347894db51a": "Wyzeruj"
 }
