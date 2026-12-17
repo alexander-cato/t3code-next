@@ -222,6 +222,7 @@ export function resolveSettledDateGroup(timestamp: string | null, now: Date): Se
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =
+  | "category-heading"
   | "pinned-header"
   | "active-placeholder"
   | "settled-placeholder"
@@ -230,11 +231,16 @@ export type SidebarListMarker =
   | "snoozed-header"
   | "settled-header";
 
-export function sidebarMarkerId(marker: SidebarListMarker): string {
-  return `${SIDEBAR_MARKER_PREFIX}${marker}`;
+export type SidebarConversationCategory = "threads" | "chats";
+
+export function sidebarMarkerId(
+  marker: SidebarListMarker,
+  category?: SidebarConversationCategory,
+): string {
+  return `${SIDEBAR_MARKER_PREFIX}${marker}${category ? `:${category}` : ""}`;
 }
 
-export type SidebarListItem =
+export type SidebarListItem = (
   | {
       readonly kind: "thread";
       readonly key: string;
@@ -251,10 +257,11 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       readonly group: string;
     }
-  | { readonly kind: "marker"; readonly marker: SidebarListMarker };
+  | { readonly kind: "marker"; readonly marker: SidebarListMarker }
+) & { readonly category?: SidebarConversationCategory };
 
 export function sidebarListItemId(item: SidebarListItem): string {
-  return item.kind === "marker" ? sidebarMarkerId(item.marker) : item.key;
+  return item.kind === "marker" ? sidebarMarkerId(item.marker, item.category) : item.key;
 }
 
 function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number): SidebarSection {

@@ -45,6 +45,25 @@ export function useOrchestratorArrangement(): OrchestratorArrangement {
   return useAtomValue(orchestratorEnvironment.arrangementAtom);
 }
 
+const orchestratorListPendingAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make((get) => {
+    if (environmentId === null) return false;
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    if (!presentation?.entry.enabled || presentation.entry.unsupportedReason !== undefined) {
+      return false;
+    }
+    return (
+      presentation.serverConfig === null ||
+      (presentation.serverConfig.environment.capabilities.orchestrators === true &&
+        get(orchestratorEnvironment.listPendingAtom(environmentId)))
+    );
+  }),
+);
+
+export function useOrchestratorListPending(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(orchestratorListPendingAtom(environmentId));
+}
+
 export function readOrchestratorArrangement(): OrchestratorArrangement {
   return appAtomRegistry.get(orchestratorEnvironment.arrangementAtom);
 }

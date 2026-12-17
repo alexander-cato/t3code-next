@@ -6,19 +6,21 @@ import { cn } from "~/lib/utils";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
+  type SidebarConversationCategory,
   type SidebarListMarker,
 } from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
 function SortableSidebarMarker(props: {
   marker: SidebarListMarker;
+  category?: SidebarConversationCategory | undefined;
   className?: string;
   children?: ReactNode;
   revealOverflow?: boolean;
   "data-testid"?: string;
 }) {
   const { node, setNodeRef, transform, transition } = useSortable({
-    id: sidebarMarkerId(props.marker),
+    id: sidebarMarkerId(props.marker, props.category),
     disabled: SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
@@ -33,6 +35,7 @@ function SortableSidebarMarker(props: {
       ref={setNodeRef}
       data-thread-selection-safe
       data-testid={props["data-testid"]}
+      data-sidebar-category={props.category}
       className={cn("list-none", props.className)}
       style={{
         transform: CSS.Translate.toString(transform),
@@ -47,6 +50,7 @@ function SortableSidebarMarker(props: {
 
 export function SidebarSectionPlaceholder(props: {
   marker: "active-placeholder" | "settled-placeholder";
+  category?: SidebarConversationCategory | undefined;
   label: string;
   showHint: boolean;
   isDropTarget: boolean;
@@ -54,6 +58,7 @@ export function SidebarSectionPlaceholder(props: {
   return (
     <SortableSidebarMarker
       marker={props.marker}
+      category={props.category}
       data-testid={`sidebar-${props.marker}`}
       className="relative mx-0.5 -mb-px h-0"
       // Revealing on every drag scrolls the list out from under the pointer.
@@ -77,6 +82,7 @@ export function SidebarSectionPlaceholder(props: {
 
 export function SidebarDragBoundary(props: {
   marker: "pinned-header" | "pinned-divider";
+  category?: SidebarConversationCategory | undefined;
   label: string;
   visible: boolean;
   isDropTarget: boolean;
@@ -84,6 +90,7 @@ export function SidebarDragBoundary(props: {
   return (
     <SortableSidebarMarker
       marker={props.marker}
+      category={props.category}
       data-testid={`sidebar-${props.marker}`}
       className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
     >
@@ -105,6 +112,24 @@ export function SidebarDragBoundary(props: {
             )}
           />
         </div>
+      ) : null}
+    </SortableSidebarMarker>
+  );
+}
+
+export function SidebarConversationHeading(props: {
+  category: SidebarConversationCategory | undefined;
+  label: string;
+  visible: boolean;
+}) {
+  return (
+    <SortableSidebarMarker
+      marker="category-heading"
+      category={props.category}
+      className={props.visible ? "px-2.5 pt-3.5 pb-1.5" : "-mb-px h-0"}
+    >
+      {props.visible ? (
+        <h2 className="text-xs font-medium text-sidebar-muted-foreground">{props.label}</h2>
       ) : null}
     </SortableSidebarMarker>
   );
