@@ -106,6 +106,75 @@ describe("sidebar collision detection", () => {
     } satisfies Parameters<CollisionDetection>[0];
   }
 
+  it.each([0, 80])(
+    "rejects a drop over a collapsed group in the other category, shifted %i px",
+    (shift) => {
+      const items: SidebarListItem[] = [
+        { kind: "marker", marker: "category-heading", category: "threads" },
+        { ...pinnedHeader, category: "threads" },
+        { ...divider, category: "threads" },
+        { ...thread("source", "active"), category: "threads" },
+        { ...thread("other-project", "active"), category: "threads" },
+        { kind: "marker", marker: "category-heading", category: "chats" },
+        { kind: "group", key: "chat-group", section: "active", group: "G", category: "chats" },
+        {
+          kind: "thread",
+          key: "chat",
+          section: "active",
+          group: "G",
+          category: "chats",
+          hidden: true,
+        },
+        settledHeader,
+      ];
+      const { rects, activeIndex, overIndex } = layout(items, "source", "chat-group");
+      const chatGroup = rects[overIndex]!;
+      const collisionRect = {
+        ...chatGroup,
+        top: chatGroup.top + shift,
+        bottom: chatGroup.bottom + shift,
+      };
+      const droppableRects = new Map(
+        items.flatMap((item, index) =>
+          item.kind === "thread" && item.hidden
+            ? []
+            : [[sidebarListItemId(item), rects[index]!] as const],
+        ),
+      );
+      const args = collisionArgs();
+      const detect = createSidebarCollisionDetection(() => true, { items, category: "threads" });
+      expect(
+        detect({
+          ...args,
+          active: {
+            ...args.active,
+            rect: { current: { initial: rects[activeIndex]!, translated: collisionRect } },
+          },
+          collisionRect,
+          pointerCoordinates: { x: 130, y: collisionRect.top + collisionRect.height / 2 },
+          droppableRects,
+          droppableContainers: [...droppableRects].map(([id, rect]) => ({
+            ...args.droppableContainers[0]!,
+            id,
+            rect: { current: rect },
+            node: {
+              current:
+                id === "chat-group" || id === sidebarMarkerId("category-heading", "chats")
+                  ? ({
+                      getBoundingClientRect: () => ({
+                        ...rect,
+                        top: rect.top + shift,
+                        bottom: rect.bottom + shift,
+                      }),
+                    } as HTMLElement)
+                  : null,
+            },
+          })),
+        }),
+      ).toEqual([{ id: "source" }]);
+    },
+  );
+
   // regression: a group taller than the rows above it could not reach the first slot, because
   // the label clamp stops its heading before the middle of the block gets near the first row.
   it("moves a group by its leading edge and skips its own members", () => {
@@ -255,6 +324,31 @@ describe("sidebar collision detection", () => {
 });
 
 describe("sidebar drag projection", () => {
+  it("leaves room for the other category when a settled thread returns to Active", () => {
+    const items: SidebarListItem[] = [
+      { kind: "marker", marker: "category-heading", category: "threads" },
+      { ...pinnedHeader, category: "threads" },
+      { ...divider, category: "threads" },
+      { ...thread("project", "active"), category: "threads" },
+      { kind: "marker", marker: "category-heading", category: "chats" },
+      { ...pinnedHeader, category: "chats" },
+      { ...divider, category: "chats" },
+      { ...thread("chat", "active"), category: "chats" },
+      settledHeader,
+      thread("returning", "settled"),
+    ];
+    const transforms = preview(
+      { items, category: "threads", settledOrder: ["returning"], settledExpanded: true },
+      "returning",
+      "project",
+    );
+    expect(transforms.get("chat")?.y).toBeGreaterThan(0);
+    expect(transforms.get("chat")?.scaleY).toBe(1);
+    expect(transforms.get(sidebarMarkerId("category-heading", "chats"))?.y).toBe(
+      transforms.get("chat")?.y,
+    );
+  });
+
   it.each([["a2", "a1"]])(
     "restores every row and marker when dragging %s out after hovering %s",
     (active, over) => {

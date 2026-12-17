@@ -40,6 +40,9 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     label: "environment-data:orchestrators:list",
     tag: WS_METHODS.orchestratorsSubscribe,
   });
+  const listPendingAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => AsyncResult.isInitial(get(live({ environmentId, input: {} })))),
+  );
   const listedOrchestrator = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     return Atom.make((get) => {
@@ -144,6 +147,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
 
   return {
     arrangementAtom,
+    listPendingAtom,
     workAtom: (ref: ScopedThreadRef, canWriteSourceControl: boolean) =>
       work(canWriteSourceControl)(threadKey(ref)),
     projectTasks: createEnvironmentRpcQueryAtomFamily(runtime, {
