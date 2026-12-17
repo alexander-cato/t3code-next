@@ -245,13 +245,15 @@ export class DeviceService extends Context.Service<
     readonly retryHost: (hostId: DeviceHostId) => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly open: (
       input: DeviceOpenInput,
-      context?: DeviceHost.DeviceOpenContext,
+      context?: DeviceHost.DeviceOpenContext & { readonly agentLeaseId?: string | undefined },
     ) => Effect.Effect<DeviceSession, DeviceError>;
     readonly close: (
       input: DeviceCloseInput,
       options?: {
         readonly shutdownExclusiveAgentBoot?: boolean;
         readonly expectedSession?: DeviceSession;
+        readonly expectedLeaseId?: string;
+        readonly allowAgentShutdown?: (session: DeviceSession) => Effect.Effect<boolean>;
       },
     ) => Effect.Effect<void, DeviceError>;
     readonly iosSimulator: (
@@ -371,6 +373,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const lifecycleLock = yield* Semaphore.make(1);
   const simulatorLifecycle = yield* KeyedLock.make<DeviceId>();
   const exclusiveAgentBoots = new Map<DeviceId, ThreadId>();
+  const sessionLeases = new WeakMap<DeviceSession, string>();
   const readDeviceSettings = settings.getSettings.pipe(
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
@@ -1163,11 +1166,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             );
             // Reopening by the booted id keeps the id the device was first opened as.
             const openedAs = session.openedAs ?? replaced?.openedAs;
+            const currentSession = openedAs === undefined ? session : { ...session, openedAs };
+            // Reopening a user's tab cannot turn it into something an agent owns.
+            if (
+              context?.agentLeaseId &&
+              (!replaced || sessionLeases.get(replaced) === context.agentLeaseId)
+            )
+              sessionLeases.set(currentSession, context.agentLeaseId);
             return {
               ...current,
               sessions: [
                 ...current.sessions.filter((existing) => existing !== replaced),
-                openedAs === undefined ? session : { ...session, openedAs },
+                currentSession,
               ],
             };
           });
@@ -1219,6 +1229,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             (session) =>
               session.threadId === input.threadId &&
               (options?.expectedSession === undefined || options.expectedSession === session) &&
+              (options?.expectedLeaseId === undefined ||
+                sessionLeases.get(session) === options.expectedLeaseId) &&
               (input.hostId === undefined || session.hostId === input.hostId),
           );
           const closing =
@@ -1249,6 +1261,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                     closed.hostId === session.hostId && closed.deviceId === session.deviceId,
                 )),
           );
+          if (input.shutdown && options?.allowAgentShutdown) {
+            for (const session of ending) {
+              if (
+                session.threadId === input.threadId &&
+                (!poweringOff.includes(session) || (yield* options.allowAgentShutdown(session)))
+              )
+                continue;
+              return yield* new DeviceHostUnavailableError({
+                hostId: session.hostId,
+                reason:
+                  "Another thread has this device open or reserved. Close your session without shutdown.",
+              });
+            }
+          }
           // A successful daemon close already released the claim. A second CLI close can
           // run device discovery again while both lifecycle and launcher locks are held.
           const released = new Set<string>();

@@ -30,6 +30,7 @@ export const ORCHESTRATOR_ROW_LIMIT = 8;
 
 export interface OrchestratorListInput {
   readonly arrangement: OrchestratorArrangement;
+  readonly globalHosts: ReadonlyMap<EnvironmentId, EnvironmentProject>;
   /** Every project with an orchestrator, and the groups that order them. */
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly scopes: ReadonlyArray<HomeProjectScope>;
@@ -77,7 +78,13 @@ export function buildOrchestratorListItems(input: {
       (input.environmentId === null || project.environmentId === input.environmentId) &&
       (scopedKeys === null || scopedKeys.has(keyOf(project))),
   );
-  if (projects.length === 0) return [];
+  const globalProjects = [...input.orchestrators.globalHosts.values()].filter(
+    (project) =>
+      (input.environmentId === null || project.environmentId === input.environmentId) &&
+      (input.projectRefs == null ||
+        input.projectRefs.some((ref) => ref.environmentId === project.environmentId)),
+  );
+  if (projects.length === 0 && globalProjects.length === 0) return [];
 
   const standings = projectStandings(threads, arrangement.ownerByThreadKey);
   const shells = new Map(
@@ -129,7 +136,7 @@ export function buildOrchestratorListItems(input: {
       showsEnvironment: (titleCounts.get(project.title) ?? 0) > 1,
       threadId: orchestrator?.threadId ?? null,
       ...status,
-      lastActiveAt: status.completedAt ?? status.activeAt ?? null,
+      lastActiveAt: status.activeAt ?? null,
       hasAgents: agents.length > 0,
       expanded,
     };
@@ -148,11 +155,41 @@ export function buildOrchestratorListItems(input: {
   });
 
   const result: ThreadListV2ListItem[] = [];
+  for (const project of globalProjects) {
+    const { environmentId } = project;
+    const global = arrangement.globalByEnvironmentId.get(environmentId);
+    if (global === undefined) continue;
+    const threadId = global?.threadId ?? null;
+    const status = projectStatus(
+      undefined,
+      threadId === null ? undefined : shells.get(scopedThreadKey(environmentId, threadId)),
+      {
+        canWriteSourceControl: sourceControlWriters.has(environmentId),
+        nextWakeAt: global?.nextWakeAt,
+      },
+    );
+    const requests = groups.reduce(
+      (total, { row }) =>
+        row.project.environmentId === environmentId && row.state === "needs-you"
+          ? total + row.count
+          : total,
+      status.state === "needs-you" ? status.count : 0,
+    );
+    result.push({
+      type: "v2-orchestrator",
+      key: `v2-orchestrator:global:${environmentId}`,
+      global: true,
+      project,
+      showsEnvironment: globalProjects.length > 1,
+      threadId,
+      ...(requests > 0 ? { state: "needs-you" as const, count: requests, wait: null } : status),
+      lastActiveAt: status.activeAt ?? null,
+      hasAgents: false,
+      expanded: false,
+    });
+  }
   const listed = groups.filter((group) => group.listed);
-  for (const { shelf, rows } of projectShelves(listed, (group) => ({
-    shelf: group.shelf,
-    completedAt: group.row.completedAt,
-  }))) {
+  for (const { shelf, rows } of projectShelves(listed, (group) => group)) {
     const folded =
       shelf === "projects" ? collapsed : input.orchestrators.folded?.includes(shelf) === true;
     result.push({

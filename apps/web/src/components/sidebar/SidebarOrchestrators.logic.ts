@@ -118,7 +118,6 @@ export function arrangeSidebarOrchestrators(input: {
   );
   const shelves = projectShelves(input.showAll ? scoped : short, ({ status }) => ({
     shelf: projectShelf(status?.kind),
-    completedAt: status?.kind === "inbox" ? status.completedAt : undefined,
   }));
   return {
     shelves,

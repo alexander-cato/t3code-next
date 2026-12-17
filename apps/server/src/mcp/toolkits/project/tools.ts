@@ -17,6 +17,7 @@ import {
   ProjectUpdatePayload,
   ProjectId,
   OrchestratorMcpClientRequestId,
+  OrchestratorTaskPlan,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
@@ -139,7 +140,7 @@ const ProjectCloneTool = Tool.make("t3_project_clone", {
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Launch a thread with message. Inherit project, model and modes (external callers pass projectId or scratch). Here, forward chat files with attachments: [{id}] (saved filename without extension). Upload in the destination for other environments. Retry with clientRequestId. Read or wait and cite its link.",
+    "Launch a thread with message. Inherit project, model and modes (external callers pass projectId or scratch). Here, forward chat files with attachments: [{id}] (saved filename without extension). Upload in the destination for other environments. Only project leads can assign a plan. Retry with clientRequestId. Read or wait and cite its link.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -150,6 +151,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     title: TrimmedNonEmptyString,
+    plan: Schema.optional(OrchestratorTaskPlan),
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
     runtimeMode: Schema.optional(RuntimeMode),
@@ -186,8 +188,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     status: Schema.NullOr(OrchestrationV2RunStatus),
     queued: Schema.optional(
       Schema.Boolean.annotate({
-        description:
-          "Your agents are at their limit, so it waits in your queue and starts when one finishes. It has no thread until then.",
+        description: "Waits for prerequisites, approval or an agent slot. No chat until it starts.",
       }),
     ),
   }),

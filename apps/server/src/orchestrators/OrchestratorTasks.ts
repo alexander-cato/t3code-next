@@ -1,0 +1,414 @@
+import {
+  ORCHESTRATOR_RECOVERY_LIMIT,
+  type OrchestrationV2ThreadShell,
+  type OrchestratorEvidence,
+  type OrchestratorTask,
+  type OrchestratorTaskPlan,
+  type OrchestratorWorkPage,
+  type ProjectTask,
+  type TaskStage,
+  isOrchestratorThreadId,
+} from "@t3tools/contracts";
+import {
+  assignmentPullRequestId,
+  assignmentStage,
+  deliveryFacts,
+  pullRequestProgress,
+  taskPullRequests,
+  taskStagePosition,
+} from "@t3tools/shared/taskStages";
+import * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
+import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { isAgentBusy, isFenced, type ProjectTaskRow } from "./OrchestratorStore.ts";
+
+const deviceStage = (stage: string) => stage === "installed" || stage === "confirmed";
+
+/** Remember a link even if it goes away between an automatic delivery and reassignment. */
+export function observeTaskLinks(task: OrchestratorTask, shell: OrchestrationV2ThreadShell) {
+  if (!shell.pullRequests?.length) return task;
+  const observed = new Set(task.observedLinks);
+  for (const link of taskPullRequests(shell, task)) observed.add(assignmentPullRequestId(link));
+  return observed.size === (task.observedLinks?.length ?? 0)
+    ? task
+    : { ...task, observedLinks: [...observed] };
+}
+
+export function changeAssignment(
+  task: OrchestratorTask | undefined,
+  change: { plan: OrchestratorTaskPlan | null } | { evidence: OrchestratorEvidence },
+  now: string,
+  shell?: OrchestrationV2ThreadShell | null,
+  byOwner = false,
+): OrchestratorTask | string | null {
+  if ("plan" in change) {
+    const { plan } = change;
+    if (!plan) return null;
+    if (deviceStage(plan.outcome) && !plan.target) return "Name the intended device in target.";
+    const dependenciesChanged = !Equal.equals(plan.dependsOn ?? [], task?.dependsOn ?? []);
+    const sameGoal = task && plan.outcome === task.outcome && plan.target === task.target;
+    const sameWork =
+      sameGoal && plan.nextAction === task.nextAction && plan.instructions === task.instructions;
+    const sameHold = task && task.waitFor === plan.waitFor && !dependenciesChanged;
+    if (sameWork && sameHold) return task;
+    if (sameWork && !plan.dependsOn?.some((id) => !task.dependsOn?.includes(id))) {
+      return {
+        ...plan,
+        evidence: task.evidence,
+        ...(task.observedLinks ? { observedLinks: task.observedLinks } : {}),
+        ...(task.priorDelivery ? { priorDelivery: task.priorDelivery } : {}),
+        ...(task.missingDependency && plan.dependsOn?.includes(task.missingDependency)
+          ? { missingDependency: task.missingDependency }
+          : {}),
+        attempts: 0,
+        updatedAt: now,
+      };
+    }
+    const stage = shell?.stage === "done" || shell?.stage === "released" ? shell.stage : null;
+    const links = new Set(task?.priorDelivery?.links);
+    for (const id of task?.observedLinks ?? []) links.add(id);
+    for (const link of shell?.pullRequests ?? []) links.add(assignmentPullRequestId(link));
+    return {
+      ...plan,
+      evidence: [],
+      ...(stage || links.size ? { priorDelivery: { stage, links: [...links] } } : {}),
+      // Rewording an unfulfilled next step must not replenish its retry budget.
+      attempts: sameGoal && sameHold && !task.evidence.length ? task.attempts : 0,
+      updatedAt: now,
+    };
+  }
+  if (!task) return "The project orchestrator must track the requested outcome first.";
+  const proof = change.evidence;
+  if (task.dependsOn?.length) {
+    return "Wait for the prerequisites, then verify the combined result.";
+  }
+  if (proof.stage === "merged") {
+    const current = shell ? taskPullRequests(shell, task) : [];
+    if (current.length && !pullRequestProgress(current).merged)
+      return "The linked pull requests do not show a completed merge.";
+    const eligible = byOwner && shell && !current.length ? taskPullRequests(shell) : current;
+    const merged = eligible.find(
+      (link) => link.url === proof.detail && link.snapshot?.state === "merged",
+    );
+    if (!merged)
+      return "Link the merged pull request and use its exact URL as evidence.detail. Only the owning project orchestrator can associate an earlier merge with this task.";
+  }
+  if (deviceStage(proof.stage) && (!task.target || proof.target !== task.target))
+    return "Record evidence for the task's intended device.";
+  if (
+    proof.stage === "confirmed" &&
+    !task.evidence.some((entry) => entry.stage === "installed" && entry.target === task.target)
+  )
+    return "Record the build installed on the intended device before confirming its behavior.";
+  if (
+    task.evidence.some(
+      (entry) =>
+        entry.stage === proof.stage &&
+        entry.detail === proof.detail &&
+        entry.target === proof.target,
+    )
+  )
+    return task;
+  const replaces = task.evidence.some((entry) => entry.stage === proof.stage);
+  const sequence = ["implemented", "verified", "merged", "released", "installed", "confirmed"];
+  const evidence = task.evidence.filter(
+    (entry) =>
+      entry.stage !== proof.stage &&
+      !(replaces && sequence.indexOf(entry.stage) > sequence.indexOf(proof.stage)),
+  );
+  return {
+    ...(shell ? observeTaskLinks(task, shell) : task),
+    evidence: [...evidence, { ...proof, at: now }],
+    attempts: 0,
+    updatedAt: now,
+  };
+}
+
+type State = OrchestratorWorkPage["items"][number]["state"];
+
+export function taskStatus(
+  shell: OrchestrationV2ThreadShell,
+  task?: OrchestratorTask,
+  canWriteSourceControl = true,
+): {
+  readonly state: State;
+  readonly nextAction: string;
+  readonly reason?: NonNullable<ProjectTask["reason"]>;
+  readonly recover?: boolean;
+} {
+  const action = task?.nextAction;
+  if (shell.archivedAt)
+    return { state: "archived", nextAction: "Archived. Check evidence for delivery." };
+  if (shell.latestRunStopRequested || shell.status === "rolled_back")
+    return { state: "stopped", nextAction: "Wait for the user to restart." };
+  const facts = task ? deliveryFacts(task, shell) : undefined;
+  if (shell.settledOverride === "settled") {
+    if (
+      (task && !facts?.complete) ||
+      shell.status === "interrupted" ||
+      shell.status === "cancelled" ||
+      shell.status === "failed"
+    )
+      return { state: "stopped", nextAction: "Settled without confirmation. Wait for the user." };
+    return { state: "complete", nextAction: "Settled. Check evidence for delivery." };
+  }
+  const request = shell.pendingRuntimeRequest;
+  if (
+    shell.pendingDecisionCount ||
+    request?.kind === "user_input" ||
+    shell.pendingBackgroundTasks?.some((work) => work.needsUserAction)
+  )
+    return {
+      state: "needs-you",
+      reason: "question",
+      nextAction: "Resolve the open request in this chat.",
+    };
+  if (request && request.kind !== "auth_refresh" && request.kind !== "dynamic_tool_call")
+    return {
+      state: "needs-you",
+      reason: "approval",
+      nextAction: "Review the pending request in this chat.",
+    };
+  if (shell.pendingGuestMessageCount)
+    return { state: "needs-you", reason: "guest", nextAction: "Review the guest message." };
+  if (shell.interactionMode === "plan" && shell.hasActionableProposedPlan)
+    return { state: "needs-you", reason: "plan", nextAction: "Review the proposed plan." };
+  if (shell.status === "queued")
+    return { state: "queued", nextAction: action ?? "Wait for the queued message." };
+  if (shell.blockedOnThreadWait)
+    return { state: "waiting", reason: "agents", nextAction: "Wait for the other chat." };
+  if (shell.status === "waiting" || request)
+    return { state: "waiting", nextAction: action ?? "Wait for the active turn." };
+  if (isAgentBusy(shell))
+    return { state: "working", nextAction: action ?? "Wait for the active turn." };
+  if (facts?.complete)
+    return { state: "complete", nextAction: "Check the evidence and integration." };
+  if (shell.status === "failed" && shell.lastErrorClass === "usage_limit")
+    return shell.limitRecovery?.autoResume
+      ? {
+          state: "waiting",
+          reason: "usage-reset",
+          nextAction: `Provider reset at ${shell.limitRecovery.resetAt}.`,
+        }
+      : {
+          state: "blocked",
+          reason: "provider",
+          nextAction: "Check the provider's recovery settings.",
+        };
+  if (task?.missingDependency)
+    return {
+      state: "blocked",
+      reason: "dependency-missing",
+      nextAction: `Check the unavailable prerequisite ${task.missingDependency} before resuming.`,
+    };
+  if (task?.dependsOn?.length)
+    return {
+      state: "waiting",
+      reason: "dependencies",
+      nextAction: `Waiting for ${task.dependsOn.join(", ")}. ${task.nextAction}`,
+    };
+  if (task?.waitFor && task.waitFor !== "review")
+    return {
+      state: task.waitFor === "release" || task.waitFor === "install" ? "ready" : "waiting",
+      reason: task.waitFor,
+      nextAction: task.nextAction,
+    };
+  const links = taskPullRequests(shell, task);
+  const open = links.filter((link) => link.snapshot === null || link.snapshot.state === "open");
+  const holds = open.filter((pr) => pr.watch?.awaitingApproval?.length);
+  if (holds.length)
+    return canWriteSourceControl && holds.some((pr) => pr.watch?.viewerCanApproveWorkflows)
+      ? { state: "needs-you", reason: "workflow", nextAction: "Approve the pending workflow." }
+      : { state: "waiting", reason: "approval", nextAction: "Waiting for workflow approval." };
+  if (
+    open.some(
+      ({ watch, snapshot }) =>
+        watch?.checksPending ||
+        watch?.awaitingBaseline ||
+        watch?.checksAwaitedSince ||
+        snapshot?.checksState === "pending",
+    )
+  )
+    return { state: "waiting", reason: "checks", nextAction: "Waiting for checks." };
+  const problem = open.some(
+    ({ watch, snapshot }) => watch?.conflicting || snapshot?.mergeability === "conflicting",
+  )
+    ? "conflicts"
+    : open.some(({ watch, snapshot }) => watch?.rebaseRequired || snapshot?.rebaseRequired)
+      ? "rebase"
+      : open.some(
+            ({ watch, snapshot }) =>
+              watch?.failedChecks.length || snapshot?.checksState === "failing",
+          )
+        ? "checks-failed"
+        : open.some(({ snapshot }) => snapshot?.reviewDecision === "changes-requested")
+          ? "changes-requested"
+          : undefined;
+  if (!problem && open.some((pr) => pr.snapshot?.reviewDecision === "review-required"))
+    return { state: "ready", reason: "review", nextAction: "Waiting for review." };
+  const green =
+    open.length > 0 &&
+    !problem &&
+    open.every(
+      ({ snapshot: pr }) =>
+        pr?.mergeability === "mergeable" && !pr.isDraft && pr.checksState === "passing",
+    );
+  if (task?.waitFor === "review" && !green && !problem && !facts?.merged)
+    return { state: "ready", reason: "review", nextAction: task.nextAction };
+  if (task && task.attempts >= ORCHESTRATOR_RECOVERY_LIMIT)
+    return { state: "blocked", reason: "recovery", nextAction: task.nextAction };
+  if (problem)
+    return {
+      state: task ? "waiting" : "blocked",
+      reason: problem,
+      nextAction: action ?? "Check the pull request.",
+      recover: !!task && !open.some((pr) => pr.watch),
+    };
+  if (task) {
+    if (green)
+      return {
+        state: "ready",
+        reason: "merge",
+        nextAction: `Check current head, policy, review and authorization before merging. ${task.nextAction}`,
+        recover: true,
+      };
+    if (open.some((pr) => pr.watch))
+      return {
+        state: "waiting",
+        reason: "checks",
+        nextAction: "Waiting for the pull request watch.",
+      };
+    return {
+      state:
+        facts?.merged ||
+        facts?.stage === "verified" ||
+        facts?.stage === "released" ||
+        facts?.stage === "installed"
+          ? "ready"
+          : "waiting",
+      nextAction: task.nextAction,
+      recover: true,
+    };
+  }
+  if (open.length)
+    return {
+      state: "ready",
+      reason: green ? "merge" : open.some(({ snapshot }) => snapshot?.isDraft) ? "draft" : "review",
+      nextAction: "Check the pull request.",
+    };
+  if (shell.status === "failed")
+    return {
+      state: "blocked",
+      reason: "failed",
+      nextAction: "Check the last run and authorization.",
+    };
+  if (shell.status === "interrupted" || shell.status === "cancelled")
+    return { state: "stopped", nextAction: "Check the last run and authorization." };
+  if (
+    shell.stage === "done" ||
+    shell.stage === "released" ||
+    links.some(({ snapshot }) => snapshot?.state === "merged")
+  )
+    return { state: "complete", nextAction: "Check recorded delivery." };
+  if (shell.stage && shell.status === "completed")
+    return {
+      state: shell.stage === "review" ? "ready" : "waiting",
+      reason: "turn-ended",
+      nextAction: "Check the last reported stage.",
+    };
+  return shell.status === "completed"
+    ? {
+        state: "complete",
+        reason: "turn-ended",
+        nextAction: "Turn ended. Check the requested outcome.",
+      }
+    : { state: "idle", nextAction: "No active turn." };
+}
+
+// Keep one-time instructions within the assignment and its owner.
+export function publicTask({ instructions: _, observedLinks: __, ...task }: OrchestratorTask) {
+  return task;
+}
+
+export function projectTask(
+  row: ProjectTaskRow,
+  shell: OrchestrationV2ThreadShell | undefined,
+  stages: ReadonlyArray<TaskStage>,
+  now: number,
+  canWriteSourceControl: boolean,
+): ProjectTask | null {
+  const base = {
+    threadId: row.threadId,
+    projectId: row.projectId,
+    title: row.title,
+    updatedAt: row.updatedAt,
+    ownerThreadId: row.ownerThreadId ?? row.threadId,
+    ...(row.ownerTitle ? { ownerTitle: row.ownerTitle } : {}),
+    ...(row.task ? { task: publicTask(row.task) } : {}),
+  };
+  if (row.queuedLaunch) {
+    if (row.task?.missingDependency)
+      return { ...base, queuedLaunch: true, state: "blocked", reason: "dependency-missing" };
+    const reason = row.task?.dependsOn?.length ? "dependencies" : row.task?.waitFor;
+    return { ...base, queuedLaunch: true, state: "queued", ...(reason ? { reason } : {}) };
+  }
+  if (!shell || shell.deletedAt !== null || isFenced(shell)) return null;
+  const status = taskStatus(shell, row.task, canWriteSourceControl);
+  const links = taskPullRequests(shell, row.task);
+  const evidence = row.task ? deliveryFacts(row.task, shell) : undefined;
+  const snoozed = isSnoozed(shell, now);
+  const assigned = row.ownerThreadId !== null || row.task !== undefined;
+  // A lead's own requests and PRs count, but the conversation coordinating its workers does not.
+  if (isOrchestratorThreadId(shell.id) && status.state !== "needs-you" && !links.length)
+    return null;
+  if (
+    !assigned &&
+    !row.queuedRun &&
+    !shell.stage &&
+    !links.length &&
+    !shell.goal &&
+    !row.hasWork &&
+    (status.state === "idle" || status.state === "complete" || status.state === "archived")
+  )
+    return null;
+  const state = shell.archivedAt
+    ? "archived"
+    : snoozed
+      ? "snoozed"
+      : row.queuedRun &&
+          !shell.activeRunId &&
+          !shell.latestRunStopRequested &&
+          status.state !== "needs-you"
+        ? "queued"
+        : status.state === "idle"
+          ? "waiting"
+          : status.state;
+  const reported = assignmentStage(shell.stage, row.task);
+  const position = taskStagePosition(
+    {
+      stage: reported,
+      pullRequests: links,
+      settled: false,
+      started: shell.latestRunStartedAt != null || shell.activeProviderThreadId !== null,
+    },
+    stages,
+  );
+  const stage = links.length || reported ? position?.stage : undefined;
+  const delivery = evidence?.stage ?? (position?.merged ? "merged" : undefined);
+  return {
+    ...base,
+    state,
+    ...(shell.createdBy === "user" ? { userStarted: true } : {}),
+    ...(stage ? { stage: stage.key, ...(stage.label ? { stageLabel: stage.label } : {}) } : {}),
+    ...(delivery ? { delivery } : {}),
+    ...(state === "queued" && row.held
+      ? { reason: "held" }
+      : status.reason && state === status.state
+        ? { reason: status.reason }
+        : {}),
+    ...(state === "snoozed" && shell.snoozedUntil
+      ? { snoozedUntil: DateTime.formatIso(shell.snoozedUntil) }
+      : {}),
+    ...(state === "archived" ? { archived: true } : {}),
+  };
+}

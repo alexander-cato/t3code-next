@@ -1,16 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  orchestratorHubHost,
-  projectStandingKey,
-} from "@t3tools/client-runtime/orchestrator-presentation";
+import { orchestratorQueue } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
-import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "./presentation";
+import { environmentProjects } from "./projects";
+import { useEnvironmentScope } from "./session";
 import { environmentThreadShells } from "./threads";
 
 const sameIds = (left: ReadonlyArray<EnvironmentId>, right: ReadonlyArray<EnvironmentId>) =>
@@ -32,21 +36,50 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
 });
 
-export function useProjectStanding(ref: ScopedProjectRef) {
-  return useAtomValue(
-    orchestratorEnvironment.projectStandingsAtom,
-    (standings) => standings.get(projectStandingKey(ref)) ?? null,
-  );
-}
+/** A global chat stays accessible without permission to create another one. */
+export const globalOrchestratorHostsAtom = Atom.make((get) => {
+  const { globalByEnvironmentId } = get(orchestratorEnvironment.arrangementAtom);
+  const hosts = new Map<EnvironmentId, EnvironmentProject>();
+  const projects = get(environmentProjects.projectsAtom);
+  for (const [environmentId, global] of globalByEnvironmentId) {
+    if (
+      !global &&
+      (!get(connectedEnvironmentIdsAtom).includes(environmentId) ||
+        !get(orchestratorEnvironment.open.permissionAtom(environmentId)))
+    )
+      continue;
+    const candidates = projects.filter(
+      (project) =>
+        project.environmentId === environmentId &&
+        (project.archivedAt == null || project.id === global?.projectId),
+    );
+    const host =
+      candidates.find((project) => project.id === global?.projectId) ??
+      candidates.find((project) => !project.isScratch) ??
+      candidates[0];
+    if (host) hosts.set(environmentId, host);
+  }
+  return hosts;
+});
 
-export function useOrchestratorHubHost(shell: EnvironmentThreadShell | null) {
-  return useAtomValue(orchestratorEnvironment.projectStandingsAtom, () =>
-    orchestratorHubHost(shell),
-  );
+export function useOrchestratorWork(ref: ScopedThreadRef) {
+  const canWrite = useEnvironmentScope(ref.environmentId, AuthSourceControlWriteScope);
+  const items = useAtomValue(orchestratorEnvironment.workAtom(ref, canWrite));
+  const queue = orchestratorQueue(ref, useOrchestratorArrangement());
+  return { items, queue };
 }
 
 export function useOrchestratorArrangement() {
   return useAtomValue(orchestratorEnvironment.arrangementAtom);
+}
+
+export function useCanReadProjectTasks(environmentId: EnvironmentId | null) {
+  const permitted = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const supported = useAtomValue(
+    orchestratorEnvironment.arrangementAtom,
+    (arrangement) => environmentId !== null && arrangement.globalByEnvironmentId.has(environmentId),
+  );
+  return permitted && supported;
 }
 
 export function useOrchestratorOwnedThreadTitle(ref: ScopedThreadRef | null) {
@@ -59,12 +92,17 @@ export function useOrchestratorOwnedThreadTitle(ref: ScopedThreadRef | null) {
 export function useOrchestrator(ref: ScopedThreadRef) {
   return useAtomValue(
     orchestratorEnvironment.arrangementAtom,
-    ({ orchestrators }) =>
-      orchestrators.find(
-        (orchestrator) =>
-          orchestrator.threadId === ref.threadId &&
-          orchestrator.environmentId === ref.environmentId,
-      ) ?? null,
+    ({ orchestrators, globalByEnvironmentId }) => {
+      const global = globalByEnvironmentId.get(ref.environmentId);
+      if (global?.threadId === ref.threadId) return global;
+      return (
+        orchestrators.find(
+          (orchestrator) =>
+            orchestrator.threadId === ref.threadId &&
+            orchestrator.environmentId === ref.environmentId,
+        ) ?? null
+      );
+    },
   );
 }
 

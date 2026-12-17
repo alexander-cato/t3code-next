@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
+import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -467,6 +468,7 @@ function readsFreshGitState(
 
 interface HarnessOptions {
   readonly snapshot: SettlementSnapshot;
+  readonly assignment?: OrchestratorStore["Service"]["task"];
   readonly settings?: ContractServerSettings;
   readonly branchPullRequest?: GitManager.GitManager["Service"]["branchPullRequest"];
   readonly pullRequestSummary?: PullRequestService.PullRequestService["Service"]["summary"];
@@ -579,6 +581,11 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
 
   const layerDependencies = Layer.mergeAll(
     PendingSettleScripts.layer,
+    Layer.mock(OrchestratorStore)({
+      globalDirectory: "",
+      directory: () => "",
+      task: options.assignment ?? (() => Effect.undefined),
+    }),
     Layer.mock(ProjectStore.ProjectStoreV2)({
       listShells: () => Ref.get(snapshots).pipe(Effect.map((snapshot) => snapshot.projects)),
       getShell: (projectId) =>
@@ -777,7 +784,7 @@ const settledEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEv
 });
 
 describe("ThreadSettlementServiceV2 worker", () => {
-  it.effect("settles a merged pull request stored only in the thread links", () =>
+  it.effect("settles a merged link but keeps a pending installation open", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
       const thread = makeThread("merged-link", {
@@ -804,7 +811,20 @@ describe("ThreadSettlementServiceV2 worker", () => {
         ],
       });
       const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([thread]),
+        snapshot: makeSnapshot([thread, { ...thread, id: ThreadId.make("install") }]),
+        assignment: (id) =>
+          Effect.succeed(
+            id === "install"
+              ? {
+                  outcome: "installed",
+                  target: "Office Mac",
+                  nextAction: "Install the release",
+                  evidence: [],
+                  attempts: 0,
+                  updatedAt: NOW,
+                }
+              : undefined,
+          ),
         settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
       });
 

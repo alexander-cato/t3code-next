@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -11,6 +12,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { projectStandingKey } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
+  isGlobalOrchestratorThreadId,
   isListedThreadLineage,
   isOrchestratorThreadId,
   linkOriginIsFenced,
@@ -24,7 +26,9 @@ import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types"
 import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
+  globalOrchestratorHostsAtom,
   orchestratorEnvironment,
+  useCanReadProjectTasks,
   useCanSetOrchestratorAgent,
   useOrchestratorOwner,
   useOrchestratorsSupported,
@@ -35,27 +39,34 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { ORCHESTRATOR_SYMBOL } from "./projectStatus";
 import { useSetOrchestratorExpanded } from "./useOrchestratorList";
 
-/** Projects whose first chat is being created, so a second tap does not open it twice. */
+/** Prevent two taps opening a chat twice before the list updates. */
 const opening = new Set<string>();
 
-/** A project's orchestrator chat, created the first time. Null when busy or after an alert. */
+/** The orchestrator chat, created the first time. Null when busy or after an alert. */
 function useEnsureOrchestrator() {
   const gt = useGT();
   const m = useMessages();
   const open = useAtomCommand(orchestratorEnvironment.open, { reportFailure: false });
-  return async (project: ScopedProjectRef): Promise<ThreadId | null> => {
+  return async (project: ScopedProjectRef, global = false): Promise<ThreadId | null> => {
     const { environmentId, projectId } = project;
-    const existing = appAtomRegistry
-      .get(orchestratorEnvironment.arrangementAtom)
-      .orchestrators.find(
-        (orchestrator) =>
-          orchestrator.environmentId === environmentId && orchestrator.projectId === projectId,
-      );
+    const arrangement = appAtomRegistry.get(orchestratorEnvironment.arrangementAtom);
+    const existing = global
+      ? arrangement.globalByEnvironmentId.get(environmentId)
+      : arrangement.orchestrators.find(
+          (orchestrator) =>
+            orchestrator.environmentId === environmentId && orchestrator.projectId === projectId,
+        );
     if (existing) return existing.threadId;
-    const key = projectStandingKey(project);
+    if (global && existing === undefined) return null;
+    if (!appAtomRegistry.get(orchestratorEnvironment.open.permissionAtom(environmentId)))
+      return null;
+    const key = global ? `global:${environmentId}` : projectStandingKey(project);
     if (opening.has(key)) return null;
     opening.add(key);
-    const opened = await open({ environmentId, input: { projectId } });
+    const opened = await open({
+      environmentId,
+      input: { projectId, ...(global ? { global: true } : {}) },
+    });
     opening.delete(key);
     if (opened._tag === "Success") return opened.value.threadId;
     if (!isAtomCommandInterrupted(opened)) {
@@ -71,9 +82,9 @@ function useEnsureOrchestrator() {
 export function useOpenOrchestrator() {
   const ensure = useEnsureOrchestrator();
   const selectDetail = useSelectWorkspaceDetail();
-  return async (project: ScopedProjectRef, known: ThreadId | null = null) => {
+  return async (project: ScopedProjectRef, known: ThreadId | null = null, global = false) => {
     // Not awaited when the chat is known, so a tap navigates in the same frame.
-    const threadId = known ?? (await ensure(project));
+    const threadId = known ?? (await ensure(project, global));
     if (threadId === null) return;
     selectDetail({ name: "Thread", params: { environmentId: project.environmentId, threadId } });
   };
@@ -86,9 +97,16 @@ export function useSetOrchestratorAgent() {
   const ensure = useEnsureOrchestrator();
   const setAgent = useAtomCommand(orchestratorEnvironment.setAgent, { reportFailure: false });
   const setExpanded = useSetOrchestratorExpanded();
-  const apply = async (thread: ScopedThreadRef, orchestratorThreadId: ThreadId | null) => {
+  const apply = async (
+    thread: ScopedThreadRef,
+    orchestratorThreadId: ThreadId | null,
+    queuedOnly?: true,
+  ) => {
     const { environmentId, threadId } = thread;
-    const result = await setAgent({ environmentId, input: { threadId, orchestratorThreadId } });
+    const result = await setAgent({
+      environmentId,
+      input: { threadId, orchestratorThreadId, ...(queuedOnly ? { queuedOnly } : {}) },
+    });
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       Dialog.alert(
@@ -107,6 +125,7 @@ export function useSetOrchestratorAgent() {
         setExpanded(project, true);
     },
     remove: (thread: ScopedThreadRef) => apply(thread, null),
+    cancelLaunch: (thread: ScopedThreadRef) => apply(thread, null, true),
   };
 }
 
@@ -171,6 +190,7 @@ export interface OrchestratorHeaderControls {
   readonly title?: string;
   readonly subtitle?: string;
   readonly action?: AppBarAction;
+  readonly tasksAction?: AppBarAction;
   readonly pullRequestsAction?: AppBarAction;
   readonly menu?: AppBarMenu;
 }
@@ -183,24 +203,51 @@ export function useOrchestratorHeaderControls(
   const gt = useGT();
   const navigation = useNavigation();
   const supported = useOrchestratorsSupported(thread?.environmentId ?? null);
+  const canReadTasks = useCanReadProjectTasks(thread?.environmentId ?? null);
   const owner = useOrchestratorOwner(
     thread && { environmentId: thread.environmentId, threadId: thread.id },
   );
   const toggle = useOrchestratorAgentToggle(thread, project);
   const openOrchestrator = useOpenOrchestrator();
+  const globalHost = useAtomValue(
+    globalOrchestratorHostsAtom,
+    (hosts) => thread && hosts.get(thread.environmentId),
+  );
   if (thread === null || !supported) return {};
   const { environmentId, id: threadId } = thread;
   const shared = { icon: ORCHESTRATOR_SYMBOL, separateBackground: false };
+  const tasks =
+    canReadTasks && !isGlobalOrchestratorThreadId(threadId)
+      ? {
+          tasksAction: {
+            icon: "checklist" as const,
+            separateBackground: false,
+            accessibilityLabel: gt`Project tasks`,
+            onPress: () =>
+              navigation.navigate("ProjectTasks", {
+                environmentId,
+                projectId: owner?.projectId ?? thread.projectId,
+              }),
+          },
+        }
+      : {};
   if (isOrchestratorThreadId(threadId)) {
+    const global = isGlobalOrchestratorThreadId(threadId);
     return {
-      title: project?.title ?? thread.title,
-      subtitle: gt`Orchestrator`,
-      pullRequestsAction: {
-        icon: PullRequestGlyph.pullRequest,
-        separateBackground: false,
-        accessibilityLabel: gt`Project pull requests`,
-        onPress: () => navigation.navigate("ProjectPullRequests", { environmentId, threadId }),
-      },
+      ...tasks,
+      title: global ? gt`Global orchestrator` : (project?.title ?? thread.title),
+      subtitle: global ? gt`All projects` : gt`Orchestrator`,
+      ...(!global
+        ? {
+            pullRequestsAction: {
+              icon: PullRequestGlyph.pullRequest,
+              separateBackground: false,
+              accessibilityLabel: gt`Project pull requests`,
+              onPress: () =>
+                navigation.navigate("ProjectPullRequests", { environmentId, threadId }),
+            },
+          }
+        : {}),
       ...(thread.archivedAt === null
         ? {
             action: {
@@ -212,22 +259,39 @@ export function useOrchestratorHeaderControls(
         : {}),
     };
   }
-  if (owner === null && !hasOrchestrator(project)) return {};
+  const showProject = owner !== null || hasOrchestrator(project);
+  if (!showProject && !globalHost) return tasks;
   return {
+    ...tasks,
     menu: {
       ...shared,
       title: gt`Orchestrator`,
       items: [
-        {
-          id: "orchestrator-open",
-          title: gt`Open orchestrator`,
-          icon: "bubble.left",
-          onPress: () =>
-            void openOrchestrator(
-              { environmentId, projectId: owner?.projectId ?? thread.projectId },
-              owner?.threadId,
-            ),
-        },
+        ...(showProject
+          ? [
+              {
+                id: "orchestrator-open",
+                title: gt`Open orchestrator`,
+                icon: "bubble.left",
+                onPress: () =>
+                  void openOrchestrator(
+                    { environmentId, projectId: owner?.projectId ?? thread.projectId },
+                    owner?.threadId,
+                  ),
+              },
+            ]
+          : []),
+        ...(globalHost
+          ? [
+              {
+                id: "global-orchestrator-open",
+                title: gt`Global orchestrator`,
+                icon: "globe",
+                onPress: () =>
+                  void openOrchestrator({ environmentId, projectId: globalHost.id }, null, true),
+              },
+            ]
+          : []),
         ...(toggle === null
           ? []
           : [

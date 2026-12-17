@@ -8,9 +8,61 @@ import {
 } from "./baseSchemas.ts";
 
 const ORCHESTRATOR_THREAD_PREFIX = "orchestrator:";
+const GLOBAL_ORCHESTRATOR_PREFIX = "orchestrator:global:";
 export const makeOrchestratorThreadId = (id: string) =>
   ThreadId.make(`${ORCHESTRATOR_THREAD_PREFIX}${id}`);
 export const isOrchestratorThreadId = (id: string) => id.startsWith(ORCHESTRATOR_THREAD_PREFIX);
+export const isGlobalOrchestratorThreadId = (id: string) =>
+  id.startsWith(GLOBAL_ORCHESTRATOR_PREFIX);
+
+export const DeliveryStage = Schema.Literals([
+  "implemented",
+  "verified",
+  "merged",
+  "released",
+  "installed",
+  "confirmed",
+]);
+export type DeliveryStage = typeof DeliveryStage.Type;
+
+const TaskDetail = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
+export const OrchestratorTaskPlan = Schema.Struct({
+  outcome: DeliveryStage,
+  nextAction: TaskDetail,
+  target: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  dependsOn: Schema.optionalKey(Schema.Array(ThreadId).check(Schema.isMaxLength(12))),
+  waitFor: Schema.optionalKey(
+    Schema.Literals(["external", "approval", "review", "release", "install"]),
+  ),
+  instructions: Schema.optionalKey(TaskDetail),
+});
+export type OrchestratorTaskPlan = typeof OrchestratorTaskPlan.Type;
+
+export const OrchestratorEvidence = Schema.Struct({
+  stage: DeliveryStage,
+  detail: TaskDetail,
+  target: OrchestratorTaskPlan.fields.target,
+});
+export type OrchestratorEvidence = typeof OrchestratorEvidence.Type;
+
+/** One live assignment per agent. Its existing membership is the only source of ownership. */
+export const OrchestratorTask = Schema.Struct({
+  ...OrchestratorTaskPlan.fields,
+  evidence: Schema.Array(Schema.Struct({ ...OrchestratorEvidence.fields, at: IsoDateTime })),
+  observedLinks: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Older links can merge after reassignment. Only fresh evidence can reclaim them. */
+  priorDelivery: Schema.optionalKey(
+    Schema.Struct({
+      stage: Schema.NullOr(Schema.Literals(["done", "released"])),
+      links: Schema.Array(Schema.String),
+    }),
+  ),
+  missingDependency: Schema.optionalKey(ThreadId),
+  attempts: NonNegativeInt,
+  updatedAt: IsoDateTime,
+});
+export type OrchestratorTask = typeof OrchestratorTask.Type;
+export const ORCHESTRATOR_RECOVERY_LIMIT = 2;
 
 /** An ordinary chat that works for an orchestrator. A chat belongs to one orchestrator at most. */
 export const OrchestratorAgent = Schema.Struct({
@@ -19,6 +71,7 @@ export const OrchestratorAgent = Schema.Struct({
   title: Schema.String,
   addedBy: Schema.Literals(["orchestrator", "user"]),
   settled: Schema.Boolean,
+  task: Schema.optionalKey(OrchestratorTask),
 });
 export type OrchestratorAgent = typeof OrchestratorAgent.Type;
 
@@ -28,11 +81,12 @@ export const OrchestratorAgentLimit = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: ORCHESTRATOR_MAX_AGENT_LIMIT }),
 );
 
-/** An agent the orchestrator launched while its limit was reached. It has no chat until it starts. */
+/** An agent waiting on a prerequisite, approval or free slot. It has no chat until it starts. */
 export const OrchestratorQueuedAgent = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
   queuedAt: IsoDateTime,
+  task: Schema.optionalKey(OrchestratorTask),
 });
 export type OrchestratorQueuedAgent = typeof OrchestratorQueuedAgent.Type;
 
@@ -50,7 +104,7 @@ export const Orchestrator = Schema.Struct({
   contextUpdatedAt: Schema.NullOr(IsoDateTime),
   /** How many of its agents may work at once. Absent from servers without a queue. */
   agentLimit: Schema.optional(OrchestratorAgentLimit),
-  /** Launches waiting for one of those agents to finish, oldest first. */
+  /** Launches waiting to start, oldest first. */
   queue: Schema.optional(Schema.Array(OrchestratorQueuedAgent)),
   /** The soonest run of an enabled scheduled task bound to its chat. Absent when none is due. */
   nextWakeAt: Schema.optional(IsoDateTime),
@@ -58,12 +112,136 @@ export const Orchestrator = Schema.Struct({
 export type Orchestrator = typeof Orchestrator.Type;
 
 /** One per project at most. */
-export const OrchestratorList = Schema.Struct({ orchestrators: Schema.Array(Orchestrator) });
+export const OrchestratorList = Schema.Struct({
+  orchestrators: Schema.Array(Orchestrator),
+  /** Absent on older servers. The project hosts the chat, without owning its scope. */
+  global: Schema.optionalKey(Schema.NullOr(Orchestrator)),
+});
 export type OrchestratorList = typeof OrchestratorList.Type;
 
 /** Opens the project's orchestrator, creating the chat the first time. Starts no turn. */
-export const OrchestratorOpenInput = Schema.Struct({ projectId: ProjectId });
+export const OrchestratorOpenInput = Schema.Struct({
+  projectId: ProjectId,
+  global: Schema.optionalKey(Schema.Boolean),
+});
 export const OrchestratorOpenResult = Schema.Struct({ threadId: ThreadId });
+
+export const OrchestratorHistoryInput = Schema.Struct({
+  orchestratorThreadId: ThreadId,
+  query: Schema.String.check(Schema.isMaxLength(256)),
+  offset: NonNegativeInt,
+});
+export type OrchestratorHistoryInput = typeof OrchestratorHistoryInput.Type;
+export const OrchestratorHistoryItem = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  title: Schema.String,
+  archived: Schema.optionalKey(Schema.Boolean),
+  updatedAt: IsoDateTime,
+  task: Schema.optionalKey(OrchestratorTask),
+});
+export type OrchestratorHistoryItem = typeof OrchestratorHistoryItem.Type;
+export const OrchestratorHistory = Schema.Struct({
+  items: Schema.Array(OrchestratorHistoryItem),
+  nextOffset: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorHistory = typeof OrchestratorHistory.Type;
+
+export const ProjectTaskState = Schema.Literals([
+  "queued",
+  "working",
+  "waiting",
+  "needs-you",
+  "blocked",
+  "ready",
+  "complete",
+  "stopped",
+  "archived",
+  "snoozed",
+]);
+export type ProjectTaskState = typeof ProjectTaskState.Type;
+export const ProjectTaskCursor = Schema.Struct({ updatedAt: IsoDateTime, threadId: ThreadId });
+export type ProjectTaskCursor = typeof ProjectTaskCursor.Type;
+export const ProjectTasksInput = Schema.Struct({
+  projectId: ProjectId,
+  query: OrchestratorHistoryInput.fields.query,
+  state: Schema.optionalKey(ProjectTaskState),
+  cursor: Schema.optionalKey(ProjectTaskCursor),
+});
+export type ProjectTasksInput = typeof ProjectTasksInput.Type;
+
+export const ProjectTask = Schema.Struct({
+  ...OrchestratorHistoryItem.fields,
+  ownerThreadId: ThreadId,
+  ownerTitle: Schema.optionalKey(Schema.String),
+  /** This agent has no chat yet. Open its owner instead. */
+  queuedLaunch: Schema.optionalKey(Schema.Literal(true)),
+  userStarted: Schema.optionalKey(Schema.Literal(true)),
+  state: ProjectTaskState,
+  stage: Schema.optionalKey(Schema.String),
+  stageLabel: Schema.optionalKey(Schema.String),
+  delivery: Schema.optionalKey(DeliveryStage),
+  reason: Schema.optionalKey(
+    Schema.Literals([
+      "checks",
+      "review",
+      "release",
+      "install",
+      "approval",
+      "external",
+      "dependencies",
+      "dependency-missing",
+      "usage-reset",
+      "provider",
+      "recovery",
+      "failed",
+      "agents",
+      "merge",
+      "workflow",
+      "turn-ended",
+      "held",
+      "changes-requested",
+      "conflicts",
+      "rebase",
+      "checks-failed",
+      "question",
+      "plan",
+      "guest",
+      "draft",
+    ]),
+  ),
+  snoozedUntil: Schema.optionalKey(IsoDateTime),
+});
+export type ProjectTask = typeof ProjectTask.Type;
+export const ProjectTaskPage = Schema.Struct({
+  items: Schema.Array(ProjectTask),
+  nextCursor: Schema.NullOr(ProjectTaskCursor),
+});
+export type ProjectTaskPage = typeof ProjectTaskPage.Type;
+
+export const OrchestratorWorkPage = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      ...OrchestratorHistoryItem.fields,
+      project: Schema.String,
+      ownerThreadId: ThreadId,
+      state: Schema.Union([ProjectTaskState, Schema.Literal("idle")]),
+      nextAction: Schema.String,
+      stage: Schema.optionalKey(Schema.String),
+      pullRequests: Schema.Array(
+        Schema.Struct({
+          url: Schema.String,
+          state: Schema.String,
+          checks: Schema.optionalKey(Schema.String),
+          review: Schema.optionalKey(Schema.String),
+          mergedAt: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  nextOffset: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorWorkPage = typeof OrchestratorWorkPage.Type;
 
 /** Where a project stands, written from all of its chats. Kept current only while someone looks. */
 export const OrchestratorBriefInput = Schema.Struct({ projectId: ProjectId });
@@ -83,6 +261,8 @@ export type OrchestratorBrief = typeof OrchestratorBrief.Type;
 export const OrchestratorSetAgentInput = Schema.Struct({
   threadId: ThreadId,
   orchestratorThreadId: Schema.NullOr(ThreadId),
+  /** A cancellation must not detach a worker that started while the user was deciding. */
+  queuedOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestratorSetAgentInput = typeof OrchestratorSetAgentInput.Type;
 

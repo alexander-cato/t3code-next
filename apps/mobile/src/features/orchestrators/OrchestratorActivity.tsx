@@ -1,9 +1,9 @@
 import {
   chatTaskStage,
-  orchestratorChatStatusLabel,
+  orchestratorWorkLabel,
   taskStageAccessibleLabel,
   taskStageCompactLabel,
-  type orchestratorProjectActivityPreview,
+  type OrchestratorWorkItem,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useMessages } from "gt-react-native";
@@ -16,27 +16,25 @@ import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { OrchestratorOwnershipMark, useOrchestratorOwnershipLabel } from "./OrchestratorOwnership";
 import { useTaskStagesOf } from "./taskStages";
 
-type Activity = ReturnType<typeof orchestratorProjectActivityPreview>["entries"];
-
 export function OrchestratorActivity({
   environmentId,
   entries,
 }: {
   readonly environmentId: ScopedThreadRef["environmentId"];
-  readonly entries: Activity;
+  readonly entries: readonly OrchestratorWorkItem[];
 }) {
   const openThread = useOpenLinkedThread();
   const stagesOf = useTaskStagesOf(environmentId);
   return (
     <View className="border-t border-border">
-      {entries.map(({ chat, status }) => (
+      {entries.map((item) => (
         <ActivityLink
-          key={chat.id}
-          thread={{ environmentId, threadId: chat.id }}
-          title={chat.title}
-          stage={chatTaskStage(chat, stagesOf(chat.projectId))}
-          status={status}
-          onPress={() => openThread({ environmentId, threadId: chat.id })}
+          key={item.chat.id}
+          thread={{ environmentId, threadId: item.chat.id }}
+          title={item.chat.title}
+          stage={chatTaskStage(item.chat, stagesOf(item.chat.projectId))}
+          item={item}
+          onPress={() => openThread({ environmentId, threadId: item.chat.id })}
         />
       ))}
     </View>
@@ -47,19 +45,19 @@ function ActivityLink({
   thread,
   title,
   stage,
-  status,
+  item,
   onPress,
 }: {
   readonly thread: ScopedThreadRef;
   readonly title: string;
   readonly stage: ReturnType<typeof chatTaskStage>;
-  readonly status: Activity[number]["status"];
+  readonly item: OrchestratorWorkItem;
   readonly onPress: () => void;
 }) {
   const messages = useMessages();
   const owner = useOrchestratorOwnedThreadTitle(thread);
   const ownership = useOrchestratorOwnershipLabel(owner);
-  const phase = orchestratorChatStatusLabel(status, messages);
+  const phase = orchestratorWorkLabel(item, messages);
   // Only chats that work for an orchestrator move through stages.
   const shownStage = useOrchestratorOwner(thread) === null ? null : stage;
   return (

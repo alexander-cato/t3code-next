@@ -98,6 +98,7 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
                             {
                               ref: scopeThreadRef(environmentId, entry.threadId),
                               orchestratorThreadId: null,
+                              queuedOnly: true,
                             },
                           ])
                         }
@@ -111,9 +112,6 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
               </li>
             ))}
           </ul>
-          <p className="px-1 text-2xs text-muted-foreground">
-            <T>Each starts when a working agent finishes.</T>
-          </p>
         </div>
       ) : null}
     </section>
