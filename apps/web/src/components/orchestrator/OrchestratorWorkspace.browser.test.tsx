@@ -23,6 +23,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   RunId,
+  RuntimeRequestId,
   type ScopedThreadRef,
   ThreadId,
   TurnItemId,
@@ -30,7 +31,7 @@ import {
 import { useSyncExternalStore } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import {
   selectActiveRightPanel,
@@ -49,6 +50,8 @@ import { OrchestratorComposerActivity } from "./OrchestratorComposerActivity";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { NextActions } from "./NextActions";
 import { OrchestratorStanding } from "./OrchestratorStanding";
 import { ThreadOrchestratorButton } from "./ThreadOrchestratorButton";
 
@@ -89,6 +92,8 @@ const mockState = vi.hoisted(() => ({
   fileError: null as string | null,
   refreshFile: vi.fn(),
   writeFileMock: vi.fn(),
+  respond: vi.fn(),
+  dismiss: vi.fn(),
   setOrchestratorAgentsMock: vi.fn(),
   setOrchestratorAgentLimitMock: vi.fn(),
   settleThreadMock: vi.fn(),
@@ -239,7 +244,12 @@ vi.mock("../../state/session", async (importOriginal) => ({
 vi.mock("../../lib/openPullRequestLink", () => ({ useOpenPrLink: () => () => false }));
 
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mockState.writeFileMock,
+  useAtomCommand: (command: unknown) =>
+    command === threadEnvironment.respondToUserInput
+      ? mockState.respond
+      : command === threadEnvironment.dismissUserInput
+        ? mockState.dismiss
+        : mockState.writeFileMock,
 }));
 
 vi.mock("../../orchestratorActions", () => ({
@@ -310,6 +320,8 @@ function setup() {
   mockState.canSetAgent = true;
   mockState.canOperate = true;
   mockState.owner = null;
+  mockState.respond.mockReset();
+  mockState.dismiss.mockReset();
   mockState.writeFileMock = vi.fn().mockResolvedValue(AsyncResult.success({ version: "v2" }));
   mockState.setOrchestratorAgentsMock = vi.fn().mockResolvedValue(undefined);
   mockState.settleThreadMock = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
@@ -405,6 +417,25 @@ function seedProjectChats() {
   return { waitingAgent, idleAgent, otherProjectChat, owner };
 }
 
+function decisionRequests() {
+  return ["Release now?", "Update notes?"].map((question) => ({
+    requestId: RuntimeRequestId.make(question),
+    createdAt: "2026-12-08T14:30:00.000Z",
+    questions: [
+      {
+        id: "choice",
+        header: "Release",
+        question,
+        multiSelect: false,
+        options: [{ label: "Wait", description: "Check again later" }],
+      },
+    ],
+    responseCapability: "live" as const,
+    dismissible: true,
+    decisionCard: { recommended: "Wait" },
+  }));
+}
+
 describe("OrchestratorWorkspace", () => {
   it.each([false, true])(
     "reveals a plan in its desktop window (via panel: %s)",
@@ -475,6 +506,160 @@ describe("OrchestratorWorkspace", () => {
       }
     },
   );
+
+  it("shows one inline decision at a time without counting it again or losing its draft", async () => {
+    setup();
+    mockState.quietShell = {
+      ...mockState.quietShell!,
+      hasPendingUserInput: true,
+      pendingDecisionCount: 2,
+    };
+    const decisions = decisionRequests();
+    const pending = Atom.make({ approvals: [], userInputs: decisions });
+    using _pending = vi
+      .spyOn(environmentThreadDetails, "pendingRequestsAtom")
+      .mockReturnValue(pending);
+    const view = () => (
+      <AppAtomRegistryProvider>
+        <NextActions threadRef={orchestratorRef} />
+        <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />
+      </AppAtomRegistryProvider>
+    );
+    await using screen = await render(view());
+    await expect
+      .element(screen.getByRole("button", { name: /needs? you/i }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("heading", { name: "Release now?" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("heading", { name: "Update notes?" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Other…" }));
+    await userEvent.fill(screen.getByRole("textbox"), "After review");
+    await userEvent.click(screen.getByRole("button", { name: "Next question" }));
+    await expect.element(screen.getByRole("heading", { name: "Update notes?" })).toBeVisible();
+    await expect.element(screen.getByRole("textbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Previous question" }));
+    await expect.element(screen.getByRole("textbox")).toHaveValue("After review");
+    const pager = screen.getByRole("button", { name: "Previous question" });
+    pager.element().focus();
+    await act(() =>
+      appAtomRegistry.set(pending, { approvals: [], userInputs: decisions.slice(0, 1) }),
+    );
+    await expect.element(pager).not.toBeInTheDocument();
+    mockState.quietShell = { ...mockState.quietShell!, pendingDecisionCount: 1 };
+    await screen.rerender(view());
+    await expect.element(screen.getByRole("button", { name: /Wait .*recommended/i })).toHaveFocus();
+    await expect.element(screen.getByRole("textbox")).toHaveValue("After review");
+    const { owner, waitingAgent } = seedProjectChats();
+    await screen.rerender(view());
+    await expect.element(screen.getByRole("button", { name: "1 chat needs you" })).toBeVisible();
+
+    const global = { ...owner, threadId: ThreadId.make("orchestrator:global:1"), agents: [] };
+    mockState.arrangement = arrangeOrchestrators([
+      [environmentId, { orchestrators: [owner], global }],
+    ]);
+    await screen.rerender(view());
+    await expect.element(screen.getByRole("button", { name: "1 chat needs you" })).toBeVisible();
+    mockState.quietShell = { ...mockState.quietShell!, hasPendingApprovals: true };
+    mockState.shells = [mockState.quietShell, waitingAgent];
+    await screen.rerender(view());
+    await userEvent.click(screen.getByRole("button", { name: "2 chats need you" }));
+    await expect
+      .element(page.getByRole("button", { name: "Open approval in Server orchestrator" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: `Open question in ${waitingAgent.title}` }))
+      .toBeVisible();
+  });
+
+  it("submits decisions once and respects focus through retries and delayed removal", async () => {
+    setup();
+    const decisions = decisionRequests();
+    const pending = Atom.make({ approvals: [], userInputs: decisions });
+    using _pending = vi
+      .spyOn(environmentThreadDetails, "pendingRequestsAtom")
+      .mockReturnValue(pending);
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <div data-chat-composer-overlay>
+          <NextActions threadRef={orchestratorRef} />
+          <div contentEditable data-testid="composer-editor" role="textbox" aria-label="Draft" />
+        </div>
+      </AppAtomRegistryProvider>,
+    );
+    const choice = screen.getByRole("button", { name: /Wait .*recommended/i });
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    const answer = Promise.withResolvers<AsyncResult.AsyncResult<void, Error>>();
+    mockState.respond.mockReturnValueOnce(answer.promise);
+    choice.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(choice).toHaveAttribute("aria-disabled", "true");
+    await expect.element(choice).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(mockState.respond).toHaveBeenCalledTimes(1);
+    expect(mockState.respond).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: orchestratorThreadId,
+        requestId: "Release now?",
+        answers: { choice: "Wait" },
+      },
+    });
+    await act(async () => answer.resolve(AsyncResult.fail(new Error("Retry"))));
+    await expect.element(choice).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: "Other…" }));
+    const custom = screen.getByRole("textbox", { name: "Custom answer" });
+    await userEvent.fill(custom, "After review");
+    const submit = screen.getByRole("button", { name: "Send answer" });
+    const retry = Promise.withResolvers<AsyncResult.AsyncResult<void, Error>>();
+    mockState.respond.mockReturnValueOnce(retry.promise);
+    submit.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(submit).toHaveAttribute("aria-disabled", "true");
+    await expect.element(submit).toHaveFocus();
+    draft.element().focus();
+    await act(async () => retry.resolve(AsyncResult.fail(new Error("Retry"))));
+    await expect.element(draft).toHaveFocus();
+    await expect.element(submit).toBeEnabled();
+    await expect.element(custom).toHaveValue("After review");
+
+    mockState.respond.mockResolvedValueOnce(AsyncResult.success(undefined));
+    submit.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(submit).toHaveFocus();
+    expect(mockState.respond).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        threadId: orchestratorThreadId,
+        requestId: "Release now?",
+        answers: { choice: "After review" },
+      },
+    });
+    await act(() =>
+      appAtomRegistry.set(pending, { approvals: [], userInputs: decisions.slice(1) }),
+    );
+    await expect.element(choice).toHaveFocus();
+    await expect.element(screen.getByRole("heading", { name: "Update notes?" })).toBeVisible();
+
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    const removal = Promise.withResolvers<AsyncResult.AsyncResult<void>>();
+    mockState.dismiss.mockReturnValueOnce(removal.promise);
+    dismiss.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dismiss).toHaveAttribute("aria-disabled", "true");
+    await expect.element(dismiss).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(mockState.dismiss).toHaveBeenCalledTimes(1);
+    await act(async () => removal.resolve(AsyncResult.success(undefined)));
+    expect(mockState.respond).toHaveBeenCalledTimes(3);
+    expect(mockState.dismiss).toHaveBeenCalledWith({
+      environmentId,
+      input: { threadId: orchestratorThreadId, requestId: "Update notes?" },
+    });
+    await act(() => appAtomRegistry.set(pending, { approvals: [], userInputs: [] }));
+    await expect.element(draft).toHaveFocus();
+  });
 
   it("switches composer activity without hiding requests and preserves worker and Hub navigation", async () => {
     setup();
@@ -684,7 +869,7 @@ describe("OrchestratorWorkspace", () => {
     ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
     const overflowWorkers = [
       active,
-      ...[2, 3, 4].map((n) => ({
+      ...[2, 3, 4, 5, 6].map((n) => ({
         ...active,
         id: ThreadId.make(`worker-${n}`),
         title: `Worker ${n}`,
@@ -692,11 +877,14 @@ describe("OrchestratorWorkspace", () => {
     ];
     setWorking(overflowWorkers);
     await screen.rerender(workspace());
-    await expect
-      .element(screen.getByRole("button", { name: /^Worker 4\b/ }))
-      .not.toBeInTheDocument();
-    const more = screen.getByRole("button", { name: "Show 1 more" });
-    more.element().focus();
+    const activity = screen.getByRole("list", { name: "Project activity" });
+    const list = activity.element();
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    await expect.element(screen.getByRole("button", { name: "Agents 6" })).toBeVisible();
+    worker.element().focus();
+    for (let i = 2; i <= 6; i++) await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: /^Worker 6\b/ })).toHaveFocus();
+    expect(list.scrollTop).toBeGreaterThan(0);
     setWorking(overflowWorkers.slice(0, 3));
     await screen.rerender(workspace());
     await expect.element(screen.getByRole("button", { name: "Agents 3" })).toHaveFocus();
@@ -706,10 +894,6 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(screen.getByRole("button", { name: "Agents 2" })).toHaveFocus();
     setWorking(overflowWorkers);
     await screen.rerender(workspace());
-    await userEvent.click(more);
-    const { viewByThreadKey, filterByThreadKey } = useOrchestratorPanelStore.getState();
-    expect(viewByThreadKey[threadKey(orchestratorRef)]).toBe("chats");
-    expect(filterByThreadKey[threadKey(orchestratorRef)]).toBe("all");
     await act(() => appAtomRegistry.set(listedOrchestrator, false));
     await screen.rerender(workspace(false));
     prPill.element().focus();

@@ -19,9 +19,15 @@ Open **Work** in the global or project orchestrator to see what needs attention.
 - **Ready** includes changes awaiting review, release or installation.
 - **History** searches past work. Recently delivered items highlight outcomes with evidence.
 
-Choose **Show summary** to get a short project summary with links to the chats it mentions. Summaries start collapsed. Expanding a summary lets your text generation model write it and refresh it as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
+### Web and desktop
 
-The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation. Open **Chats** to manage agents and their queue.
+Project summaries start collapsed. Choose **Summary** (the chevron beside **Hub** on narrow screens) to see a project summary with links to the chats it mentions. While it’s expanded, your text generation model refreshes the summary as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
+
+Answer the orchestrator’s questions above the message box. Use the arrows to switch questions without losing a draft. **Needs you** lists other requests, including approvals and questions from agents. Open a chat from that list to respond.
+
+Even when the orchestrator is idle, **Agents** above the message box shows work in progress, including pending CI checks. Scroll through the list to open any active chat. Open **Chats** in the project panel to manage agents and their queue.
+
+The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation.
 
 ## Direct the work
 

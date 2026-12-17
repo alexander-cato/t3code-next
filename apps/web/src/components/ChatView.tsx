@@ -4343,11 +4343,12 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
-            {activeThreadRef && isServerThread ? (
-              <NextActions threadRef={activeThreadRef} previousVisit={readWindow.since} />
-            ) : null}
             {isOrchestratorChat && activeThreadRef && activeProjectRef ? (
-              <OrchestratorStanding threadRef={activeThreadRef} projectRef={activeProjectRef} />
+              <OrchestratorStanding
+                threadRef={activeThreadRef}
+                projectRef={activeProjectRef}
+                previousVisit={readWindow.since}
+              />
             ) : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
@@ -4588,6 +4589,9 @@ export default function ChatView(props: ChatViewProps) {
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
                         >
+                          {activeThreadRef && isServerThread ? (
+                            <NextActions key={routeThreadKey} threadRef={activeThreadRef} />
+                          ) : null}
                           <div className="relative z-10">
                             {showProviderSubagentBar ? (
                               <ProviderSubagentBar

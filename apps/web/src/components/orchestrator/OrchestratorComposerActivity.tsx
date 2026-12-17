@@ -7,7 +7,6 @@ import {
   orchestratorHubHost,
   orchestratorProjectActivityHostLabel,
   orchestratorProjectActivityLabel,
-  orchestratorProjectActivityOverflowLabel,
   orchestratorProjectActivityPreview,
   orchestratorWorkGroups,
   projectStandingKey,
@@ -21,7 +20,6 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 import { HourglassIcon, NetworkIcon, RadioIcon } from "lucide-react";
 
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useQuietThreadShell } from "../../state/entities";
 import {
   orchestratorEnvironment,
@@ -30,17 +28,11 @@ import {
 } from "../../state/orchestrators";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
-import {
-  ComposerActivity,
-  restoreComposerActivityFocusOnRemoval,
-  type ComposerActivityItem,
-} from "../chat/ComposerActivity";
+import { ComposerActivity, type ComposerActivityItem } from "../chat/ComposerActivity";
 import { useComposerPullRequests } from "../chat/ComposerPullRequests";
 import type { ThreadNowItem } from "../chat/ThreadNow";
-import { InlineButton } from "../ui/button";
 import { OrchestratorActivity } from "./OrchestratorActivity";
 import { OrchestratorSubscriptionList, useOrchestratorListening } from "./OrchestratorListening";
-import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
 export function OrchestratorComposerActivity({
   threadRef,
@@ -75,7 +67,7 @@ export function OrchestratorComposerActivity({
     : chats.working;
   const preview =
     listed && shellStatus === "live"
-      ? orchestratorProjectActivityPreview(working, threadRef.threadId, 3)
+      ? orchestratorProjectActivityPreview(working, threadRef.threadId, working.length)
       : null;
   const hostStatus = preview?.host ? orchestratorChatStatus(preview.host) : null;
   const hostLabel = preview?.host
@@ -101,7 +93,7 @@ export function OrchestratorComposerActivity({
   );
   const entries: ComposerActivityItem[] = [];
   if (preview && (preview.entries.length > 0 || hostStatus?.phase === "agent-wait")) {
-    const count = preview.entries.length + preview.remaining;
+    const count = preview.entries.length;
     entries.push({
       id: "agents",
       label: gt`Agents`,
@@ -109,18 +101,6 @@ export function OrchestratorComposerActivity({
       icon: working.some(isChatRunning) ? <NetworkIcon /> : <HourglassIcon />,
       title: count > 0 ? orchestratorHubChatCount("working", count, messages) : hostLabel,
       summary: count > 0 && !hostHasPullRequestGate ? ownLabel : undefined,
-      actions:
-        preview.remaining > 0 ? (
-          <InlineButton
-            ref={restoreComposerActivityFocusOnRemoval}
-            onClick={() => {
-              useOrchestratorPanelStore.getState().showAllChats(threadRef);
-              useRightPanelStore.getState().open(threadRef, "hub");
-            }}
-          >
-            {orchestratorProjectActivityOverflowLabel(preview.remaining, messages)}
-          </InlineButton>
-        ) : null,
       details:
         count > 0 ? <OrchestratorActivity hostRef={threadRef} entries={preview.entries} /> : null,
     });
@@ -138,6 +118,7 @@ export function OrchestratorComposerActivity({
   }
   return (
     <ComposerActivity
+      compact
       items={entries}
       goal={goal}
       // Every project's progress would talk over the conversation; the global Hub holds it.
