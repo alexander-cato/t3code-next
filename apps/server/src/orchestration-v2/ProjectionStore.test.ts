@@ -12589,11 +12589,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )).map((row) => row.detail);
         assert.isTrue(
           plan.some((detail) =>
-            detail.includes(
-              "SCAN t USING COVERING INDEX orchestration_v2_projection_threads_active_shell_idx",
+            /SCAN t USING (?:COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/.test(
+              detail,
             ),
           ),
-          `Expected covering scan on threads in awareness catch-up query, got: ${plan.join(" | ")}`,
+          `Expected active shell index scan on threads in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.isTrue(
+          plan.some((detail) => detail.includes("SEARCH pr_thread USING INDEX")),
+          `Expected deferred pullRequests lookup on pr_thread in awareness catch-up query, got: ${plan.join(" | ")}`,
         );
         assert.isTrue(
           plan.some((detail) =>
