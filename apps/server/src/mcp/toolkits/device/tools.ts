@@ -56,7 +56,7 @@ export const ResourceToolkit = Toolkit.make(ResourceTool);
 
 const DeviceListTool = Tool.make("device_list", {
   description:
-    "Discover iOS simulators, Android emulators, macOS VMs and open sessions before device_open. Lists host and guest capabilities, VM owners, Lume inventory and the two-guest limit.",
+    "List iOS simulators, Android emulators, macOS VMs, hosts, owners and Lume slots before device_open.",
   // An empty struct serializes as `anyOf [object, array]`, which some
   // providers reject and then drop every tool on the server with it.
   parameters: Schema.Struct({
@@ -77,7 +77,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator, emulator or VM in this thread's Device panel, booting if needed. Use hostId and deviceId or virtualMachine from device_list. Returns the pinned agent-device command or VM controls and build capabilities. Build, test and drive macOS apps in a VM to leave the host Mac free.",
+    "Open hostId + deviceId or virtualMachine from device_list here. Boots if needed. Returns pinned agent-device or VM controls. Build, test and drive macOS apps in a VM to keep the host free.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
@@ -103,7 +103,7 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,
-  dependencies,
+  dependencies: [...dependencies, Resources.OrchestratorResources],
 })
   .annotate(Tool.Title, "Screenshot device")
   .annotate(Tool.Readonly, true)
@@ -114,7 +114,7 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
 
 const DeviceCloseTool = Tool.make("device_close", {
   description:
-    "Remove from this thread's Device panel. Never suspend a VM another thread has open.",
+    "Close here. shutdown=true stops devices or suspends unshared VMs. For 24h cleanup, finish jobs and name the temporary virtualMachine with shutdown=true.",
   parameters: DeviceToolCloseInput,
   success: Schema.Record(Schema.String, Schema.Never),
   failure: DeviceToolFailure,

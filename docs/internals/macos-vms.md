@@ -35,8 +35,10 @@ only the VMs it created, while Apple's limit of two running macOS guests counts
 every VM on the Mac, so the slot holders are visible only there. The same list
 names them when a start fails at the limit.
 
-Legacy `vm_create` inputs still use `cua sandbox fork` for a stopped VM Cua
-manages. Cua can list a suspended guest as stopped. For imported Lume images
+The agent path supplies the caller's thread ID. Older clients without that
+field continue to create retained VMs. A native Cua guest with saved memory
+can still be forked as a retained copy. Temporary copies need a cold source.
+Cua can list a suspended guest as stopped. For imported Lume images
 and their descendants, check Lume for saved memory before copying. A fork
 can resume a NAT guest behind a new Cua gateway with no route to its guest
 service. Use a fully shut down base instead. The Device panel uses a cold Lume clone for both a one-off copy and a
@@ -52,13 +54,20 @@ template, clone and cleanup actions when it can verify the disk in the standard
 requires the standard home to be the only configured store. It uses Lume's
 Foundation path expansion to verify the store and passes that path to new Lume
 clone and delete operations and re-reads inventory before applying an action.
-Automatic cleanup applies to discovered VMs. Cua deletes its registered VMs
-by name through its own daemon, so T3 blocks managed deletion while that name
-has a saved template designation. Lume
-does not expose an atomic compare-and-delete API or outside workflow ownership,
-so users should opt in only guests they have retired from other tools. T3 skips
-guests with saved memory, current sessions, or recent disk and directory
-activity. Its cleanup grace period starts again on server restart.
+Discovered VMs require per-disk opt-in and a cold shutdown. A new disposable
+copy also needs a matching Cua registration, owner thread and disk. Cua removes
+a registered guest by name. A missing registration must never turn that
+schedule into permission to delete a discovery through Lume. Store the expiry
+inside the owner record so an older server that ignores it sees no deadline.
+
+Only the exact idle state observed at creation or release is eligible. An
+ordinary suspension can hold unfinished work. A named owner release records
+the stopped guest's file metadata after suspension. Opening invalidates that
+snapshot before resume. Background job IDs are recorded before dispatch and
+cleared only on a confirmed exit. A lost reply or job therefore blocks cleanup
+even across restarts. Keep cancels the schedule. The idle grace period also
+starts again on restart. Lume has no atomic compare-and-delete operation or
+outside workflow ownership, so keep a copy before using it outside CCode.
 
 ### macOS 27 guests
 
@@ -107,7 +116,8 @@ files that make the clone a Cua sandbox, the same files Cua writes for its own:
   publishes its service; without it Cua runs commands over SSH and refuses
   `--cwd` and `--timeout`.
 
-The record is written last, and a failed write removes the clone and its folder.
+The record is written last. On a failed write, keep the unverified disk for
+manual review instead of deleting a potentially unrelated guest by name.
 These are Cua's private formats, checked against Cua 0.24.1, so a Cua update
 that changes them breaks this path at `device_open` and nothing else.
 `cua sandbox rm` deletes the clone, its folder, and its record.

@@ -318,6 +318,7 @@ const toolError = (error: DeviceError | DeviceToolUnavailableError | VirtualMach
 const virtualMachineQuickStart = (
   guest: VirtualMachineGuest | null | undefined,
   otherThreads: number,
+  temporaryName?: string,
 ) =>
   [
     "The user is watching this macOS VM in the Device panel. Everything runs inside the guest, not on the host Mac. Build, test and launch the app under test here, not on the host.",
@@ -339,8 +340,10 @@ const virtualMachineQuickStart = (
       ? "SIP is off, so grant an app Accessibility, Screen Recording or Input Monitoring by adding rows to /Library/Application Support/com.apple.TCC/TCC.db with sudo sqlite3, using the app's code requirement from codesign -dr -."
       : "Grant an app Accessibility or Screen Recording through System Settings with vm_control.",
     otherThreads > 0
-      ? `${otherThreads} other thread${otherThreads === 1 ? " has" : "s have"} this VM open. device_close with shutdown: true suspends it for all of them, so close without shutdown.`
-      : "device_close releases this thread's session and leaves the VM running. shutdown: true suspends it for every thread and the user.",
+      ? `${otherThreads} other thread${otherThreads === 1 ? " has" : "s have"} this VM open. Use device_close without shutdown.`
+      : temporaryName
+        ? `Temporary VM. Export results and confirm jobs finished with vm_job. Then call device_close with virtualMachine: "${temporaryName}", shutdown: true to suspend and allow cleanup after 24 hours. Close-all preserves it. Keep VM in Devices cancels cleanup.`
+        : "device_close leaves the VM running. shutdown: true suspends it.",
     "Replay drags, shortcuts and animations before reporting them verified.",
   ].join("\n");
 
@@ -395,7 +398,10 @@ const vmScreenshot = Effect.fn("handlers.vmScreenshot")(function* (
   name: string,
 ) {
   const vms = yield* VirtualMachineService.VirtualMachineService;
-  const shot = yield* vms.screenshot(threadId, name);
+  const resources = yield* Resources.OrchestratorResources;
+  const shot = yield* resources.withVirtualMachine(threadId, name, () =>
+    vms.screenshot(threadId, name),
+  );
   return { virtualMachine: shot.name, screenshot: shot.screenshot };
 });
 
@@ -436,22 +442,48 @@ const handlers = {
   device_open: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
+      if (
+        input.reuseIdentity !== undefined &&
+        (input.virtualMachine === undefined ||
+          input.hostId !== undefined ||
+          input.deviceId !== undefined ||
+          input.platform !== undefined)
+      ) {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Use reuseIdentity with the exact virtualMachine name offered by vm_create. Omit hostId, deviceId and platform.",
+        });
+      }
       const resources = yield* Resources.OrchestratorResources;
       if (input.virtualMachine !== undefined) {
         const vms = yield* VirtualMachineService.VirtualMachineService;
         const threadId = scope.thread.threadId;
         const name = input.virtualMachine;
         yield* resources.withVirtualMachine(threadId, name, (leaseId) =>
-          vms.open({ name, threadId }, leaseId),
+          vms.open(
+            {
+              name,
+              threadId,
+              ...(input.reuseIdentity ? { reuseIdentity: input.reuseIdentity } : {}),
+            },
+            leaseId,
+          ),
         );
         // The VM is open either way. A guest that cannot answer yet only loses the summary.
         const guest = yield* vms
           .inspect(threadId, input.virtualMachine)
           .pipe(Effect.orElseSucceed(() => null));
         const otherThreads = yield* vms.otherSessions(threadId, input.virtualMachine);
+        const temporary = (yield* vms.state).policies?.some(
+          (entry) => entry.name === input.virtualMachine && entry.policy === "temporary",
+        );
         return {
           virtualMachine: input.virtualMachine,
-          quickStart: virtualMachineQuickStart(guest, otherThreads),
+          quickStart: virtualMachineQuickStart(
+            guest,
+            otherThreads,
+            temporary ? input.virtualMachine : undefined,
+          ),
           guest,
           otherThreads,
         };
@@ -604,7 +636,7 @@ const handlers = {
       ) {
         if (!input.shutdown) return yield* vms.close({ name, threadId });
         yield* resources.withVirtualMachine(threadId, name, () =>
-          vms.stop(name, { forThread: threadId }),
+          vms.stop(name, { forThread: threadId, preserve: input.virtualMachine === undefined }),
         );
       });
       if (input.virtualMachine !== undefined) {

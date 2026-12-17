@@ -24443,12 +24443,12 @@
   "8c987206de30dcce": "Permanently delete VM",
   "6a7c2e65ca63c490": "Schedule cleanup",
   "8b94dd555a63b360": "Mark as template",
-  "8711089477d83d41": "Keep VM",
+  "8711089477d83d41": "Behåll VM",
   "5157a52bca78f577": "Reusable template",
   "2bde57713e39c93a": "Clone VM",
   "92a424488816f709": "Remove template designation",
   "c2b5939e9b927c64": "Mark as template",
-  "f94aa109be19f00c": "Keep VM",
+  "f94aa109be19f00c": "Behåll VM",
   "d93bd39f38ae45f9": "Schedule cleanup",
   "824d5ce4649657eb": "Delete from Lume",
   "09029be7f219f805": "CCode starts the original VM. Changes inside it stay there. The desktop requires Cua's guest service. Remove it from CCode later to return it to the discovered list and keep its files.",
@@ -24719,5 +24719,19 @@
   "5ab64f8f5ef464a3": "Sök uppgifter",
   "7396d44bd1e6a2d7": "Rensa sökning",
   "726238e4463d9d75": "Inga uppgifter ännu.",
-  "e4a8231595b1df3b": "Underlag"
+  "e4a8231595b1df3b": "Underlag",
+  "380d0e68bf5b2bb7": ["Tillfällig · Rensas efter ", ["time"], " när den frigjorts"],
+  "ef1265feed401740": [
+    "CCode tar bort oanvända eller frigjorda kopior efter ",
+    ["hours"],
+    " timmar. Välj Behåll VM för att spara filerna."
+  ],
+  "04174fb5b634eeee": [
+    "Återanvänd ",
+    ["name"],
+    " med tidigare filer och inställningar? Skapa en ren kopia för isolerade tester eller första start."
+  ],
+  "4ea2008cc469f2c8": "Återanvänd VM",
+  "5f6412f745f17956": "Skapa ren kopia",
+  "50faed2ee9b10258": "Frigör för rensning"
 }
