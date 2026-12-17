@@ -16,6 +16,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, GitBranchIcon, MinusIcon, PanelRightOpenIcon, PlusIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -100,9 +101,11 @@ export function ChatStateDot({
 
 /** "2 need you", in the state's color. */
 export function ChatStateCount({
+  motion,
   state,
   count,
 }: {
+  readonly motion?: "sidebar" | undefined;
   readonly state: OpenChatState;
   readonly count: number;
 }) {
@@ -116,7 +119,16 @@ export function ChatStateCount({
         : state === "working"
           ? gt`${plural({ count }, { one: part`${{ count }} working`, other: part`${{ count }} working` })}`
           : orchestratorHubChatCount("idle", count, m);
-  return <TaskStatusBadge status={{ label, color: COUNT_COLOR[state], running: false }} />;
+  return (
+    <TaskStatusBadge
+      motion={motion}
+      status={{
+        label,
+        color: COUNT_COLOR[state],
+        running: motion === "sidebar" && state === "working",
+      }}
+    />
+  );
 }
 
 /** Re-renders alone each minute: "5m", or "Updated 5m ago". */
@@ -137,7 +149,7 @@ export function RelativeTime({
 }
 
 /** Compact pull-request pill that opens the PR inside the orchestrator's right panel. */
-function ChatPullRequestChip({
+export function ChatPullRequestChip({
   hostRef,
   pr,
   onOpen,
@@ -314,6 +326,67 @@ export function OrchestratorChatPopoverRow({
   );
 }
 
+/** A chat's title row. It opens the chat, or the right panel with the side-thread shortcut. */
+export function OpenChatButton({
+  hostRef,
+  chatId,
+  children,
+}: {
+  readonly hostRef: ScopedThreadRef;
+  readonly chatId: ScopedThreadRef["threadId"];
+  readonly children: ReactNode;
+}) {
+  const router = useRouter();
+  const trigger = useSideThreadTrigger();
+  return (
+    <button
+      type="button"
+      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      {...trigger((intent) => {
+        if (chatId === hostRef.threadId) {
+          useRightPanelStore.getState().close(hostRef);
+          return;
+        }
+        if (intent === "alternate" || intent === "panel") {
+          useRightPanelStore.getState().openThread(hostRef, chatId);
+          return;
+        }
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(hostRef.environmentId, chatId)),
+        });
+      })}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function PeekChatButton({
+  hostRef,
+  chat,
+}: {
+  readonly hostRef: ScopedThreadRef;
+  readonly chat: Pick<EnvironmentThreadShell, "id" | "title">;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
+          onClick={() => useRightPanelStore.getState().openThread(hostRef, chat.id)}
+        />
+      }
+      label={<T>Peek beside</T>}
+    >
+      <PanelRightOpenIcon aria-hidden />
+    </SharedTooltipTrigger>
+  );
+}
+
 /** Mission-control triage card inside OrchestratorPanel's Chats tab. */
 export function OrchestratorChatCard({
   hostRef,
@@ -340,8 +413,6 @@ export function OrchestratorChatCard({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const router = useRouter();
-  const trigger = useSideThreadTrigger();
   const ownership = useOrchestratorOwnership(ownerTitle);
 
   const status = orchestratorChatStatus(chat);
@@ -362,24 +433,7 @@ export function OrchestratorChatCard({
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          {...trigger((intent) => {
-            if (ownChat) {
-              useRightPanelStore.getState().close(hostRef);
-              return;
-            }
-            if (intent === "alternate" || intent === "panel") {
-              useRightPanelStore.getState().openThread(hostRef, chat.id);
-              return;
-            }
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(scopeThreadRef(hostRef.environmentId, chat.id)),
-            });
-          })}
-        >
+        <OpenChatButton hostRef={hostRef} chatId={chat.id}>
           {state === "needs-you" ? null : <ChatStateDot state={state} chat={chat} label />}
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <span
@@ -391,32 +445,14 @@ export function OrchestratorChatCard({
           >
             {chat.title}
           </span>
-        </button>
+        </OpenChatButton>
 
         <div className="grid shrink-0 items-center justify-items-end">
           <span className="col-start-1 row-start-1 text-muted-foreground text-xs tabular-nums transition-opacity pointer-coarse:hidden group-hover/chat-card:invisible group-hover/chat-card:opacity-0 group-focus-within/chat-card:invisible group-focus-within/chat-card:opacity-0">
             <RelativeTime at={activityAt} />
           </span>
           <div className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/chat-card:opacity-100 group-focus-within/chat-card:opacity-100">
-            {ownChat ? null : (
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`Peek ${{ title: chat.title }} in right panel`}
-                    onClick={() => useRightPanelStore.getState().openThread(hostRef, chat.id)}
-                  />
-                }
-                label={
-                  <>
-                    <T>Peek beside</T>
-                  </>
-                }
-              >
-                <PanelRightOpenIcon aria-hidden />
-              </SharedTooltipTrigger>
-            )}
+            {ownChat ? null : <PeekChatButton hostRef={hostRef} chat={chat} />}
             {showSettle ? (
               <SharedTooltipTrigger
                 render={
@@ -519,14 +555,17 @@ function RequestChatTitle({ title }: { readonly title: string }) {
   );
 }
 
-function OrchestratorRequestDetails({
+export function OrchestratorRequestDetails({
   hostRef,
   chat,
   onOpen,
+  primary = false,
 }: {
   readonly hostRef: ScopedThreadRef;
   readonly chat: EnvironmentThreadShell;
   readonly onOpen?: (() => void) | undefined;
+  /** Where answering is the point of the list: the first request takes the main action style. */
+  readonly primary?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -544,7 +583,7 @@ function OrchestratorRequestDetails({
 
   return (
     <ul className="grid min-w-0 divide-y divide-border/60">
-      {requests.map((request) => {
+      {requests.map((request, index) => {
         const { source, status, detail, timelineItemId } = request;
         const ref = scopeThreadRef(source.environmentId, source.id);
         const inEnvironment = hostRef.environmentId === ref.environmentId;
@@ -576,7 +615,7 @@ function OrchestratorRequestDetails({
             )}
             <Button
               size="sm-multiline"
-              variant="outline"
+              variant={primary && index === 0 ? "default" : "outline"}
               className="max-w-full justify-self-start"
               aria-label={gt`${{ action }} in ${{ chat: source.title }}`}
               {...(pullRequest !== null

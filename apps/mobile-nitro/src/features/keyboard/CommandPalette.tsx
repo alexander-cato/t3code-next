@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   type EnvironmentId,
+  isGlobalOrchestratorThreadId,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
@@ -60,6 +61,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { orchestratorEnvironmentIdsAtom, useTasksProjectId } from "../../state/orchestrators.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -113,6 +115,8 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
+  orchestrators: "person.2",
+  projectTasks: "list.number",
   triage: "stethoscope",
   agents: "person.2",
   files: "doc.text",
@@ -287,6 +291,10 @@ function CommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
+  const supportsOrchestrators = useAtomValue(
+    orchestratorEnvironmentIdsAtom,
+    (ids) => ids.length > 0,
+  );
   const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
 
@@ -303,6 +311,7 @@ function CommandPaletteContent() {
   const activeThread = useAtomValue(
     activeThreadRef ? environmentThreadShells.threadShellAtom(activeThreadRef) : NO_THREAD_SHELL,
   );
+  const tasksProjectId = useTasksProjectId(activeThreadRef, activeThread?.projectId ?? null);
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
     [presentations],
@@ -487,9 +496,19 @@ function CommandPaletteContent() {
     const projectByKey = new Map(
       projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),
     );
-    const activeProject = activeThread
-      ? (projectByKey.get(scopedKey(activeThread.environmentId, activeThread.projectId)) ?? null)
-      : null;
+    if (supportsOrchestrators) {
+      actions.push({
+        key: "orchestrators",
+        kind: "action",
+        title: m(msg("Orchestrators")),
+        searchTerms: ["global", "agents", "status", "inbox", "history"],
+        run: () => openTabDetail("Chats", "Orchestrators"),
+      });
+    }
+    const activeProject =
+      activeThread && !isGlobalOrchestratorThreadId(activeThread.id)
+        ? (projectByKey.get(scopedKey(activeThread.environmentId, activeThread.projectId)) ?? null)
+        : null;
 
     if (activeProject) {
       actions.unshift({
@@ -506,6 +525,18 @@ function CommandPaletteContent() {
     }
 
     if (activeThreadRef) {
+      if (tasksProjectId !== null) {
+        const { environmentId } = activeThreadRef;
+        actions.push({
+          key: "projectTasks",
+          kind: "action",
+          title: m(msg("Project tasks")),
+          detail: projectByKey.get(scopedKey(environmentId, tasksProjectId))?.title ?? "",
+          searchTerms: ["tasks", "progress", "status", "history"],
+          run: () =>
+            openTabDetail("Chats", "ProjectTasks", { environmentId, projectId: tasksProjectId }),
+        });
+      }
       const threadActions = [
         ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
@@ -606,9 +637,11 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    tasksProjectId,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,
+    supportsOrchestrators,
     labelByEnvironmentId,
     m,
     presentations.length,

@@ -15,6 +15,7 @@ export interface OrchestratorProject {
   readonly project: SidebarProjectGroupMember;
   /** Set when another project has the same name. */
   readonly environmentLabel: string | null;
+  readonly orchestratorSupported: boolean;
   /** Null until the chat is first opened. */
   readonly orchestrator: EnvironmentOrchestrator | null;
 }
@@ -27,6 +28,7 @@ export function orchestratorProjects(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly orchestrators: ReadonlyArray<EnvironmentOrchestrator>;
+  readonly includeWorkspaces?: boolean;
 }): ReadonlyArray<OrchestratorProject> {
   const orchestratorByProject = new Map(
     input.orchestrators.map((orchestrator) => [projectStandingKey(orchestrator), orchestrator]),
@@ -39,7 +41,7 @@ export function orchestratorProjects(input: {
       .filter(
         (project) =>
           project.isScratch !== true &&
-          input.environmentIds.includes(project.environmentId) &&
+          (input.includeWorkspaces || input.environmentIds.includes(project.environmentId)) &&
           (project.archivedAt == null ||
             orchestratorByProject.has(
               projectStandingKey({ environmentId: project.environmentId, projectId: project.id }),
@@ -60,6 +62,7 @@ export function orchestratorProjects(input: {
       group,
       project,
       environmentLabel: countByTitle.get(project.title)! > 1 ? project.environmentLabel : null,
+      orchestratorSupported: input.environmentIds.includes(ref.environmentId),
       orchestrator: orchestratorByProject.get(key) ?? null,
     };
   });

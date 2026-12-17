@@ -28,6 +28,7 @@ import {
   CircleDashedIcon,
   CircleStopIcon,
   GitBranchIcon,
+  EyeIcon,
   MessageCircleIcon,
   ShieldQuestionIcon,
   TargetIcon,
@@ -271,7 +272,12 @@ export function backgroundWorkNowItem(
       kind: task.kind,
       label:
         task.pullRequest !== undefined ? (
-          <BackgroundWorkPullRequestLink threadRef={threadRef} pullRequest={task.pullRequest} />
+          <>
+            <BackgroundWorkPullRequestLink threadRef={threadRef} pullRequest={task.pullRequest} />
+            {presentation.items.length > 1 && task.pullRequest.summary
+              ? ` · ${task.pullRequest.summary}`
+              : null}
+          </>
         ) : item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
             {task.label}
@@ -294,7 +300,13 @@ export function backgroundWorkNowItem(
   const startedAtMs = only?.startedAtMs ?? null;
   return {
     id: `background-work:${input.threadId}`,
-    icon: rows.every(isCommand) ? <TerminalIcon /> : <CircleDashedIcon />,
+    icon: rows.every((row) => row.task.kind === "monitor") ? (
+      <EyeIcon />
+    ) : rows.every(isCommand) ? (
+      <TerminalIcon />
+    ) : (
+      <CircleDashedIcon />
+    ),
     title:
       only &&
       only.task.pullRequest === undefined &&

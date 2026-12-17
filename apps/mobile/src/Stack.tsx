@@ -79,6 +79,7 @@ import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { OrchestratorFileSheet } from "./features/orchestrators/OrchestratorFileSheet";
 import { ThreadOrchestratorSheet } from "./features/orchestrators/ThreadOrchestratorSheet";
+import { ProjectTasksSheet } from "./features/orchestrators/ProjectTasksSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
 import {
   FullscreenThreadRouteScreen,
@@ -865,6 +866,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ProjectPullRequests: createNativeStackScreen({
       screen: ProjectPullRequestsSheet,
+      options: sheetRoute({ detent: 0.8, androidMaxDetent: 0.9 }),
+    }),
+    ProjectTasks: createNativeStackScreen({
+      screen: ProjectTasksSheet,
       options: sheetRoute({ detent: 0.8, androidMaxDetent: 0.9 }),
     }),
     ThreadNotes: createNativeStackScreen({

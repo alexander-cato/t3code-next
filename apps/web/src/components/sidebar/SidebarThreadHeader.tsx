@@ -61,7 +61,7 @@ export function SidebarThreadHeader({
 
   return (
     <div className="isolate flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+      <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-(--sidebar-row-content-inset) text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarInput
           ref={searchInputRef}
@@ -72,6 +72,7 @@ export function SidebarThreadHeader({
           onKeyDown={onSearchKeyDown}
           placeholder={gt({ context: "search field placeholder" })`Search`}
           aria-label={gt`Search threads`}
+          spellCheck={false}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={resultsVisible}
@@ -81,13 +82,13 @@ export function SidebarThreadHeader({
               ? `sidebar-thread-search-result-${activeSearchResultIndex}`
               : undefined
           }
-          className="min-w-0 flex-1"
+          className="min-w-0 flex-1 [&_[data-slot=input]::-webkit-search-cancel-button]:appearance-none [&_[data-slot=input]::-webkit-search-decoration]:appearance-none"
         />
         {history.queries.length > 0 ? (
           <Menu>
             <MenuTrigger
               render={
-                <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
+                <Button size="icon-xs" variant="ghost-muted" aria-label={gt`Recent searches`} />
               }
             >
               <HistoryIcon className="size-3" />
@@ -95,7 +96,9 @@ export function SidebarThreadHeader({
             <MenuPopup align="end" finalFocus={searchInputRef}>
               {history.queries.map((query) => (
                 <MenuItem key={query} onClick={() => onSearchQueryChange(query)}>
-                  <MenuItemLabel>{query}</MenuItemLabel>
+                  <MenuItemLabel>
+                    <span className="block max-w-64 truncate">{query}</span>
+                  </MenuItemLabel>
                 </MenuItem>
               ))}
               <MenuSeparator />
@@ -113,7 +116,7 @@ export function SidebarThreadHeader({
         {isSearching ? (
           <Button
             type="button"
-            size="icon-micro"
+            size="icon-xs"
             variant="ghost-muted"
             className="shrink-0"
             aria-label={gt`Clear thread search`}
@@ -126,7 +129,7 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center">
+      <div className="flex shrink-0 items-center gap-1">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
@@ -177,7 +180,7 @@ export function SidebarHeaderIconButton({
           type="button"
           aria-label={label}
           {...rest}
-          className={cn("relative size-7 shrink-0 not-pointer-fine:overflow-visible", className)}
+          className={cn("relative shrink-0 not-pointer-fine:overflow-visible", className)}
         />
       }
       label={tooltip}
@@ -185,7 +188,7 @@ export function SidebarHeaderIconButton({
       {children}
       <span
         aria-hidden
-        className="absolute left-1/2 top-1/2 -z-10 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
+        className="pointer-fine:hidden absolute top-1/2 left-1/2 -z-10 h-[max(100%,3.5rem)] w-[max(100%,3rem)] -translate-1/2"
       />
     </SharedTooltipTrigger>
   );

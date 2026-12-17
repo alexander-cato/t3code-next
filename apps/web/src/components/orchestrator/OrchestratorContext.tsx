@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  isGlobalOrchestratorThreadId,
   ORCHESTRATOR_CONTEXT_FILE_MAX_CHARS,
   type OrchestratorContextFile,
   type ScopedThreadRef,
@@ -140,7 +141,11 @@ export function OrchestratorContext({ threadRef }: { readonly threadRef: ScopedT
     <div className="grid min-w-0 grid-cols-1 gap-3 p-3">
       <div className="grid min-w-0 grid-cols-1 gap-1.5 text-muted-foreground text-xs">
         <p>
-          <T>The orchestrator and its agents read and write these files.</T>
+          {isGlobalOrchestratorThreadId(threadId) ? (
+            <T>Keep preferences for all projects in this environment in preferences.md.</T>
+          ) : (
+            <T>The orchestrator and its agents read and write these files.</T>
+          )}
         </p>
         <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/50 bg-background/40 py-1 pr-1 pl-2">
           <span className="flex min-w-0 flex-1 overflow-hidden font-mono text-2xs">

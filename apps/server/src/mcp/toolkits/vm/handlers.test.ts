@@ -59,7 +59,11 @@ const layerWithVirtualMachines = (
   vms: Layer.Layer<VirtualMachineService.VirtualMachineService>,
   discovery?: Array<string>,
 ) =>
-  Layer.mergeAll(McpHttpServer.layerVmToolkit, McpHttpServer.layerDeviceToolkit).pipe(
+  Layer.mergeAll(
+    McpHttpServer.layerVmToolkit,
+    McpHttpServer.layerDeviceToolkit,
+    McpHttpServer.layerResourceToolkit,
+  ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
     Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
@@ -94,6 +98,7 @@ const layerWithVirtualMachines = (
             revision: 0,
           };
         }),
+        sessionsForThread: () => Effect.succeed([]),
         close: () => Effect.void,
       }),
     ),
@@ -142,6 +147,68 @@ const wireContent = [
     resource: { uri: "guest:///binary", blob: "BAUG", mimeType: "application/octet-stream" },
   },
 ];
+
+it.effect(
+  "reserves a compatible running VM and protects it across the device and guest tools",
+  () => {
+    const other = ThreadId.make("other");
+    const state = {
+      ...vmState,
+      machines: [
+        { name: "cold", status: "stopped" },
+        { name: "busy", status: "running" },
+        { name: "warm", status: "ready" },
+      ],
+      sessions: [{ name: "busy", threadId: other }],
+    };
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const claim = yield* server.callTool({
+        name: "t3_resource",
+        arguments: { action: "reserve", kind: "vm", targets: ["cold", "busy", "warm"] },
+      });
+      expect(claim.structuredContent).toMatchObject({ status: "reserved", target: "warm" });
+      state.sessions.push({ name: "warm", threadId: other });
+      for (const request of [
+        { name: "device_open", arguments: { virtualMachine: "warm" } },
+        { name: "device_screenshot", arguments: { virtualMachine: "warm" } },
+        { name: "device_screenshot", arguments: {} },
+        { name: "vm_control", arguments: { name: "warm", tool: "click", arguments: {} } },
+        { name: "vm_delete", arguments: { name: "warm" } },
+      ]) {
+        const result = yield* server.callTool(request).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...invocation,
+            thread: { ...invocation.thread!, threadId: other },
+          }),
+        );
+        expect(result.isError).toBe(true);
+        expect(result.content).toContainEqual(
+          expect.objectContaining({ text: expect.stringContaining("reserved") }),
+        );
+      }
+    }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation,
+        capabilities: new Set<McpInvocationContext.McpCapability>(["device", "orchestration"]),
+      }),
+      Effect.provideService(McpSchema.McpServerClient, client),
+      Effect.provide(
+        layerWithVirtualMachines(
+          mockVirtualMachines({
+            state: Effect.succeed(state),
+            reserve: () => Effect.succeed(true),
+            screenshot: () =>
+              Effect.succeed({
+                name: "warm",
+                screenshot: { mimeType: "image/png", data: "AQID", width: 1, height: 1 },
+              }),
+          }),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect.each([false, true])(
   "forwards the guest MCP result with isError=%s through tools/call",
@@ -400,8 +467,8 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
                 },
               });
             }),
-          remove: (name, owner) =>
-            Effect.sync(() => void calls.push(`remove ${name} for ${owner}`)),
+          remove: (name, options) =>
+            Effect.sync(() => void calls.push(`remove ${name} for ${options?.forThread}`)),
           list: Effect.succeed({
             ...vmState,
             sessions: [

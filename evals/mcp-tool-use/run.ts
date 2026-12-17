@@ -61,7 +61,7 @@ import {
   VmStandardToolkit,
   VmControlToolkit,
 } from "../../apps/server/src/mcp/toolkits/vm/tools.ts";
-import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
+import { DeviceToolkit, ResourceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
@@ -78,6 +78,7 @@ import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestr
 import { OrchestratorAgentsToolkit } from "../../apps/server/src/mcp/toolkits/orchestratorAgents/tools.ts";
 import {
   agentNote,
+  globalOrchestratorNote,
   orchestratorNote,
 } from "../../apps/server/src/orchestrators/orchestratorPrompt.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
@@ -389,7 +390,7 @@ export const McpToolUseCase = Schema.Struct({
      */
     note: Schema.optional(
       Schema.Struct({
-        kind: Schema.Literals(["orchestrator", "agent"]),
+        kind: Schema.Literals(["orchestrator", "agent", "global"]),
         agents: Schema.optional(Schema.Array(Schema.String)),
       }),
     ),
@@ -550,6 +551,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   VmStandardToolkit,
   VmControlToolkit,
+  ResourceToolkit,
   HtmlToolkit,
   MessageToolkit,
   OrchestratorAgentsToolkit,
@@ -3412,17 +3414,19 @@ export const withT3Note = (testCase: McpToolUseCase): McpToolUseCase => {
   const { note, context } = testCase.setup;
   if (note === undefined) return testCase;
   const text =
-    note.kind === "orchestrator"
-      ? orchestratorNote(
-          ORCHESTRATOR_FOLDER,
-          ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
-          note.agents ?? [],
-          [],
-        )
-      : agentNote(
-          { id: ThreadId.make("thread:orchestrator"), title: "Acme app" },
-          { path: ORCHESTRATOR_FOLDER, writable: true },
-        );
+    note.kind === "global"
+      ? globalOrchestratorNote(ORCHESTRATOR_FOLDER)
+      : note.kind === "orchestrator"
+        ? orchestratorNote(
+            ORCHESTRATOR_FOLDER,
+            ORCHESTRATOR_DEFAULT_AGENT_LIMIT,
+            note.agents ?? [],
+            [],
+          )
+        : agentNote(
+            { id: ThreadId.make("thread:orchestrator"), title: "Acme app" },
+            { path: ORCHESTRATOR_FOLDER, writable: true },
+          );
   return {
     ...testCase,
     setup: { ...testCase.setup, context: context ? `${text}\n${context}` : text },

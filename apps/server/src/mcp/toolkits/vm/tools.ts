@@ -18,6 +18,7 @@ import { Tool, Toolkit } from "effect/ai";
 import * as McpSchema from "effect/ai/McpSchema";
 
 import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
+import * as Resources from "../../../orchestrators/OrchestratorResources.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -27,6 +28,7 @@ const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   VirtualMachineService.VirtualMachineService,
+  Resources.OrchestratorResources,
   ServerSettings.ServerSettingsService,
 ];
 // Agents reach VMs under the same Agent device access consent as simulators.
@@ -39,7 +41,7 @@ const done = Schema.Struct({ message: Schema.String });
 
 const create = Tool.make("vm_create", {
   description:
-    "Request a macOS VM. Omit mode to allow same-thread reuse, even for disposable tests. Unused or released temporary copies can expire after 24h. To release, finish jobs then call device_close with the exact virtualMachine name and shutdown=true. Without from, installs Tahoe (~60 GB, kept). Check device_list for progress.",
+    "Request a macOS VM. For copies (from), omit mode for same-thread reuse even for disposable tests. Fully shut down macOS 27 bases. Without from installs Tahoe (~60 GB, kept). Check device_list.",
   parameters: VirtualMachineCreateInput,
   success: done,
   failure,
@@ -49,7 +51,7 @@ const create = Tool.make("vm_create", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const remove = Tool.make("vm_delete", {
   description:
-    "Permanently delete a CCode-managed local macOS VM and its guest files. First device_close with virtualMachine and shutdown=true. Use only when the user wants this VM removed.",
+    "Delete a managed VM and its files only on user request. First device_close with its exact virtualMachine name and shutdown=true.",
   parameters: VirtualMachineTarget,
   success: done,
   failure,
@@ -60,7 +62,7 @@ const remove = Tool.make("vm_delete", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const exec = Tool.make("vm_exec", {
   description:
-    "Run a shell command inside a VM opened in this thread with device_open. Returns stdout, stderr and exitCode; a command stopped at timeoutSeconds returns exitCode 124. Use for builds, tests, installing an app, logs and guest files. For work that may outlast the timeout, such as a full build or test suite, pass background: true and read it with vm_job. Commands run in the guest, not on the host Mac, as children of the guest's desktop agent, so they reach the logged-in GUI session. No host folders are mounted, so bring source in with vm_upload and results out with vm_download.",
+    "Run a guest shell command in a VM opened here with device_open, with access to the logged-in GUI. Returns stdout, stderr and exitCode. Use background for long builds or tests. No host mounts. Transfer files with vm_upload and vm_download.",
   parameters: VirtualMachineExecInput,
   success: VirtualMachineExecResult,
   failure,
@@ -70,7 +72,7 @@ const exec = Tool.make("vm_exec", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const job = Tool.make("vm_job", {
   description:
-    "Read a background job that vm_exec started with background: true. Returns its state, exit code and the end of its combined output. The full log stays in the guest at logPath. stop: true ends the job first. Jobs survive closing and suspending the VM, not deleting it.",
+    "Read vm_exec background status, exit code and output tail. Full guest log at logPath. Jobs survive close and suspend but not VM deletion.",
   parameters: VirtualMachineJobInput,
   success: VirtualMachineJobResult,
   failure,
@@ -80,7 +82,7 @@ const job = Tool.make("vm_job", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const tools = Tool.make("vm_tools", {
   description:
-    "List the Cua desktop tools of an open VM. Without tools it returns each tool's name and description; pass tools with the names you need to get their JSON schemas for vm_control. They inspect windows and accessibility, click, drag, type, send shortcuts, and control guest apps. Prefer element references when available.",
+    "Discover Cua tools for guest windows, accessibility and input. Request the needed schemas before vm_control. Prefer element references.",
   parameters: VirtualMachineToolsInput,
   success: Schema.Union([
     Schema.Array(McpSchema.Tool),
@@ -97,7 +99,7 @@ const tools = Tool.make("vm_tools", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 export const VmControlTool = Tool.make("vm_control", {
   description:
-    "Call one Cua desktop automation tool inside a VM opened in this thread with device_open. Get the tool's exact name and arguments with vm_tools first. For accessibility actions, pass the target app pid alongside its element_token. Each VM keeps its own guest MCP connection for this thread, so element tokens and repeated session labels work across calls. Use a session label unique to this thread and VM or omit session. If the guest reports session_ended, use start_session to revive it and fetch fresh element tokens. Closing or suspending a VM ends its connection; fetch fresh element tokens after reopening. This controls the guest desktop without taking over the host Mac.",
+    "Drive this thread's open VM via Cua. Get names and arguments from vm_tools first. Pair element_token with the app pid. Tokens persist per thread and VM. Omit session or use a unique label. On session_ended call start_session. Refresh tokens after that or reopening the VM.",
   parameters: VirtualMachineControlInput,
   success: McpSchema.CallToolResult,
   failure,
@@ -107,7 +109,7 @@ export const VmControlTool = Tool.make("vm_control", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const upload = Tool.make("vm_upload", {
   description:
-    "Copy one file from this thread's workspace into an open VM. relativePath must stay inside the workspace, including symlink targets. guestPath is an absolute guest path. For an app bundle or source directory, create a tar or zip archive in the workspace, upload it, then unpack with vm_exec. Host folders are never mounted.",
+    "Copy one workspace file to an absolute guestPath. Keep relativePath inside the workspace even through symlinks. Archive directories and app bundles first, then unpack with vm_exec.",
   parameters: VirtualMachineUploadInput,
   success: done,
   failure,
@@ -117,7 +119,7 @@ const upload = Tool.make("vm_upload", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const download = Tool.make("vm_download", {
   description:
-    "Copy one file from an open VM into this thread's workspace, such as a test report, log, screenshot or built archive. guestPath is an absolute guest path. relativePath must stay inside the workspace and its directory must exist; an existing regular file is replaced. For a directory, tar it in the guest with vm_exec first.",
+    "Copy one absolute guestPath to a workspace relativePath in an existing directory. Replaces regular files. Archive directories with vm_exec first.",
   parameters: VirtualMachineDownloadInput,
   success: Schema.Struct({ message: Schema.String, bytes: Schema.Number }),
   failure,

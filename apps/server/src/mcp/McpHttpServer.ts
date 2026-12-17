@@ -41,6 +41,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
+import * as Resources from "../orchestrators/OrchestratorResources.ts";
 import * as VirtualMachineService from "../vm/VirtualMachineService.ts";
 import * as VmHandlers from "./toolkits/vm/handlers.ts";
 import { VmControlTool, VmControlToolkit, VmStandardToolkit } from "./toolkits/vm/tools.ts";
@@ -133,6 +134,7 @@ import {
   DeviceScreenshotTool,
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
+  ResourceToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
@@ -1040,6 +1042,7 @@ const decodeVmControlResult = Schema.decodeUnknownEffect(McpSchema.CallToolResul
 const registerVmControl = Effect.fn("McpHttpServer.registerVmControl")(function* () {
   const server = yield* McpServer.McpServer;
   const vms = yield* VirtualMachineService.VirtualMachineService;
+  const resources = yield* Resources.OrchestratorResources;
   const settings = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(VmControlToolkit);
@@ -1063,6 +1066,7 @@ const registerVmControl = Effect.fn("McpHttpServer.registerVmControl")(function*
           Effect.flatMap(Effect.fromOption),
           Effect.flatMap(({ encodedResult }) => decodeVmControlResult(encodedResult)),
           Effect.provideService(VirtualMachineService.VirtualMachineService, vms),
+          Effect.provideService(Resources.OrchestratorResources, resources),
           Effect.provideService(ServerSettings.ServerSettingsService, settings),
           Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
@@ -1088,6 +1092,7 @@ const isVirtualMachineError = Schema.is(VirtualMachineError);
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const vms = yield* VirtualMachineService.VirtualMachineService;
+  const resources = yield* Resources.OrchestratorResources;
   const settings = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
@@ -1101,6 +1106,7 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
       effect.pipe(
         Effect.provideService(DeviceService.DeviceService, devices),
         Effect.provideService(VirtualMachineService.VirtualMachineService, vms),
+        Effect.provideService(Resources.OrchestratorResources, resources),
         Effect.provideService(ServerSettings.ServerSettingsService, settings),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
@@ -1713,7 +1719,12 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
 export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceStandardToolkitRegistration,
   layerDeviceScreenshotRegistration,
-);
+).pipe(Layer.provide(Resources.layer));
+
+export const layerResourceToolkit = toolkitRegistration(
+  ResourceToolkit,
+  DeviceHandlers.layerResources,
+).pipe(Layer.provide(Resources.layer));
 
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
@@ -1743,7 +1754,7 @@ export const layerVmToolkit = Layer.unwrap(
     return Layer.mergeAll(
       toolkitRegistration(VmStandardToolkit, VmHandlers.layerStandard),
       imageToolRegistration(registerVmControl(), VmHandlers.layerControl),
-    );
+    ).pipe(Layer.provide(Resources.layer));
   }),
 );
 
@@ -1776,6 +1787,7 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
+  layerResourceToolkit,
   layerDeviceToolkit,
   layerVmToolkit,
   layerHtmlToolkit,

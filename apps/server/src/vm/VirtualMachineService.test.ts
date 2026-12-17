@@ -1096,6 +1096,9 @@ it.effect("closing one VM preserves the thread's other VM and the same VM in ano
       const second = yield* vms.open({ name: "second-vm", threadId });
       yield* vms.tools(threadId, "second-vm");
       const other = yield* vms.open({ name: "native-tile", threadId: otherThread });
+      expect(
+        (yield* vms.remove("native-tile", { forThread: threadId }).pipe(Effect.flip)).reason,
+      ).toBe("protected");
       yield* vms.tools(otherThread, "native-tile");
       expect(requests.filter((request) => request.method === "DELETE")).toEqual([]);
       yield* vms.close({ name: "native-tile", threadId });
@@ -1120,6 +1123,24 @@ it.effect("closing one VM preserves the thread's other VM and the same VM in ano
         { session: "transport-1" },
       ]);
       expect(requests.filter((request) => request.method === "initialize")).toHaveLength(3);
+    }),
+  ),
+);
+
+it.effect("a lease can release its VM session but cannot take over a tab reopened by a user", () =>
+  provide(
+    Effect.gen(function* () {
+      const { vms } = yield* fixture();
+      const target = { name: "native-tile", threadId };
+      yield* vms.open(target, "lease");
+      yield* vms.open({ ...target, renew: true });
+      yield* vms.close(target, "lease");
+      expect((yield* vms.state).sessions).toEqual([]);
+      yield* vms.open(target, "lease");
+      yield* vms.open(target);
+      yield* vms.open(target, "lease");
+      yield* vms.close(target, "lease");
+      expect((yield* vms.state).sessions).toEqual([target]);
     }),
   ),
 );
@@ -2901,7 +2922,9 @@ it.effect(
         expect(
           yield* vms.open({ name: "one", threadId: otherThread }).pipe(Effect.flip),
         ).toMatchObject({ reason: "protected" });
-        expect(yield* vms.remove("one", otherThread).pipe(Effect.flip)).toMatchObject({
+        expect(
+          yield* vms.remove("one", { forThread: otherThread }).pipe(Effect.flip),
+        ).toMatchObject({
           reason: "protected",
         });
         expect(yield* vms.create({ ...input, name: "one" }).pipe(Effect.flip)).toMatchObject({
@@ -2936,6 +2959,13 @@ it.effect(
         const restarted = yield* host.restart;
         yield* restarted.vms.sweepExpired;
         expect(host.removals()).toEqual([]);
+        yield* restarted.vms.list;
+        const expiresAt = (yield* Clock.currentTimeMillis) + 60 * 60_000;
+        expect(yield* restarted.vms.reserve("other", threadId, expiresAt)).toBe(false);
+        expect(yield* restarted.vms.reserve("new", threadId, expiresAt)).toBe(true);
+        yield* TestClock.adjust("30 minutes");
+        yield* restarted.vms.sweepExpired;
+        expect(host.removals().toSorted()).toEqual(["local:extra", "local:other"]);
         yield* TestClock.adjust("30 minutes");
         yield* restarted.vms.sweepExpired;
         expect(host.removals().toSorted()).toEqual(["local:extra", "local:new", "local:other"]);
@@ -2994,7 +3024,7 @@ it.effect(
         expect(host.machines.get("busy")).toBe("running");
         expect((yield* vms.state).sessions).toContainEqual({ name: "busy", threadId });
         yield* vms.stop("busy", { forThread: threadId, preserve: true });
-        expect(yield* vms.remove("busy", threadId).pipe(Effect.flip)).toMatchObject({
+        expect(yield* vms.remove("busy", { forThread: threadId }).pipe(Effect.flip)).toMatchObject({
           reason: "protected",
         });
         yield* provision("changed", threadId, true);
@@ -3128,7 +3158,7 @@ it.effect(
           json({ name: "record", runtime_type: "lume", created_at: "replacement" }),
         );
         machines.set("AMBIGUOUS", "stopped");
-        expect(yield* vms.remove("disk", threadId).pipe(Effect.flip)).toMatchObject({
+        expect(yield* vms.remove("disk", { forThread: threadId }).pipe(Effect.flip)).toMatchObject({
           reason: "inventory-changed",
         });
         const opening = yield* vms.open({ name: "opening", threadId }).pipe(Effect.forkChild);

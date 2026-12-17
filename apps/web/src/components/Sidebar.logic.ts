@@ -222,6 +222,7 @@ export function resolveSettledDateGroup(timestamp: string | null, now: Date): Se
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
 export type SidebarListMarker =
+  | "category-heading"
   | "pinned-header"
   | "active-placeholder"
   | "settled-placeholder"
@@ -230,11 +231,16 @@ export type SidebarListMarker =
   | "snoozed-header"
   | "settled-header";
 
-export function sidebarMarkerId(marker: SidebarListMarker): string {
-  return `${SIDEBAR_MARKER_PREFIX}${marker}`;
+export type SidebarConversationCategory = "threads" | "chats";
+
+export function sidebarMarkerId(
+  marker: SidebarListMarker,
+  category?: SidebarConversationCategory,
+): string {
+  return `${SIDEBAR_MARKER_PREFIX}${marker}${category ? `:${category}` : ""}`;
 }
 
-export type SidebarListItem =
+export type SidebarListItem = (
   | {
       readonly kind: "thread";
       readonly key: string;
@@ -251,10 +257,11 @@ export type SidebarListItem =
       readonly section: SidebarSection;
       readonly group: string;
     }
-  | { readonly kind: "marker"; readonly marker: SidebarListMarker };
+  | { readonly kind: "marker"; readonly marker: SidebarListMarker }
+) & { readonly category?: SidebarConversationCategory };
 
 export function sidebarListItemId(item: SidebarListItem): string {
-  return item.kind === "marker" ? sidebarMarkerId(item.marker) : item.key;
+  return item.kind === "marker" ? sidebarMarkerId(item.marker, item.category) : item.key;
 }
 
 function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number): SidebarSection {
@@ -1301,7 +1308,34 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  const tasks = thread.pendingBackgroundTasks ?? [];
+  if (backgroundWorkHoldsCompletion(tasks)) {
+    for (const task of tasks) {
+      if (task.kind !== "monitor" || !task.awaited) continue;
+      const status = task.pullRequest?.progress?.status;
+      if (
+        status === "conflicting" ||
+        status === "failed" ||
+        status === "rebase" ||
+        status === "approval"
+      ) {
+        return {
+          label:
+            status === "conflicting"
+              ? msg("Merge conflict")
+              : status === "failed"
+                ? msg("Checks failed")
+                : status === "rebase"
+                  ? msg("Rebase required")
+                  : msg("Workflow approval required"),
+          colorClass: "text-amber-600 dark:text-amber-300/90",
+          dotClass: "bg-amber-500 dark:bg-amber-300/90",
+          pulse: false,
+        };
+      }
+    }
+    return waiting;
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

@@ -21,6 +21,7 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.deviceIosSimulator]: AuthEnvironmentMaintainScope,
   [WS_METHODS.virtualMachineConfigure]: AuthSettingsWriteScope,
   [WS_METHODS.virtualMachineCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.virtualMachineOpen]: AuthOrchestrationOperateScope,

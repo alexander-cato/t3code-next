@@ -38,7 +38,7 @@ export const VirtualMachineCreateInput = Schema.Struct({
   mode: Schema.optionalKey(
     Schema.Literals(["clean", "keep"]).annotate({
       description:
-        'Omit by default. Use "clean" only if a fresh copy without prior work is required. Use "keep" for permanent copies.',
+        "Omit for reuse. Use clean only for required fresh state, keep for permanent copies.",
     }),
   ),
   cpu: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 16 })).annotate({

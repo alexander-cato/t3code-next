@@ -344,8 +344,12 @@ export class VirtualMachineService extends Context.Service<
     ) => Effect.Effect<void, VirtualMachineError>;
     readonly open: (
       input: VirtualMachineOpenRequest,
+      agentLeaseId?: string,
     ) => Effect.Effect<VirtualMachineViewer, VirtualMachineError>;
-    readonly close: (input: VirtualMachineOpenInput) => Effect.Effect<void>;
+    readonly close: (
+      input: VirtualMachineOpenInput,
+      expectedLeaseId?: string,
+    ) => Effect.Effect<void>;
     /**
      * Suspends the VM. With `forThread`, the suspend is that thread's and is refused while
      * another thread holds the VM. The check runs under the suspend's exclusive lock, so an
@@ -362,11 +366,16 @@ export class VirtualMachineService extends Context.Service<
     /** Deletes the VM, or for one adopted in place, suspends it and unregisters it from T3. */
     readonly remove: (
       name: string,
-      forThread?: ThreadId,
+      options?: { readonly forThread?: ThreadId },
     ) => Effect.Effect<void, VirtualMachineError>;
     readonly removeExternal: (
       target: VirtualMachineInventoryTarget,
     ) => Effect.Effect<void, VirtualMachineError>;
+    readonly reserve: (
+      name: string,
+      threadId: ThreadId,
+      expiresAt: number,
+    ) => Effect.Effect<boolean>;
     readonly sweepExpired: Effect.Effect<void>;
     readonly setPolicy: (
       input: VirtualMachinePolicyInput,
@@ -540,6 +549,9 @@ const make = Effect.gen(function* () {
   });
   let cloningSource: string | undefined;
   const idleSince = new Map<string, number>();
+  // Reservations live only in this server process. A renewal protects the same copy
+  // until expiry even before the thread has opened a viewer.
+  const reservedUntil = new WeakMap<Provisioned, number>();
   const temporaryPolicy = (name: string) =>
     policies.find((entry) => entry.provisioned && machineKey(entry.name) === machineKey(name));
   // Guest calls hold a shared configuration lock. Serialize their registry updates across VMs.
@@ -659,6 +671,7 @@ const make = Effect.gen(function* () {
     while (closures.size > 256) closures.delete(closures.keys().next().value!);
   };
   const guests = new Map<string, VirtualMachineGuest>();
+  const sessionLeases = new WeakMap<VirtualMachineOpenInput, string>();
 
   const publish = Effect.fn("VirtualMachineService.publish")(function* (
     update: (value: VirtualMachineState) => VirtualMachineState,
@@ -1674,6 +1687,7 @@ const make = Effect.gen(function* () {
       const deadline = cleanupDeadline(verified.policy);
       if (verified.policy?.policy !== "temporary" || deadline === undefined) return;
       const now = yield* Clock.currentTimeMillis;
+      if (managed && (reservedUntil.get(managed.lease) ?? 0) > now) return;
       const since = idleSince.get(target.identity) ?? now;
       idleSince.set(target.identity, since);
       if (
@@ -2021,6 +2035,7 @@ const make = Effect.gen(function* () {
   );
   const open = Effect.fn("VirtualMachineService.open")(function* (
     input: VirtualMachineOpenRequest,
+    agentLeaseId?: string,
   ) {
     const machine = yield* requireMachine(input.name);
     // Opens from other threads share the VM, but only one may start it.
@@ -2085,6 +2100,13 @@ const make = Effect.gen(function* () {
       expiresAt,
     });
     closures.delete(sessionKey(input.threadId, input.name));
+    const session = { name: input.name, threadId: input.threadId };
+    const previous = (yield* Ref.get(state)).sessions.find(
+      (entry) => entry.name === input.name && entry.threadId === input.threadId,
+    );
+    const previousLease = previous && sessionLeases.get(previous);
+    const leaseId = input.renew ? previousLease : agentLeaseId;
+    if (leaseId && (!previous || previousLease === leaseId)) sessionLeases.set(session, leaseId);
     yield* publish((value) => ({
       ...value,
       ...(value.inventory
@@ -2109,7 +2131,7 @@ const make = Effect.gen(function* () {
         ...value.sessions.filter(
           (session) => session.threadId !== input.threadId || session.name !== input.name,
         ),
-        { name: input.name, threadId: input.threadId },
+        session,
       ],
       closedSessions: (value.closedSessions ?? []).filter(
         (session) => session.threadId !== input.threadId || session.name !== input.name,
@@ -2344,6 +2366,28 @@ const make = Effect.gen(function* () {
 
   return VirtualMachineService.of({
     state: Ref.get(state),
+    reserve: Effect.fn("VirtualMachineService.reserve")(function* (name, threadId, expiresAt) {
+      return yield* withMachine(
+        name,
+        Effect.gen(function* () {
+          const current = yield* Ref.get(state);
+          if (
+            !current.machines.some((machine) => machine.name === name) ||
+            current.sessions.some(
+              (session) => session.name === name && session.threadId !== threadId,
+            )
+          )
+            return false;
+          const policy = temporaryPolicy(name);
+          if (policy?.provisioned) {
+            if (policy.name !== name || policy.provisioned.threadId !== threadId) return false;
+            reservedUntil.set(policy.provisioned, expiresAt);
+          }
+          return true;
+        }),
+        { exclusive: true },
+      );
+    }),
     sweepExpired: sweepExpired(),
     subscribe: PubSub.subscribe(changes),
     list: list(true),
@@ -2354,7 +2398,7 @@ const make = Effect.gen(function* () {
     create: Effect.fnUntraced(function* (input) {
       return yield* TxReentrantLock.withWriteLock(configurationLock, create(input));
     }),
-    open: Effect.fnUntraced(function* (input) {
+    open: Effect.fnUntraced(function* (input, agentLeaseId) {
       return yield* withMachine(
         input.name,
         Effect.gen(function* () {
@@ -2394,15 +2438,31 @@ const make = Effect.gen(function* () {
           }
           for (const policy of policies)
             if (policy.name === input.name) idleSince.delete(policy.identity);
-          return yield* open(input);
+          return yield* open(input, agentLeaseId);
         }),
         { threadId: input.threadId },
       );
     }),
-    close: Effect.fnUntraced(function* (input) {
-      yield* withMachine(input.name, forget(input.name, input.threadId, "close"), {
-        threadId: input.threadId,
-      });
+    close: Effect.fnUntraced(function* (input, expectedLeaseId) {
+      yield* withMachine(
+        input.name,
+        Effect.gen(function* () {
+          if (
+            expectedLeaseId !== undefined &&
+            !(yield* Ref.get(state)).sessions.some(
+              (entry) =>
+                entry.threadId === input.threadId &&
+                entry.name === input.name &&
+                sessionLeases.get(entry) === expectedLeaseId,
+            )
+          )
+            return;
+          yield* forget(input.name, input.threadId, "close");
+        }),
+        {
+          threadId: input.threadId,
+        },
+      );
     }),
     stop: Effect.fnUntraced(function* (name, options) {
       const forThread = options?.forThread;
@@ -2455,13 +2515,19 @@ const make = Effect.gen(function* () {
         { exclusive: true },
       );
     }),
-    remove: Effect.fnUntraced(function* (name, forThread) {
+    remove: Effect.fnUntraced(function* (name, options) {
       yield* withMachine(
         name,
         Effect.gen(function* () {
           yield* requireAdoptedRegistry;
           if (cloningSource === machineKey(name))
             return yield* new VirtualMachineError({ operation: "delete", reason: "busy" });
+          if (
+            options?.forThread !== undefined &&
+            (yield* otherSessions(options.forThread, name)) > 0
+          )
+            return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
+          const forThread = options?.forThread;
           const policy = temporaryPolicy(name);
           if (policy) {
             if (forThread && policy.provisioned?.threadId !== forThread)
