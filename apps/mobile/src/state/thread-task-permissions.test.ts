@@ -183,6 +183,8 @@ vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     environmentThreadDetails: {
+      conversationItemsAtom: () => Atom.make([]),
+      backgroundRunIdAtom: () => Atom.make(null),
       queueWorkflowAtom: () => Atom.make(null),
       checkpointSummariesAtom: () => Atom.make([]),
       sequenceAtom: () => Atom.make(0),

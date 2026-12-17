@@ -14591,5 +14591,14 @@
       }
     ]
   ],
-  "db6e0c7c9317f35e": "Nenhuma conversa correspondente"
+  "db6e0c7c9317f35e": "Nenhuma conversa correspondente",
+  "7d28294d1c92c2d8": "Ocultar atividade em segundo plano",
+  "71c9074d8c980c92": "Mostrar atividade em segundo plano",
+  "df424c8358afd852": "Aguardando leitura",
+  "6c4ff8bb37ba5229": "Recusar e enviar",
+  "1a29b435526393b6": "O envio recusará a solicitação pendente.",
+  "96cb1de72813b3bb": "Interromper e enviar",
+  "38520b8d613c17f4": "Enviar agora interromperá o turno atual.",
+  "f87b838ae2b43f05": "Enviar (pode interromper)",
+  "c17ffd6f7f004fb1": "Enviar agora pode interromper o turno atual."
 }

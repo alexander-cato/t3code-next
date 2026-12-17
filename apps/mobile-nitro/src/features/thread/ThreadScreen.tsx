@@ -424,6 +424,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
+  const backgroundRunId = useAtomValue(environmentThreadDetails.backgroundRunIdAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
@@ -1182,16 +1183,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         };
       }
       const latestRun = deriveThreadActivityRun(projection);
+      const backgroundReport = backgroundRunId !== null && latestRun?.runId === backgroundRunId;
       const runtime = deriveThreadStructureRuntime(projection);
       const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
       return {
-        latestRun,
+        latestRun: backgroundReport ? null : latestRun,
         runlessWorkStartedAt,
-        activeWorkStartedAt:
-          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+        activeWorkStartedAt: backgroundReport
+          ? null
+          : (resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt),
         providerSubagentStatus: deriveProviderSubagentStatus(projection),
       };
-    }, [projection]);
+    }, [projection, backgroundRunId]);
 
   const userMessages = useMemo(
     () =>

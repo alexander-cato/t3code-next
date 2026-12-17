@@ -3115,6 +3115,70 @@ it.effect("projects quiet managed outcomes without removing the thread or its ac
         .latestVisibleMessage,
     );
     yield* assertOutcome(owner, "completed", true);
+    yield* endRun(owner, "completed");
+    const agentMessage = {
+      ...reply,
+      id: MessageId.make(`message:test:${ordinal}`),
+      role: "user",
+      runId: RunId.make(`run:notification-test:${ordinal}`),
+      creationSource: "mcp",
+    } as const;
+    for (const [index, [source, quiet]] of (
+      [
+        [{ senderThreadId: ThreadId.make("orchestrator:global:test") }, false],
+        [{ senderThreadId: owned }, true],
+        [
+          {
+            linkedSender: {
+              threadId: owned,
+              title: "Build",
+              environmentId: EnvironmentId.make("remote"),
+            },
+          },
+          true,
+        ],
+        [
+          {
+            notification: {
+              source: { kind: "subagent" },
+              outcome: "completed",
+              summary: "Finished",
+            },
+          },
+          true,
+        ],
+      ] as const
+    ).entries()) {
+      yield* store.apply({
+        id: EventId.make(`event:notification-agent:${index}`),
+        type: "message.updated",
+        threadId: owner,
+        occurredAt: recordsAt(ordinal),
+        payload: { ...agentMessage, ...source },
+      });
+      yield* assertOutcome(owner, "completed", quiet);
+      assert.equal(
+        ProjectionStore.threadShellFromProjection((yield* store.getThreadProjection(owner))!)
+          .quietCompletion === true,
+        quiet,
+      );
+    }
+    yield* store.apply({
+      id: EventId.make("event:notification-follow-up"),
+      type: "message.updated",
+      threadId: owner,
+      occurredAt: recordsAt(ordinal),
+      payload: {
+        ...reply,
+        runId: agentMessage.runId,
+        id: MessageId.make("notification-follow-up"),
+        role: "user",
+        createdBy: "user",
+        creationSource: "mobile",
+        text: "Which build?",
+      },
+    });
+    yield* assertOutcome(owner, "completed", false);
     yield* endRun(owned, "failed");
     yield* assertOutcome(owned, "failed", false);
     yield* endRun(owner, "failed", true);

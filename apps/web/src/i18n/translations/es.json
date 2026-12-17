@@ -24908,5 +24908,26 @@
   ],
   "4ea2008cc469f2c8": "Reutilizar VM",
   "5f6412f745f17956": "Crear copia limpia",
-  "50faed2ee9b10258": "Liberar para limpieza"
+  "50faed2ee9b10258": "Liberar para limpieza",
+  "6c4ff8bb37ba5229": "Rechazar y enviar",
+  "1a29b435526393b6": "Al enviar se rechazará la solicitud pendiente.",
+  "96cb1de72813b3bb": "Interrumpir y enviar",
+  "38520b8d613c17f4": "Si envías ahora, se interrumpirá el turno actual.",
+  "f87b838ae2b43f05": "Enviar (puede interrumpir)",
+  "c17ffd6f7f004fb1": "Si envías ahora, podrías interrumpir el turno actual.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + clic o ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + clic)"],
+  "c747a404bf967a16": "Turno interrumpido para enviar un mensaje",
+  "df424c8358afd852": "Pendiente de lectura",
+  "7d28294d1c92c2d8": "Ocultar actividad en segundo plano",
+  "71c9074d8c980c92": "Mostrar actividad en segundo plano"
 }

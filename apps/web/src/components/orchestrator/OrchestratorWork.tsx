@@ -1,3 +1,4 @@
+import { useAtom } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   matchesOrchestratorWork,
@@ -40,6 +41,7 @@ import {
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
+import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { AgentElapsed } from "../chat/AgentElapsed";
 import { Button } from "../ui/button";
@@ -79,6 +81,9 @@ export function OrchestratorWork({
   readonly history: boolean;
 }) {
   const { items: work, queue } = useOrchestratorWork(threadRef);
+  const [showActivity, setShowActivity] = useAtom(
+    environmentThreadDetails.showOrchestratorActivityAtom(threadRef),
+  );
   const gt = useGT();
   const live = useEnvironmentShellStatus(threadRef.environmentId) === "live";
   const projects = useProjects();
@@ -100,6 +105,9 @@ export function OrchestratorWork({
       ) : (
         <OpenWork threadRef={threadRef} titles={titles} work={work} queue={queue} />
       )}
+      <Button variant="ghost-muted" size="sm" onClick={() => setShowActivity(!showActivity)}>
+        {showActivity ? gt`Hide background activity` : gt`Show background activity`}
+      </Button>
     </div>
   );
 }

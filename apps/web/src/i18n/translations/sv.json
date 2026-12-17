@@ -24733,5 +24733,26 @@
   ],
   "4ea2008cc469f2c8": "Återanvänd VM",
   "5f6412f745f17956": "Skapa ren kopia",
-  "50faed2ee9b10258": "Frigör för rensning"
+  "50faed2ee9b10258": "Frigör för rensning",
+  "6c4ff8bb37ba5229": "Avslå och skicka",
+  "1a29b435526393b6": "Om du skickar avslås den väntande begäran.",
+  "96cb1de72813b3bb": "Avbryt och skicka",
+  "38520b8d613c17f4": "Om du skickar nu avbryts den pågående turen.",
+  "f87b838ae2b43f05": "Skicka (kan avbryta)",
+  "c17ffd6f7f004fb1": "Om du skickar nu kan den pågående turen avbrytas.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    " + klick eller ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], " + klick)"],
+  "c747a404bf967a16": "Avbröts för att skicka ett meddelande",
+  "df424c8358afd852": "Väntar på att läsas",
+  "7d28294d1c92c2d8": "Dölj bakgrundsaktivitet",
+  "71c9074d8c980c92": "Visa bakgrundsaktivitet"
 }

@@ -1,5 +1,7 @@
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
+import { isExplicitThreadUnread } from "./threadVisits.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -31,6 +33,7 @@ export type ThreadListStatusInput = Pick<
 
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "id" | "quietCompletion">;
 };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
@@ -38,6 +41,13 @@ export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompl
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
+  if (
+    thread.source?.quietCompletion &&
+    isOrchestratorThreadId(thread.source.id) &&
+    thread.latestRun?.status === "completed"
+  ) {
+    return isExplicitThreadUnread(thread.lastVisitedAt, completedAt);
+  }
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;
   }
