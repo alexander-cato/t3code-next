@@ -167,9 +167,7 @@ it("counts recently merged pull requests once and includes settled work in the c
   expect(
     orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mFallback),
   ).toBe("Since you last read: 1 merged · 0 running · 0 failed");
-  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mFallback)).toBe(
-    "Since you last read: 0 merged · 0 running · 0 failed",
-  );
+  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mFallback)).toBeNull();
 });
 
 it("keeps review and running CI out of the Hub's user attention list", () => {

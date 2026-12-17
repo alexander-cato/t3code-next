@@ -45,6 +45,7 @@ import {
 import {
   type AssistantCitation,
   type EnvironmentId,
+  isOrchestratorThreadId,
   isThreadMoveMessage,
   MessageId,
   type OrchestrationMessageContext,
@@ -500,6 +501,15 @@ const UserMessage = memo(function UserMessage(props: {
         />
       ) : null}
       <View layout={USER_OUTER_LAYOUT}>
+        {isOrchestratorThreadId(threadRef.threadId) &&
+        message.createdBy === "user" &&
+        !message.scheduledTaskId &&
+        (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer") &&
+        message.projectedItem?.item.status === "pending" ? (
+          <Text fontSize={11} color={theme.muted} layout={USER_ATTRIBUTION_LAYOUT}>
+            {m(msg("Waiting to be read"))}
+          </Text>
+        ) : null}
         {presentation.attribution === "t3code" ? (
           <Text
             fontSize={11}

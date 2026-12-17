@@ -1,11 +1,13 @@
 import {
   type ChatAttachment,
+  type ModelSelection,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -106,6 +108,56 @@ export function threadSteersDuringCompaction(projection: Projection | null | und
     resolveThreadProviderSession(projection)?.capabilities.turns.activeSteeringDuringCompaction ===
     true
   );
+}
+
+export interface OrchestratorFollowUp {
+  readonly label: string;
+  readonly warning: string | null;
+  readonly declinesApproval?: boolean;
+}
+
+/** Labels the immediate option only. Queue preference and delivery policy still own dispatch. */
+export function orchestratorFollowUp(
+  input: {
+    readonly projection: Projection | undefined;
+    readonly selection: ModelSelection | null;
+    readonly hasAttachments: boolean;
+    readonly redirectsApproval: boolean;
+  },
+  resolve: M = mFallback,
+): OrchestratorFollowUp | null {
+  const { projection, selection, hasAttachments, redirectsApproval } = input;
+  if (!projection) return null;
+  if (redirectsApproval) {
+    return {
+      label: resolve(msg("Decline and send")),
+      warning: resolve(msg("Sending declines the pending request.")),
+      declinesApproval: true,
+    };
+  }
+  const turns = resolveThreadProviderSession(projection)?.capabilities.turns;
+  if (
+    turns &&
+    (!turns.supportsActiveSteering ||
+      (hasAttachments && turns.activeSteeringAcceptsAttachments === false))
+  ) {
+    return {
+      label: resolve(msg("Interrupt and send")),
+      warning: resolve(msg("Sending now interrupts the current turn.")),
+    };
+  }
+  const active = resolveActiveThreadRun(projection);
+  if (
+    !turns ||
+    turns.activeSteeringInterruptsTools ||
+    (active && selection && !draftModelPickMatchesThread(selection, active.modelSelection))
+  ) {
+    return {
+      label: resolve(msg("Send (may interrupt)")),
+      warning: resolve(msg("Sending now may interrupt the current turn.")),
+    };
+  }
+  return { label: resolve(msg({ context: "verb, sends the message" })`Send`), warning: null };
 }
 
 function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {

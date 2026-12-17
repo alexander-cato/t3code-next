@@ -4,6 +4,7 @@ import {
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
+  isOrchestratorReport,
   isOrchestratorThreadId,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -2265,7 +2266,11 @@ export function threadShellFromProjection(
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     ...(latestRun?.status === "completed" &&
     isOrchestratorThreadId(projection.thread.id) &&
-    latestRun.userMessageId?.startsWith("message:orchestrator-news:") &&
+    isOrchestratorReport(
+      projection.messages.find((message) => message.id === latestRun.userMessageId) ?? {
+        id: latestRun.userMessageId,
+      },
+    ) &&
     !projection.messages.some(
       (message) => message.runId === latestRun.id && message.createdBy === "user",
     )
@@ -10715,11 +10720,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
               ) AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
-              (
-                t.thread_id GLOB 'orchestrator:*'
-                AND json_extract(presented.payload_json, '$.userMessageId') GLOB 'message:orchestrator-news:*'
+              -- Mirrors isOrchestratorReport. Only a finished lead needs the starter lookup.
+              CASE WHEN t.thread_id GLOB 'orchestrator:*' AND presented.status = 'completed' THEN
+                (json_extract(presented.payload_json, '$.userMessageId') GLOB 'message:orchestrator-news:*'
+                  OR EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages report
+                    WHERE report.message_id = json_extract(presented.payload_json, '$.userMessageId')
+                      AND report.thread_id = t.thread_id
+                      AND report.message_id NOT GLOB 'message:orchestrator-unstarted:*'
+                      AND (json_extract(report.payload_json, '$.notification.source.kind') IN ('subagent', 'delegated_task')
+                        OR json_extract(report.payload_json, '$.notification.source.work') = 'subagent'
+                        OR json_extract(report.payload_json, '$.delegatedCompletion') IS NOT NULL
+                        OR (json_extract(report.payload_json, '$.createdBy') = 'agent'
+                          AND coalesce(json_extract(report.payload_json, '$.senderThreadId'),
+                            json_extract(report.payload_json, '$.linkedSender.threadId')) NOT GLOB 'orchestrator:*'))
+                  ))
                 AND NOT ${userSteeredShellRun("presented")}
-              ) AS latest_run_orchestrator_report,
+              ELSE 0 END AS latest_run_orchestrator_report,
               -- Only finished orchestrators need an excerpt. Keep streaming and ordinary shells body-free.
               CASE WHEN t.thread_id GLOB 'orchestrator:*' AND presented.status = 'completed' THEN (
                 SELECT json_object('id', m.message_id, 'role', m.role, 'updatedAt', m.updated_at,

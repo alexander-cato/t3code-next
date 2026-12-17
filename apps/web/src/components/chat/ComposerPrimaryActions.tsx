@@ -26,6 +26,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import type { OrchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
@@ -49,6 +50,7 @@ interface ComposerPrimaryActionsProps {
   canInterrupt: boolean;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
+  leadAction?: OrchestratorFollowUp | null;
   canSteer?: boolean;
   alternateShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
@@ -264,6 +266,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canInterrupt,
   runId = null,
   followUpBehavior = "steer",
+  leadAction,
   canSteer = true,
   alternateShortcutLabel = null,
   voiceInputActive = false,
@@ -295,6 +298,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
   const isQueuing =
+    !leadAction?.declinesApproval &&
     !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
@@ -424,7 +428,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : isQueuing
           ? gt`Queue message`
           : isRunning
-            ? gt`Steer message`
+            ? (leadAction?.label ?? gt`Steer message`)
             : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
@@ -439,19 +443,26 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               : gt`Submitting message`
             : null));
   const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  const queueLabel = gt`Queue message`;
+  const primary = alternateAction === "queue" ? leadAction?.label : queueLabel;
+  const alternate = alternateAction === "queue" ? queueLabel : leadAction?.label;
   const dispatchTooltip =
-    alternateAction === "queue"
+    leadAction && primary && alternate
       ? alternateShortcutLabel
-        ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
-        : gt`Click to steer, ${{ modifier }}-click to queue`
-      : alternateShortcutLabel
-        ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
-        : gt`Click to queue, ${{ modifier }}-click to steer`;
+        ? gt`${{ primary }} · ${{ alternate }} (${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }})`
+        : gt`${{ primary }} · ${{ alternate }} (${{ modifier }}-click)`
+      : alternateAction === "queue"
+        ? alternateShortcutLabel
+          ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
+          : gt`Click to steer, ${{ modifier }}-click to queue`
+        : alternateShortcutLabel
+          ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
+          : gt`Click to queue, ${{ modifier }}-click to steer`;
   const submitTooltip =
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : isRunning && !isEditingQueuedMessage && canSteer && !leadAction?.declinesApproval
         ? dispatchTooltip
         : submitLabel);
 
@@ -501,7 +512,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <CheckIcon className="size-4" aria-hidden="true" />
       ) : isRunning && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
-      ) : isRunning ? (
+      ) : isRunning && (!leadAction || leadAction.warning) ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
       ) : (
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">

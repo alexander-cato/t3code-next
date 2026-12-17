@@ -12,7 +12,12 @@ export function resolveUserMessageIntentBadge(
   intent: OrchestrationV2UserMessageInputIntent | undefined,
   unread = false,
   resolve: MessageResolver = m,
+  conversation = false,
 ): UserMessageIntentBadgePresentation | null {
+  if (conversation && (intent === "steer" || intent === "promoted_queued_to_steer")) {
+    const label = resolve(msg("Waiting to be read"));
+    return unread ? { label, accessibilityLabel: label } : null;
+  }
   if (unread && (intent === "steer" || intent === "promoted_queued_to_steer")) {
     return {
       label: resolve(msg("Steer · waiting to be read")),

@@ -983,6 +983,7 @@ export function orchestratorCatchUpLabel(
         merged.add(pr.url);
     }
   }
+  if (merged.size === 0 && running === 0 && failed === 0) return null;
   return resolve(
     msg`Since you last read: ${{ merged: merged.size }} merged · ${{ running }} running · ${{ failed }} failed`,
   );

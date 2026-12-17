@@ -1,3 +1,4 @@
+import { orchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -103,6 +104,7 @@ import {
   composerRunsDraftLocally,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { environmentThreadDetails } from "../../state/threads";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
   resolveComposerSendPresentation,
@@ -251,8 +253,13 @@ function SendActionButton(props: {
       shouldOpenOnLongPress
       actions={actions.map((action) => ({
         id: action,
-        title: m(FOLLOW_UP_ACTION_LABEL[action]),
-        subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
+        title:
+          action === "steer" && presentation.leadAction
+            ? presentation.leadAction.label
+            : m(FOLLOW_UP_ACTION_LABEL[action]),
+        ...(action === "steer" && presentation.leadAction
+          ? {}
+          : { subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]) }),
         state: action === presentation.action ? ("on" as const) : ("off" as const),
       }))}
       onPressAction={({ nativeEvent }) =>
@@ -399,8 +406,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     codexFeedback: selectedProviderStatus?.driver === "codex",
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
+  const lead = useAtomValue(
+    environmentThreadDetails.orchestratorThreadAtom({
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    }),
+  );
   const sendPresentation = resolveComposerSendPresentation(
     {
+      leadAction: orchestratorFollowUp(
+        {
+          projection: lead?.projection,
+          selection: currentModelSelection,
+          hasAttachments: draftAttachments.length > 0,
+          redirectsApproval: props.redirectsApproval,
+        },
+        messages,
+      ),
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
@@ -842,6 +864,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          {canSend &&
+          sendPresentation.action === "steer" &&
+          sendPresentation.leadAction?.warning ? (
+            <Text className="px-5 pt-2 text-xs text-foreground-muted">
+              {sendPresentation.leadAction.warning}
+            </Text>
+          ) : null}
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
@@ -1042,7 +1071,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   alternateSubmitTitle={
                     sendPresentation.alternate === null
                       ? sendPresentation.label
-                      : messages(FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate])
+                      : sendPresentation.alternate === "steer" && sendPresentation.leadAction
+                        ? sendPresentation.leadAction.label
+                        : messages(FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate])
                   }
                   {...compactEditor.editorProps}
                   textStyle={{

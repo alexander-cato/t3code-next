@@ -24968,5 +24968,26 @@
   ],
   "4ea2008cc469f2c8": "VM wiederverwenden",
   "5f6412f745f17956": "Neue Kopie erstellen",
-  "50faed2ee9b10258": "Zur Bereinigung freigeben"
+  "50faed2ee9b10258": "Zur Bereinigung freigeben",
+  "6c4ff8bb37ba5229": "Ablehnen und senden",
+  "1a29b435526393b6": "Beim Senden wird die offene Anfrage abgelehnt.",
+  "96cb1de72813b3bb": "Unterbrechen und senden",
+  "38520b8d613c17f4": "Wenn du jetzt sendest, wird der laufende Schritt unterbrochen.",
+  "f87b838ae2b43f05": "Senden (evtl. Unterbrechung)",
+  "c17ffd6f7f004fb1": "Wenn du jetzt sendest, wird der laufende Schritt möglicherweise unterbrochen.",
+  "c80f991da1bf56f6": [
+    ["primary"],
+    " · ",
+    ["alternate"],
+    " (",
+    ["modifier"],
+    "-Klick oder ",
+    ["shortcut"],
+    ")"
+  ],
+  "86d37fa55d977733": [["primary"], " · ", ["alternate"], " (", ["modifier"], "-Klick)"],
+  "c747a404bf967a16": "Zum Senden einer Nachricht unterbrochen",
+  "df424c8358afd852": "Noch nicht gelesen",
+  "7d28294d1c92c2d8": "Hintergrundaktivität ausblenden",
+  "71c9074d8c980c92": "Hintergrundaktivität anzeigen"
 }
