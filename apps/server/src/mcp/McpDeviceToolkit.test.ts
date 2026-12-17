@@ -5,6 +5,8 @@ import {
   DeviceId,
   DeviceOperationError,
   EnvironmentId,
+  OrchestratorResourceResult,
+  ProjectId,
   type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
@@ -13,6 +15,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerConfig from "../config.ts";
@@ -20,18 +24,23 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as VirtualMachineService from "../vm/VirtualMachineService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as Resources from "../orchestrators/OrchestratorResources.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment-device-test");
+const decodeResource = Schema.decodeUnknownSync(OrchestratorResourceResult);
 const threadId = ThreadId.make("thread-device-test");
-const invocation = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) => ({
+const invocation = (
+  capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  owner = threadId,
+) => ({
   environmentId,
   requestNamespace: "provider-session-device-test",
   thread: {
-    threadId,
+    threadId: owner,
     providerSessionId: "provider-session-device-test",
     providerInstanceId: ProviderInstanceId.make("codex"),
   },
@@ -169,22 +178,38 @@ const layerNoVirtualMachines = Layer.mergeAll(
   }),
 );
 
-const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(layerDeviceServiceMock),
-  Layer.provide(layerProjectsMock),
-  Layer.provide(layerNoVirtualMachines),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
-  Layer.provide(NodeServices.layer),
-);
+const layerTest = (stopping?: ReadonlySet<ThreadId>) =>
+  Layer.mergeAll(McpHttpServer.layerDeviceToolkit, McpHttpServer.layerResourceToolkit).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.succeed({
+            ...McpToolAccessTestkit.liveThreadShell(id),
+            latestRunStopRequested: stopping?.has(id),
+            projectId: ProjectId.make(`project:${id}`),
+          }),
+      }),
+    ),
+    Layer.provideMerge(layerDeviceServiceMock),
+    Layer.provide(layerProjectsMock),
+    Layer.provide(layerNoVirtualMachines),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
+    Layer.provide(NodeServices.layer),
+  );
 
 it.effect("registers the device tools and returns the screenshot as image content", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const names = server.tools.map(({ tool }) => tool.name).toSorted();
-      expect(names).toEqual(["device_close", "device_list", "device_open", "device_screenshot"]);
+      expect(names).toEqual([
+        "device_close",
+        "device_list",
+        "device_open",
+        "device_screenshot",
+        "t3_resource",
+      ]);
 
       const callWith = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) =>
         Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities));
@@ -263,7 +288,155 @@ it.effect("registers the device tools and returns the screenshot as image conten
         },
       ]);
     }),
-  ).pipe(Effect.provide(layerTest)),
+  ).pipe(Effect.provide(layerTest())),
+);
+
+it.effect(
+  "shares reservations across projects while keeping ownership and device permission local to the caller",
+  () => {
+    const stopping = new Set<ThreadId>();
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const other = ThreadId.make("other-project");
+      const call = (
+        id: ThreadId,
+        args: Record<string, unknown>,
+        devices = false,
+        name = "t3_resource",
+      ) =>
+        server
+          .callTool({ name, arguments: args })
+          .pipe(
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              invocation(devices ? ["orchestration", "device"] : ["orchestration"], id),
+            ),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const build = { action: "reserve", kind: "build" };
+      const results = yield* Effect.all([call(threadId, build), call(other, build)], {
+        concurrency: 2,
+      });
+      const leases = results.map((result) => decodeResource(result.structuredContent));
+      const winner = leases.find((result) => result.status === "reserved")!;
+      const loser = winner.threadId === other ? threadId : other;
+      expect(leases).toContainEqual({ status: "busy", owners: [winner.threadId] });
+      expect((yield* call(winner.threadId, build)).structuredContent).toMatchObject({
+        leaseId: winner.leaseId,
+      });
+      const release = { action: "release", leaseId: winner.leaseId };
+      expect((yield* call(loser, release)).isError).toBe(true);
+      expect((yield* call(loser, build)).structuredContent).toMatchObject({ status: "busy" });
+      yield* TestClock.adjust("61 minutes");
+      expect((yield* call(loser, build)).structuredContent).toMatchObject({ status: "reserved" });
+      expect((yield* call(winner.threadId, release)).isError).toBe(true);
+
+      const reserve = {
+        action: "reserve",
+        kind: "device",
+        hostId: device.hostId,
+        targets: [device.id],
+      };
+      expect((yield* call(threadId, reserve)).isError).toBe(true);
+      const held = decodeResource((yield* call(threadId, reserve, true)).structuredContent);
+      if (held.status !== "reserved") throw new Error("expected device reservation");
+      expect(
+        (yield* call(other, { action: "list", kind: "device" })).structuredContent,
+      ).toMatchObject({ leases: [] });
+      expect((yield* call(other, { platform: "ios" }, true, "device_open")).isError).toBe(true);
+      expect((yield* call(threadId, { platform: "ios" }, true, "device_open")).isError).toBe(false);
+      const cleanup = { action: "release", leaseId: held.leaseId, cleanup: true };
+      expect((yield* call(threadId, cleanup)).isError).toBe(true);
+      expect((yield* call(other, cleanup, true)).isError).toBe(true);
+      expect((yield* call(threadId, cleanup, true)).structuredContent).toEqual({
+        status: "released",
+      });
+      expect((yield* call(other, { platform: "ios" }, true, "device_open")).isError).toBe(false);
+      const display = { action: "reserve", kind: "display" };
+      expect((yield* call(threadId, display)).structuredContent).toMatchObject({
+        status: "reserved",
+      });
+      stopping.add(threadId);
+      expect((yield* call(threadId, display)).isError).toBe(true);
+      expect((yield* call(other, display)).structuredContent).toMatchObject({ status: "reserved" });
+    }).pipe(Effect.provide(layerTest(stopping)));
+  },
+);
+
+it.effect(
+  "keeps the same reservation across an Android boot and a retryable cleanup failure",
+  () => {
+    const emulator = { ...device, platform: "android" as const, id: "Pixel_API_35", booted: false };
+    const session = {
+      ...openSession,
+      platform: emulator.platform,
+      openedAs: emulator.id,
+      deviceId: "emulator-5554",
+    };
+    let booted = false;
+    let reconnecting = true;
+    const devices = Layer.mock(DeviceService.DeviceService)({
+      state: Effect.sync(() => ({
+        ...state,
+        devices: [booted ? { ...emulator, id: session.deviceId, booted } : emulator],
+        sessions: booted ? [session] : [],
+      })),
+      open: () =>
+        Effect.sync(() => {
+          booted = true;
+          return session;
+        }),
+      close: (input) => {
+        expect(input.deviceId).toBe(session.deviceId);
+        return reconnecting
+          ? Effect.fail(
+              new DeviceHostUnavailableError({ hostId: emulator.hostId, reason: "Reconnecting." }),
+            )
+          : Effect.void;
+      },
+    });
+    return Effect.gen(function* () {
+      const service = yield* Resources.OrchestratorResources;
+      const owner = McpToolAccessTestkit.liveThreadShell(threadId);
+      const claim = service.update(
+        owner,
+        {
+          action: "reserve",
+          kind: "device",
+          hostId: emulator.hostId,
+          targets: [emulator.id],
+        },
+        true,
+      );
+      const lease = yield* claim;
+      if (lease.status !== "reserved") throw new Error("expected reservation");
+      yield* service.openDevice(threadId, emulator, undefined);
+      expect(yield* claim).toMatchObject({ leaseId: lease.leaseId, target: session.deviceId });
+      const cleanup = service.update(
+        owner,
+        { action: "release", leaseId: lease.leaseId, cleanup: true },
+        true,
+      );
+      expect(yield* Effect.flip(cleanup)).toMatchObject({ _tag: "DeviceHostUnavailableError" });
+      const other = ThreadId.make("other");
+      const opened = { ...emulator, id: session.deviceId };
+      expect(yield* service.allowAgentShutdown({ ...session, threadId: other })).toBe(false);
+      expect(yield* service.openDevice(other, opened, undefined).pipe(Effect.flip)).toMatchObject({
+        _tag: "DeviceToolUnavailableError",
+      });
+      reconnecting = false;
+      expect(yield* cleanup).toEqual({ status: "released" });
+      expect(yield* service.allowAgentShutdown({ ...session, threadId: other })).toBe(true);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Resources.layer.pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer)),
+          devices,
+          layerNoVirtualMachines,
+        ),
+      ),
+    );
+  },
 );
 
 it.effect("rejects unavailable agent access before booting or opening a device", () => {

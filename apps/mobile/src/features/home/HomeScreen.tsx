@@ -580,7 +580,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
-    threadListV2Layout.settledCount > 0;
+    threadListV2Layout.settledCount > 0 ||
+    threadListV2Items.some((item) => item.type === "v2-orchestrator" && item.global);
   const listPaddingBottom = Math.max(
     noticeClearance,
     Platform.OS === "ios"

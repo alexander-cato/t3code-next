@@ -5,6 +5,7 @@ import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   type EnvironmentId,
+  isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
@@ -19,6 +20,8 @@ import {
   readOrchestratorMenu,
   runOrchestratorMenuAction,
 } from "../orchestratorActions";
+import { useRightPanelStore } from "../rightPanelStore";
+import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 import { useOrchestratorArrangement } from "../state/orchestrators";
 import {
   SidebarActiveOrchestrators,
@@ -102,6 +105,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadGroup,
@@ -111,7 +115,9 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
+  lazy,
   memo,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -947,6 +953,8 @@ function checkThreadOperations(
   return false;
 }
 
+const ProjectTasksPanel = lazy(() => import("./orchestrator/ProjectTasksPanel"));
+
 const SIDEBAR_DRAG_DISTANCE = 6;
 
 // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
@@ -1230,6 +1238,7 @@ export default function Sidebar({
       if (key !== routeRowThreadKey) return undefined;
       // An agent is listed under its orchestrator unless the scope hides that one's project.
       const ref = parseScopedThreadKey(key);
+      if (ref && isGlobalOrchestratorThreadId(ref.threadId)) return undefined;
       const nestedKey = ref && orchestratorThreadKey(ref);
       const owner =
         nestedKey &&
@@ -1416,6 +1425,7 @@ export default function Sidebar({
     };
   };
 
+  const [tasksProject, setTasksProject] = useState<ScopedProjectRef | null>(null);
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1425,6 +1435,19 @@ export default function Sidebar({
       const api = readLocalApi();
       if (!api) return;
       const muted = projectGroupNotificationsMuted(getClientSettings(), group.memberProjectRefs);
+      const taskProjects = group.memberProjects
+        .filter(
+          ({ environmentId, isScratch }) =>
+            !isScratch &&
+            orchestratorArrangement.globalByEnvironmentId.has(environmentId) &&
+            readEnvironmentScope(environmentId, AuthOrchestrationReadScope),
+        )
+        .map((project, index) => ({
+          id: `project-tasks:${index}`,
+          label: [project.title, project.environmentLabel].filter(Boolean).join(" · "),
+          detail: project.workspaceRoot,
+          ref: scopeProjectRef(project.environmentId, project.id),
+        }));
       const orchestratorRow = pickPrimaryOrchestratorRow(
         resolveGroupOrchestrators(group, orchestratorSection.rowByKey),
         routeRowThreadKey,
@@ -1434,6 +1457,23 @@ export default function Sidebar({
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              ...(taskProjects.length > 0
+                ? [
+                    {
+                      id: group.memberProjects.length === 1 ? taskProjects[0]!.id : "project-tasks",
+                      label: gt`Project tasks`,
+                      ...(group.memberProjects.length > 1
+                        ? {
+                            children: taskProjects.map(({ id, label, detail }) => ({
+                              id,
+                              label,
+                              detail,
+                            })),
+                          }
+                        : {}),
+                    },
+                  ]
+                : []),
               ...(orchestratorRow
                 ? [{ id: "open-orchestrator", label: gt`Open orchestrator` }]
                 : []),
@@ -1456,6 +1496,23 @@ export default function Sidebar({
           ),
         );
         if (clicked._tag === "Failure") return;
+        const tasks = taskProjects.find(({ id }) => id === clicked.value)?.ref;
+        if (tasks) {
+          const ref = routeThreadRef;
+          if (
+            ref &&
+            ref.environmentId === tasks.environmentId &&
+            !isGlobalOrchestratorThreadId(ref.threadId) &&
+            readThreadShell(ref)?.projectId === tasks.projectId &&
+            readRouteThreadKey(router) === scopedThreadKey(ref)
+          ) {
+            if (isMobile) setOpenMobile(false);
+            useRightPanelStore.getState().open(ref, "project-tasks");
+          } else {
+            setTasksProject(tasks);
+          }
+          return;
+        }
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
@@ -2319,6 +2376,7 @@ export default function Sidebar({
   const canShowEmptyState =
     !isSearchingThreads &&
     orchestratorSection.rows.length === 0 &&
+    orchestratorSection.globalRows.length === 0 &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
       0 &&
     (settledCount === 0 || scopedProjectGroups.length > 0);
@@ -3647,6 +3705,29 @@ export default function Sidebar({
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      {tasksProject ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setTasksProject(null);
+          }}
+        >
+          <DialogPopup className="h-[min(42rem,80dvh)]">
+            <DialogHeader>
+              <DialogTitle>{gt`Project tasks`}</DialogTitle>
+            </DialogHeader>
+            <Suspense fallback={null}>
+              <ProjectTasksPanel
+                projectRef={tasksProject}
+                onNavigate={() => {
+                  setTasksProject(null);
+                  if (isMobile) setOpenMobile(false);
+                }}
+              />
+            </Suspense>
+          </DialogPopup>
+        </Dialog>
+      ) : null}
       <div
         className={cn("flex min-h-0 flex-1 overflow-hidden", isMobile ? "flex-col" : "flex-row")}
       >

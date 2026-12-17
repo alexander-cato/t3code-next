@@ -1301,6 +1301,7 @@ describe("sidebar project orchestrator integration", () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     vi.mocked(useOrchestratorArrangement).mockReturnValue({
       orchestrators: [],
+      globalByEnvironmentId: new Map(),
       ownerByThreadKey: new Map(),
       ownedThreadTitleByKey: new Map(),
       nestedThreadKeys: new Set(),

@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentOrchestrator,
   type OrchestratorArrangement,
+  orchestratorQueue,
   type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
@@ -11,13 +13,20 @@ import {
 } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations, environmentSummaries } from "./presentation";
+import { environmentProjects } from "./projects";
+import { useEnvironmentScope } from "./session";
 import { environmentThreadShells } from "./threads";
 
 // Offline ones too: the list keeps its last known state, as the threads do.
@@ -40,6 +49,15 @@ export function useProjectStandings(): ReadonlyMap<string, ProjectStanding> {
   return useAtomValue(orchestratorEnvironment.projectStandingsAtom);
 }
 
+export function useCanReadProjectTasks(environmentId: EnvironmentId | null) {
+  const supported = useAtomValue(
+    orchestratorEnvironment.arrangementAtom,
+    (arrangement) => environmentId !== null && arrangement.globalByEnvironmentId.has(environmentId),
+  );
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  return supported && canRead;
+}
+
 /** Every environment's orchestrators. Keys are `threadKey`s, not `scopedThreadKey`s. */
 export function useOrchestratorArrangement(): OrchestratorArrangement {
   return useAtomValue(orchestratorEnvironment.arrangementAtom);
@@ -54,6 +72,48 @@ export function useOrchestratorEnvironmentIds(): ReadonlyArray<EnvironmentId> {
   return useAtomValue(orchestratorEnvironmentIdsAtom);
 }
 
+const globalOrchestratorsAtom = Atom.make((get) => {
+  const { globalByEnvironmentId } = get(orchestratorEnvironment.arrangementAtom);
+  const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
+  const projects = get(environmentProjects.projectsAtom);
+  return get(environmentSummaries.identitiesAtom).flatMap(({ environmentId, label }) => {
+    const existing = globalByEnvironmentId.get(environmentId);
+    if (existing === undefined) return [];
+    if (
+      !existing &&
+      (!connected.includes(environmentId) ||
+        !get(orchestratorEnvironment.open.permissionAtom(environmentId)))
+    )
+      return [];
+    // The chat needs a workspace only when it is first opened. Project filters never change it.
+    const live = projects.filter(
+      (project) => project.environmentId === environmentId && project.archivedAt == null,
+    );
+    const projectId =
+      existing?.projectId ?? live.find((project) => !project.isScratch)?.id ?? live[0]?.id;
+    return projectId === undefined
+      ? []
+      : [
+          {
+            ref: scopeProjectRef(environmentId, projectId),
+            environmentLabel: label,
+            threadRef: existing && scopeThreadRef(environmentId, existing.threadId),
+          },
+        ];
+  });
+}).pipe(Atom.withLabel("web-global-orchestrators"));
+
+export function useGlobalOrchestrators() {
+  return useAtomValue(globalOrchestratorsAtom);
+}
+
+export function useOrchestratorWork(ref: ScopedThreadRef) {
+  const canWrite = useEnvironmentScope(ref.environmentId, AuthSourceControlWriteScope);
+  const items = useAtomValue(orchestratorEnvironment.workAtom(ref, canWrite));
+  const queue = orchestratorQueue(ref, useOrchestratorArrangement());
+  return { items, queue };
+}
+
 /** Whether chats there can be added to and removed from orchestrators now. */
 export function readOrchestratorsSupported(environmentId: EnvironmentId): boolean {
   return (
@@ -63,12 +123,12 @@ export function readOrchestratorsSupported(environmentId: EnvironmentId): boolea
 }
 
 const orchestratorAtomFamily = Atom.family((key: string) =>
-  Atom.make(
-    (get) =>
-      get(orchestratorEnvironment.arrangementAtom).orchestrators.find(
-        (orchestrator) => threadKey(orchestrator) === key,
-      ) ?? null,
-  ).pipe(Atom.withLabel(`web-orchestrator:${key}`)),
+  Atom.make((get) => {
+    const { orchestrators, globalByEnvironmentId } = get(orchestratorEnvironment.arrangementAtom);
+    const global = globalByEnvironmentId.get(parseThreadKey(key).environmentId);
+    if (global && threadKey(global) === key) return global;
+    return orchestrators.find((orchestrator) => threadKey(orchestrator) === key) ?? null;
+  }).pipe(Atom.withLabel(`web-orchestrator:${key}`)),
 );
 
 export function useOrchestrator(ref: ScopedThreadRef) {

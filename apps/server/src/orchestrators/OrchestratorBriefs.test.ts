@@ -48,6 +48,7 @@ it.effect(
                 orchestrators: Effect.succeed([]),
                 listedAgents: Effect.succeed([]),
                 directory: () => directory,
+                globalDirectory: directory,
                 projectChats: (_, settled) => Effect.sync(() => (settled ? chats : [])),
               }),
               Layer.mock(ThreadManagement.ThreadManagementService)({

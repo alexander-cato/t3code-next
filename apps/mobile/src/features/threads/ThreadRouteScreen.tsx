@@ -40,6 +40,7 @@ import {
   AuthTerminalReadScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  isGlobalOrchestratorThreadId,
   isProviderNativeSubagentThread,
   MessageId,
   type RunId,
@@ -700,7 +701,10 @@ function ThreadRouteHeader(
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+    statusLabel ??
+    [props.orchestrator?.subtitle ?? projectTitle, environmentLabel, originLabel]
+      .filter(Boolean)
+      .join(" · ");
   return (
     <ThreadHeader
       {...headerProps}
@@ -726,7 +730,11 @@ function ThreadRouteContent(
     selectedThreadProject,
     selectedEnvironmentConnection,
   } = useThreadSelection();
-  useRememberThreadProject(selectedThreadProject);
+  useRememberThreadProject(
+    selectedThread && isGlobalOrchestratorThreadId(selectedThread.id)
+      ? null
+      : selectedThreadProject,
+  );
   const canOperateThread = useEnvironmentScope(
     selectedThread?.environmentId ?? null,
     AuthOrchestrationOperateScope,

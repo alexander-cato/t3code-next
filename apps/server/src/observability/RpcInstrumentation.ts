@@ -140,6 +140,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workflowsSaveDefinition]: "workflows",
   [WS_METHODS.workflowsDeleteDefinition]: "workflows",
   [WS_METHODS.orchestratorsSubscribe]: "orchestrators",
+  [WS_METHODS.orchestratorsHistory]: "orchestrators",
+  [WS_METHODS.orchestratorsProjectTasks]: "orchestrators",
   [WS_METHODS.orchestratorsOpen]: "orchestrators",
   [WS_METHODS.orchestratorsBrief]: "orchestrators",
   [WS_METHODS.orchestratorsSetAgent]: "orchestrators",

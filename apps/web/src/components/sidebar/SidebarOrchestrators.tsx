@@ -1,5 +1,4 @@
 import { animateSidebarResult, TaskStatusBadge } from "../TaskStatusBadge";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isChatRunning,
@@ -24,7 +23,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { ChevronDownIcon, EyeIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, GlobeIcon, PlusIcon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
@@ -38,17 +37,22 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useHiddenThreadKeys, useQuietThreadShells } from "../../state/entities";
 import {
+  useGlobalOrchestrators,
   useOrchestratorArrangement,
   useOrchestratorEnvironmentIds,
   useProjectStandings,
 } from "../../state/orchestrators";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { useUiStateStore } from "../../uiStateStore";
-import { CHAT_STATE_LABELS, ChatStateCount, RelativeTime } from "../orchestrator/OrchestratorChats";
+import {
+  CHAT_STATE_LABELS,
+  ChatStateCount,
+  ChatStateDot,
+  RelativeTime,
+} from "../orchestrator/OrchestratorChats";
 import { useOrchestratorPanelStore } from "../orchestrator/orchestratorPanelStore";
 import { ChatTaskStage } from "../orchestrator/TaskStage";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
+import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -88,6 +92,7 @@ export function useSidebarOrchestrators(input: {
   readonly openThreadKey: string | null;
 }) {
   const { orchestrators } = useOrchestratorArrangement();
+  const globals = useGlobalOrchestrators();
   const environmentIds = useOrchestratorEnvironmentIds();
   const sourceControlWriters = useEnvironmentsWithScope(
     environmentIds.map((environmentId) => ({ environmentId })),
@@ -102,41 +107,26 @@ export function useSidebarOrchestrators(input: {
       hiddenThreadKeys.add(threadKey({ environmentId: thread.environmentId, threadId: thread.id }));
     }
   }
-  const lastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const [section, setSection] = useLocalStorage(SECTION_KEY, INITIAL_SECTION, SectionState);
   const [showAll, setShowAll] = useState(false);
   const threadByKey = new Map(
-    orchestrators.length === 0
+    orchestrators.length === 0 && globals.length === 0
       ? []
       : threads.map((thread) => [
           scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
           thread,
         ]),
   );
-  const hasUnread = (key: string, shell: EnvironmentThreadShell) =>
-    hasUnseenCompletion({
-      ...shell,
-      lastVisitedAt: resolveThreadLastVisitedAt(shell.lastVisitedAt, lastVisitedAtById[key]),
-    });
   const arranged = arrangeSidebarOrchestrators({
     projects: orchestratorProjects({ groups: input.projectGroups, environmentIds, orchestrators }),
     statusOf: ({ key, ref, orchestrator }) => {
       const ownKey =
         orchestrator && scopedThreadKey(scopeThreadRef(ref.environmentId, orchestrator.threadId));
       const shell = ownKey ? threadByKey.get(ownKey) : undefined;
-      return projectRowStatus(
-        standings.get(key),
-        ownKey && shell
-          ? {
-              shell,
-              unread: hasUnread(ownKey, shell),
-            }
-          : null,
-        {
-          canWriteSourceControl: sourceControlWriters.has(ref.environmentId),
-          nextWakeAt: orchestrator?.nextWakeAt,
-        },
-      );
+      return projectRowStatus(standings.get(key), shell ? { shell } : null, {
+        canWriteSourceControl: sourceControlWriters.has(ref.environmentId),
+        nextWakeAt: orchestrator?.nextWakeAt,
+      });
     },
     scopedProjectKeys: input.scopedProjectKeys,
     pinnedThreadKeys: input.pinnedThreadKeys,
@@ -148,23 +138,11 @@ export function useSidebarOrchestrators(input: {
   const rowByKey = new Map(arranged.allRows.map((row) => [row.key, row] as const));
   const previous = useRef(threadByKey);
   const covered = useRef(new Map<string, string | null>());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reply and agent glyphs can remount in another shelf before this snapshot advances
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- agent glyphs can remount in another shelf before this snapshot advances
   useLayoutEffect(() => {
     const masked = new Map<string, string | null>();
-    const remember = (key: string, host: boolean) => {
-      const thread = threadByKey.get(key);
-      if (!thread) return;
-      const prior = covered.current.get(key);
-      const before =
-        prior === undefined ? completedRun(previous.current.get(key) ?? thread) : prior;
-      const result = completedRun(thread);
-      // Reading a reply while a worker masks it consumes the cue even if later marked unread.
-      const read = host && result && result !== before && !hasUnread(key, thread);
-      masked.set(key, read ? result : before);
-    };
     for (const row of arranged.rows) {
       const pressing = isOrchestratorRowPressing(row);
-      if (pressing && row.threadRef) remember(scopedThreadKey(row.threadRef), true);
       if (!pressing && covered.current.size === 0) continue;
       for (const agent of row.listedAgents) {
         const key = scopedThreadKey(scopeThreadRef(row.ref.environmentId, agent.threadId));
@@ -177,13 +155,17 @@ export function useSidebarOrchestrators(input: {
         const deferred = wasCovered && completedRun(previous.current.get(key)) === result;
         const state = orchestratorAgentState(agent, thread);
         if (state === "needs-you" || (state === "working" && (deferred || isChatRunning(thread)))) {
-          remember(key, false);
+          const prior = covered.current.get(key);
+          masked.set(
+            key,
+            prior === undefined ? completedRun(previous.current.get(key) ?? thread) : prior,
+          );
         }
       }
     }
     covered.current = masked;
     previous.current = threadByKey;
-  }, [arranged.rows, hasUnread, threadByKey]);
+  }, [arranged.rows, threadByKey]);
   const hasNewResult = (key: string) => {
     const result = completedRun(threadByKey.get(key));
     if (!result) return false;
@@ -197,15 +179,36 @@ export function useSidebarOrchestrators(input: {
     ...group,
     collapsed: group.shelf === "projects" ? section.collapsed : folded.includes(group.shelf),
   }));
+  const globalRows = globals.map((row) => {
+    const shell = row.threadRef && threadByKey.get(scopedThreadKey(row.threadRef));
+    const status = projectRowStatus(undefined, shell ? { shell } : null, {
+      canWriteSourceControl: sourceControlWriters.has(row.ref.environmentId),
+    });
+    const requests = arranged.allRows.reduce(
+      (count, project) =>
+        project.ref.environmentId === row.ref.environmentId && project.status?.kind === "needs-you"
+          ? count + project.status.count
+          : count,
+      status?.kind === "needs-you" ? status.count : 0,
+    );
+    return {
+      ...row,
+      status: requests > 0 ? { kind: "needs-you" as const, count: requests } : status,
+    };
+  });
   return {
+    globalRows,
     hasNewResult,
     ...arranged,
     shelves,
     rowByKey,
     threadByKey,
-    threadKeys: sidebarOrchestratorThreadKeys(
-      shelves.flatMap((group) => (group.collapsed ? [] : group.rows)),
-    ),
+    threadKeys: [
+      ...globals.flatMap(({ threadRef }) => (threadRef ? [scopedThreadKey(threadRef)] : [])),
+      ...sidebarOrchestratorThreadKeys(
+        shelves.flatMap((group) => (group.collapsed ? [] : group.rows)),
+      ),
+    ],
     toggleCollapsed: (shelf: ProjectShelf) =>
       setSection((state) => {
         if (shelf === "projects") return { ...state, collapsed: !state.collapsed };
@@ -261,46 +264,105 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
   const gt = useGT();
   const { section } = props;
   const m = useMessages();
-  return section.shelves.map(({ shelf, rows, collapsed }) => (
-    <section
-      key={shelf}
-      ref={attachSidebarTree}
-      aria-label={m(PROJECT_SHELF_LABELS[shelf])}
-      className="mb-2 shrink-0"
-    >
-      <div className="mx-0.5">
-        <CollapsibleSectionHeader
-          data-sidebar-row={`shelf:orchestrators:${shelf}`}
-          expanded={!collapsed}
-          onClick={() => section.toggleCollapsed(shelf)}
-          accessory={collapsed ? <span className="tabular-nums">{rows.length}</span> : undefined}
-        >
-          {m(PROJECT_SHELF_LABELS[shelf])}
-        </CollapsibleSectionHeader>
-      </div>
-      {collapsed ? null : (
-        <ul className="flex flex-col gap-px">
-          {rows.map((row) => (
-            <ActiveProjectRow key={row.key} {...props} row={row} />
-          ))}
-          {shelf === "projects" && section.moreCount > 0 ? (
-            <li className="list-none">
-              <button
-                type="button"
-                data-sidebar-row="orchestrators:more"
-                onClick={section.toggleShowAll}
-                className={cn(MORE_ROW_CLASS_NAME, "ps-9")}
+  return (
+    <>
+      {section.globalRows.length > 0 ? (
+        <ul className="mb-2 shrink-0" ref={attachSidebarTree}>
+          {section.globalRows.map(({ ref, threadRef, environmentLabel, status }) => (
+            <li key={ref.environmentId} className="list-none">
+              <ThreadRow
+                rowId={`global-orchestrator:${ref.environmentId}`}
+                threadKey={threadRef && scopedThreadKey(threadRef)}
+                openThreadKey={props.openThreadKey}
+                revealRef={props.revealRef}
+                className={cn(
+                  "px-(--sidebar-row-content-inset)",
+                  section.globalRows.length > 1 ? "py-1.5" : "h-8",
+                )}
+                tooltip={[
+                  gt`Global orchestrator`,
+                  environmentLabel,
+                  status?.kind === "needs-you" || status?.kind === "working"
+                    ? `${m(CHAT_STATE_LABELS[status.kind])} · ${status.count}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                onOpen={() => {
+                  if (threadRef) props.onNavigate(threadRef);
+                  else
+                    void ensureOrchestrator(ref, "global").then((created) => {
+                      if (created) props.onNavigate(created);
+                    });
+                }}
+                onContextMenu={(position, source) => {
+                  if (threadRef) props.onThreadContextMenu(threadRef, position, source);
+                }}
               >
-                {section.showAll
-                  ? gt`Show less`
-                  : gt`${plural({ count: section.moreCount }, { one: part`Show ${{ count: section.moreCount }} more`, other: part`Show ${{ count: section.moreCount }} more` })}`}
-              </button>
+                <GlobeIcon aria-hidden className="size-4 shrink-0" />
+                <span className="grid min-w-0 flex-1">
+                  <span className="truncate font-medium text-compact">{gt`Global orchestrator`}</span>
+                  {section.globalRows.length > 1 ? (
+                    <span dir="auto" className="truncate text-sidebar-muted-foreground text-xs">
+                      {environmentLabel}
+                    </span>
+                  ) : null}
+                </span>
+                {status?.kind === "needs-you" || status?.kind === "working" ? (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+                    <ChatStateDot state={status.kind} label />
+                    {status.count}
+                  </span>
+                ) : null}
+              </ThreadRow>
             </li>
-          ) : null}
+          ))}
         </ul>
-      )}
-    </section>
-  ));
+      ) : null}
+      {section.shelves.map(({ shelf, rows, collapsed }) => (
+        <section
+          key={shelf}
+          ref={attachSidebarTree}
+          aria-label={m(PROJECT_SHELF_LABELS[shelf])}
+          className="mb-2 shrink-0"
+        >
+          <div className="mx-0.5">
+            <CollapsibleSectionHeader
+              data-sidebar-row={`shelf:orchestrators:${shelf}`}
+              expanded={!collapsed}
+              onClick={() => section.toggleCollapsed(shelf)}
+              accessory={
+                collapsed ? <span className="tabular-nums">{rows.length}</span> : undefined
+              }
+            >
+              {m(PROJECT_SHELF_LABELS[shelf])}
+            </CollapsibleSectionHeader>
+          </div>
+          {collapsed ? null : (
+            <ul className="flex flex-col gap-px">
+              {rows.map((row) => (
+                <ActiveProjectRow key={row.key} {...props} row={row} />
+              ))}
+              {shelf === "projects" && section.moreCount > 0 ? (
+                <li className="list-none">
+                  <button
+                    type="button"
+                    data-sidebar-row="orchestrators:more"
+                    onClick={section.toggleShowAll}
+                    className={cn(MORE_ROW_CLASS_NAME, "ps-9")}
+                  >
+                    {section.showAll
+                      ? gt`Show less`
+                      : gt`${plural({ count: section.moreCount }, { one: part`Show ${{ count: section.moreCount }} more`, other: part`Show ${{ count: section.moreCount }} more` })}`}
+                  </button>
+                </li>
+              ) : null}
+            </ul>
+          )}
+        </section>
+      ))}
+    </>
+  );
 }
 
 function ActiveProjectRow({
@@ -316,7 +378,6 @@ function ActiveProjectRow({
   const hiddenCount = agents.length - listedAgents.length;
   const canToggleAgents = agents.length > 0;
   const rowId = `orchestrator:${row.key}`;
-  const preview = status?.kind === "inbox" ? status.preview : "";
   const exactWait = status?.kind === "waiting" ? projectWaitingExactLabel(status, messages) : null;
   const open = async () => {
     if (threadRef) {
@@ -339,8 +400,7 @@ function ActiveProjectRow({
           openThreadKey={props.openThreadKey}
           revealRef={props.revealRef}
           className={cn(
-            "px-(--sidebar-row-content-inset)",
-            preview ? "h-12" : "h-8",
+            "h-8 px-(--sidebar-row-content-inset)",
             canToggleAgents ? "pe-16 sm:pe-14" : "pe-9 sm:pe-8",
           )}
           tooltip={exactWait && `${title} · ${exactWait}`}
@@ -367,30 +427,9 @@ function ActiveProjectRow({
                 </span>
               ) : null}
             </span>
-            {preview ? (
-              <span dir="auto" className="block truncate text-xs text-sidebar-muted-foreground">
-                {preview}
-              </span>
-            ) : null}
           </span>
           <span className="shrink-0 text-sidebar-muted-foreground text-xs tabular-nums">
-            {status === null ? null : status.kind === "inbox" ? (
-              <span className="inline-flex items-center gap-1">
-                <span
-                  aria-hidden
-                  className="inline-flex text-task-review"
-                  ref={(element) => {
-                    if (!element || !threadRef) return;
-                    if (props.section.hasNewResult(scopedThreadKey(threadRef))) {
-                      animateSidebarResult(element);
-                    }
-                  }}
-                >
-                  <EyeIcon className="size-3" />
-                </span>
-                <RelativeTime at={status.completedAt} />
-              </span>
-            ) : status.kind === "quiet" ? (
+            {status === null ? null : status.kind === "quiet" ? (
               <RelativeTime at={status.activeAt} />
             ) : status.kind === "waiting" ? (
               <>
