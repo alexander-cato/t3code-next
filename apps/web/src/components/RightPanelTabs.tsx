@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -16,12 +17,8 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+import { useProjects, useQuietThreadShell, useQuietThreadShells } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -1107,15 +1104,14 @@ function PullRequestSurfaceIcon({
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
   const project = projects.find(
     (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
   );
-  const configs = useServerConfigs();
-  const capabilities =
-    resolvedEnvironmentId === null
-      ? undefined
-      : configs.get(resolvedEnvironmentId)?.environment.capabilities;
+  const capabilities = useAtomValue(
+    serverEnvironment.configValueAtom(resolvedEnvironmentId),
+    (config) => config?.environment.capabilities,
+  );
   const reference = resolvePullRequestReferenceHost(
     {
       projectId: surface.projectId as ProjectId,

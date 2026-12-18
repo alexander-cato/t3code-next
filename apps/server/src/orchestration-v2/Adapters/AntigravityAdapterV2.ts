@@ -42,6 +42,7 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+import { antigravityUserSkillDirectories } from "../../provider/Drivers/AntigravitySkills.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -121,6 +122,7 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+  readonly syncUserSkills?: Effect.Effect<void>;
 }
 
 /**
@@ -168,6 +170,9 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
     options.host.paths.attachmentsDir,
+    ...(profileDirectory === undefined
+      ? []
+      : antigravityUserSkillDirectories(options.path, profileDirectory)),
   ];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
@@ -252,6 +257,9 @@ export function makeAntigravityAcpAdapterFlavor(
               return { stopReason: "cancelled" as const };
             }
             profileMcpChecked = true;
+          }
+          if (options.syncUserSkills !== undefined) {
+            yield* options.syncUserSkills;
           }
           reads.reset();
           return yield* runtime.prompt(payload, promptOptions);

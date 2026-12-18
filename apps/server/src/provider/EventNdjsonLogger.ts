@@ -66,7 +66,14 @@ const transientNativeMethods = new Set([
   "thread/realtime/transcript/delta",
   "turn/diff/updated",
 ]);
-const transientAcpUpdates = new Set(["agent_message_chunk", "agent_thought_chunk"]);
+const transientAcpUpdates = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "user_message_chunk",
+  "tool_call_content_chunk",
+  "terminal_output_chunk",
+  "compaction_summary_chunk",
+]);
 const transientCursorUpdates = new Set([
   "text-delta",
   "thinking-delta",
@@ -251,15 +258,17 @@ export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unk
       return typeof updateType !== "string" || !transientCursorUpdates.has(updateType);
     }
 
-    const payload = Reflect.get(nativeEvent, "payload");
-    if (typeof payload !== "object" || payload === null) return true;
-
     if (method === "session/update") {
-      const update = Reflect.get(payload, "update");
+      const acpPayload = Reflect.get(nativeEvent, "payload") ?? Reflect.get(nativeEvent, "params");
+      if (typeof acpPayload !== "object" || acpPayload === null) return true;
+      const update = Reflect.get(acpPayload, "update");
       if (typeof update !== "object" || update === null) return true;
       const updateType = Reflect.get(update, "sessionUpdate");
       return typeof updateType !== "string" || !transientAcpUpdates.has(updateType);
     }
+
+    const payload = Reflect.get(nativeEvent, "payload");
+    if (typeof payload !== "object" || payload === null) return true;
 
     if (nativeType === "message.part.updated") {
       const properties = Reflect.get(payload, "properties");

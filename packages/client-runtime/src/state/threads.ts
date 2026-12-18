@@ -689,6 +689,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return [true, { ...current, data: Option.some(next), error: Option.none() }];
     };
 
+    const sameTextDeltaTarget = (
+      left: OrchestrationV2ThreadTextDelta,
+      right: OrchestrationV2ThreadTextDelta,
+    ): boolean => {
+      if (left.target !== right.target || left.id !== right.id) return false;
+      if (left.target === "turn-item" || right.target === "turn-item") return true;
+      return left.mirrorItemId === right.mirrorItemId;
+    };
+
     const result = yield* SubscriptionRef.modify(
       state,
       (initial): readonly [BatchApplyResult, EnvironmentThreadState] => {
@@ -697,7 +706,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let applied = false;
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
-        for (const item of fresh) {
+        for (let index = 0; index < fresh.length; index += 1) {
+          const item = fresh[index]!;
           if (item.kind === "unknown-event") {
             committedSequence = item.sequence;
             continue;
@@ -707,14 +717,45 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               committedSequence = item.sequence;
               continue;
             }
-            const [ok, next] = applyTextDelta(current, item);
+            let end = index + 1;
+            let expectedOffset = item.offset + item.chunk.length;
+            let last: OrchestrationV2ThreadTextDelta = item;
+            while (!(last.target !== "plan" && last.done === true) && end < fresh.length) {
+              const candidate = fresh[end]!;
+              if (
+                candidate.kind !== "text-delta" ||
+                !sameTextDeltaTarget(last, candidate) ||
+                candidate.offset !== expectedOffset
+              ) {
+                break;
+              }
+              expectedOffset += candidate.chunk.length;
+              last = candidate;
+              end += 1;
+            }
+            let deltaToApply: OrchestrationV2ThreadTextDelta = item;
+            if (end > index + 1) {
+              const chunks = [item.chunk];
+              for (let cursor = index + 1; cursor < end; cursor += 1) {
+                chunks.push((fresh[cursor] as OrchestrationV2ThreadTextDelta).chunk);
+              }
+              const mergedChunk = chunks.join("");
+              deltaToApply =
+                last.target === "message"
+                  ? { ...last, offset: item.offset, chunk: mergedChunk }
+                  : last.target === "turn-item"
+                    ? { ...last, offset: item.offset, chunk: mergedChunk }
+                    : { ...last, offset: item.offset, chunk: mergedChunk };
+            }
+            const [ok, next] = applyTextDelta(current, deltaToApply);
             if (!ok) {
               mismatch = item;
               break;
             }
             current = next;
-            committedSequence = item.sequence;
+            committedSequence = last.sequence;
             applied = true;
+            index = end - 1;
             continue;
           }
           const [step, next] = applyEvent(current, item);

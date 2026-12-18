@@ -512,9 +512,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
 }: MessagesTimelineProps) {
-  const windowsHost =
-    useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
-      .os === "windows";
+  const windowsHost = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.platform.os === "windows",
+  );
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
@@ -585,12 +586,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
-  const preserveDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
-    const list = listRef.current;
-    if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
-    list.cancelScroll();
-    list.anchorVisibleContent({ key: anchorKey });
-  };
+  const preserveDisclosurePosition = useStableCallback(
+    (anchorKey: string, pauseLiveFollow = false) => {
+      const list = listRef.current;
+      if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+      list.cancelScroll();
+      list.anchorVisibleContent({ key: anchorKey });
+    },
+  );
+  const onToggleWorkEntry = useStableCallback((anchorKey: string) =>
+    preserveDisclosurePosition(anchorKey, true),
+  );
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
@@ -1467,7 +1473,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,
-    onToggleWorkEntry: (anchorKey) => preserveDisclosurePosition(anchorKey, true),
+    onToggleWorkEntry,
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
@@ -1816,9 +1822,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const visible = viewedRows.current;
     const viewport = listRef.current?.getScrollableNode()?.getBoundingClientRect();
     const state = listRef.current?.getState();
+    const rowIndexById =
+      viewport !== undefined && state !== undefined
+        ? new Map(rows.map((row, index) => [row.id, index]))
+        : null;
     const rowTopVisible = (row: MessagesTimelineRow) => {
-      if (viewport === undefined || state === undefined || !visible.has(row.id)) return false;
-      const element: HTMLElement | undefined = state.elementAtIndex(rows.indexOf(row)) ?? undefined;
+      if (
+        viewport === undefined ||
+        state === undefined ||
+        rowIndexById === null ||
+        !visible.has(row.id)
+      )
+        return false;
+      const index = rowIndexById.get(row.id);
+      if (index === undefined) return false;
+      const element: HTMLElement | undefined = state.elementAtIndex(index) ?? undefined;
       const top = element?.getBoundingClientRect().top;
       return top !== undefined && top >= viewport.top - 1 && top < viewport.bottom;
     };

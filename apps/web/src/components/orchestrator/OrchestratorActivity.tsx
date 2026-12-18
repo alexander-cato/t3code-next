@@ -30,7 +30,10 @@ export function OrchestratorActivity({
   const gt = useGT();
   const { ownedThreadTitleByKey, ownerByThreadKey } = useOrchestratorArrangement();
   return (
-    <ul aria-label={gt`Project activity`} className="border-border/50 border-t pb-1 pt-0.5">
+    <ul
+      aria-label={gt`Project activity`}
+      className="max-h-[min(8rem,24dvh)] group-has-data-[orchestrator-decision]/composer-stack:max-h-[min(6rem,12dvh)] overflow-y-auto overscroll-y-contain border-border/50 border-t pb-1 pt-0.5"
+    >
       {entries.map(({ chat, status }) => {
         const ref = scopeThreadRef(hostRef.environmentId, chat.id);
         return (

@@ -332,7 +332,12 @@ import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query"
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import {
+  EMPTY_AVAILABLE_EDITORS,
+  primaryServerKeybindingsAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
@@ -344,7 +349,6 @@ import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../s
 import {
   type EnvironmentPresentation,
   useEnvironment,
-  useEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
@@ -676,7 +680,7 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
   const primaryEnvironment = usePrimaryEnvironment();
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
@@ -1015,7 +1019,22 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
   }
-  const nowMinute = useNowMinute();
+  const needsNowMinute =
+    draftThread !== null ||
+    serverThread?.snoozedUntil != null ||
+    serverThread?.settledOverride === "settled" ||
+    (serverThread !== null &&
+      (resolveIdleCompaction(
+        settings,
+        serverThread.runtime?.providerInstanceId ??
+          serverThread.modelSelection.instanceId ??
+          ProviderInstanceId.make("claudeAgent"),
+      ) !== "off" ||
+        Object.keys(settings.providerInstances).some(
+          (instanceId) =>
+            resolveIdleCompaction(settings, ProviderInstanceId.make(instanceId)) !== "off",
+        )));
+  const nowMinute = useNowMinute(needsNowMinute);
   const draftDefaultModelSelection = draftThread
     ? resolveProjectSettings(
         settings,
@@ -2088,12 +2107,15 @@ export default function ChatView(props: ChatViewProps) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = ownerWindow.document;
-  const scriptKeybindings =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
-    DEFAULT_RESOLVED_KEYBINDINGS;
+  const scriptKeybindings = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+  );
   const openInEnvironmentId = activeThread?.environmentId ?? environmentId;
-  const availableEditors =
-    useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
+  const availableEditors = useAtomValue(
+    serverEnvironment.configValueAtom(openInEnvironmentId),
+    (config) => config?.availableEditors ?? EMPTY_AVAILABLE_EDITORS,
+  );
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
   const showOpenInPicker = shouldShowOpenInPicker({
@@ -4343,11 +4365,12 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
-            {activeThreadRef && isServerThread ? (
-              <NextActions threadRef={activeThreadRef} previousVisit={readWindow.since} />
-            ) : null}
             {isOrchestratorChat && activeThreadRef && activeProjectRef ? (
-              <OrchestratorStanding threadRef={activeThreadRef} projectRef={activeProjectRef} />
+              <OrchestratorStanding
+                threadRef={activeThreadRef}
+                projectRef={activeProjectRef}
+                previousVisit={readWindow.since}
+              />
             ) : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
@@ -4588,6 +4611,9 @@ export default function ChatView(props: ChatViewProps) {
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
                         >
+                          {activeThreadRef && isServerThread ? (
+                            <NextActions key={routeThreadKey} threadRef={activeThreadRef} />
+                          ) : null}
                           <div className="relative z-10">
                             {showProviderSubagentBar ? (
                               <ProviderSubagentBar
