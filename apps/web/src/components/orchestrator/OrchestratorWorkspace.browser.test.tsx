@@ -157,6 +157,7 @@ vi.mock("../../state/orchestrators", () => {
       };
     },
     useProjectStandings: () => mockState.standings,
+    readOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorArrangement: () => mockState.arrangement,
     useOrchestratorShells: () => mockState.shells,
     useOrchestratorEnvironmentIds: () => [environmentId],
@@ -171,7 +172,13 @@ vi.mock("../../state/shell", async (importOriginal) => ({
 
 vi.mock("../../state/entities", () => ({
   useProjects: () => [],
-  useQuietThreadShell: () => mockState.quietShell,
+  useQuietThreadShell: (ref: ScopedThreadRef | null) => {
+    if (!ref) return null;
+    const matches = (shell: EnvironmentThreadShell) =>
+      shell.environmentId === ref.environmentId && shell.id === ref.threadId;
+    if (mockState.quietShell && matches(mockState.quietShell)) return mockState.quietShell;
+    return mockState.shells.find(matches) ?? null;
+  },
 }));
 
 vi.mock("../../state/threads", async (importOriginal) => {
@@ -328,7 +335,7 @@ function setup() {
   mockState.openOrchestratorMock = vi.fn().mockResolvedValue(undefined);
 }
 
-function seedProjectChats() {
+function seedProjectChats(idleAddedBy: "user" | "orchestrator" = "user") {
   const waitingAgent = makeThreadFixture({
     environmentId,
     id: ThreadId.make("agent-waiting"),
@@ -390,7 +397,7 @@ function seedProjectChats() {
         threadId: idleAgent.id,
         projectId,
         title: idleAgent.title,
-        addedBy: "user",
+        addedBy: idleAddedBy,
         settled: false,
       },
     ],
@@ -440,6 +447,7 @@ describe("OrchestratorWorkspace", () => {
   it.each([false, true])(
     "reveals a plan in its desktop window (via panel: %s)",
     async (viaPanel) => {
+      await page.viewport(1280, 800);
       setup();
       const { waitingAgent } = seedProjectChats();
       const threadRef = scopeThreadRef(environmentId, waitingAgent.id);
@@ -465,15 +473,9 @@ describe("OrchestratorWorkspace", () => {
           <OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />,
         );
         await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
-        const action = screen.getByRole("button", { name: `Open plan in ${waitingAgent.title}` });
+        const action = page.getByRole("button", { name: `Open plan in ${waitingAgent.title}` });
         if (viaPanel) {
-          await act(() => {
-            action
-              .element()
-              .dispatchEvent(
-                new MouseEvent("click", { bubbles: true, ctrlKey: true, metaKey: true }),
-              );
-          });
+          await userEvent.click(action);
           expect(revealThreadPopout).not.toHaveBeenCalled();
           expect(useRequestTimelineJump.getState().pending).toMatchObject({
             itemId,
@@ -490,7 +492,13 @@ describe("OrchestratorWorkspace", () => {
           );
           await userEvent.click(screen.getByRole("button", { name: "Show window" }));
         } else {
-          await userEvent.click(action);
+          await act(() => {
+            action
+              .element()
+              .dispatchEvent(
+                new MouseEvent("click", { bubbles: true, ctrlKey: true, metaKey: true }),
+              );
+          });
         }
         expect(revealThreadPopout).toHaveBeenCalledWith("plan-window");
         expect(useRequestTimelineJump.getState().pending).toMatchObject({
@@ -662,8 +670,9 @@ describe("OrchestratorWorkspace", () => {
   });
 
   it("switches composer activity without hiding requests and preserves worker and Hub navigation", async () => {
+    await page.viewport(1280, 800);
     setup();
-    const { idleAgent } = seedProjectChats();
+    const { idleAgent, owner } = seedProjectChats("orchestrator");
     const current = mockState.standings.get(projectStandingKey(projectRef))!;
     const active = {
       ...idleAgent,
@@ -785,7 +794,7 @@ describe("OrchestratorWorkspace", () => {
     expect(status.element()).toBe(announcement);
     await expect.element(screen.getByRole("button", { name: /1 chat needs you/i })).toBeVisible();
     const worker = screen.getByRole("button", {
-      name: `${idleAgent.title} Stage: In review, step 5 of 7 Working`,
+      name: `Owned by ${owner.title} ${idleAgent.title} Stage: In review, step 5 of 7 Working`,
     });
     await expect.element(worker).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Goal", exact: true }));
@@ -793,7 +802,7 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(screen.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Goal paused" }));
-    const fullGoal = screen.getByRole("dialog", { name: "Goal objective" });
+    const fullGoal = page.getByRole("dialog", { name: "Goal objective" });
     await expect.element(fullGoal.getByText(objective, { exact: true })).toBeVisible();
     await expect
       .element(fullGoal.getByText("1k / 5k tokens · 3 checks", { exact: true }))
@@ -863,7 +872,7 @@ describe("OrchestratorWorkspace", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
     worker.element().focus();
-    await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
+    await userEvent.keyboard("{Enter}");
     expect(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
     ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
@@ -921,10 +930,10 @@ describe("OrchestratorWorkspace", () => {
     ).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: /1 chat needs you/i }));
-    await expect.element(screen.getByText("Question", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("Planning", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Question", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Planning", { exact: true })).toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: `Peek ${waitingAgent.title} in right panel` }),
+      page.getByRole("button", { name: `Peek ${waitingAgent.title} in right panel` }),
     );
     expect(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
@@ -932,6 +941,7 @@ describe("OrchestratorWorkspace", () => {
   });
 
   it("filters agents vs other chats and triggers peek, settle, and add/remove in OrchestratorPanel", async () => {
+    await page.viewport(1280, 800);
     setup();
     const { waitingAgent, idleAgent, otherProjectChat } = seedProjectChats();
     await using screen = await render(
@@ -981,9 +991,24 @@ describe("OrchestratorWorkspace", () => {
         orchestratorThreadId,
       },
     ]);
+
+    useRightPanelStore.getState().open(orchestratorRef, "hub");
+    const attached = screen.getByText(idleAgent.title);
+    await act(() => {
+      attached.element().dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    });
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
+    ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
+    expect(screen.router?.state.location.pathname).toBe("/");
+    await userEvent.click(attached);
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe(`/${environmentId}/${idleAgent.id}`),
+    );
   });
 
   it("keeps global work in one environment and gives live chats precedence over archived history", async () => {
+    await page.viewport(1280, 800);
     setup();
     const { waitingAgent, owner } = seedProjectChats();
     const global = { ...owner, threadId: ThreadId.make("orchestrator:global:1"), agents: [] };
@@ -995,8 +1020,26 @@ describe("OrchestratorWorkspace", () => {
       title: "Publish docs",
       settledOverride: "settled",
     });
+    const project: EnvironmentOrchestrator = {
+      ...owner,
+      olderAgentCount: 2,
+      agents: [
+        {
+          ...owner.agents[0]!,
+          task: {
+            outcome: "confirmed",
+            nextAction: "Check the published docs",
+            dependsOn: [shipped.id],
+            launchedDependencies: [shipped.id],
+            attempts: 0,
+            updatedAt: owner.createdAt,
+            evidence: [],
+          },
+        },
+      ],
+    };
     mockState.arrangement = arrangeOrchestrators([
-      [environmentId, { orchestrators: [owner], global }],
+      [environmentId, { orchestrators: [project], global }],
     ]);
     mockState.quietShell = makeThreadFixture({ environmentId, projectId, id: global.threadId });
     mockState.shells = [
@@ -1012,7 +1055,20 @@ describe("OrchestratorWorkspace", () => {
     const updatedAt = owner.createdAt;
     mockState.history = [
       { threadId: waitingAgent.id, projectId, title: "Stale approval", archived: true, updatedAt },
-      { threadId: shipped.id, projectId: shipped.projectId, title: "Old title", updatedAt },
+      {
+        threadId: shipped.id,
+        projectId: shipped.projectId,
+        title: "Old title",
+        updatedAt,
+        addedBy: "orchestrator",
+      },
+      {
+        threadId: ThreadId.make("attached"),
+        projectId,
+        title: "Studio notes",
+        updatedAt,
+        addedBy: "user",
+      },
       {
         threadId: ThreadId.make("archived"),
         projectId,
@@ -1038,8 +1094,18 @@ describe("OrchestratorWorkspace", () => {
       .toBeVisible();
     await expect.element(screen.getByText("Remote approval")).not.toBeInTheDocument();
     expect(mockState.historyQuery).not.toHaveBeenCalled();
+    const openWorker = async () => {
+      useRightPanelStore.getState().open(globalRef, "hub");
+      await userEvent.click(screen.getByRole("link", { name: shipped.title }));
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, globalRef),
+      ).toMatchObject({ kind: "thread", threadId: shipped.id });
+      expect(screen.router?.state.location.pathname).toBe("/");
+    };
+    await expect.element(screen.getByText("Waits for")).toBeVisible();
+    await openWorker();
     await userEvent.click(screen.getByText("History", { exact: true }));
-    await expect.element(screen.getByRole("link", { name: shipped.title })).toBeVisible();
+    await openWorker();
     await expect.element(screen.getByText("Old title")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Stale approval")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Install build")).toBeVisible();
@@ -1052,6 +1118,9 @@ describe("OrchestratorWorkspace", () => {
       environmentId,
       input: { orchestratorThreadId: global.threadId, query: "Studio", offset: 0 },
     });
+    await userEvent.click(screen.getByRole("link", { name: "Studio notes" }));
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/attached"));
+    useRightPanelStore.getState().removeThread(globalRef);
   });
 
   it("lists queued launches above the chats and changes how many agents work at once", async () => {
@@ -1175,7 +1244,7 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(editor).toHaveValue("Keep this draft");
 
     await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
-    await userEvent.click(screen.getByRole("button", { name: "All chats" }));
+    await userEvent.click(page.getByRole("button", { name: "All chats" }));
     await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Context" }));

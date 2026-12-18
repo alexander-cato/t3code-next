@@ -4,6 +4,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
@@ -69,6 +70,12 @@ vi.mock(import("../contextChipParts"), () => ({
 vi.mock(import("../../state/orchestration"), () => ({
   orchestrationEnvironment: { threadLinkMetadata: () => state.reply } as never,
 }));
+vi.mock("../../state/orchestrators", () => ({
+  readOrchestratorArrangement: () => ({
+    ownerByThreadKey: new Map(),
+    ownedThreadTitleByKey: new Map(),
+  }),
+}));
 
 function setup() {
   const reply = Atom.make<
@@ -88,6 +95,48 @@ function setup() {
   });
   return { reply, registry: AtomRegistry.make() };
 }
+
+it.each(["child", "parent"])(
+  "opens a nested %s reference in its own destination",
+  async (relation) => {
+    await page.viewport(1280, 800);
+    const { registry } = setup();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const { environmentId } = HERE;
+    const threadId = ThreadId.make(relation);
+    const rootThreadId = ThreadId.make("root");
+    state.local = makeThreadFixture({
+      environmentId,
+      id: threadId,
+      title: "Nested chat",
+      lineage: {
+        rootThreadId,
+        parentThreadId: relation === "child" ? HERE.threadId : rootThreadId,
+        relationshipToParent: "subagent",
+      },
+    });
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          threadRef={HERE}
+          link={{ environmentId, threadId }}
+          label={null}
+        />
+      </RegistryContext>,
+    );
+    await screen.getByRole("link", { name: "Thread, Nested chat" }).click();
+    if (relation === "child") {
+      expect(panel().surfaces).toMatchObject([{ kind: "thread", threadId }]);
+      expect(screen.router?.state.location.pathname).toBe("/");
+    } else {
+      await vi.waitFor(() =>
+        expect(screen.router?.state.location.pathname).toBe("/environment/parent"),
+      );
+      expect(panel().surfaces).toHaveLength(0);
+    }
+  },
+);
 
 it.each([{ legacy: false, encoded: false }])(
   "resolves an unloaded thread with its icon and the correct destination, %j",

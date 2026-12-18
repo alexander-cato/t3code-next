@@ -11668,7 +11668,6 @@
   ],
   "31c8f30f37ec949b": "Oddelegowano z powiązanego środowiska. Połącz się z nim, aby otworzyć wątek nadrzędny.",
   "a11ac76703e592b9": ["Otwórz agenta nadrzędnego na ", ["label"]],
-  "2f1833ad03b2c8e2": "Poprzedni agenci",
   "a5e8accd9ab1ecdd": "Nie udało się scalić z powrotem",
   "23d9cb78e50a71b5": "Nie udało się rozłączyć sesji agenta",
   "4366cec76d6e7174": "Nie udało się zatrzymać subagenta",
@@ -11684,13 +11683,6 @@
   "e9cc11706d0f04d4": "Więcej akcji wątku",
   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
-  "89dbdb4e59a009c0": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " zakończone niepowodzeniem"
-  ],
   "df5fdc7a4d8c2be3": [
     "na ",
     {

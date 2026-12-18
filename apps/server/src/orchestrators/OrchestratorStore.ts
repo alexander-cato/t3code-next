@@ -586,14 +586,16 @@ const make = Effect.gen(function* () {
     ) {
       const search = query.trim();
       const rows = yield* sql<
-        Omit<OrchestratorHistoryItem, "task" | "archived"> & {
+        Omit<OrchestratorHistoryItem, "task" | "archived" | "addedBy"> & {
+          addedBy: OrchestratorAgent["addedBy"] | null;
           task: string | null;
           archived: number;
           ownerThreadId: ThreadId | null;
         }
       >`
         SELECT t.thread_id AS threadId, COALESCE(owner.project_id,t.project_id) AS projectId, t.title,
-          t.archived_at IS NOT NULL AS archived, agent.task, owner.thread_id AS ownerThreadId,
+          t.archived_at IS NOT NULL AS archived, agent.task, agent.added_by AS addedBy,
+          owner.thread_id AS ownerThreadId,
           max(t.updated_at,coalesce(json_extract(agent.task,'$.updatedAt'),'')) AS updatedAt
         FROM orchestration_v2_projection_threads t
         LEFT JOIN orchestrator_agents agent ON agent.thread_id=t.thread_id
@@ -613,8 +615,9 @@ const make = Effect.gen(function* () {
         LIMIT ${PAGE_SIZE + 1} OFFSET ${offset}
       `.pipe(Effect.orDie);
       return {
-        items: rows.slice(0, PAGE_SIZE).map(({ task, archived, ...row }) => ({
+        items: rows.slice(0, PAGE_SIZE).map(({ task, archived, addedBy, ...row }) => ({
           ...row,
+          ...(addedBy ? { addedBy } : {}),
           ...taskOf(task),
           ...(archived ? { archived: true } : {}),
         })),

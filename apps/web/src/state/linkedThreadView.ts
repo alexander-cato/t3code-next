@@ -17,7 +17,8 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { connectPairing, reachesEnvironment } from "../connection/onboarding";
-import { openLinkedThreadRead } from "../lib/sideChatPane";
+import { openLinkedThreadRead, subagentOpenIntent } from "../lib/sideChatPane";
+import { requestWorkspaceFocus } from "../lib/workspaceFocus";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useEnvironment } from "./environments";
@@ -64,7 +65,7 @@ export function useLinkedThreadOpener(
     mode,
     open: (intent) => {
       if (mode === "linked") {
-        openLinkedThreadRead({
+        const place = openLinkedThreadRead({
           panelRef,
           target: {
             viaEnvironmentId,
@@ -73,9 +74,10 @@ export function useLinkedThreadOpener(
             label: own?.label ?? thread.label,
             title,
           },
-          intent,
+          intent: subagentOpenIntent(intent),
           navigate,
         });
+        if (place === "panel") requestWorkspaceFocus({ area: "panel" });
         return;
       }
       void navigate({
