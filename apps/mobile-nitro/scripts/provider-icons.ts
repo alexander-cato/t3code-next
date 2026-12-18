@@ -51,7 +51,7 @@ const icons = new Map<string, Icon>([
   ["claudeAgent", CLAUDE],
   ["openrouter", openRouterIcon],
 ]);
-for (const client of providerClients.definitions) {
+for (const client of [...providerClients.definitions, ...providerClients.agents]) {
   if (client.icon && !icons.has(client.driverKind)) icons.set(client.driverKind, client.icon);
 }
 

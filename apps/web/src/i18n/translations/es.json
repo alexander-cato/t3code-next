@@ -25491,5 +25491,7 @@
     "Ejecuta la CLI de CCode como `t3` desde cualquier terminal en WSL (",
     ["distro"],
     ")."
-  ]
+  ],
+  "6cc89f1a758d56fd": "Lee su historial de sesiones y su inicio de sesión para consultar tus límites a Devin.",
+  "e03666db934f5f16": "Lee su historial de sesiones y consulta tus límites a la CLI de Copilot."
 }
