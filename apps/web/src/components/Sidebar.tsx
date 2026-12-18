@@ -2574,6 +2574,7 @@ export default function Sidebar({
   };
 
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
+  const sortableEnabled = dragState !== null && dragCategory !== undefined && !isContextDrag;
   const draggedSettledOrder =
     dragState === null
       ? NO_DRAGGED_ORDER
@@ -4018,13 +4019,13 @@ export default function Sidebar({
                 >
                   <SidebarSortableContext
                     items={sidebarListItems}
-                    category={dragCategory}
-                    enabled={dragCategory !== undefined && !isContextDrag}
-                    settledOrder={draggedSettledOrder}
-                    settledExpanded={settledShelfExpanded}
-                    settledVisibleCount={settledVisibleCount}
-                    routeThreadKey={routeRowThreadKey}
-                    snoozedThreadCount={snoozedThreads.length}
+                    category={sortableEnabled ? dragCategory : undefined}
+                    enabled={sortableEnabled}
+                    settledOrder={sortableEnabled ? draggedSettledOrder : NO_DRAGGED_ORDER}
+                    settledExpanded={sortableEnabled && settledShelfExpanded}
+                    settledVisibleCount={sortableEnabled ? settledVisibleCount : 0}
+                    routeThreadKey={sortableEnabled ? routeRowThreadKey : null}
+                    snoozedThreadCount={sortableEnabled ? snoozedThreads.length : 0}
                   >
                     <ul
                       ref={attachTreeRef}

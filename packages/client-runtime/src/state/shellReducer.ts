@@ -138,6 +138,14 @@ export function applyShellStreamThreadPatch(
   return sameData(existing, patched) ? existing : patched;
 }
 
+function withoutThreadId(
+  threads: OrchestrationV2ShellSnapshot["threads"],
+  threadId: OrchestrationV2ThreadShell["id"],
+): OrchestrationV2ShellSnapshot["threads"] {
+  const index = threads.findIndex((thread) => thread.id === threadId);
+  return index === -1 ? threads : [...threads.slice(0, index), ...threads.slice(index + 1)];
+}
+
 export function applyShellStreamEvent(
   snapshot: OrchestrationV2ShellSnapshot,
   event: ShellStreamEvent,
@@ -174,29 +182,25 @@ export function applyShellStreamEvent(
       if (existing !== undefined && sameData(existing, event.thread)) {
         return { ...snapshot, snapshotSequence: event.sequence };
       }
-      const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
-        threads.filter((thread) => thread.id !== event.thread.id);
       return {
         ...snapshot,
         threads:
           event.location === "active"
             ? upsertById(snapshot.threads, event.thread)
-            : withoutThread(snapshot.threads),
+            : withoutThreadId(snapshot.threads, event.thread.id),
         // The archive has its own bounded query/subscription. Older servers may
         // still send archive-located deltas here; remove them from the normal
         // shell instead of growing its persisted cache again.
-        archivedThreads: withoutThread(snapshot.archivedThreads),
+        archivedThreads: withoutThreadId(snapshot.archivedThreads, event.thread.id),
         snapshotSequence: event.sequence,
       };
     }
     case "thread.patched": {
       if (event.location !== "active") {
-        const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>
-          threads.filter((thread) => thread.id !== event.threadId);
         return {
           ...snapshot,
-          threads: withoutThread(snapshot.threads),
-          archivedThreads: withoutThread(snapshot.archivedThreads),
+          threads: withoutThreadId(snapshot.threads, event.threadId),
+          archivedThreads: withoutThreadId(snapshot.archivedThreads, event.threadId),
           snapshotSequence: event.sequence,
         };
       }
@@ -209,15 +213,15 @@ export function applyShellStreamEvent(
       return {
         ...snapshot,
         threads: upsertById(snapshot.threads, patched),
-        archivedThreads: snapshot.archivedThreads.filter((thread) => thread.id !== event.threadId),
+        archivedThreads: withoutThreadId(snapshot.archivedThreads, event.threadId),
         snapshotSequence: event.sequence,
       };
     }
     case "thread.removed":
       return {
         ...snapshot,
-        threads: snapshot.threads.filter((thread) => thread.id !== event.threadId),
-        archivedThreads: snapshot.archivedThreads.filter((thread) => thread.id !== event.threadId),
+        threads: withoutThreadId(snapshot.threads, event.threadId),
+        archivedThreads: withoutThreadId(snapshot.archivedThreads, event.threadId),
         snapshotSequence: event.sequence,
       };
     default:

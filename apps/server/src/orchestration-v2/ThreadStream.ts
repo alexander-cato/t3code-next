@@ -1,18 +1,17 @@
 import {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2TurnItem,
   type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
+  type OrchestrationV2TurnItem,
   type PlanId,
   type TurnItemId,
 } from "@t3tools/contracts";
 import type * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { omitLocalVisibleTurnItems } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
@@ -139,10 +138,6 @@ export function decideThreadResume(input: {
 
 const LIVE_TEXT_DELTA_MEMORY = 32;
 
-const sameConversationMessage = Schema.toEquivalence(OrchestrationV2ConversationMessage);
-const sameTurnItem = Schema.toEquivalence(OrchestrationV2TurnItem);
-const samePlanArtifact = Schema.toEquivalence(OrchestrationV2PlanArtifact);
-
 type StreamableTextTurnItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "assistant_message" | "reasoning" | "proposed_plan" }
@@ -169,6 +164,44 @@ function sameNullableInstant(left: DateTime.Utc | null, right: DateTime.Utc | nu
   return left === right || (left !== null && right !== null && sameInstant(left, right));
 }
 
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index++) {
+      if (!sameJsonValue(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  if (DateTime.isDateTime(left) || DateTime.isDateTime(right)) {
+    return (
+      DateTime.isDateTime(left) &&
+      DateTime.isDateTime(right) &&
+      DateTime.toEpochMillis(left) === DateTime.toEpochMillis(right)
+    );
+  }
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (
+      !Object.hasOwn(right, key) ||
+      !sameJsonValue(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key],
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isStreamableTextTurnItem(item: OrchestrationV2TurnItem): item is StreamableTextTurnItem {
   return (
     item.type === "assistant_message" || item.type === "reasoning" || item.type === "proposed_plan"
@@ -185,53 +218,93 @@ function turnItemText(item: StreamableTextTurnItem): string {
   return item.type === "proposed_plan" ? item.markdown : item.text;
 }
 
+function sameTurnItemBaseFieldsExceptStreamingFields(
+  previous: StreamableTextTurnItem,
+  next: StreamableTextTurnItem,
+): boolean {
+  return (
+    previous.id === next.id &&
+    previous.threadId === next.threadId &&
+    previous.runId === next.runId &&
+    previous.nodeId === next.nodeId &&
+    previous.providerThreadId === next.providerThreadId &&
+    previous.providerTurnId === next.providerTurnId &&
+    previous.parentItemId === next.parentItemId &&
+    previous.ordinal === next.ordinal &&
+    previous.title === next.title &&
+    previous.toolNonExecutionKind === next.toolNonExecutionKind &&
+    previous.toolSurface === next.toolSurface &&
+    sameNullableInstant(previous.startedAt, next.startedAt) &&
+    sameJsonValue(previous.nativeItemRef, next.nativeItemRef) &&
+    sameJsonValue(previous.deferredWork, next.deferredWork) &&
+    sameJsonValue(previous.toolIcon, next.toolIcon) &&
+    sameJsonValue(previous.toolSource, next.toolSource)
+  );
+}
+
 function sameTurnItemExceptStreamingFields(
   previous: StreamableTextTurnItem,
   next: StreamableTextTurnItem,
 ): boolean {
-  if (previous.type !== next.type || Object.keys(previous).length !== Object.keys(next).length) {
+  if (previous.type !== next.type || !sameTurnItemBaseFieldsExceptStreamingFields(previous, next)) {
     return false;
   }
   if (previous.type === "proposed_plan" && next.type === "proposed_plan") {
-    return sameTurnItem(
-      {
-        ...previous,
-        markdown: "",
-        updatedAt: previous.updatedAt,
-        streaming: next.streaming,
-        status: next.status,
-        completedAt: next.completedAt,
-      },
-      { ...next, markdown: "", updatedAt: previous.updatedAt },
-    );
+    return previous.planId === next.planId;
   }
   if (previous.type === "assistant_message" && next.type === "assistant_message") {
-    return sameTurnItem(
-      {
-        ...previous,
-        text: "",
-        updatedAt: previous.updatedAt,
-        streaming: next.streaming,
-        status: next.status,
-        completedAt: next.completedAt,
-      },
-      { ...next, text: "", updatedAt: previous.updatedAt },
+    return (
+      previous.messageId === next.messageId &&
+      previous.phase === next.phase &&
+      previous.delivery === next.delivery &&
+      previous.textOmitted === next.textOmitted &&
+      sameJsonValue(previous.attachments, next.attachments)
     );
   }
   if (previous.type === "reasoning" && next.type === "reasoning") {
-    return sameTurnItem(
-      {
-        ...previous,
-        text: "",
-        updatedAt: previous.updatedAt,
-        streaming: next.streaming,
-        status: next.status,
-        completedAt: next.completedAt,
-      },
-      { ...next, text: "", updatedAt: previous.updatedAt },
-    );
+    return previous.textOmitted === next.textOmitted;
   }
   return false;
+}
+
+function sameMessageExceptDeltaFields(
+  previous: OrchestrationV2ConversationMessage,
+  next: OrchestrationV2ConversationMessage,
+): boolean {
+  return (
+    previous.id === next.id &&
+    previous.threadId === next.threadId &&
+    previous.runId === next.runId &&
+    previous.nodeId === next.nodeId &&
+    previous.role === next.role &&
+    previous.scheduledTaskId === next.scheduledTaskId &&
+    previous.followsThreadSelection === next.followsThreadSelection &&
+    previous.senderThreadId === next.senderThreadId &&
+    previous.idleCompaction === next.idleCompaction &&
+    previous.workflowScript === next.workflowScript &&
+    previous.creationSource === next.creationSource &&
+    sameInstant(previous.createdAt, next.createdAt) &&
+    sameJsonValue(previous.createdBy, next.createdBy) &&
+    sameJsonValue(previous.notification, next.notification) &&
+    sameJsonValue(previous.linkedSender, next.linkedSender) &&
+    sameJsonValue(previous.context, next.context) &&
+    sameJsonValue(previous.attachments, next.attachments) &&
+    sameJsonValue(previous.delegatedCompletion, next.delegatedCompletion)
+  );
+}
+
+function sameProposedPlanExceptMarkdown(
+  previous: StreamableProposedPlan,
+  next: StreamableProposedPlan,
+): boolean {
+  return (
+    previous.id === next.id &&
+    previous.threadId === next.threadId &&
+    previous.runId === next.runId &&
+    previous.nodeId === next.nodeId &&
+    previous.status === next.status &&
+    previous.detailInTurnItem === next.detailInTurnItem
+  );
 }
 
 function matchMessageDelta(
@@ -244,15 +317,9 @@ function matchMessageDelta(
   if (
     previous === undefined ||
     !previous.streaming ||
-    previous.id !== next.id ||
-    previous.role !== next.role ||
     next.text.length < previous.text.length ||
     !next.text.startsWith(previous.text) ||
-    Object.keys(previous).length !== Object.keys(next).length ||
-    !sameConversationMessage(
-      { ...previous, text: "", updatedAt: previous.updatedAt, streaming: next.streaming },
-      { ...next, text: "", updatedAt: previous.updatedAt },
-    )
+    !sameMessageExceptDeltaFields(previous, next)
   ) {
     return null;
   }
@@ -327,11 +394,9 @@ function matchPlanDelta(
   if (
     previous === undefined ||
     !isStreamableProposedPlan(next) ||
-    previous.status !== next.status ||
     next.markdown.length < previous.markdown.length ||
     !next.markdown.startsWith(previous.markdown) ||
-    Object.keys(previous).length !== Object.keys(next).length ||
-    !samePlanArtifact({ ...previous, markdown: "" }, { ...next, markdown: "" })
+    !sameProposedPlanExceptMarkdown(previous, next)
   ) {
     return null;
   }

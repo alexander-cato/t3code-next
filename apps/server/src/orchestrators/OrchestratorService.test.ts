@@ -140,6 +140,22 @@ const setup = Effect.gen(function* () {
   const threads = {
     getThreadShell: (id: ThreadId) =>
       Effect.sync(() => shells.get(id) ?? null).pipe(Effect.tap(() => input.afterRead(id))),
+    getShellSnapshot: (options?: ProjectionStore.ShellSnapshotOptions) =>
+      Effect.sync(() => {
+        const selected =
+          options?.threadIds === undefined
+            ? [...shells.values()]
+            : options.threadIds.flatMap((id) => {
+                const shell = shells.get(id);
+                return shell === undefined ? [] : [shell];
+              });
+        return {
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: selected.filter((entry) => !entry.archivedAt),
+          archivedThreads: selected.filter((entry) => !!entry.archivedAt),
+        };
+      }),
   };
   const layer = Orchestrators.layer.pipe(
     Layer.provideMerge(OrchestratorStore.layer),
@@ -150,19 +166,6 @@ const setup = Effect.gen(function* () {
         Layer.mock(ThreadManagement.ThreadManagementService)({
           ...threads,
           streamDomainEvents: Stream.fromQueue(events),
-          getShellSnapshot: (options) =>
-            Effect.sync(() => {
-              const selected = (options?.threadIds ?? []).flatMap((id) => {
-                const shell = shells.get(id);
-                return shell ? [shell] : [];
-              });
-              return {
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: selected.filter((entry) => !entry.archivedAt),
-                archivedThreads: selected.filter((entry) => !!entry.archivedAt),
-              };
-            }),
           getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
           getThreadRecords: (id, _records, options) =>
             Effect.sync(() => ({
