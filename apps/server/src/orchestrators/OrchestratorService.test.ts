@@ -1298,13 +1298,18 @@ it.effect(
 
 it.effect("lists every open agent but only the newest settled ones", () =>
   Effect.gen(function* () {
-    const { layer, scheduledTasks } = yield* setup;
+    const { layer, scheduledTasks, put } = yield* setup;
     yield* Effect.gen(function* () {
       const orchestrators = yield* Orchestrators.OrchestratorService;
       const store = yield* OrchestratorStore.OrchestratorStore;
       const agents = Array.from({ length: 25 }, (_, index) => ThreadId.make(`thread:${index}`));
+      const worker = agents[1]!;
+      const attached = agents[2]!;
+      put(worker, finished("worker"));
+      put(attached, finished("attached"));
       for (const id of [lead, ...agents, bob]) {
         yield* insertThread(id, {
+          projectId: liveThreadShell(lead).projectId,
           archived: id === bob,
           payload: id === lead || id === agents[0] ? {} : { settledOverride: "settled" },
         });
@@ -1312,8 +1317,20 @@ it.effect("lists every open agent but only the newest settled ones", () =>
           yield* store.add({
             threadId: id,
             orchestratorThreadId: lead,
-            addedBy: "user",
+            addedBy: id === worker ? "orchestrator" : "user",
             reported: null,
+            ...(id === agents[0]
+              ? {
+                  task: {
+                    outcome: "verified" as const,
+                    nextAction: "Check results",
+                    dependsOn: [worker, attached],
+                    evidence: [],
+                    attempts: 0,
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                }
+              : {}),
           });
         }
       }
@@ -1326,6 +1343,18 @@ it.effect("lists every open agent but only the newest settled ones", () =>
         ...agents.slice(5).toReversed(),
       ]);
       expect(listed[0]?.nextWakeAt).toBeUndefined();
+      expect(listed[0]?.agents[0]?.task?.launchedDependencies).toEqual([worker]);
+      const history = yield* orchestrators.history({
+        orchestratorThreadId: lead,
+        query: "",
+        offset: 0,
+      });
+      expect(history.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ threadId: worker, addedBy: "orchestrator" }),
+          expect.objectContaining({ threadId: attached, addedBy: "user" }),
+        ]),
+      );
 
       // Its soonest enabled wake shows on the list, so project rows need no task subscription.
       const task = (threadId: ThreadId, nextRunAt: string, enabled = true) =>

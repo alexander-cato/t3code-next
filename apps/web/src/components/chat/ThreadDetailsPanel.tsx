@@ -204,6 +204,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             (visible.gitActions || (visible.changes && folderIsRepo)),
           // Also for a project that tracks nothing: a thread can change a submodule.
           repositories: offersGit && density !== "essential" && visible.repositories,
+          lineage: density === "full" && visible.lineage,
+          sideChats: density === "full" && visible.sideChats,
         };
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (
@@ -315,12 +317,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               />
             ) : null,
           relationships:
-            density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
+            !props.draftId && (show.lineage || visible.subagents || show.sideChats) ? (
               <ThreadRelationshipsPanel
                 environmentId={props.environmentId}
                 threadId={props.threadId}
-                showLineage={visible.lineage}
-                showSideChats={visible.sideChats}
+                showLineage={show.lineage}
+                showSubagents={visible.subagents}
+                showSideChats={show.sideChats}
               />
             ) : null,
           tasks:

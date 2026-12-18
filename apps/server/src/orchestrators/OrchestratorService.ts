@@ -340,6 +340,9 @@ const make = Effect.gen(function* () {
 
   const readList = Effect.gen(function* () {
     const agents = yield* store.listedAgents;
+    const launched = new Set(
+      agents.filter((agent) => agent.addedBy === "orchestrator").map((agent) => agent.threadId),
+    );
     const queue = yield* store.queue;
     const limits = yield* store.agentLimits;
     const wakes = yield* Ref.get(nextWakeAt);
@@ -347,11 +350,7 @@ const make = Effect.gen(function* () {
     const entries = yield* Effect.forEach(
       [...(yield* store.orchestrators), ...(global ? [global] : [])],
       Effect.fnUntraced(function* (orchestrator) {
-        const own = agents.flatMap(({ orchestratorThreadId, task, ...agent }) =>
-          orchestratorThreadId === orchestrator.threadId
-            ? [{ ...agent, ...(task ? { task: publicTask(task) } : {}) }]
-            : [],
-        );
+        const own = agents.filter((agent) => agent.orchestratorThreadId === orchestrator.threadId);
         const settled = own.filter((agent) => agent.settled);
         const context = yield* OrchestratorContext.listFiles(
           global?.threadId === orchestrator.threadId
@@ -371,7 +370,17 @@ const make = Effect.gen(function* () {
           agents: [
             ...own.filter((agent) => !agent.settled),
             ...settled.slice(0, LISTED_SETTLED_AGENTS),
-          ],
+          ].map(({ orchestratorThreadId: _, task, ...agent }) => {
+            if (!task) return agent;
+            const launchedDependencies = task.dependsOn?.filter((id) => launched.has(id));
+            return {
+              ...agent,
+              task: {
+                ...publicTask(task),
+                ...(launchedDependencies?.length ? { launchedDependencies } : {}),
+              },
+            };
+          }),
           olderAgentCount: Math.max(0, settled.length - LISTED_SETTLED_AGENTS),
           contextUpdatedAt:
             context

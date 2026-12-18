@@ -85,6 +85,8 @@ export const OrchestratorTask = Schema.Struct({
     }),
   ),
   missingDependency: Schema.optionalKey(ThreadId),
+  /** Launch provenance for prerequisites outside the limited live roster. */
+  launchedDependencies: Schema.optionalKey(Schema.Array(ThreadId)),
   attempts: NonNegativeInt,
   updatedAt: IsoDateTime,
 });
@@ -161,6 +163,7 @@ export const OrchestratorHistoryInput = Schema.Struct({
 export type OrchestratorHistoryInput = typeof OrchestratorHistoryInput.Type;
 export const OrchestratorHistoryItem = Schema.Struct({
   threadId: ThreadId,
+  addedBy: Schema.optionalKey(OrchestratorAgent.fields.addedBy),
   projectId: ProjectId,
   title: Schema.String,
   archived: Schema.optionalKey(Schema.Boolean),

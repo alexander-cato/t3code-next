@@ -531,6 +531,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       openSideThread({
         threadRef,
         panelRef: activeThreadRef,
+        sideChat: shell?.lineage.sideChat === true,
         intent: intent ?? "primary",
         navigate: (ref) =>
           void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
@@ -582,7 +583,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   );
   const openStuckWorkerStable = useStableCallback(
     (attention: (typeof stuckWorkers)[number]) =>
-      void onOpenRelatedThread(attention.worker.threadId, attention.worker.environmentId),
+      void onOpenRelatedThread(
+        attention.worker.threadId,
+        attention.worker.environmentId,
+        "primary",
+      ),
   );
   const ownAttention =
     activeThreadShell === null ? null : delegatedWorkerAttentionOf(activeThreadShell);

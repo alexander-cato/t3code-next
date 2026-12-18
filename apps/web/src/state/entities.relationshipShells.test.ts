@@ -1,10 +1,17 @@
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadShell,
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  EnvironmentId,
+  ThreadId,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { selectThreadRelationshipShells } from "./entities";
+import { remoteSubagentTitlesAtom, selectThreadRelationshipShells } from "./entities";
+import { orchestrationEnvironment } from "./orchestration";
+import { environmentPresentations } from "./presentation";
+import { environmentThreadShells } from "./threads";
 
 const shell = (id: string, parentThreadId: string | null = null) =>
   ({
@@ -14,6 +21,46 @@ const shell = (id: string, parentThreadId: string | null = null) =>
   }) as unknown as OrchestrationV2ThreadShell;
 
 const threadId = "current" as OrchestrationV2ThreadShell["id"];
+
+it("batches missing children per environment and retains only confirmed absence offline", () => {
+  const first = EnvironmentId.make("first");
+  const second = EnvironmentId.make("second");
+  const shared = ThreadId.make("shared");
+  const other = ThreadId.make("other");
+  const keys = [
+    threadKey({ environmentId: first, threadId: shared }),
+    threadKey({ environmentId: first, threadId: other }),
+    threadKey({ environmentId: second, threadId: shared }),
+  ];
+  const phase = Atom.make<"connected" | undefined>("connected");
+  const reply = Atom.make(AsyncResult.success<Record<string, string>>({ other: "Other" }));
+  using _shell = vi
+    .spyOn(environmentThreadShells, "quietThreadShellAtom")
+    .mockReturnValue(Atom.make(null));
+  using _phase = vi.spyOn(environmentPresentations, "connectionPhaseAtom").mockReturnValue(phase);
+  using lookup = vi
+    .spyOn(orchestrationEnvironment, "threadTitles")
+    .mockImplementation(({ environmentId }) =>
+      environmentId === first ? reply : Atom.make(AsyncResult.success({ shared: "Second" })),
+    );
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const titles = remoteSubagentTitlesAtom(JSON.stringify(keys));
+  expect([...registry.get(titles).values()]).toEqual([null, "Other", "Second"]);
+  expect(lookup.mock.calls).toEqual([
+    [{ environmentId: first, input: { threadIds: [shared, other] } }],
+    [{ environmentId: second, input: { threadIds: [shared] } }],
+  ]);
+  registry.set(phase, undefined);
+  const reopened = remoteSubagentTitlesAtom(JSON.stringify(keys.toReversed()));
+  expect([...registry.get(reopened).values()]).toEqual([undefined, undefined, null]);
+  expect(lookup).toHaveBeenCalledTimes(2);
+  registry.set(reply, AsyncResult.success({ shared: "Restored", other: "Other" }));
+  registry.set(phase, "connected");
+  expect(registry.get(reopened).get(keys[0]!)).toBe("Restored");
+  registry.set(phase, undefined);
+  expect(registry.get(reopened).get(keys[0]!)).toBeUndefined();
+});
 
 describe("selectThreadRelationshipShells", () => {
   it("keeps the thread, its parent, its children and the threads its projection names", () => {
