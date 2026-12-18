@@ -531,6 +531,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       openSideThread({
         threadRef,
         panelRef: activeThreadRef,
+        sideChat: shell?.lineage.sideChat === true,
         intent: intent ?? "primary",
         navigate: (ref) =>
           void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),

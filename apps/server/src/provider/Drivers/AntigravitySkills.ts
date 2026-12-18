@@ -23,7 +23,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Link private GEMINI_HOME skills to ~/.gemini; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** User skill directories synced into private GEMINI_HOME from ~/.gemini. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,

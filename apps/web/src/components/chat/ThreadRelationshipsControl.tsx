@@ -27,7 +27,11 @@ import {
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
-import { partitionProjectionSubagents } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  partitionProjectionSubagents,
+  selectLatestRemoteSubagents,
+  type RemoteSubagent,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import {
   canDetachThreadProviderSession,
   resolveLatestMergeBackRun,
@@ -37,7 +41,6 @@ import {
   NodeId,
   type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
@@ -73,11 +76,12 @@ import {
   useQuietThreadShell,
   useThreadRelationshipShells,
   useReopenedRemoteTasks,
+  useRemoteSubagentTitles,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
 } from "../../state/entities";
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
-import { useOrchestratorShells } from "../../state/orchestrators";
+import { useOrchestrator, useOrchestratorShells } from "../../state/orchestrators";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -94,6 +98,7 @@ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useRightPanelStore } from "../../rightPanelStore";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -110,16 +115,12 @@ function ThreadLineageRowList(props: { label: string; children: ReactNode }) {
   return (
     <ul
       aria-label={props.label}
-      className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 has-data-workflow-expanded:max-h-[min(28rem,55dvh)]"
+      className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 has-data-workflow-expanded:max-h-[min(28rem,55dvh)] [[data-thread-details-panel]:not([data-density=full])_&]:max-h-[7rem]"
     >
       {props.children}
     </ul>
   );
 }
-
-type RemoteSubagent = OrchestrationV2Subagent & {
-  readonly remoteChild: OrchestrationV2RemoteTaskChild;
-};
 
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
@@ -199,6 +200,7 @@ function LineageSubagentTooltip({
  */
 function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
+  readonly title: string | undefined;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
   readonly provider: ServerProvider | undefined;
@@ -207,17 +209,6 @@ function RemoteSubagentRow(props: {
   const gt = useGT();
   const m = useMessages();
   const { remoteChild } = props.agent;
-  const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
-  const child = useQuietThreadShell(childRef);
-  const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
-  const titles = useEnvironmentQuery(
-    connected && child === null
-      ? orchestrationEnvironment.threadTitles({
-          environmentId: childRef.environmentId,
-          input: { threadIds: [childRef.threadId] },
-        })
-      : null,
-  );
   const status = props.agent.status;
   const failed = status === "failed";
   const timing = {
@@ -227,7 +218,7 @@ function RemoteSubagentRow(props: {
   };
   const showElapsed = !isFinishedAgentStatus(status) && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
-    title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
+    title: props.title ?? props.agent.title ?? gt`Subagent`,
     isSubagent: true,
   });
   const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
@@ -397,6 +388,7 @@ export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly showLineage: boolean;
+  readonly showSubagents: boolean;
   readonly showSideChats: boolean;
 }) {
   const gt = useGT();
@@ -409,7 +401,9 @@ export function ThreadRelationshipsPanel(props: {
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
-  const archived = useArchivedThreadSnapshots([props.environmentId]);
+  const archived = useArchivedThreadSnapshots(
+    props.showLineage || props.showSideChats ? [props.environmentId] : [],
+  );
   const archivedShells = archived.snapshots.find(
     (entry) => entry.environmentId === props.environmentId,
   )?.snapshot.threads;
@@ -443,6 +437,7 @@ export function ThreadRelationshipsPanel(props: {
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const orchestrator = useOrchestrator(ref);
   const orchestratorShells = useOrchestratorShells(ref);
   // Derive graphs after hooks to preserve their compiler cache.
   const providers = providersByEnvironment.get(props.environmentId);
@@ -506,7 +501,12 @@ export function ThreadRelationshipsPanel(props: {
     mergeTargetThreadId,
   })
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
-    .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
+    .filter(
+      (row) =>
+        graph.nodes.get(row.threadId)?.thread?.deletedAt == null &&
+        !isHiddenRelation(row.threadId) &&
+        !isHiddenUnloadedRelation(row),
+    )
     .map((row) => {
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
@@ -518,27 +518,29 @@ export function ThreadRelationshipsPanel(props: {
         : { ...row, edge: { ...row.edge, status: workflowGroup.workflow.status } };
     });
   const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
-  const unlistedThreadIds = relationshipRows
-    .filter(
-      ({ threadId, edge }) =>
-        !relationshipShells.some((thread) => thread.id === threadId) &&
-        (edge.kind !== "subagent" || !subagentsByThreadId.get(threadId)?.title),
-    )
-    .map(({ threadId }) => threadId);
+  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
+  // A task can still name an app-owned child after deletion. The title lookup refreshes on removal.
+  const unlistedThreadIds = new Set<ThreadId>();
+  for (const { threadId, edge } of relationshipRows) {
+    if (liveShellIds.has(threadId)) continue;
+    const agent = subagentsByThreadId.get(threadId);
+    if (edge.kind === "subagent" && agent?.title && agent.origin !== "app_owned") continue;
+    unlistedThreadIds.add(threadId);
+  }
   const threadTitles = useEnvironmentQuery(
-    unlistedThreadIds.length === 0
+    unlistedThreadIds.size === 0
       ? null
       : orchestrationEnvironment.threadTitles({
           environmentId: props.environmentId,
-          input: { threadIds: unlistedThreadIds },
+          input: { threadIds: [...unlistedThreadIds] },
         }),
   );
   const resolvedThreadTitles = threadTitles.data ?? {};
   // Transfers can outlive their endpoints, so wait for the lookup before rendering a transfer-only row.
   const visibleRelationships = relationshipRows.filter(
     ({ threadId, edge }) =>
-      edge.kind === "subagent" ||
-      !unlistedThreadIds.includes(threadId) ||
+      (edge.kind === "subagent" && subagentsByThreadId.get(threadId)?.origin !== "app_owned") ||
+      !unlistedThreadIds.has(threadId) ||
       Object.hasOwn(resolvedThreadTitles, threadId) ||
       ((!threadTitles.isSuccess || threadTitles.isPending) &&
         (edge.kind !== "transfer" ||
@@ -559,7 +561,6 @@ export function ThreadRelationshipsPanel(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
     rows.some(({ threadId, edge }) => {
       if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
@@ -569,7 +570,7 @@ export function ThreadRelationshipsPanel(props: {
       return subagent?.origin === "app_owned" && !liveShellIds.has(threadId);
     });
   const family = useEnvironmentQuery(
-    props.showLineage && (hasOmittedAppOwnedChild(active) || hasOmittedAppOwnedChild(previous))
+    props.showSubagents && (hasOmittedAppOwnedChild(active) || hasOmittedAppOwnedChild(previous))
       ? orchestrationEnvironment.threadFamily({
           environmentId: props.environmentId,
           input: { threadId: props.threadId },
@@ -580,41 +581,59 @@ export function ThreadRelationshipsPanel(props: {
     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
   );
   const reopened = useReopenedRemoteTasks(ref);
+  const { eligible } = partitionProjectionSubagents(projection);
+  const remoteCandidates = [...selectLatestRemoteSubagents(eligible, reopened).values()].filter(
+    (agent) => !hiddenKeys.has(threadKey(agent.remoteChild)),
+  );
+  const remoteTitles = useRemoteSubagentTitles(
+    props.showSubagents || props.showLineage
+      ? remoteCandidates.map((agent) => threadKey(agent.remoteChild))
+      : [],
+  );
   const { remoteActive = [], remotePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      // A reopened task runs again; its recorded times belong to the earlier run.
-      .map((remote) => ({
-        remote: reopened.has(remote.id)
-          ? { ...remote, status: "running" as const, startedAt: null }
-          : remote,
-      })),
-    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
+    remoteCandidates.filter((agent) => remoteTitles.get(threadKey(agent.remoteChild)) !== null),
+    (remote) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
-  const listed = new Set(visibleRelationships.map((row) => row.threadId));
-  const workers = (orchestratorShells ?? []).filter(
-    (shell) =>
-      shell.id !== props.threadId &&
-      shell.deletedAt === null &&
-      !shell.lineage.sideChat &&
-      !listed.has(shell.id) &&
-      !isHiddenRelation(shell.id),
-  );
+  const listed = new Set(relationshipRows.map((row) => row.threadId));
+  const workerShells = new Map(orchestratorShells?.map((shell) => [shell.id, shell]));
+  const workers = (orchestrator?.agents ?? []).flatMap((agent) => {
+    const id = agent.threadId;
+    if (agent.addedBy !== "orchestrator" || id === props.threadId || listed.has(id)) return [];
+    const shell = workerShells.get(id);
+    const thread = shell ?? graph.nodes.get(id)?.thread;
+    // The roster can outlast the shell's settled window. Without a shell we can't check tags.
+    if (
+      isHiddenRelation(id) ||
+      (!shell && hidingAnywhere) ||
+      thread?.deletedAt != null ||
+      thread?.archivedAt != null ||
+      thread?.lineage.sideChat
+    ) {
+      return [];
+    }
+    listed.add(id);
+    return [{ agent, shell }];
+  });
   const runningCount =
-    (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) +
+    eligible.filter(
+      (agent) =>
+        agent.childThreadId === null &&
+        agent.remoteChild === undefined &&
+        agent.status === "running",
+    ).length +
     active.filter(({ edge }) => edge.status === "running").length +
-    reopened.size;
+    remoteActive.filter((agent) => agent.status === "running").length;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
-  const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
+  const hasProjectionSubagents = eligible.some(
+    (agent) => agent.childThreadId === null && agent.remoteChild === undefined,
+  );
 
   const hasAgentThreads =
     active.length + previous.length + remoteActive.length + remotePrevious.length > 0;
   const hasSubagentRows = hasAgentThreads || workers.length > 0;
-  const subagentsVisible = props.showLineage && hasSubagentRows;
+  const subagentsVisible = props.showSubagents && hasSubagentRows;
   const lineageVisible =
     props.showLineage &&
     (related.length > 0 ||
@@ -643,9 +662,10 @@ export function ThreadRelationshipsPanel(props: {
 
   // A subagent or side chat of this thread opens beside it or in its place, as the click asks.
   const openSideThreadRow = (threadId: ThreadId, intent: SideThreadOpenIntent) => {
-    openSideThread({
+    const target = openSideThread({
       threadRef: scopeThreadRef(props.environmentId, threadId),
       panelRef: ref,
+      sideChat: graph.nodes.get(threadId)?.thread?.lineage.sideChat === true,
       intent,
       navigate: (threadRef) =>
         void navigate({
@@ -653,6 +673,7 @@ export function ThreadRelationshipsPanel(props: {
           params: buildThreadRouteParams(threadRef),
         }),
     });
+    if (target === "panel") requestWorkspaceFocus({ area: "panel" });
   };
 
   const merge = async () => {
@@ -1084,34 +1105,45 @@ export function ThreadRelationshipsPanel(props: {
         >
           <ThreadLineageRowList label={gt`Subagents`}>
             {active.map(renderRelationshipRow)}
-            {workers.map((worker) => {
-              const status = orchestratorChatStatus(worker);
-              const label = orchestratorChatStatusLabel(status, m);
+            {workers.map(({ agent, shell }) => {
+              const status = shell ? orchestratorChatStatus(shell) : null;
+              const finished = status ? status.phase === "settled" : agent.settled;
+              const label = finished
+                ? gt({ context: "subagent task outcome" })`Finished`
+                : status
+                  ? orchestratorChatStatusLabel(status, m)
+                  : null;
               return (
-                <li key={worker.id} className="group relative flex h-8 items-center rounded-lg">
+                <li
+                  key={agent.threadId}
+                  className="group relative flex h-8 items-center rounded-lg"
+                >
                   <ThreadDetailsControl
                     size="sm"
                     variant="ghost"
                     part="row"
-                    {...trigger((intent) => openSideThreadRow(worker.id, intent))}
+                    {...trigger((intent) => openSideThreadRow(agent.threadId, intent))}
                   >
                     <ThreadRelationshipIcon
-                      status={worker.source.activityRunStatus ?? worker.source.status}
+                      status={shell?.source.activityRunStatus ?? shell?.source.status ?? null}
                     />
                     <span className="min-w-0 flex-1 truncate text-left text-sm font-medium leading-4 text-foreground/85">
-                      {worker.title}
+                      {shell?.title || agent.title || gt`Subagent`}
                     </span>
-                    <span className="max-w-1/2 truncate text-2xs text-muted-foreground">
-                      {label}
-                    </span>
+                    {label ? (
+                      <span className="max-w-1/2 truncate text-2xs text-muted-foreground">
+                        {label}
+                      </span>
+                    ) : null}
                   </ThreadDetailsControl>
                 </li>
               );
             })}
-            {[...remoteActive, ...remotePrevious].map(({ remote }) => (
+            {[...remoteActive, ...remotePrevious].map((remote) => (
               <RemoteSubagentRow
                 key={remote.id}
                 agent={remote}
+                title={remoteTitles.get(threadKey(remote.remoteChild)) ?? undefined}
                 parentRef={ref}
                 provider={providersByEnvironment
                   .get(remote.remoteChild.environmentId)

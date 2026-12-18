@@ -685,37 +685,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
+@keyframes sidebar-turn {
   to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
+    transform: rotate(1turn);
   }
 }
 
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
+@utility sidebar-status-hidden {
+  opacity: 0;
+  --sidebar-motion: paused;
+}
+
+@utility sidebar-working {
+  animation: sidebar-turn 1.2s steps(12) infinite;
+  animation-play-state: var(--sidebar-motion, var(--visible-animation-state, paused));
 }
 
 @utility visible-animate-spin {
-  animation: var(--animate-spin);
+  animation: spin 1s steps(12) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 }

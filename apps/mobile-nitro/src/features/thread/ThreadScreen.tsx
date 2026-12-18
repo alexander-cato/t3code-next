@@ -41,6 +41,7 @@ import {
   isUnreadHistoryMissing,
   isUnreadMessage,
   messageReadTarget,
+  orchestratorReadThrough,
   readPositionSince,
   unreadGapBefore,
   type MessageReadTarget,
@@ -60,6 +61,8 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  isGlobalOrchestratorThreadId,
+  isOrchestratorThreadId,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
@@ -111,6 +114,7 @@ import {
   useEnvironmentScope,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
+import { useTasksProjectId } from "../../state/orchestrators.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
   composerSettingsAtom,
@@ -394,6 +398,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
+  const m = useMessages();
   const insets = useSafeArea("bottom");
   const screenController = useRootContext();
   const contentSides = useThreadContentInsets();
@@ -419,6 +424,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
+  const backgroundRunId = useAtomValue(environmentThreadDetails.backgroundRunIdAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
@@ -538,6 +544,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+  const tasksProjectId = useTasksProjectId(threadRef, projectId);
   const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   // A stable selector runs once per change to the project list, not once per render.
@@ -552,8 +559,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [project, projectGroupingMode],
   );
   // The route's subtitle stands in until the project reaches this client.
-  const projectTitle =
+  const threadProjectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
+  const global = isGlobalOrchestratorThreadId(threadId);
+  const projectTitle = global ? m(msg("All projects")) : threadProjectTitle;
 
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   useEffect(() => {
@@ -563,7 +572,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }, []);
 
   useEffect(() => {
-    if (projectId === null) return;
+    if (projectId === null || global) return;
     const project = appAtomRegistry.get(
       environmentProjects.projectAtom({ environmentId, projectId }),
     );
@@ -578,7 +587,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     const last = readPreferences().lastThreadProject;
     if (last?.environmentId === environmentId && last.projectId === projectId) return;
     void savePreferences({ lastThreadProject: { environmentId, projectId } });
-  }, [environmentId, projectId]);
+  }, [environmentId, projectId, global]);
 
   const projection = thread?.projection ?? null;
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
@@ -706,7 +715,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
   };
-  const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
@@ -750,7 +758,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...(hasDevin && editorCwd !== null
+    ...(!global && hasDevin && editorCwd !== null
       ? [
           {
             id: "thread-open-in-devin",
@@ -1068,6 +1076,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
+    ...(inspectorPreview === undefined && tasksProjectId !== null
+      ? [{ id: "project-tasks", title: m(msg("Project tasks")), systemImage: "list.bullet" }]
+      : []),
+    ...(inspectorPreview === undefined &&
+    isOrchestratorThreadId(threadId) &&
+    shell?.archivedAt === null
+      ? [
+          {
+            id: "orchestrator-hub",
+            title: m(msg("Open orchestrator hub")),
+            systemImage: "person.2",
+          },
+        ]
+      : []),
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
       : [
@@ -1126,7 +1148,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(cwd === null || inspectorPreview !== undefined
+    ...(global || cwd === null || inspectorPreview !== undefined
       ? []
       : [
           { id: "files", title: m(msg("Files")), systemImage: "folder" },
@@ -1161,16 +1183,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         };
       }
       const latestRun = deriveThreadActivityRun(projection);
+      const backgroundReport = backgroundRunId !== null && latestRun?.runId === backgroundRunId;
       const runtime = deriveThreadStructureRuntime(projection);
       const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
       return {
-        latestRun,
+        latestRun: backgroundReport ? null : latestRun,
         runlessWorkStartedAt,
-        activeWorkStartedAt:
-          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+        activeWorkStartedAt: backgroundReport
+          ? null
+          : (resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt),
         providerSubagentStatus: deriveProviderSubagentStatus(projection),
       };
-    }, [projection]);
+    }, [projection, backgroundRunId]);
 
   const userMessages = useMemo(
     () =>
@@ -1302,6 +1326,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       oldest,
     );
     setReadHistoryMissing(historyMissing);
+    let summary: MessageReadTarget | undefined;
     let candidate: MessageReadTarget | undefined;
     let firstVisible = false;
     if (bounds !== undefined && bounds.height > 0) {
@@ -1315,6 +1340,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           Math.min(bounds.y + bounds.height, cell.y + cell.height) - Math.max(viewportTop, cell.y);
         return overlap >= Math.min(cell.height, bounds.height * 0.2) - 1;
       };
+      const lastUnread = unread.at(-1)?.item;
+      const reply = lastUnread && "entry" in lastUnread.data ? lastUnread.data.entry : undefined;
+      if (reply?.type === "message" && cellIsVisible(reply.id, false)) {
+        summary = orchestratorReadThrough(
+          threadId,
+          latestRun,
+          readPosition,
+          reply.message,
+          messageReadTarget(reply.message.projectedItem, reply.createdAt),
+        );
+      }
       for (const { item } of unread) {
         if (!("entry" in item.data) || item.data.entry.type !== "message") break;
         const entry = item.data.entry;
@@ -1365,7 +1401,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       setAnchorItem(undefined);
     }
     reader.observe(
-      viewed && !syncingMessages && !historyMissing && !resetBlocked ? candidate : undefined,
+      viewed && !syncingMessages && !resetBlocked
+        ? (summary ?? (historyMissing ? undefined : candidate))
+        : undefined,
       readResetId,
     );
   };
@@ -1833,7 +1871,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           <NavigationBar
             minimization="automatic"
             title={{
-              text: shell?.title ?? params.title,
+              text: global ? m(msg("Global orchestrator")) : (shell?.title ?? params.title),
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
                 gitMenu.busy ??
@@ -1845,33 +1883,42 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             }}
             {...(inspectorPreview !== undefined
               ? {}
-              : {
-                  menus: [
-                    {
-                      id: "git",
-                      title: gitMenu.title,
-                      icon: "point.topleft.down.curvedto.point.bottomright.up",
-                      items: [...gitMenu.items, ...threadMenuItems],
-                    },
-                    ...(terminalMenuItems.length === 0
-                      ? []
-                      : [
-                          {
-                            id: "terminal",
-                            title: m(msg("Terminal")),
-                            icon: "terminal",
-                            items: terminalMenuItems,
-                          },
-                        ]),
-                  ],
-                })}
+              : global
+                ? { menu: { title: m(msg("More actions")), items: threadMenuItems } }
+                : {
+                    menus: [
+                      {
+                        id: "git",
+                        title: gitMenu.title,
+                        icon: "point.topleft.down.curvedto.point.bottomright.up",
+                        items: [...gitMenu.items, ...threadMenuItems],
+                      },
+                      ...(terminalMenuItems.length === 0
+                        ? []
+                        : [
+                            {
+                              id: "terminal",
+                              title: m(msg("Terminal")),
+                              icon: "terminal",
+                              items: terminalMenuItems,
+                            },
+                          ]),
+                    ],
+                  })}
             {...(headerActions.length === 0
               ? {}
               : {
                   actions: {
                     items: headerActions,
                     onSelect: (id) => {
-                      if (id === "back-to-agents") {
+                      if (id === "project-tasks" && tasksProjectId !== null) {
+                        navigation.push("ProjectTasks", {
+                          environmentId,
+                          projectId: tasksProjectId,
+                        });
+                      } else if (id === "orchestrator-hub") {
+                        navigation.push("Orchestrators", threadRef);
+                      } else if (id === "back-to-agents") {
                         inspectorPreview?.onBackToAgents?.();
                       } else if (id === "maximize") {
                         inspectorPreview?.onMaximize();
@@ -2066,11 +2113,12 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         bottom: vertical.bottom + 84,
         justifyContent: "center",
         alignItems: "center",
-        gap: 6,
+        gap: 8,
       }}
     >
       <Text
         fontSize={18}
+        lineHeight={24}
         fontWeight="bold"
         color={theme.foreground}
         textAlign="center"
@@ -2080,6 +2128,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
       </Text>
       <Text
         fontSize={14}
+        lineHeight={20}
         color={theme.secondary}
         textAlign="center"
         numberOfLines={0}

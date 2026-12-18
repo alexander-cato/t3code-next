@@ -6,6 +6,7 @@ import type {
   OrchestrationV2TurnItem,
   ThreadId,
   ThreadPullRequestLink,
+  PullRequestMonitorProgress,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
@@ -153,7 +154,15 @@ type PendingBackgroundWorkPullRequest = Pick<
   ThreadPullRequestLink,
   "host" | "repository" | "number" | "url" | "source" | "watch"
 > & {
-  readonly snapshot: Pick<NonNullable<ThreadPullRequestLink["snapshot"]>, "state"> | null;
+  readonly snapshot:
+    | (Pick<NonNullable<ThreadPullRequestLink["snapshot"]>, "state"> &
+        Partial<
+          Pick<
+            NonNullable<ThreadPullRequestLink["snapshot"]>,
+            "title" | "reviewDecision" | "isDraft"
+          >
+        >)
+    | null;
 };
 
 type PendingBackgroundWorkProviderThread = Pick<
@@ -408,6 +417,53 @@ export function deriveRunningSubagentCount(input: {
   return count;
 }
 
+export function pullRequestMonitorProgress(
+  link: PendingBackgroundWorkPullRequest,
+  watch: NonNullable<ThreadPullRequestLink["watch"]>,
+): PullRequestMonitorProgress {
+  const { snapshot } = link;
+  const common: Pick<PullRequestMonitorProgress, "repository" | "title" | "head" | "until"> = {
+    repository: link.repository,
+    ...(snapshot?.title && { title: snapshot.title }),
+    ...(watch.headSha && watch.checksPending !== undefined && { head: watch.headSha.slice(0, 7) }),
+    until: watch.until ?? "checks",
+  };
+  if (snapshot?.state === "merged" || snapshot?.state === "closed")
+    return { ...common, status: snapshot.state };
+  if (watch.readIssue === "unavailable" || watch.readIssue === "rate-limited")
+    return { ...common, status: watch.readIssue };
+  if (watch.checksPending === undefined) return { ...common, status: "reading" };
+  const status = (): PullRequestMonitorProgress["status"] => {
+    if (watch.conflicting) return "conflicting";
+    if (watch.rebaseRequired) return "rebase";
+    if (watch.awaitingApproval?.length) return "approval";
+    if (watch.failedChecks.length) return "failed";
+    if (watch.readIssue) return watch.readIssue;
+    if (watch.checksAwaitedSince != null) return "starting";
+    if (watch.checksPending) return "pending";
+    if (snapshot?.isDraft) return "draft";
+    if (
+      snapshot?.reviewDecision === "changes-requested" ||
+      snapshot?.reviewDecision === "review-required"
+    )
+      return snapshot.reviewDecision;
+    return watch.passed ? "passed" : "no-checks";
+  };
+  const state = status();
+  const checks =
+    state === "failed"
+      ? watch.failedChecks.slice(0, 3)
+      : state === "pending"
+        ? watch.pendingCheckNames
+        : undefined;
+  return {
+    ...common,
+    status: state,
+    ...(watch.pendingCheckCount !== undefined && { pending: watch.pendingCheckCount }),
+    ...(checks?.length && { checks }),
+  };
+}
+
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
@@ -421,7 +477,11 @@ function pullRequestWatchTasks(
             taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
             description: `Watching pull request #${link.number}`,
             kind: "monitor" as const,
-            pullRequest: { number: link.number, url: link.url },
+            pullRequest: {
+              number: link.number,
+              url: link.url,
+              progress: pullRequestMonitorProgress(link, link.watch),
+            },
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
             // until its read wakes the agent, so settling on merge waits.

@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   isOrchestratorThreadId,
+  isGlobalOrchestratorThreadId,
   MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -10,6 +11,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   ProjectId,
+  type ThreadPullRequestLink,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -101,6 +103,13 @@ const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-orchestrators-" });
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
+  const revisions = new Map<ThreadId, number>();
+  const input = {
+    queued: false,
+    steering: false,
+    beforeReport: () => {},
+    afterRead: (_: ThreadId): Effect.Effect<void> => Effect.void,
+  };
   const replies = new Map<string, string>();
   const activatedAt = new Map<string, DateTime.Utc>();
   const preparedAt = new Map<string, DateTime.Utc>();
@@ -116,6 +125,7 @@ const setup = Effect.gen(function* () {
   };
 
   const put = (id: ThreadId, shell: Shell) => {
+    revisions.set(id, (revisions.get(id) ?? 0) + 1);
     shells.set(id, { ...liveThreadShell(id), latestRunId: null, ...idle, ...shell });
   };
   /** Changes a chat the way the engine does: its shell first, then the event. */
@@ -128,7 +138,24 @@ const setup = Effect.gen(function* () {
   put(lead, finished("run:lead"));
 
   const threads = {
-    getThreadShell: (id: ThreadId) => Effect.sync(() => shells.get(id) ?? null),
+    getThreadShell: (id: ThreadId) =>
+      Effect.sync(() => shells.get(id) ?? null).pipe(Effect.tap(() => input.afterRead(id))),
+    getShellSnapshot: (options?: ProjectionStore.ShellSnapshotOptions) =>
+      Effect.sync(() => {
+        const selected =
+          options?.threadIds === undefined
+            ? [...shells.values()]
+            : options.threadIds.flatMap((id) => {
+                const shell = shells.get(id);
+                return shell === undefined ? [] : [shell];
+              });
+        return {
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: selected.filter((entry) => !entry.archivedAt),
+          archivedThreads: selected.filter((entry) => !!entry.archivedAt),
+        };
+      }),
   };
   const layer = Orchestrators.layer.pipe(
     Layer.provideMerge(OrchestratorStore.layer),
@@ -139,117 +166,145 @@ const setup = Effect.gen(function* () {
         Layer.mock(ThreadManagement.ThreadManagementService)({
           ...threads,
           streamDomainEvents: Stream.fromQueue(events),
+          getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
           getThreadRecords: (id, _records, options) =>
             Effect.sync(() => ({
               ...idleThreadProjection(liveThreadShell(id)),
-              runs: (options?.runIds ?? []).flatMap((runId) => {
-                const shell = shells.get(id);
-                const run =
-                  runs.get(runId) ??
-                  (shell?.activeRunId === runId
-                    ? { requestedAt: at(0), startedAt: shell.latestRunStartedAt ?? null }
-                    : undefined);
-                return run === undefined
-                  ? []
-                  : [{ ...run, id: runId, status: shell?.status } as OrchestrationV2Run];
-              }),
-              turnItems: (options?.turnItemRunIds ?? []).flatMap((runId) => {
-                if (runId === null) return [];
-                const types = options?.turnItemTypes;
-                const activation = activatedAt.get(runId);
-                const preparation = preparedAt.get(runId);
-                const starterType = preparation === undefined ? "notification" : "user_message";
-                const reply = replies.get(runId);
-                const itemBase = {
-                  threadId: id,
-                  runId,
-                  nodeId: null,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  status: "completed",
-                  title: null,
-                } as const;
-                const items: OrchestrationV2TurnItem[] = [];
-                if (activation !== undefined && (types?.includes(starterType) ?? true)) {
-                  const starter = {
-                    ...itemBase,
-                    id: TurnItemId.make(`${runId}:starter`),
-                    ordinal: 0,
-                    startedAt: activation,
-                    completedAt: activation,
-                    updatedAt: activation,
-                  };
-                  items.push(
-                    starterType === "notification"
-                      ? {
-                          ...starter,
-                          type: "notification",
-                          source: { kind: "system" },
-                          outcome: "updated",
-                          summary: "Wake the worker",
-                        }
-                      : {
-                          ...starter,
-                          type: "user_message",
-                          createdBy: "user",
-                          creationSource: "web",
-                          messageId: MessageId.make(`${runId}:user`),
-                          inputIntent: "turn_start",
-                          text: "Start work",
-                          attachments: [],
-                        },
-                  );
-                }
-                if (preparation !== undefined && (types?.includes("command_execution") ?? true)) {
-                  items.push({
-                    ...itemBase,
-                    id: TurnItemId.make(`${runId}:preparation`),
-                    ordinal: 1,
-                    type: "command_execution",
-                    input: WORKSPACE_PREPARATION_INPUT,
-                    startedAt: activation ?? null,
-                    completedAt: preparation,
-                    updatedAt: preparation,
-                  });
-                }
-                if (reply !== undefined && (types?.includes("assistant_message") ?? true)) {
-                  items.push({
-                    ...itemBase,
-                    id: TurnItemId.make(`${runId}:reply`),
-                    ordinal: 2,
-                    type: "assistant_message",
-                    messageId: MessageId.make(`${runId}:assistant`),
-                    text: reply,
-                    streaming: false,
-                    startedAt: at(0),
-                    completedAt: at(0),
-                    updatedAt: at(0),
-                  });
-                }
-                return items;
-              }),
+              runs:
+                id === lead && input.queued && options?.runStatuses?.includes("queued")
+                  ? [{ status: "queued", queueHeld: true } as OrchestrationV2Run]
+                  : (options?.runIds ?? []).flatMap((runId) => {
+                      const shell = shells.get(id);
+                      const run =
+                        runs.get(runId) ??
+                        (shell?.activeRunId === runId
+                          ? { requestedAt: at(0), startedAt: shell.latestRunStartedAt ?? null }
+                          : undefined);
+                      return run === undefined
+                        ? []
+                        : [{ ...run, id: runId, status: shell?.status } as OrchestrationV2Run];
+                    }),
+              turnItems:
+                id === lead && input.steering && options?.turnItemStatuses?.includes("pending")
+                  ? [
+                      {
+                        type: "user_message",
+                        inputIntent: "steer",
+                        status: "pending",
+                      } as OrchestrationV2TurnItem,
+                    ]
+                  : (options?.turnItemRunIds ?? []).flatMap((runId) => {
+                      if (runId === null) return [];
+                      const types = options?.turnItemTypes;
+                      const activation = activatedAt.get(runId);
+                      const preparation = preparedAt.get(runId);
+                      const starterType =
+                        preparation === undefined ? "notification" : "user_message";
+                      const reply = replies.get(runId);
+                      const itemBase = {
+                        threadId: id,
+                        runId,
+                        nodeId: null,
+                        providerThreadId: null,
+                        providerTurnId: null,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        status: "completed",
+                        title: null,
+                      } as const;
+                      const items: OrchestrationV2TurnItem[] = [];
+                      if (activation !== undefined && (types?.includes(starterType) ?? true)) {
+                        const starter = {
+                          ...itemBase,
+                          id: TurnItemId.make(`${runId}:starter`),
+                          ordinal: 0,
+                          startedAt: activation,
+                          completedAt: activation,
+                          updatedAt: activation,
+                        };
+                        items.push(
+                          starterType === "notification"
+                            ? {
+                                ...starter,
+                                type: "notification",
+                                source: { kind: "system" },
+                                outcome: "updated",
+                                summary: "Wake the worker",
+                              }
+                            : {
+                                ...starter,
+                                type: "user_message",
+                                createdBy: "user",
+                                creationSource: "web",
+                                messageId: MessageId.make(`${runId}:user`),
+                                inputIntent: "turn_start",
+                                text: "Start work",
+                                attachments: [],
+                              },
+                        );
+                      }
+                      if (
+                        preparation !== undefined &&
+                        (types?.includes("command_execution") ?? true)
+                      ) {
+                        items.push({
+                          ...itemBase,
+                          id: TurnItemId.make(`${runId}:preparation`),
+                          ordinal: 1,
+                          type: "command_execution",
+                          input: WORKSPACE_PREPARATION_INPUT,
+                          startedAt: activation ?? null,
+                          completedAt: preparation,
+                          updatedAt: preparation,
+                        });
+                      }
+                      if (reply !== undefined && (types?.includes("assistant_message") ?? true)) {
+                        items.push({
+                          ...itemBase,
+                          id: TurnItemId.make(`${runId}:reply`),
+                          ordinal: 2,
+                          type: "assistant_message",
+                          messageId: MessageId.make(`${runId}:assistant`),
+                          text: reply,
+                          streaming: false,
+                          startedAt: at(0),
+                          completedAt: at(0),
+                          updatedAt: at(0),
+                        });
+                      }
+                      return items;
+                    }),
             })),
-          dispatch: (command) =>
-            (command.type !== "message.dispatch"
-              ? Effect.void
-              : refuse.ids.has(command.commandId) || refuse.next
-                ? Effect.sync(() => {
-                    refuse.next = false;
-                    refuse.ids.add(command.commandId);
-                  }).pipe(
-                    Effect.andThen(Queue.offer(refuse.seen, command.commandId)),
-                    Effect.andThen(
-                      new OrchestratorCommandRejectedError({
-                        commandId: command.commandId,
-                        commandType: command.type,
-                        cause: "busy",
-                      }),
-                    ),
-                  )
-                : Queue.offer(reports, command)
-            ).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
+          dispatch: (command, expected) => {
+            if (command.type === "message.dispatch" && command.notification) {
+              input.beforeReport();
+              if (expected !== undefined && expected !== revisions.get(command.threadId))
+                return new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "thread changed",
+                });
+            }
+            return (
+              command.type !== "message.dispatch"
+                ? Effect.void
+                : refuse.ids.has(command.commandId) || refuse.next
+                  ? Effect.sync(() => {
+                      refuse.next = false;
+                      refuse.ids.add(command.commandId);
+                    }).pipe(
+                      Effect.andThen(Queue.offer(refuse.seen, command.commandId)),
+                      Effect.andThen(
+                        new OrchestratorCommandRejectedError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                          cause: "busy",
+                        }),
+                      ),
+                    )
+                  : Queue.offer(reports, command)
+            ).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
+          },
         }),
         Layer.mock(ThreadLaunch.ThreadLaunchService)({
           launch: (input) =>
@@ -287,6 +342,7 @@ const setup = Effect.gen(function* () {
         }),
         Layer.mock(ProjectService.ProjectService)({
           withProjectLock: (_projectId, effect) => effect,
+          listShells: () => Effect.succeed([]),
           getById: (id) =>
             Effect.succeedSome({
               id,
@@ -314,6 +370,7 @@ const setup = Effect.gen(function* () {
     preparedAt,
     runs,
     reports,
+    input,
     refuse,
     started,
     queuedLaunch,
@@ -367,6 +424,145 @@ it.effect("reports an agent's finished turn once, with its last message", () =>
   }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect("suppresses repeated reports but preserves a changed result beyond the excerpt", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, replies, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      put(ann, working("run:1"));
+      yield* launched(ann);
+      const body = "Completed changes. ".repeat(140);
+      replies.set("run:1", body + "check one");
+      replies.set("run:2", body + "check one");
+      replies.set("run:3", body + "check two");
+      yield* change(ann, finished("run:1"));
+      const first = yield* Queue.take(reports);
+      expect(first.text).toContain("cut off");
+      yield* change(ann, finished("run:2"));
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(ann, finished("run:3"));
+      expect((yield* Queue.take(reports)).commandId).not.toBe(first.commandId);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("recovers unfinished work a bounded number of times and respects explicit stops", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      put(ann, working("run:investigate"));
+      yield* launched(ann);
+      const plan = { outcome: "verified", nextAction: "Implement the approved fix" } as const;
+      yield* service.updateTask(lead, ann, { plan: { ...plan, waitFor: "approval" } });
+      yield* change(ann, finished("run:investigate"));
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* service.updateTask(lead, ann, { plan });
+      expect((yield* Queue.take(reports)).text).toContain("Implement the approved fix");
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(ann, finished("run:resumed"));
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 2 of 2");
+      yield* service.updateTask(lead, ann, { plan: { ...plan, nextAction: "Implement this fix" } });
+      yield* TestClock.adjust("6 minutes");
+      expect((yield* store.task(ann))?.attempts).toBe(2);
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(
+        ann,
+        finished("run:stop", { latestRunStopRequested: true, status: "interrupted" }),
+      );
+      yield* service.updateTask(lead, ann, {
+        evidence: { stage: "implemented", detail: "Change in commit abc" },
+      });
+      yield* TestClock.adjust("6 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(ann, finished("run:resume"));
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("unblocks the other project's owner only after confirmation on the intended device", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const other = ThreadId.make("orchestrator:other");
+      const projectId = ProjectId.make("other");
+      put(other, finished("run:other", { projectId }));
+      put(ann, working("run:ann"));
+      put(bob, working("run:bob", { projectId }));
+      yield* Effect.flip(
+        service.setAgent({ threadId: bob, orchestratorThreadId: other }, undefined, lead),
+      );
+      yield* Effect.flip(
+        service.setAgent({ threadId: bob, orchestratorThreadId: lead }, undefined, lead),
+      );
+      yield* Effect.flip(
+        service.launchAgent(
+          { threadId: bob, orchestratorThreadId: lead },
+          Effect.die("Foreign worker started"),
+        ),
+      );
+      expect(yield* store.ownerOf(bob)).toBeNull();
+      yield* launched(ann);
+      yield* service.launchAgent({ threadId: bob, orchestratorThreadId: other }, Effect.void);
+      const target = "Test iPhone";
+      const plan = {
+        outcome: "confirmed",
+        target,
+        nextAction: "Check login",
+        waitFor: "install",
+      } as const;
+      yield* service.updateTask(lead, ann, { plan });
+      yield* service.updateTask(other, bob, {
+        plan: { outcome: "implemented", nextAction: "Ship compatibility fix", dependsOn: [ann] },
+      });
+      yield* Effect.flip(service.updateTask(lead, ann, { plan: { ...plan, dependsOn: [bob] } }));
+      yield* Effect.flip(service.updateTask(other, ann, { plan: null }));
+      yield* Effect.flip(
+        service.setAgent({ threadId: ann, orchestratorThreadId: other }, undefined, other),
+      );
+      yield* change(ann, finished("run:ann"));
+      yield* change(bob, finished("run:bob", { projectId }));
+      const installed = { stage: "installed", target, detail: "Build 23" } as const;
+      const confirmed = { stage: "confirmed", target, detail: "Signed in with build 23" } as const;
+      yield* Effect.flip(service.updateTask(ann, ann, { evidence: confirmed }));
+      yield* Effect.flip(
+        service.updateTask(ann, ann, { evidence: { ...installed, target: "Simulator" } }),
+      );
+      yield* service.updateTask(ann, ann, { evidence: installed });
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* service.updateTask(ann, ann, { evidence: confirmed });
+      const news = [yield* Queue.take(reports), yield* Queue.take(reports)];
+      expect(news.find((item) => item.threadId === other)?.text).toContain(
+        "Ship compatibility fix",
+      );
+      expect(news.find((item) => item.threadId === lead)?.text).toContain("combined result");
+      expect((yield* store.task(bob))?.dependsOn).toBeUndefined();
+      expect((yield* store.task(ann))?.evidence).toHaveLength(2);
+      const { waitFor: _, ...unheld } = plan;
+      yield* service.updateTask(lead, ann, { plan: unheld });
+      expect((yield* store.task(ann))?.evidence).toHaveLength(2);
+      yield* service.updateTask(ann, ann, { evidence: { ...installed, detail: "Build 24" } });
+      expect((yield* store.task(ann))?.evidence).toHaveLength(1);
+      yield* service.updateTask(ann, ann, { evidence: confirmed });
+      yield* service.updateTask(lead, ann, { plan: { ...plan, nextAction: "Check logout" } });
+      yield* service.updateTask(other, bob, {
+        plan: { outcome: "verified", nextAction: "Retest both changes", dependsOn: [ann] },
+      });
+      yield* TestClock.adjust("1 minute");
+      expect((yield* store.task(ann))?.evidence).toEqual([]);
+      expect((yield* store.task(bob))?.dependsOn).toEqual([ann]);
+      yield* Effect.flip(service.updateTask(ann, ann, { evidence: confirmed }));
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("a turn the user started is reported only after the conversation goes quiet", () =>
   Effect.gen(function* () {
     const { layer, put, change, reports } = yield* setup;
@@ -408,6 +604,64 @@ it.effect("holds news while the orchestrator works, then sends it as one message
       expect(report.notification?.summary).toBe("2 agents have news");
       expect(report.text).toContain("thread:ann");
       expect(report.text).toContain("thread:bob");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "yields to a concurrent user send, queued input and unread steers, then coalesces current reports",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, change, reports, input, replies } = yield* setup;
+      yield* Effect.gen(function* () {
+        for (const id of [ann, bob]) {
+          put(id, working(`run:${id}`));
+          yield* launched(id);
+        }
+        input.beforeReport = () => {
+          input.beforeReport = () => {};
+          put(lead, working("run:conversation"));
+        };
+        yield* change(ann, finished("run:first"));
+        yield* TestClock.adjust("15 seconds");
+        yield* change(bob, finished("run:second"));
+        replies.set("run:newest", "Updated after the conversation began.");
+        yield* change(ann, finished("run:newest"));
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        input.queued = true;
+        yield* change(lead, finished("run:conversation"));
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* Queue.size(reports)).toBe(0);
+        input.queued = false;
+        input.steering = true;
+        yield* change(lead, finished("run:queued"));
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* Queue.size(reports)).toBe(0);
+        input.steering = false;
+        yield* change(lead, finished("run:steer"));
+        const batch = yield* Queue.take(reports);
+        expect(batch.notification?.summary).toBe("2 agents have news");
+        expect(batch.text).toContain("Updated after the conversation began.");
+        yield* TestClock.adjust("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("batches successful siblings while the orchestrator is idle", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      for (const id of [ann, bob]) {
+        put(id, working(`run:${id}`));
+        yield* launched(id);
+      }
+      yield* change(ann, finished("run:ann", { latestRunCompletedAt: at(0) }));
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Queue.size(reports)).toBe(0);
+      yield* change(bob, finished("run:bob", { latestRunCompletedAt: at(0) }));
+      expect((yield* Queue.take(reports)).notification?.summary).toBe("2 agents have news");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );
@@ -677,15 +931,385 @@ it.effect("opening reuses a provisioned orchestrator and can replace it after de
   }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect(
+  "searches every project task without a lead, skips unrelated chats and pages past equal timestamps",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const projectId = liveThreadShell(lead).projectId;
+        for (let i = 0; i < 127; i++) {
+          const id = ThreadId.make(`thread:${String(i).padStart(3, "0")}`);
+          yield* insertThread(id, { projectId, title: `Migration ${i}`, archived: i === 126 });
+          put(
+            id,
+            finished(`run:${i}`, { stage: "done", ...(i === 126 ? { archivedAt: at(1) } : {}) }),
+          );
+        }
+        const quiet = ThreadId.make("thread:quiet");
+        yield* insertThread(quiet, { projectId });
+        put(quiet, finished("run:conversation"));
+        yield* insertThread(lead, { projectId });
+        yield* insertThread(ann, { projectId, title: "Migration in progress" });
+        put(ann, working("run:active", { stage: "testing" }));
+        yield* insertThread(bob, { projectId: "another", title: "Migration elsewhere" });
+        put(bob, working("run:other"));
+        const input = { projectId, query: "" };
+        const first = yield* service.projectTasks(input);
+        expect(first.items).toHaveLength(40);
+        const second = yield* service.projectTasks({ ...input, cursor: first.nextCursor! });
+        const third = yield* service.projectTasks({ ...input, cursor: second.nextCursor! });
+        const fourth = yield* service.projectTasks({ ...input, cursor: third.nextCursor! });
+        const ids = [...first.items, ...second.items, ...third.items, ...fourth.items].map(
+          (item) => item.threadId,
+        );
+        expect(ids).toHaveLength(128);
+        expect(new Set(ids).size).toBe(128);
+        expect(fourth.nextCursor).toBeNull();
+        expect(ids).not.toContain(quiet);
+        expect(ids).not.toContain(lead);
+        expect(ids).not.toContain(bob);
+        expect(
+          (yield* service.projectTasks({ ...input, query: "MIGRATION 126" })).items,
+        ).toMatchObject([{ state: "archived" }]);
+        expect((yield* service.projectTasks({ ...input, state: "working" })).items).toMatchObject([
+          { threadId: ann, stage: "testing", userStarted: true },
+        ]);
+        put(ann, finished("run:active", { status: "interrupted", latestRunStopRequested: true }));
+        expect((yield* service.projectTasks({ ...input, state: "stopped" })).items).toMatchObject([
+          { threadId: ann },
+        ]);
+        put(
+          ann,
+          finished("run:next", { stage: "building", snoozedAt: at(0), snoozedUntil: at(3) }),
+        );
+        expect((yield* service.projectTasks({ ...input, state: "snoozed" })).items).toMatchObject([
+          { threadId: ann },
+        ]);
+        yield* TestClock.adjust("4 minutes");
+        expect((yield* service.projectTasks({ ...input, state: "waiting" })).items).toMatchObject([
+          { threadId: ann },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+const link = (checksState: string, state = "open", watch?: object, number = 7) =>
+  ({
+    host: "example.com",
+    repository: "org/repo",
+    number,
+    url: `https://example.com/org/repo/pull/${number}`,
+    source: "created",
+    snapshot: {
+      state,
+      checksState,
+      mergeability: "mergeable",
+      reviewDecision: "approved",
+      isDraft: false,
+    },
+    watch,
+  }) as ThreadPullRequestLink;
+
+it.effect("a recovery report keeps a merge observed by another agent in the same sweep", () =>
+  Effect.gen(function* () {
+    const { layer, put, change, input, reports } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const projectId = liveThreadShell(lead).projectId;
+      yield* insertThread(ann, { projectId });
+      put(ann, working("run:merge"));
+      put(bob, working("run:verify"));
+      yield* launched(ann);
+      yield* launched(bob);
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "merged", nextAction: "Merge the first change" },
+      });
+      yield* service.updateTask(lead, bob, {
+        plan: { outcome: "verified", nextAction: "Verify the change", dependsOn: [ann] },
+      });
+      yield* TestClock.adjust("15 seconds");
+      const merged = link("passing", "merged");
+      // The worker needs recovery when read, but its dependent sees a newer projection.
+      input.afterRead = (id) =>
+        Effect.sync(() => {
+          if (id !== ann) return;
+          input.afterRead = () => Effect.void;
+          put(ann, finished("run:merge", { pullRequests: [merged] }));
+        });
+      yield* change(ann, finished("run:merge"));
+      expect((yield* Queue.take(reports)).text).toContain("Recovery check 1 of 2");
+      put(ann, finished("run:merge"));
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "merged", nextAction: "Merge the second change", waitFor: "review" },
+      });
+      expect((yield* store.task(bob))?.dependsOn).toBeUndefined();
+      const relinked = { ...merged, url: merged.url + "/files" };
+      put(ann, finished("run:merge", { pullRequests: [relinked] }));
+      expect((yield* service.projectTasks({ projectId, query: "" })).items).toMatchObject([
+        { threadId: ann, state: "ready", reason: "review" },
+      ]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "wakes the owner once when a reviewed change clears CI and keeps release separate from merge",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, change, reports, input, started } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const projectId = liveThreadShell(lead).projectId;
+        const page = { projectId, query: "release" };
+        yield* insertThread(lead, { projectId });
+        yield* insertThread(ann, { projectId, title: "Review the update" });
+        put(ann, working("run:pr"));
+        yield* launched(ann);
+        const update = (pr: ThreadPullRequestLink) =>
+          change(ann, finished("run:pr", { pullRequests: [pr] }));
+        const plan = {
+          outcome: "released",
+          nextAction: "Release after authorized merge",
+          instructions: "Temporary workspace",
+        } as const;
+        yield* service.updateTask(lead, ann, { plan });
+        yield* update(
+          link("pending", "open", {
+            awaitingApproval: ["ci"],
+            viewerCanApproveWorkflows: true,
+            failedChecks: [],
+          }),
+        );
+        expect((yield* service.projectTasks(page, false)).items).toMatchObject([
+          { state: "waiting", reason: "approval" },
+        ]);
+        expect((yield* service.projectTasks(page, true)).items).toMatchObject([
+          { state: "needs-you", reason: "workflow" },
+        ]);
+        yield* update(link("pending"));
+        yield* TestClock.adjust("1 minute");
+        expect((yield* service.projectTasks(page)).items).toMatchObject([
+          { state: "waiting", reason: "checks", ownerThreadId: lead },
+        ]);
+        expect(
+          (yield* service.projectTasks({ ...page, query: "Temporary workspace" })).items,
+        ).toEqual([]);
+        yield* update(link("passing", "open", { awaitingBaseline: "all", failedChecks: [] }));
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const read = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        input.afterRead = (id) =>
+          id === ann
+            ? Deferred.succeed(read, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            : Effect.void;
+        yield* update(link("pending"));
+        yield* Deferred.await(read);
+        // The PR clears while the sweep still holds its stale snapshot.
+        yield* update(link("passing"));
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.succeed(release, undefined);
+        input.afterRead = () => Effect.void;
+        expect((yield* Queue.take(reports)).text).toContain("before merging");
+        yield* TestClock.adjust("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const merged = link("passing", "merged");
+        yield* update(merged);
+        expect((yield* Queue.take(reports)).text).toContain("Release after authorized merge");
+        expect((yield* service.projectTasks(page)).items).toMatchObject([
+          { state: "ready", delivery: "merged" },
+        ]);
+        yield* service.updateTask(ann, ann, { evidence: { stage: "merged", detail: merged.url } });
+        yield* service.updateTask(ann, ann, {
+          evidence: { stage: "released", detail: "Release 2.1" },
+        });
+        expect((yield* service.projectTasks(page)).items).toMatchObject([
+          { state: "complete", delivery: "released" },
+        ]);
+        const pending = link("pending", "open", undefined, 8);
+        put(ann, finished("run:pr", { stage: "released", pullRequests: [merged, pending] }));
+        yield* service.updateTask(lead, ann, {
+          plan: { outcome: "merged", nextAction: "Merge the release follow-up", waitFor: "review" },
+        });
+        const recordMerge = (caller: ThreadId, detail: string) =>
+          service.updateTask(caller, ann, { evidence: { stage: "merged", detail } });
+        yield* Effect.flip(recordMerge(ann, "Pending change"));
+        yield* Effect.flip(recordMerge(lead, pending.url));
+        const [next] = (yield* service.projectTasks(page)).items;
+        expect(next?.state).toBe("ready");
+        expect(next?.stage).toBeUndefined();
+        expect(next?.delivery).toBeUndefined();
+        const queueCheck = (threadId: ThreadId) =>
+          service.launchAgent(
+            { threadId, orchestratorThreadId: lead },
+            Effect.die("Started before the follow-up merged"),
+            launchOf(threadId),
+            false,
+            { outcome: "verified", nextAction: "Check both changes", dependsOn: [ann] },
+          );
+        yield* queueCheck(bob);
+        const late = { ...pending, snapshot: merged.snapshot, url: pending.url + "/files" };
+        yield* change(ann, finished("run:pr", { pullRequests: [merged, late] }));
+        yield* Effect.flip(recordMerge(ann, "Pending change"));
+        yield* Effect.flip(recordMerge(ann, late.url));
+        yield* Effect.flip(recordMerge(lead, "Pending change"));
+        yield* TestClock.adjust("1 minute");
+        expect((yield* service.projectTasks(page)).items[0]?.delivery).toBeUndefined();
+        expect(yield* Queue.size(started)).toBe(0);
+        expect(
+          (yield* service.projectTasks({ projectId, query: "", state: "queued" })).items,
+        ).toMatchObject([{ threadId: bob, task: { dependsOn: [ann] } }]);
+        yield* change(ann, finished("run:next", { stage: "testing", pullRequests: [merged] }));
+        yield* TestClock.adjust("1 second");
+        expect((yield* service.projectTasks(page)).items[0]?.stage).toBe("testing");
+        const fresh = link("passing", "merged", undefined, 9);
+        // Queue admission sees the new projection before the worker's event or explicit report.
+        put(ann, finished("run:next", { pullRequests: [merged, late, fresh] }));
+        yield* service.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 2 });
+        expect((yield* Queue.take(started)).threadId).toBe(bob);
+        yield* Effect.flip(recordMerge(ann, late.url));
+        expect((yield* service.projectTasks(page)).items).toMatchObject([
+          { state: "complete", delivery: "merged" },
+        ]);
+        put(ann, finished("run:next", { pullRequests: [] }));
+        yield* service.updateTask(lead, ann, {
+          plan: { outcome: "merged", nextAction: "Merge a separate release", waitFor: "review" },
+        });
+        const check = ThreadId.make("thread:next-check");
+        yield* queueCheck(check);
+        yield* Effect.flip(recordMerge(ann, fresh.url));
+        yield* Effect.flip(recordMerge(lead, fresh.url));
+        const relinked = { ...fresh, url: fresh.url + "/files" };
+        yield* change(ann, finished("run:next", { pullRequests: [merged, relinked] }));
+        expect((yield* service.projectTasks(page)).items[0]?.delivery).toBeUndefined();
+        yield* Effect.flip(recordMerge(ann, merged.url));
+        yield* Effect.flip(recordMerge(ann, relinked.url));
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(started)).toBe(0);
+        expect(
+          (yield* service.projectTasks({ projectId, query: "", state: "queued" })).items,
+        ).toMatchObject([{ threadId: check, task: { dependsOn: [ann] } }]);
+        yield* recordMerge(lead, relinked.url);
+        expect((yield* Queue.take(started)).threadId).toBe(check);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect(
+  "opens one environment coordinator, keeps project ownership and scopes history and preferences",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, reports } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const projectId = liveThreadShell(lead).projectId;
+        const other = ProjectId.make("project:other");
+        yield* insertThread(lead, { projectId });
+        yield* insertThread(ann, { projectId });
+        yield* insertThread(bob, { projectId: other, archived: true, title: "Old release" });
+        put(ann, working("active"));
+        put(bob, finished("old", { projectId: other, archivedAt: at(0) }));
+        yield* launched(ann);
+        const [global, again] = yield* Effect.all(
+          [service.open(projectId, true), service.open(other, true)],
+          { concurrency: "unbounded" },
+        );
+        expect(global).toBe(again);
+        expect(isGlobalOrchestratorThreadId(global)).toBe(true);
+        put(global, working("global"));
+        expect(yield* service.open(projectId)).toBe(lead);
+        yield* Effect.flip(service.setAgent({ threadId: ann, orchestratorThreadId: global }));
+        expect(yield* store.ownerOf(ann)).toBe(lead);
+        yield* service.writeFile({
+          orchestratorThreadId: global,
+          path: "preferences.md",
+          expectedVersion: null,
+          text: "Keep updates concise",
+        });
+        yield* service.updateTask(lead, ann, {
+          plan: {
+            outcome: "verified",
+            nextAction: "Check login",
+            instructions: "Use a temporary account",
+          },
+        });
+        expect(yield* store.turnNote(global)).toContain("all projects on this environment");
+        expect(yield* store.turnNote(lead)).toContain("Keep updates concise");
+        expect(yield* store.turnNote(ann)).toContain("Use a temporary account");
+        expect(yield* store.sharedRoots(lead)).not.toContain(store.globalDirectory);
+        const index = yield* service.list;
+        expect(index.global?.threadId).toBe(global);
+        expect(index.orchestrators.map((item) => item.threadId)).toEqual([lead]);
+        expect(index.orchestrators[0]?.agents[0]?.task?.instructions).toBeUndefined();
+        const query = { query: "Release", offset: 0 };
+        expect((yield* service.history({ orchestratorThreadId: lead, ...query })).items).toEqual(
+          [],
+        );
+        expect(
+          (yield* service.history({ orchestratorThreadId: global, ...query })).items,
+        ).toMatchObject([{ threadId: bob, archived: true }]);
+        const page = yield* service.status(
+          { orchestratorThreadId: global, query: "login", offset: 0 },
+          false,
+        );
+        expect(page.items).toMatchObject([
+          { threadId: ann, ownerThreadId: lead, state: "working", nextAction: "Check login" },
+        ]);
+        expect(page.items[0]?.task?.instructions).toBeUndefined();
+        for (const _ of [1, 2])
+          expect(yield* service.handoff(global, projectId, "login", "Review login")).toBe(lead);
+        const first = yield* Queue.take(reports);
+        expect(first.threadId).toBe(lead);
+        expect((yield* Queue.take(reports)).commandId).toBe(first.commandId);
+        yield* service.writeFile({
+          orchestratorThreadId: lead,
+          path: "preferences.md",
+          expectedVersion: null,
+          text: "Run all integration tests",
+        });
+        expect(yield* store.turnNote(global)).not.toContain("Run all integration tests");
+        expect(yield* store.turnNote(ann)).toContain("Run all integration tests");
+        put(global, working("global", { runtimeMode: "approval-required" }));
+        expect(yield* store.turnNote(lead)).not.toContain("Keep updates concise");
+        yield* Effect.flip(service.handoff(global, projectId, "second", "Start follow-up"));
+        put(global, working("global"));
+        put(lead, finished("lead", { latestRunStopRequested: true }));
+        yield* Effect.flip(service.handoff(global, projectId, "third", "Start follow-up"));
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = created_at, created_at = '2025-01-01T00:00:00.000Z' WHERE thread_id = ${global}`;
+        const replacement = yield* service.open(projectId, true);
+        put(replacement, working("replacement"));
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${global}`;
+        put(lead, finished("lead"));
+        expect((yield* service.list).global?.threadId).toBe(replacement);
+        expect(yield* store.turnNote(global)).toBeUndefined();
+        expect(yield* store.sharedRoots(global)).toEqual([]);
+        yield* Effect.flip(service.handoff(global, projectId, "fourth", "Start follow-up"));
+        expect(yield* service.handoff(replacement, projectId, "fourth", "Start follow-up")).toBe(
+          lead,
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("lists every open agent but only the newest settled ones", () =>
   Effect.gen(function* () {
-    const { layer, scheduledTasks } = yield* setup;
+    const { layer, scheduledTasks, put } = yield* setup;
     yield* Effect.gen(function* () {
       const orchestrators = yield* Orchestrators.OrchestratorService;
       const store = yield* OrchestratorStore.OrchestratorStore;
       const agents = Array.from({ length: 25 }, (_, index) => ThreadId.make(`thread:${index}`));
+      const worker = agents[1]!;
+      const attached = agents[2]!;
+      put(worker, finished("worker"));
+      put(attached, finished("attached"));
       for (const id of [lead, ...agents, bob]) {
         yield* insertThread(id, {
+          projectId: liveThreadShell(lead).projectId,
           archived: id === bob,
           payload: id === lead || id === agents[0] ? {} : { settledOverride: "settled" },
         });
@@ -693,8 +1317,20 @@ it.effect("lists every open agent but only the newest settled ones", () =>
           yield* store.add({
             threadId: id,
             orchestratorThreadId: lead,
-            addedBy: "user",
+            addedBy: id === worker ? "orchestrator" : "user",
             reported: null,
+            ...(id === agents[0]
+              ? {
+                  task: {
+                    outcome: "verified" as const,
+                    nextAction: "Check results",
+                    dependsOn: [worker, attached],
+                    evidence: [],
+                    attempts: 0,
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                }
+              : {}),
           });
         }
       }
@@ -707,6 +1343,18 @@ it.effect("lists every open agent but only the newest settled ones", () =>
         ...agents.slice(5).toReversed(),
       ]);
       expect(listed[0]?.nextWakeAt).toBeUndefined();
+      expect(listed[0]?.agents[0]?.task?.launchedDependencies).toEqual([worker]);
+      const history = yield* orchestrators.history({
+        orchestratorThreadId: lead,
+        query: "",
+        offset: 0,
+      });
+      expect(history.items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ threadId: worker, addedBy: "orchestrator" }),
+          expect.objectContaining({ threadId: attached, addedBy: "user" }),
+        ]),
+      );
 
       // Its soonest enabled wake shows on the list, so project rows need no task subscription.
       const task = (threadId: ThreadId, nextRunAt: string, enabled = true) =>
@@ -792,6 +1440,104 @@ it.effect("workers from the old task queue stay with their orchestrator, without
   }).pipe(Effect.provide(layerPlatform)),
 );
 
+const launchOf = (threadId: ThreadId) =>
+  OrchestratorStore.queueableLaunch({
+    commandId: CommandId.make(`launch:${threadId}`),
+    threadId,
+    projectId: liveThreadShell(lead).projectId,
+    title: `Fix ${threadId}`,
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    workspaceStrategy: { type: "root" },
+    initialMessage: { text: "Fix it.", attachments: [] },
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+
+it.effect(
+  "a combined check waits for both tracked outcomes even when bypassing the concurrency limit",
+  () =>
+    Effect.gen(function* () {
+      const { layer, put, started } = yield* setup;
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestrators.OrchestratorService;
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const { projectId } = liveThreadShell(lead);
+        const integration = ThreadId.make("thread:combined");
+        const abandoned = ThreadId.make("thread:abandoned");
+        const plan = {
+          outcome: "verified",
+          nextAction: "Check the combined build",
+          dependsOn: [ann, bob],
+        } as const;
+        const launch = (threadId: ThreadId) =>
+          service.launchAgent(
+            { threadId, orchestratorThreadId: lead },
+            Effect.die("Started before the prerequisites"),
+            launchOf(threadId),
+            true,
+            plan,
+          );
+        yield* insertThread(lead, { projectId });
+        for (const id of [ann, bob]) {
+          yield* insertThread(id, { projectId });
+          put(id, working("run:" + id));
+          yield* launched(id);
+          yield* service.updateTask(lead, id, {
+            plan: { outcome: "implemented", nextAction: "Build the change" },
+          });
+        }
+        expect(yield* launch(integration)).toBeNull();
+        expect(yield* launch(integration)).toBeNull();
+        yield* launch(abandoned);
+        yield* service.updateTask(lead, abandoned, { plan: null });
+        yield* Effect.flip(
+          service.updateTask(lead, ann, { plan: { ...plan, dependsOn: [integration] } }),
+        );
+        const evidence = { stage: "implemented", detail: "Committed the change" } as const;
+        yield* service.updateTask(ann, ann, { evidence });
+        yield* service.subscribe.pipe(
+          Stream.filter((list) => list.orchestrators[0]?.queue?.[0]?.task?.dependsOn?.length === 1),
+          Stream.runHead,
+        );
+        expect(yield* Queue.size(started)).toBe(0);
+        expect(
+          (yield* service.projectTasks({ projectId, query: "", state: "queued" })).items,
+        ).toMatchObject([
+          { threadId: integration, reason: "dependencies", task: { dependsOn: [bob] } },
+        ]);
+        yield* service.updateTask(bob, bob, { evidence });
+        expect((yield* Queue.take(started)).threadId).toBe(integration);
+        expect((yield* store.task(integration))?.dependsOn).toBeUndefined();
+        expect((yield* store.task(integration))?.outcome).toBe("verified");
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(started)).toBe(0);
+        expect(yield* store.queue).toHaveLength(0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("the lead's snooze expiry wakes a queue with no other workers or events", () =>
+  Effect.gen(function* () {
+    const { layer, put, started } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      yield* insertThread(lead, { projectId: liveThreadShell(lead).projectId });
+      put(lead, finished("run:lead", { snoozedAt: at(0), snoozedUntil: at(3) }));
+      yield* service.launchAgent(
+        { threadId: ann, orchestratorThreadId: lead },
+        Effect.die("Launched during snooze"),
+        launchOf(ann),
+      );
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* Queue.size(started)).toBe(0);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* Queue.takeAll(started)).toMatchObject([{ threadId: ann }]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect(
   "a launch past the agent limit waits in the queue and starts when an agent finishes",
   () =>
@@ -804,20 +1550,6 @@ it.effect(
         yield* insertThread(lead, { projectId });
         yield* insertThread(ann, { projectId });
         yield* orchestrators.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 1 });
-        const launchOf = (threadId: ThreadId) =>
-          OrchestratorStore.queueableLaunch({
-            commandId: CommandId.make(`launch:${threadId}`),
-            threadId,
-            projectId,
-            title: `Fix ${threadId}`,
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            workspaceStrategy: { type: "root" },
-            initialMessage: { text: "Fix it.", attachments: [] },
-            createdBy: "agent",
-            creationSource: "mcp",
-          });
         const launch = (threadId: ThreadId, bypassLimit = false) =>
           orchestrators.launchAgent(
             { threadId, orchestratorThreadId: lead },
@@ -846,6 +1578,9 @@ it.effect(
           queue: [{ threadId: bob, title: "Fix thread:bob" }],
         });
         expect(yield* store.ownerOf(bob)).toBeNull();
+        expect(
+          (yield* orchestrators.projectTasks({ projectId, query: "", state: "queued" })).items,
+        ).toMatchObject([{ threadId: bob, ownerThreadId: lead, queuedLaunch: true }]);
         const note = yield* store.turnNote(lead);
         expect(note).toContain("at most 1 of your agents");
         expect(note).toContain(`"Fix thread:bob" ${bob}: queued`);
@@ -856,12 +1591,18 @@ it.effect(
         expect(Exit.isFailure(dropped)).toBe(true);
         expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob]);
 
+        const plan = { outcome: "verified", nextAction: "Run the integration checks" } as const;
+        yield* orchestrators.updateTask(lead, bob, { plan: { ...plan, waitFor: "approval" } });
         yield* change(ann, finished("run:1"));
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Queue.size(started)).toBe(0);
+        yield* orchestrators.updateTask(lead, bob, { plan });
         expect(yield* Queue.take(started)).toMatchObject({
           threadId: bob,
           initialMessage: { text: "Fix it.", attachments: [] },
         });
         expect(yield* store.ownerOf(bob)).toBe(lead);
+        expect(yield* store.task(bob)).toMatchObject(plan);
         // The drain dequeues after the launch returns, then publishes.
         yield* orchestrators.subscribe.pipe(
           Stream.filter(
@@ -873,6 +1614,10 @@ it.effect(
         );
         expect(yield* store.queue).toEqual([]);
         put(bob, working("run:bob"));
+        yield* Effect.flip(
+          orchestrators.setAgent({ threadId: bob, orchestratorThreadId: null, queuedOnly: true }),
+        );
+        expect(yield* store.ownerOf(bob)).toBe(lead);
         // The caller can reach queue admission after the drain has already started this thread.
         expect(yield* launch(bob)).toBe("started");
         expect(yield* store.queue).toEqual([]);
@@ -977,7 +1722,7 @@ it.effect("canceling and requeuing a launch invalidates its old place in line", 
       const [original] = yield* store.queue;
       expect(yield* store.dequeue(ann)).toBe(true);
       yield* store.enqueue(lead, pending(ann));
-      expect(yield* store.isQueued(original!.id)).toBe(false);
+      expect(yield* store.queuedAssignment(original!.id)).toBeNull();
       expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob, ann]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),

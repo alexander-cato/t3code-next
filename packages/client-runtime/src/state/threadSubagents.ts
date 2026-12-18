@@ -3,6 +3,7 @@ import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type NodeId,
+  type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -364,6 +365,40 @@ function isPreferredRemoteSubagent(candidate: Subagent, current: Subagent): bool
   return candidate.id >= current.id;
 }
 
+export type RemoteSubagent = Subagent & { readonly remoteChild: OrchestrationV2RemoteTaskChild };
+
+function isRemoteSubagent(agent: Subagent): agent is RemoteSubagent {
+  return agent.remoteChild !== undefined;
+}
+
+/** A follow-up creates a new task record for the same linked thread. */
+export function selectLatestRemoteSubagents(
+  eligible: ReadonlyArray<Subagent>,
+  reopenedRemoteTaskIds?: ReadonlySet<NodeId>,
+) {
+  const latestByRemoteKey = new Map<string, RemoteSubagent>();
+  for (const subagent of eligible) {
+    if (subagent.childThreadId !== null || !isRemoteSubagent(subagent)) continue;
+    let candidate = subagent;
+    if (reopenedRemoteTaskIds?.has(subagent.id)) {
+      const { progress: _progress, ...rest } = subagent;
+      candidate = {
+        ...rest,
+        status: "running",
+        startedAt: null,
+        completedAt: null,
+        result: null,
+      };
+    }
+    const key = `${subagent.remoteChild.environmentId}:${subagent.remoteChild.threadId}`;
+    const existing = latestByRemoteKey.get(key);
+    if (existing === undefined || isPreferredRemoteSubagent(candidate, existing)) {
+      latestByRemoteKey.set(key, candidate);
+    }
+  }
+  return latestByRemoteKey;
+}
+
 export type OverviewSubagentStopTarget =
   | {
       readonly kind: "workflow" | "subagent";
@@ -565,31 +600,10 @@ export function deriveThreadSubagentsOverview(input: {
   }
 
   const latestByChildThread = selectLatestSubagentsByChildThread(eligible);
-  const latestByRemoteKey = new Map<string, Subagent>();
-  const threadlessNative: Subagent[] = [];
-  for (const subagent of eligible) {
-    if (subagent.childThreadId !== null) continue;
-    if (subagent.remoteChild !== undefined) {
-      let candidate: Subagent = subagent;
-      if (input.reopenedRemoteTaskIds?.has(subagent.id) === true) {
-        const { progress: _progress, ...rest } = subagent;
-        candidate = {
-          ...rest,
-          status: "running",
-          startedAt: null,
-          completedAt: null,
-          result: null,
-        };
-      }
-      const key = `${subagent.remoteChild.environmentId}:${subagent.remoteChild.threadId}`;
-      const existing = latestByRemoteKey.get(key);
-      if (existing === undefined || isPreferredRemoteSubagent(candidate, existing)) {
-        latestByRemoteKey.set(key, candidate);
-      }
-      continue;
-    }
-    threadlessNative.push(subagent);
-  }
+  const latestByRemoteKey = selectLatestRemoteSubagents(eligible, input.reopenedRemoteTaskIds);
+  const threadlessNative = eligible.filter(
+    (agent) => agent.childThreadId === null && agent.remoteChild === undefined,
+  );
 
   const renderedProjected: Subagent[] = [
     ...[...latestByChildThread.entries()]

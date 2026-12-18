@@ -106,7 +106,9 @@ The server automatically links open PRs matching an unsettled thread's branch. O
 
 On web and desktop, subagents, side chats, and [threads on linked machines](./remote-access.md#read-a-linked-machines-threads) open as a tab in the right panel by default so your main thread stays visible. On narrow windows, subagents open in the main view.
 
-Open thread details to find running and completed **Subagents** alongside **Side chats**. Select a name to return to its tab. Closing the tab leaves the agent running.
+Open the parent chat’s thread details to find running and completed **Subagents**. In an orchestrator chat, this includes workers it started. Scroll the list to see more, then select a name to reopen its tab. Closing the tab leaves the agent running.
+
+**Subagents** is on by default, even when **Lineage** is hidden. Right-click the card to show or hide **Subagents**, **Lineage**, and **Side chats** separately.
 
 ![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
 
@@ -159,7 +161,7 @@ Each thread has a note and a list of pinned messages, kept on the machine that r
 
 ## Inbox and daily recaps
 
-**Inbox** (sidebar footer or command palette) lists threads waiting on you, threads still running, and finished work you have not settled, across every connected machine.
+**Inbox** in the sidebar or command palette lists requests that need your input across connected machines. Open **Global orchestrator** for one environment’s work in progress, ready items and history. Choose **Project tasks** from a project’s menu to search its current, snoozed and past work together.
 
 Open **Recaps** and click **Save today's recap** to keep a summary of the day's threads on each machine. Saving again the same day updates that day's recap.
 

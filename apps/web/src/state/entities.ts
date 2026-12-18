@@ -33,6 +33,7 @@ import type {
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
 import { environmentServerConfigsAtom } from "./server";
@@ -558,6 +559,61 @@ export function useReopenedRemoteTasks(ref: ScopedThreadRef | null): ReadonlySet
   return useAtomValue(
     ref === null ? EMPTY_NODE_ID_SET_ATOM : reopenedRemoteTasksAtomFamily(threadKey(ref)),
   );
+}
+
+// Closing Details should release shell and title subscriptions, but reopening it offline
+// must not bring back a child its environment already confirmed was missing.
+const missingRemoteChildrenAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+);
+
+export const remoteSubagentTitlesAtom = Atom.family((key: string) => {
+  const keys = JSON.parse(key) as string[];
+  return Atom.make((get) => {
+    const titles = new Map<string, string | null | undefined>();
+    const pending = new Map<EnvironmentId, ThreadId[]>();
+    const missing = get.once(missingRemoteChildrenAtom);
+    let next: Set<string> | undefined;
+    const record = (id: string, title: string | null) => {
+      titles.set(id, title);
+      if (missing.has(id) === (title === null)) return;
+      next ??= new Set(missing);
+      if (title === null) next.add(id);
+      else next.delete(id);
+    };
+    for (const id of keys) {
+      const ref = parseThreadKey(id);
+      const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+      if (shell !== null) {
+        record(id, shell.deletedAt === null ? shell.title : null);
+        continue;
+      }
+      titles.set(id, missing.has(id) ? null : undefined);
+      const batch = pending.get(ref.environmentId);
+      if (batch) batch.push(ref.threadId);
+      else pending.set(ref.environmentId, [ref.threadId]);
+    }
+    for (const [environmentId, threadIds] of pending) {
+      if (get(environmentPresentations.connectionPhaseAtom(environmentId)) !== "connected")
+        continue;
+      const result = get(
+        orchestrationEnvironment.threadTitles({ environmentId, input: { threadIds } }),
+      );
+      if (result._tag !== "Success" || result.waiting) continue;
+      for (const threadId of threadIds) {
+        record(
+          threadKey({ environmentId, threadId }),
+          Object.hasOwn(result.value, threadId) ? result.value[threadId]! : null,
+        );
+      }
+    }
+    if (next) get.set(missingRemoteChildrenAtom, next);
+    return titles;
+  });
+});
+
+export function useRemoteSubagentTitles(keys: ReadonlyArray<string>) {
+  return useAtomValue(remoteSubagentTitlesAtom(JSON.stringify(keys)));
 }
 
 interface SubagentChild {

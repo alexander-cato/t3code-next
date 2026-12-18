@@ -8,7 +8,6 @@ import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import type { Project } from "../../types";
 import {
   arrangeSidebarOrchestrators,
-  ORCHESTRATOR_AGENT_PREVIEW_COUNT,
   ORCHESTRATOR_PROJECT_COUNT,
   pickPrimaryOrchestratorRow,
   type OrchestratorRowStatus,
@@ -77,8 +76,6 @@ const arrange = (
     statusOf: () => null,
     scopedProjectKeys: null,
     hiddenThreadKeys: new Set(),
-    pinnedThreadKeys: new Set(),
-    expandedKeys: [],
     showAll: false,
     openThreadKey: null,
     ...input,
@@ -125,7 +122,7 @@ describe("arrangeSidebarOrchestrators", () => {
   const ids = Array.from({ length: 20 }, (_, index) => `p${index}`);
   const statuses: Record<string, OrchestratorRowStatus> = {
     p1: { kind: "needs-you", count: 2 },
-    p10: { kind: "idle", count: 4 },
+    p10: { kind: "waiting", count: 1, wait: "ci" },
     p12: { kind: "working", count: 1 },
     p14: { kind: "failed", count: 1 },
     p16: { kind: "needs-you", count: 1 },
@@ -137,28 +134,34 @@ describe("arrangeSidebarOrchestrators", () => {
   );
   const statusOf = (row: OrchestratorProject) => statuses[row.project.title] ?? null;
 
-  it("hides inactive projects without orchestrators when unscoped, while keeping allRows for the picker", () => {
+  it("lists workspaces before their orchestrator exists", () => {
     const inactiveProjects = list(
       ids.slice(0, 5).map((id) => project(id)),
       [],
     );
-    const arranged = arrange(inactiveProjects, { statusOf });
-    expect(arranged.rows).toEqual([]);
-    expect(arranged.allRows.map((row) => row.project.title)).toEqual(ids.slice(0, 5));
+    const arranged = arrange(inactiveProjects);
+    expect(arranged.rows.map((row) => row.project.title)).toEqual(ids.slice(0, 5));
     expect(arranged.moreCount).toBe(0);
     expect(arranged.needsYouCount).toBe(0);
   });
 
   it("shows active orchestrators up to the preview count, then only pressing or open ones", () => {
-    const first = ids.slice(0, ORCHESTRATOR_PROJECT_COUNT);
+    const first = ids.filter((id) => !statuses[id]).slice(0, ORCHESTRATOR_PROJECT_COUNT);
     const shown = (openThreadKey: string | null, showAll = false) =>
       arrange(projectsWithOrchestrators, { statusOf, openThreadKey, showAll });
     const short = shown(null);
-    expect(short.rows.map((row) => row.project.title)).toEqual([...first, "p12", "p14", "p16"]);
-    expect(short).toMatchObject({ moreCount: 9, needsYouCount: 3 });
+    expect(short.rows.map((row) => row.project.title)).toEqual([
+      "p1",
+      "p16",
+      "p10",
+      "p12",
+      "p14",
+      ...first,
+    ]);
+    expect(short).toMatchObject({ moreCount: 7, needsYouCount: 3 });
     expect(shown("env:o-p18").rows.at(-1)?.project.title).toBe("p18");
-    expect(shown("env:agent").rows.at(-1)?.project.title).toBe("p19");
-    expect(shown(null, true)).toMatchObject({ moreCount: 9, rows: { length: 20 } });
+    expect(shown("env:agent").rows.some((row) => row.project.title === "p19")).toBe(false);
+    expect(shown(null, true)).toMatchObject({ moreCount: 7, rows: { length: 20 } });
   });
 
   it("includes scoped projects even before their orchestrator exists", () => {
@@ -169,27 +172,7 @@ describe("arrangeSidebarOrchestrators", () => {
     expect(scoped("env:p19").map((row) => row.project.title)).toEqual(["p19"]);
   });
 
-  it("lists agents in play once expanded, and always the open one", () => {
-    const agentIds = Array.from(
-      { length: ORCHESTRATOR_AGENT_PREVIEW_COUNT + 2 },
-      (_, index) => `a${index}`,
-    );
-    const row = list([project("app")], [orchestrator("app", ["settled", ...agentIds])]);
-    const keys = (input: Parameters<typeof arrange>[1]) =>
-      sidebarOrchestratorThreadKeys(arrange(row, input).rows);
-    const expandedKeys = ["env:app"];
-    const preview = agentIds.slice(0, ORCHESTRATOR_AGENT_PREVIEW_COUNT).map((id) => `env:${id}`);
-    expect(keys({})).toEqual(["env:o-app"]);
-    expect(keys({ expandedKeys })).toEqual(["env:o-app", ...preview]);
-    expect(keys({ openThreadKey: "env:a9" })).toEqual(["env:o-app", "env:a9"]);
-    expect(
-      arrange(row, {
-        hiddenThreadKeys: new Set([threadKey({ environmentId, threadId: ThreadId.make("a0") })]),
-      }).rows[0]?.agents,
-    ).toHaveLength(agentIds.length - 1);
-  });
-
-  it("keeps attached chats in the tree once and preserves the project status of hidden workers", () => {
+  it("keeps the project status and navigation anchor for hidden workers", () => {
     const owner = orchestrator("app", ["working", "attached", "pinned"]);
     const projects = list(
       [project("app")],
@@ -203,12 +186,13 @@ describe("arrangeSidebarOrchestrators", () => {
       ],
     );
     const { rows } = arrange(projects, {
-      expandedKeys: ["env:app"],
       openThreadKey: "env:working",
-      pinnedThreadKeys: new Set(["env:pinned", "laptop:attached"]),
+      hiddenThreadKeys: new Set([
+        threadKey({ environmentId, threadId: ThreadId.make("attached") }),
+      ]),
     });
 
-    expect(sidebarOrchestratorThreadKeys(rows)).toEqual(["env:o-app", "env:attached"]);
+    expect(sidebarOrchestratorThreadKeys(rows)).toEqual(["env:o-app"]);
     expect(rows[0]).toMatchObject({ hasOpenAgents: true });
   });
 });

@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  type DeviceServiceState,
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
@@ -54,8 +55,15 @@ const appleSilicon = Layer.mergeAll(
 );
 // VMs are driven through the device tools and the VM-specific tools together.
 const mockVirtualMachines = Layer.mock(VirtualMachineService.VirtualMachineService);
-const layerWithVirtualMachines = (vms: Layer.Layer<VirtualMachineService.VirtualMachineService>) =>
-  Layer.mergeAll(McpHttpServer.layerVmToolkit, McpHttpServer.layerDeviceToolkit).pipe(
+const layerWithVirtualMachines = (
+  vms: Layer.Layer<VirtualMachineService.VirtualMachineService>,
+  discovery?: Array<string>,
+) =>
+  Layer.mergeAll(
+    McpHttpServer.layerVmToolkit,
+    McpHttpServer.layerDeviceToolkit,
+    McpHttpServer.layerResourceToolkit,
+  ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
     Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
@@ -64,17 +72,33 @@ const layerWithVirtualMachines = (vms: Layer.Layer<VirtualMachineService.Virtual
     Layer.provideMerge(ServerSettings.layerTest({ enableAgentDeviceAccess: true })),
     Layer.provide(
       Layer.mock(DeviceService.DeviceService)({
-        list: Effect.succeed({
-          hostStatus: "disabled",
-          hostStatuses: {},
-          hosts: [],
-          devices: [],
-          sessions: [],
-          onboardingCompleted: false,
-          agentAccessEnabled: true,
-          hubBasePath: "/api/device-hub",
-          revision: 0,
+        list: Effect.sync((): DeviceServiceState => {
+          discovery?.push("list");
+          return {
+            hostStatus: discovery ? "ready" : "disabled",
+            hostStatuses: {},
+            hosts: [],
+            devices: discovery
+              ? [
+                  {
+                    hostId: "local",
+                    id: "test-phone",
+                    name: "Phone",
+                    platform: "ios",
+                    version: "18",
+                    booted: false,
+                    physical: false,
+                  },
+                ]
+              : [],
+            sessions: [],
+            onboardingCompleted: false,
+            agentAccessEnabled: true,
+            hubBasePath: "/api/device-hub",
+            revision: 0,
+          };
         }),
+        sessionsForThread: () => Effect.succeed([]),
         close: () => Effect.void,
       }),
     ),
@@ -123,6 +147,68 @@ const wireContent = [
     resource: { uri: "guest:///binary", blob: "BAUG", mimeType: "application/octet-stream" },
   },
 ];
+
+it.effect(
+  "reserves a compatible running VM and protects it across the device and guest tools",
+  () => {
+    const other = ThreadId.make("other");
+    const state = {
+      ...vmState,
+      machines: [
+        { name: "cold", status: "stopped" },
+        { name: "busy", status: "running" },
+        { name: "warm", status: "ready" },
+      ],
+      sessions: [{ name: "busy", threadId: other }],
+    };
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const claim = yield* server.callTool({
+        name: "t3_resource",
+        arguments: { action: "reserve", kind: "vm", targets: ["cold", "busy", "warm"] },
+      });
+      expect(claim.structuredContent).toMatchObject({ status: "reserved", target: "warm" });
+      state.sessions.push({ name: "warm", threadId: other });
+      for (const request of [
+        { name: "device_open", arguments: { virtualMachine: "warm" } },
+        { name: "device_screenshot", arguments: { virtualMachine: "warm" } },
+        { name: "device_screenshot", arguments: {} },
+        { name: "vm_control", arguments: { name: "warm", tool: "click", arguments: {} } },
+        { name: "vm_delete", arguments: { name: "warm" } },
+      ]) {
+        const result = yield* server.callTool(request).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...invocation,
+            thread: { ...invocation.thread!, threadId: other },
+          }),
+        );
+        expect(result.isError).toBe(true);
+        expect(result.content).toContainEqual(
+          expect.objectContaining({ text: expect.stringContaining("reserved") }),
+        );
+      }
+    }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation,
+        capabilities: new Set<McpInvocationContext.McpCapability>(["device", "orchestration"]),
+      }),
+      Effect.provideService(McpSchema.McpServerClient, client),
+      Effect.provide(
+        layerWithVirtualMachines(
+          mockVirtualMachines({
+            state: Effect.succeed(state),
+            reserve: () => Effect.succeed(true),
+            screenshot: () =>
+              Effect.succeed({
+                name: "warm",
+                screenshot: { mimeType: "image/png", data: "AQID", width: 1, height: 1 },
+              }),
+          }),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect.each([false, true])(
   "forwards the guest MCP result with isError=%s through tools/call",
@@ -262,11 +348,44 @@ it.effect.each(["vm_control", "device_screenshot"] as const)(
   },
 );
 
+it.effect("rejects ambiguous VM reuse before device discovery or open", () => {
+  const calls: Array<string> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const offered = { virtualMachine: "native-tile" };
+    for (const selectors of [
+      {},
+      { ...offered, hostId: "local" },
+      { ...offered, platform: "ios" },
+      { ...offered, deviceId: "test-phone" },
+    ]) {
+      const result = yield* server.callTool({
+        name: "device_open",
+        arguments: { reuseIdentity: "a".repeat(64), ...selectors },
+      });
+      expect(calls).toEqual([]);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("virtualMachine name offered by vm_create");
+    }
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+    Effect.provideService(McpSchema.McpServerClient, client),
+    Effect.provide(layerWithVirtualMachines(mockVirtualMachines({}), calls)),
+  );
+});
+
 it.effect("lists, opens, and closes VMs through the device tools", () => {
   const calls: Array<string> = [];
   let others = 2;
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const offer = yield* server.callTool({
+      name: "vm_create",
+      arguments: { name: "new-copy", cpu: 4, memoryGb: 8, from: "ci-base" },
+    });
+    expect(JSON.stringify(offer.content)).toContain("native-tile");
+    expect(JSON.stringify(offer.content)).toContain("a".repeat(64));
+    yield* server.callTool({ name: "vm_delete", arguments: { name: "my-other-copy" } });
     const listed = yield* server.callTool({ name: "device_list", arguments: {} });
     expect(listed.structuredContent).toMatchObject({
       devices: [],
@@ -281,7 +400,7 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
     });
     const opened = yield* server.callTool({
       name: "device_open",
-      arguments: { virtualMachine: "native-tile" },
+      arguments: { virtualMachine: "native-tile", reuseIdentity: "a".repeat(64) },
     });
     expect(opened.structuredContent).toMatchObject({
       virtualMachine: "native-tile",
@@ -301,16 +420,28 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain("2 other threads have this VM open");
     others = 0;
+    const temporary = yield* server.callTool({
+      name: "device_open",
+      arguments: { virtualMachine: "native-tile", reuseIdentity: "a".repeat(64) },
+    });
+    expect(temporary.structuredContent).toMatchObject({
+      quickStart: expect.stringContaining('virtualMachine: "native-tile", shutdown: true'),
+    });
     yield* server.callTool({
       name: "device_close",
       arguments: { virtualMachine: "native-tile", shutdown: true },
     });
+    yield* server.callTool({ name: "device_close", arguments: { shutdown: true } });
     yield* server.callTool({ name: "device_close", arguments: {} });
     // The service checks the other threads under the suspend's lock, so the tool names its thread.
     expect(calls).toEqual([
+      `create new-copy for ${threadId}`,
+      `remove my-other-copy for ${threadId}`,
       `open native-tile ${threadId}`,
       `stop native-tile for ${threadId}`,
+      `open native-tile ${threadId}`,
       `stop native-tile for ${threadId}`,
+      `preserve native-tile for ${threadId}`,
       "close native-tile",
     ]);
   }).pipe(
@@ -319,7 +450,25 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
     Effect.provide(
       layerWithVirtualMachines(
         mockVirtualMachines({
-          state: Effect.succeed(vmState),
+          state: Effect.succeed({
+            ...vmState,
+            policies: [{ name: "native-tile", identity: "b".repeat(64), policy: "temporary" }],
+          }),
+          create: (input) =>
+            Effect.gen(function* () {
+              calls.push(`create ${input.name} for ${input.threadId}`);
+              return yield* new VirtualMachineError({
+                operation: "create",
+                reason: "reuse-available",
+                reusable: {
+                  name: "native-tile",
+                  identity: "b".repeat(64),
+                  reuseIdentity: "a".repeat(64),
+                },
+              });
+            }),
+          remove: (name, options) =>
+            Effect.sync(() => void calls.push(`remove ${name} for ${options?.forThread}`)),
           list: Effect.succeed({
             ...vmState,
             sessions: [
@@ -334,12 +483,14 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
           otherSessions: () => Effect.sync(() => others),
           open: (input) =>
             Effect.sync(() => {
+              expect(input.reuseIdentity).toBe("a".repeat(64));
               calls.push(`open ${input.name} ${input.threadId}`);
               return { name: input.name, viewerPath: "/viewer", expiresInMs: 60_000 };
             }),
           stop: (name, options) =>
             Effect.gen(function* () {
-              calls.push(`stop ${name} for ${options?.forThread}`);
+              const action = options?.preserve ? "preserve" : "stop";
+              calls.push(`${action} ${name} for ${options?.forThread}`);
               if (options?.forThread !== undefined && others > 0)
                 return yield* new VirtualMachineError({
                   operation: "stop",

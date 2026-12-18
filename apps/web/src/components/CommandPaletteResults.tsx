@@ -41,13 +41,15 @@ interface CommandPaletteResultsProps {
 
 function CommandPaletteEmptyState(props: { emptyStateMessage?: string; isActionsOnly: boolean }) {
   return (
-    <div className="py-10 text-center text-sm text-muted-foreground">
-      {props.emptyStateMessage ??
-        (props.isActionsOnly ? (
-          <T>No matching actions.</T>
-        ) : (
-          <T>No matching commands, projects, or threads.</T>
-        ))}
+    <div className="flex items-center justify-center px-6 py-8 text-center">
+      <p className="max-w-sm text-pretty text-sm leading-5 text-muted-foreground">
+        {props.emptyStateMessage ??
+          (props.isActionsOnly ? (
+            <T>No matching actions.</T>
+          ) : (
+            <T>No matching commands, projects, or threads.</T>
+          ))}
+      </p>
     </div>
   );
 }
@@ -146,7 +148,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   }
 
   return (
-    <CommandListVirtualized>
+    <CommandListVirtualized className="min-h-0">
       <LegendList<CommandPaletteRow>
         ref={scrollRef}
         data={props.rows}
@@ -172,16 +174,16 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
             />
           )
         }
-        estimatedItemSize={40}
+        estimatedItemSize={44}
         drawDistance={400}
         onLayout={updateScrollFade}
         onScroll={updateScrollFade}
         onReady={updateScrollFade}
         // Legend counts style padding (not class padding) in its size, end state and row positions.
-        style={{ paddingTop: 8, paddingBottom: 8 }}
+        style={{ paddingTop: 8, paddingBottom: 12 }}
         contentContainerClassName="px-2"
         className={cn(
-          "min-h-0 scroll-py-6 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
+          "max-h-[min(22rem,calc(100vh-12rem))] min-h-0 scroll-py-3 overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-2",
           getVirtualizedScrollFadeClassName(scrollFade),
         )}
       />
@@ -204,7 +206,7 @@ function ThreadRowContext({
     .filter((part) => part && part !== item.matchHint?.text)
     .join(" · ");
   return context ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+    <span className="ms-2 max-w-[45%] min-w-0 shrink truncate text-xs text-muted-foreground/70">
       {context}
     </span>
   ) : null;
@@ -222,7 +224,9 @@ function CommandPaletteResultContent({
     item.matchHint ? (
       <SearchMatchHintLine hint={item.matchHint} />
     ) : (
-      <span className="min-w-0 text-muted-foreground/70 text-xs">{item.description}</span>
+      <span className="mt-0.5 block min-w-0 truncate text-xs leading-4 text-muted-foreground/80">
+        {item.description}
+      </span>
     )
   ) : null;
 
@@ -234,7 +238,7 @@ function CommandPaletteResultContent({
         <>
           {item.titleLeadingContent}
           <span
-            className="truncate"
+            className="min-w-0 flex-1 truncate"
             dir={typeof title === "string" ? textDirection(title) : undefined}
           >
             {title}
@@ -305,14 +309,20 @@ function CommandPaletteResultRow(props: {
           active={props.isActive}
         />
       ) : null}
-      {props.item.timestamp ? (
-        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
-          {props.item.timestamp}
+      {props.item.timestamp || shortcutLabel || props.item.kind === "submenu" ? (
+        <span className="ms-auto flex shrink-0 items-center gap-2 ps-1">
+          {props.item.timestamp ? (
+            <span className="min-w-16 shrink-0 text-end text-xs tabular-nums text-muted-foreground/70">
+              {props.item.timestamp}
+            </span>
+          ) : null}
+          {shortcutLabel ? (
+            <CommandShortcut className="shrink-0">{shortcutLabel}</CommandShortcut>
+          ) : null}
+          {props.item.kind === "submenu" ? (
+            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground/70" />
+          ) : null}
         </span>
-      ) : null}
-      {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
-      {props.item.kind === "submenu" ? (
-        <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
       ) : null}
     </CommandItem>
   );

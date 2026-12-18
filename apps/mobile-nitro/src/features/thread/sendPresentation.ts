@@ -1,3 +1,4 @@
+import type { OrchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type ActiveTurnComposerAction,
   alternateComposerDispatchAction,
@@ -9,6 +10,7 @@ import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 /** apps/mobile's composerSendPresentation: what Send does, with the menu's other choice. */
 export interface ComposerSendPresentation {
   readonly label: string;
+  readonly leadAction?: OrchestratorFollowUp | null;
   readonly icon: string;
   readonly action: ActiveTurnComposerAction | null;
   readonly alternate: ActiveTurnComposerAction | null;
@@ -37,6 +39,7 @@ export function resolveComposerSendPresentation(
     readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
+    readonly leadAction?: OrchestratorFollowUp | null;
     readonly followUpBehavior: ActiveTurnComposerAction;
     /** The message waits before it is delivered: offline, or behind the thread's queue. */
     readonly deliveryDeferred: boolean;
@@ -66,11 +69,25 @@ export function resolveComposerSendPresentation(
           alternate: null,
         };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  const choice = input.canSteer && !input.leadAction?.declinesApproval;
+  const action: ActiveTurnComposerAction = input.leadAction?.declinesApproval
+    ? "steer"
+    : input.canSteer
+      ? input.followUpBehavior
+      : "queue";
   return {
-    label: resolve(ACTION_LABEL[action]),
-    icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
+    ...(input.leadAction && { leadAction: input.leadAction }),
+    label:
+      action === "steer" && input.leadAction
+        ? input.leadAction.label
+        : resolve(ACTION_LABEL[action]),
+    icon:
+      action === "steer"
+        ? input.leadAction?.warning === null
+          ? "arrow.up"
+          : "arrow.turn.left.up"
+        : "list.number",
     action,
-    alternate: input.canSteer ? alternateComposerDispatchAction(action) : null,
+    alternate: choice ? alternateComposerDispatchAction(action) : null,
   };
 }

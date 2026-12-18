@@ -191,6 +191,8 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly workingShelfEnabled?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
+  /** A group's pinned and active positions are independent in each conversation category. */
+  readonly openThreadCategory?: ((thread: T) => string) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
   readonly overrideThread?:
     | ((
@@ -267,13 +269,30 @@ export function partitionThreadList<T extends PartitionableThread>(
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
   }
 
-  placePinnedGroups(pinned, active);
-  const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
-  const activeThreads = adjacentGroupMembers(
-    workingShelfEnabled
-      ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-      : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
-  );
+  const orderOpenThreads = (categoryPinned: T[], categoryActive: T[], context: readonly T[]) => {
+    placePinnedGroups(categoryPinned, categoryActive);
+    return {
+      pinned: adjacentGroupMembers(sortPinnedThreadsByOrderKey(categoryPinned)),
+      active: adjacentGroupMembers(
+        workingShelfEnabled
+          ? sortInboxThreadsByReturn(categoryActive, input.inboxReturnAt, context)
+          : sortActiveThreadsByOrderKey(categoryActive, undefined, context),
+      ),
+    };
+  };
+  const categoryOf = input.openThreadCategory;
+  const openLists = categoryOf
+    ? [...new Set(visibleThreads.map(categoryOf))].map((category) => {
+        const belongs = (thread: T) => categoryOf(thread) === category;
+        return orderOpenThreads(
+          pinned.filter(belongs),
+          active.filter(belongs),
+          visibleThreads.filter(belongs),
+        );
+      })
+    : [orderOpenThreads(pinned, active, visibleThreads)];
+  const pinnedThreads = openLists.flatMap((list) => list.pinned);
+  const activeThreads = openLists.flatMap((list) => list.active);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working));
   const snoozedThreads = adjacentGroupMembers(sortSnoozedThreads(snoozed));
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.

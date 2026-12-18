@@ -104,9 +104,10 @@ export default function ProjectScriptsControl({
   const isPanel = displayMode === "panel";
   const ActionGroup = isPanel ? "div" : Group;
   const panelAnchorRef = React.useRef<HTMLDivElement | null>(null);
-  const keybindings =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
-    DEFAULT_RESOLVED_KEYBINDINGS;
+  const keybindings = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+  );
   const [actionsMenuOpen, setActionsMenuOpen] = useState({
     presentation,
     scripts: false,

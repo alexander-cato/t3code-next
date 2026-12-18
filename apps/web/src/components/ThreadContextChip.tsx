@@ -61,11 +61,16 @@ export function ThreadContextChip(props: {
                   if (shell?.lineage.sideChat !== true) {
                     const ref = { environmentId, threadId };
                     const host = props.panelRef;
+                    if (host?.environmentId !== environmentId) return;
+                    const key = threadKey(ref);
+                    const { ownerByThreadKey, ownedThreadTitleByKey } =
+                      readOrchestratorArrangement();
                     if (
-                      host?.environmentId === environmentId &&
-                      (shell?.lineage.relationshipToParent === "subagent" ||
-                        readOrchestratorArrangement().ownerByThreadKey.has(threadKey(ref)) ||
-                        (shell === null && readThreadHasSubagent(host, threadId)))
+                      (shell?.lineage.relationshipToParent === "subagent" &&
+                        shell.lineage.parentThreadId === host.threadId) ||
+                      (ownedThreadTitleByKey.has(key) &&
+                        ownerByThreadKey.get(key)?.threadId === host.threadId) ||
+                      (shell === null && readThreadHasSubagent(host, threadId))
                     ) {
                       openSideThreadLink(event, host, ref);
                     }

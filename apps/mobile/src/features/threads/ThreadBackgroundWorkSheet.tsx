@@ -143,7 +143,9 @@ function BackgroundWorkRow(props: {
         >
           {item.pullRequest?.label ?? item.label}
         </Text>
-        <Text className="text-xs text-foreground-muted">{m(KIND_LABELS[item.kind])}</Text>
+        <Text className="text-xs text-foreground-muted">
+          {item.pullRequest?.detail ?? m(KIND_LABELS[item.kind])}
+        </Text>
       </View>
       {openTarget === null ? null : (
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
@@ -155,7 +157,7 @@ function BackgroundWorkRow(props: {
     return (
       <Pressable
         accessibilityRole="link"
-        accessibilityLabel={pullRequest.label}
+        accessibilityLabel={[pullRequest.label, pullRequest.detail].filter(Boolean).join(", ")}
         onPress={() => void props.onOpenPullRequest(pullRequest.url)}
         className="active:opacity-70"
       >

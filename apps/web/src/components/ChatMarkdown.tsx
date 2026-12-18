@@ -222,7 +222,11 @@ import {
 import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import {
+  resolveMarkdownHeadingSlug,
+  type SplitMarkdownBlocksOptions,
+  splitMarkdownBlocks,
+} from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -304,6 +308,16 @@ export interface ChatMarkdownContextReference {
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
 const shownStreamingIds = new Set<string>();
+const MAX_SHOWN_STREAMING_IDS = 512;
+
+function rememberStreamingId(id: string) {
+  shownStreamingIds.delete(id);
+  shownStreamingIds.add(id);
+  if (shownStreamingIds.size > MAX_SHOWN_STREAMING_IDS) {
+    const oldest = shownStreamingIds.values().next().value;
+    if (oldest !== undefined) shownStreamingIds.delete(oldest);
+  }
+}
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
@@ -617,6 +631,8 @@ function useChatMarkdownState(
     sourceControlMediaRepository,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
+  mathEnabled: boolean,
+  splitOptions?: SplitMarkdownBlocksOptions,
 ) {
   const gt = useGT();
   const messages = useMessages();
@@ -833,11 +849,10 @@ function useChatMarkdownState(
     });
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
-  const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
-  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
+  const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text, splitOptions) ?? [text]) : null)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
   const resolveThreadPullRequest = (
@@ -2311,28 +2326,32 @@ function ChatMarkdown({
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
+  const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
+    if (isStreaming && streamingId !== undefined) rememberStreamingId(streamingId);
   }, [isStreaming, streamingId]);
-  // Streaming re-renders only the last block; offsets for task edits, and extensions that read
-  // the whole message, need the whole text.
-  const streamingBlocks =
-    props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
-      ? (splitMarkdownBlocks(text) ?? [text])
-      : null;
-  const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
-  const Root = inline ? "span" : "div";
-  const bindMarkdownRef = (node: HTMLElement | null) => {
-    markdownRef.current = node;
-  };
   const markdown = wordsOptions(extensions, {
-    math: componentState.mathEnabled,
+    math: mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     insights: renderInsights && text.includes("★ Insight"),
   });
+  const splitOptions: SplitMarkdownBlocksOptions = {
+    resolveHeadingSlug: (headingText) => resolveMarkdownHeadingSlug(headingText, markdown),
+  };
+  // Streaming re-renders only the last block; offsets for task edits, and extensions that read
+  // the whole message, need the whole text.
+  const streamingBlocks =
+    props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
+      ? (splitMarkdownBlocks(text, splitOptions) ?? [text])
+      : null;
+  const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
+    useChatMarkdownState({ text, inline, ...props }, streamingBlocks, mathEnabled, splitOptions);
+  const Root = inline ? "span" : "div";
+  const bindMarkdownRef = (node: HTMLElement | null) => {
+    markdownRef.current = node;
+  };
   const blocks = streamingBlocks ?? [text];
 
   return (

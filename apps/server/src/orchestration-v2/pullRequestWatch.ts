@@ -75,6 +75,7 @@ export function evaluatePullRequestWatch(
   const headMoved = watch.headSha !== null && headSha !== watch.headSha;
   const checksBaseline = watch.awaitingBaseline !== undefined && !headMoved;
 
+  const waitingForMerge = watch.until === "merged";
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
   let passed = headMoved ? false : watch.passed;
@@ -89,7 +90,7 @@ export function evaluatePullRequestWatch(
   // An unavailable approval read cannot establish success or that no checks exist.
   const unread = detail.checks.some((check) => check.placeholder === true);
   const checks = detail.checks.filter((check) => check.placeholder !== true);
-  const pendingCheckCount = checks.filter((check) => check.status === "pending").length;
+  const pending = checks.filter((check) => check.status === "pending");
   const failed = checks.filter(isFailedCheck);
   const awaiting = checks.filter((check) => check.status === "action-required");
   const failedBefore = failedChecks;
@@ -101,14 +102,16 @@ export function evaluatePullRequestWatch(
     checksPending =
       checks.some((check) => check.status === "pending") ||
       (checksBaseline && unread && watch.checksPending === true);
-    // The baseline hides failures from before the watch, but CI running at the start can fail
-    // before the first read.
-    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    // A merge watch delegates the next action to the agent. A blocker present at
+    // registration may never change on its own, so report it on the first read.
+    toldFailed =
+      newlyFailed.length > 0 &&
+      (!checksBaseline || waitingForMerge || watch.checksPending === true);
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
     if (!approvalAnnounced && awaiting.length > 0) {
-      if (!checksBaseline) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
+      changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
       approvalAnnounced = true;
     }
     failedChecks = failed.map((check) => check.name);
@@ -206,18 +209,28 @@ export function evaluatePullRequestWatch(
     }
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
+    // A partial host response can omit a required job. Forget its pass only if it
+    // actually appeared as advisory, so restoring the full list doesn't wake the agent.
+    const advisoryNames = new Set(
+      checks.filter((check) => check.required !== true).map((check) => check.name),
+    );
     passedChecks = gateFailed
       ? []
       : !passedNow
         ? told
         : required.length > 0
-          ? gateNames
+          ? [...new Set([...gateNames, ...told.filter((name) => !advisoryNames.has(name))])]
           : [...new Set([...told, ...gateNames])];
   }
 
-  // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
-  // push. CI can register late on any host, so every host waits, but running out of time is news
-  // only where a host always reports checks: elsewhere an empty list can mean there are none.
+  // An empty read after pending checks is incomplete. Only a head that has never
+  // reported checks can trigger a no-checks notice.
+  const missingPending =
+    !headMoved &&
+    !checksBaseline &&
+    watch.checksPending === true &&
+    watch.checksAwaitedSince == null &&
+    checks.length === 0;
   const awaitedBefore =
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
@@ -225,7 +238,7 @@ export function evaluatePullRequestWatch(
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
   const awaitedMs = checksAwaitedSince === null ? 0 : now - Date.parse(checksAwaitedSince);
   if (!unread && awaitedMs >= PULL_REQUEST_WATCH_NO_CHECKS_MS) {
-    if (detail.capabilities.checksAlwaysReport === true) {
+    if (waitingForMerge || detail.capabilities.checksAlwaysReport === true) {
       changes.push({ kind: "no-checks", minutes: Math.round(awaitedMs / 60_000) });
     }
     checksAwaitedSince = null;
@@ -257,11 +270,11 @@ export function evaluatePullRequestWatch(
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
-  if (watch.awaitingBaseline !== "all" && detail.mergeability === "conflicting" && !toldConflict) {
+  if (detail.mergeability === "conflicting" && !toldConflict) {
     changes.push({ kind: "conflicting" });
   }
   const toldRebase = !headMoved && watch.rebaseRequired === true;
-  if (watch.awaitingBaseline !== "all" && detail.rebaseRequired === true && !toldRebase) {
+  if (detail.rebaseRequired === true && !toldRebase) {
     changes.push({ kind: "needs-rebase" });
   }
   const rebaseRequired = detail.rebaseRequired ?? watch.rebaseRequired;
@@ -313,7 +326,16 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
-      ...(!unread && detail.headSha != null && pendingCheckCount > 0 && { pendingCheckCount }),
+      ...((unread || missingPending) && { readIssue: "incomplete" as const }),
+      ...(!unread &&
+        detail.headSha != null &&
+        pending.length > 0 && {
+          pendingCheckCount: pending.length,
+          pendingCheckNames: pending
+            .map((check) => check.name)
+            .sort()
+            .slice(0, 3),
+        }),
       ...(detail.headSha != null &&
         awaiting.length > 0 &&
         (detail.workflowApprovalsRequired ?? 0) > 0 &&

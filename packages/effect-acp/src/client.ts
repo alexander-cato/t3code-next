@@ -924,6 +924,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     ...(options.onUndecodableNotification
       ? { onUndecodableNotification: options.onUndecodableNotification }
       : {}),
+    getProtocolGeneration: () => negotiatedProtocolGeneration,
     transformSessionUpdate: (notification) => {
       const normalized =
         negotiatedProtocolGeneration === 1

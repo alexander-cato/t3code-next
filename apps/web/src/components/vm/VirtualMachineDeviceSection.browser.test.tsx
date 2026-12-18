@@ -1,5 +1,11 @@
 import "~/index.css";
-import { EnvironmentId, ThreadId, type VirtualMachineState } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import {
+  EnvironmentId,
+  ThreadId,
+  VirtualMachineError,
+  type VirtualMachineState,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -141,12 +147,66 @@ it("limits template selection to explicit designations and sends the selected id
     environmentId: threadRef.environmentId,
     input: {
       name: "tile-27-3",
+      threadId: threadRef.threadId,
       cpu: 4,
       memoryGb: 8,
       source: { name: base.name, identity: base.identity, kind: "template" },
     },
   });
 });
+
+it.each(["Reuse VM", "Create clean copy"])(
+  "offers the verified guest and waits for the user to choose %s",
+  async (choice) => {
+    const reusable = {
+      name: ordinary.name,
+      identity: ordinary.identity,
+      reuseIdentity: "c".repeat(64),
+    };
+    setup({
+      hostName: "Test Mac",
+      inventory: [
+        base,
+        {
+          ...ordinary,
+          canCopy: false,
+          canSchedule: false,
+          canDelete: false,
+          cleanupAfter: 2_000_000_000_000,
+        },
+      ],
+      machines: [{ name: ordinary.name, status: "stopped" }],
+      policies: [{ ...reusable, policy: "temporary", cleanupAfter: 2_000_000_000_000 }],
+    });
+    mocks.create.mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new VirtualMachineError({ operation: "create", reason: "reuse-available", reusable }),
+      ),
+    });
+    await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+    await screen.getByRole("button", { name: "Create VM", exact: true }).click();
+    await chooseSource("template", base.name);
+    await page.getByRole("textbox", { name: "Virtual machine name" }).fill("isolation");
+    await page.getByRole("button", { name: "Create VM", exact: true }).click();
+    await expect.element(page.getByRole("button", { name: "Reuse VM" })).toBeVisible();
+    expect(takeVirtualMachineOpen(threadRef, ordinary.name)).toBeUndefined();
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    await page.getByRole("button", { name: choice }).click();
+    if (choice === "Reuse VM") {
+      expect(takeVirtualMachineOpen(threadRef, ordinary.name)).toEqual({
+        reuseIdentity: reusable.reuseIdentity,
+      });
+      expect(mocks.create).toHaveBeenCalledTimes(1);
+      return;
+    }
+    expect(mocks.create.mock.lastCall?.[0].input).toMatchObject({
+      mode: "clean",
+      name: "isolation",
+      threadId: threadRef.threadId,
+    });
+  },
+);
 
 it("keeps a chosen base that starts running instead of falling back to a Tahoe download", async () => {
   setup({ inventory: [base] });
@@ -229,7 +289,36 @@ it("opens a VM from the list in its own device tab and asks that tab to start it
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toEqual({ id: "device:@vm:stopped-mac", kind: "device", virtualMachine: "stopped-mac" });
-  expect(takeVirtualMachineOpen(threadRef, "stopped-mac")).toBe(true);
+  expect(takeVirtualMachineOpen(threadRef, "stopped-mac")).toEqual({});
+});
+
+it("releases only the verified temporary guest in the current thread", async () => {
+  setup({
+    machines: [{ name: ordinary.name, status: "running" }],
+    hostName: "Test Mac",
+    inventory: [
+      {
+        ...ordinary,
+        power: "running",
+        canCopy: false,
+        canSchedule: false,
+        canDelete: false,
+        cleanupAfter: 2_000_000_000_000,
+      },
+    ],
+    sessions: [{ name: ordinary.name, threadId: threadRef.threadId }],
+  });
+  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await screen.getByRole("button", { name: `Actions for ${ordinary.name}` }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Keep VM" })).toBeEnabled();
+  await page.getByRole("menuitem", { name: "Release for cleanup" }).click();
+  expect(mocks.stop).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: {
+      name: ordinary.name,
+      release: { threadId: threadRef.threadId, identity: ordinary.identity },
+    },
+  });
 });
 
 it("suspends a running VM from its row, like stopping a simulator", async () => {

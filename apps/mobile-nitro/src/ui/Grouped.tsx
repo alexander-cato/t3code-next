@@ -5,6 +5,17 @@ import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
 
+// Row text starts after the 18 pt inset. An icon row adds a 22 pt symbol and a 14 pt gap.
+const TEXT_SEPARATOR_INSET = 18;
+const ICON_SEPARATOR_INSET = 18 + 22 + 14;
+
+/** Hairline lines up with the following row's text, whether or not that row has an icon. */
+function separatorInset(row: ReactNode): number {
+  if (!isValidElement(row)) return TEXT_SEPARATOR_INSET;
+  const icon = (row.props as { readonly icon?: unknown }).icon;
+  return typeof icon === "string" ? ICON_SEPARATOR_INSET : TEXT_SEPARATOR_INSET;
+}
+
 /** An inset grouped card, like the RN app's settings sections. Rows get hairlines between them. */
 export function GroupedSection(props: {
   readonly title?: string;
@@ -16,7 +27,13 @@ export function GroupedSection(props: {
   return (
     <View layout={{ gap: 8 }}>
       {props.title === undefined ? null : (
-        <Text fontSize={15} color={theme.secondary} layout={{ paddingLeft: 20 }}>
+        <Text
+          fontSize={15}
+          lineHeight={20}
+          color={theme.secondary}
+          numberOfLines={0}
+          layout={{ paddingLeft: 20, paddingRight: 20 }}
+        >
           {props.title}
         </Text>
       )}
@@ -29,7 +46,7 @@ export function GroupedSection(props: {
           <Fragment key={isValidElement(row) ? row.key : null}>
             {index === 0 ? null : (
               <View
-                layout={{ height: 1, marginLeft: 56 }}
+                layout={{ height: 1, marginLeft: separatorInset(row) }}
                 style={{ background: theme.separator }}
               />
             )}
@@ -91,22 +108,25 @@ export function GroupedRow(props: {
         />
       )}
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text
-          fontSize={17}
-          color={tint ?? theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-        >
+        <Text fontSize={17} lineHeight={22} color={tint ?? theme.foreground} numberOfLines={0}>
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+          <Text fontSize={14} lineHeight={19} color={theme.secondary} numberOfLines={2}>
             {props.subtitle}
           </Text>
         )}
       </View>
       {props.detail === undefined ? null : (
-        <Text fontSize={16} color={theme.secondary}>
+        <Text
+          fontSize={16}
+          lineHeight={22}
+          color={theme.secondary}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          textAlign="end"
+          layout={{ flexShrink: 1, maxWidth: "40%" }}
+        >
           {props.detail}
         </Text>
       )}

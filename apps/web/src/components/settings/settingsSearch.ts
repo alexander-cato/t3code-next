@@ -1055,6 +1055,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
+    id: "automatic-naming",
+    title: msg("Automatic naming"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+  },
+  {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
     to: "/settings/threads",

@@ -1,12 +1,14 @@
 import {
   VIRTUAL_MACHINE_RETENTION_DAYS,
+  TEMPORARY_VM_HOURS,
+  TEMPORARY_VM_LIMIT,
   VirtualMachineError,
   VirtualMachineSavedPolicy,
-  type VirtualMachineInventoryTarget,
+  VirtualMachineInventoryTarget,
   type VirtualMachineInventoryEntry,
   type VirtualMachinePolicyInput,
   VirtualMachineName,
-  type ThreadId,
+  ThreadId,
   type VirtualMachineControlInput,
   type VirtualMachineProvisionInput,
   type VirtualMachineDownloadInput,
@@ -17,6 +19,7 @@ import {
   type VirtualMachineJobInput,
   type VirtualMachineJobResult,
   type VirtualMachineOpenInput,
+  type VirtualMachineOpenRequest,
   type VirtualMachineScreenshot,
   type VirtualMachineState,
   type VirtualMachineViewer,
@@ -86,9 +89,50 @@ const LumeMachine = Schema.Struct({
   diskSize: Schema.optional(Schema.Struct({ allocated: Schema.Number })),
 });
 type LumeMachine = typeof LumeMachine.Type;
-const PolicyRegistry = Schema.fromJsonString(Schema.Array(VirtualMachineSavedPolicy));
+const LumeImageRecord = Schema.fromJsonString(
+  Schema.Struct({ image_info: Schema.Struct({ variant: Schema.Literal("lume") }) }),
+);
+const Registration = Schema.fromJsonString(
+  Schema.Struct({
+    name: VirtualMachineName,
+    runtime_type: Schema.Literal("lume"),
+    created_at: Schema.NonEmptyString,
+  }),
+);
+const SavedPolicy = Schema.Struct({
+  ...VirtualMachineSavedPolicy.fields,
+  provisioned: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      registeredAt: Schema.NonEmptyString,
+      // Older servers must never interpret this deadline as permission to delete a discovery.
+      cleanupAfter: Schema.Number,
+      cuaOwned: Schema.Boolean,
+      source: Schema.String,
+      cpu: Schema.Number,
+      memory: Schema.Number,
+      jobs: Schema.Array(Schema.String),
+      releasedState: Schema.optionalKey(
+        Schema.Struct({
+          fingerprint: Schema.String,
+          reuseIdentity: VirtualMachineInventoryTarget.fields.identity,
+        }),
+      ),
+    }),
+  ),
+});
+type SavedPolicy = typeof SavedPolicy.Type;
+type Provisioned = NonNullable<SavedPolicy["provisioned"]>;
+const cleanupDeadline = (policy?: SavedPolicy) =>
+  policy?.provisioned?.cleanupAfter ?? policy?.cleanupAfter;
+const publicPolicies = (entries: ReadonlyArray<SavedPolicy>) =>
+  entries.map(({ provisioned, ...entry }) =>
+    provisioned ? { ...entry, cleanupAfter: provisioned.cleanupAfter } : entry,
+  );
+const PolicyRegistry = Schema.fromJsonString(Schema.Array(SavedPolicy));
 const encodePolicyRegistry = Schema.encodeEffect(PolicyRegistry);
 const MINUTE_MS = 60_000;
+const TEMPORARY_MS = TEMPORARY_VM_HOURS * 60 * MINUTE_MS;
 const CLEANUP_IDLE_MS = 30 * MINUTE_MS;
 const RETENTION_MS = VIRTUAL_MACHINE_RETENTION_DAYS * 24 * 60 * MINUTE_MS;
 const machineKey = (name: string) => name.toLowerCase();
@@ -299,9 +343,13 @@ export class VirtualMachineService extends Context.Service<
       input: VirtualMachineProvisionInput,
     ) => Effect.Effect<void, VirtualMachineError>;
     readonly open: (
-      input: VirtualMachineOpenInput,
+      input: VirtualMachineOpenRequest,
+      agentLeaseId?: string,
     ) => Effect.Effect<VirtualMachineViewer, VirtualMachineError>;
-    readonly close: (input: VirtualMachineOpenInput) => Effect.Effect<void>;
+    readonly close: (
+      input: VirtualMachineOpenInput,
+      expectedLeaseId?: string,
+    ) => Effect.Effect<void>;
     /**
      * Suspends the VM. With `forThread`, the suspend is that thread's and is refused while
      * another thread holds the VM. The check runs under the suspend's exclusive lock, so an
@@ -309,13 +357,25 @@ export class VirtualMachineService extends Context.Service<
      */
     readonly stop: (
       name: string,
-      options?: { readonly forThread?: ThreadId },
+      options?: {
+        readonly forThread?: ThreadId;
+        readonly releaseIdentity?: string;
+        readonly preserve?: boolean;
+      },
     ) => Effect.Effect<void, VirtualMachineError>;
     /** Deletes the VM, or for one adopted in place, suspends it and unregisters it from T3. */
-    readonly remove: (name: string) => Effect.Effect<void, VirtualMachineError>;
+    readonly remove: (
+      name: string,
+      options?: { readonly forThread?: ThreadId },
+    ) => Effect.Effect<void, VirtualMachineError>;
     readonly removeExternal: (
       target: VirtualMachineInventoryTarget,
     ) => Effect.Effect<void, VirtualMachineError>;
+    readonly reserve: (
+      name: string,
+      threadId: ThreadId,
+      expiresAt: number,
+    ) => Effect.Effect<boolean>;
     readonly sweepExpired: Effect.Effect<void>;
     readonly setPolicy: (
       input: VirtualMachinePolicyInput,
@@ -442,15 +502,12 @@ const make = Effect.gen(function* () {
     Effect.flatMap(Schema.decodeUnknownEffect(PolicyRegistry)),
     Effect.option,
   );
-  let policies = Option.getOrElse(
-    savedPolicies,
-    (): ReadonlyArray<VirtualMachineSavedPolicy> => [],
-  );
+  let policies = Option.getOrElse(savedPolicies, (): ReadonlyArray<SavedPolicy> => []);
   const requirePolicyRegistry = Option.isSome(savedPolicies)
     ? Effect.void
     : Effect.fail(new VirtualMachineError({ operation: "inventory-policy", reason: "storage" }));
   const writePolicies = Effect.fn("VirtualMachineService.writePolicies")(function* (
-    next: ReadonlyArray<VirtualMachineSavedPolicy>,
+    next: ReadonlyArray<SavedPolicy>,
   ) {
     yield* encodePolicyRegistry(next).pipe(
       Effect.flatMap((contents) => writePrivate(root, "inventory-policy.json", contents)),
@@ -463,7 +520,7 @@ const make = Effect.gen(function* () {
     inventoryRevision++;
     yield* publish((value) => ({
       ...value,
-      policies,
+      policies: publicPolicies(policies),
       ...(value.inventory
         ? {
             inventory: value.inventory.map(({ cleanupAfter: _previous, ...entry }) => {
@@ -472,6 +529,7 @@ const make = Effect.gen(function* () {
                   candidate.name === entry.name && candidate.identity === entry.identity,
               );
               const template = policy?.policy === "template";
+              const cleanupAfter = cleanupDeadline(policy);
               const canSchedule =
                 entry.canCopy &&
                 !template &&
@@ -482,9 +540,7 @@ const make = Effect.gen(function* () {
                 template,
                 canSchedule,
                 canDelete: canSchedule,
-                ...(policy?.cleanupAfter === undefined
-                  ? {}
-                  : { cleanupAfter: policy.cleanupAfter }),
+                ...(cleanupAfter === undefined ? {} : { cleanupAfter }),
               };
             }),
           }
@@ -493,13 +549,43 @@ const make = Effect.gen(function* () {
   });
   let cloningSource: string | undefined;
   const idleSince = new Map<string, number>();
+  // Reservations live only in this server process. A renewal protects the same copy
+  // until expiry even before the thread has opened a viewer.
+  const reservedUntil = new WeakMap<Provisioned, number>();
+  const temporaryPolicy = (name: string) =>
+    policies.find((entry) => entry.provisioned && machineKey(entry.name) === machineKey(name));
+  // Guest calls hold a shared configuration lock. Serialize their registry updates across VMs.
+  const leaseWrites = Semaphore.makeUnsafe(1);
+  const updateLease = Effect.fn("VirtualMachineService.updateLease")(function* (
+    name: string,
+    change: (lease: Provisioned) => Provisioned,
+  ) {
+    if (!temporaryPolicy(name)) return;
+    yield* leaseWrites.withPermits(1)(
+      Effect.gen(function* () {
+        const policy = temporaryPolicy(name);
+        if (!policy?.provisioned) return;
+        const next = change(policy.provisioned);
+        if (next === policy.provisioned) return;
+        const cleanupAfter = (yield* Clock.currentTimeMillis) + TEMPORARY_MS;
+        idleSince.delete(policy.identity);
+        yield* Effect.uninterruptible(
+          writePolicies(
+            policies.map((entry) =>
+              entry === policy ? { ...policy, provisioned: { ...next, cleanupAfter } } : entry,
+            ),
+          ),
+        );
+      }),
+    );
+  });
   const cuaVmm = (name: string) => path.join(homeDirectory, ".cua", "vmm", "lume", name);
   const state = yield* Ref.make<VirtualMachineState>({
     enabled: saved.enabled,
     available: false,
     unavailableReason: null,
     hostName,
-    policies,
+    policies: publicPolicies(policies),
     machines: [],
     sessions: [],
     closedSessions: [],
@@ -585,6 +671,7 @@ const make = Effect.gen(function* () {
     while (closures.size > 256) closures.delete(closures.keys().next().value!);
   };
   const guests = new Map<string, VirtualMachineGuest>();
+  const sessionLeases = new WeakMap<VirtualMachineOpenInput, string>();
 
   const publish = Effect.fn("VirtualMachineService.publish")(function* (
     update: (value: VirtualMachineState) => VirtualMachineState,
@@ -1165,7 +1252,8 @@ const make = Effect.gen(function* () {
           const idle = isIdle(host.name, current) && (!managedVm || managedVm.status === "stopped");
           const trustworthy =
             disk !== undefined && Option.isSome(savedPolicies) && Option.isSome(savedAdopted);
-          const canCopy = trustworthy && cold && idle;
+          const cleanupAfter = cleanupDeadline(policy);
+          const canCopy = trustworthy && cold && idle && !temporaryPolicy(host.name);
           const registeredInPlace = isRegisteredInPlace(host.name);
           const canSchedule =
             canCopy && external && !registeredInPlace && policy?.policy !== "template";
@@ -1181,7 +1269,7 @@ const make = Effect.gen(function* () {
             canSchedule,
             canDelete: canSchedule,
             template: policy?.policy === "template",
-            ...(policy?.cleanupAfter === undefined ? {} : { cleanupAfter: policy.cleanupAfter }),
+            ...(cleanupAfter === undefined ? {} : { cleanupAfter }),
           } satisfies VirtualMachineInventoryEntry;
         }),
       { concurrency: 4 },
@@ -1206,22 +1294,23 @@ const make = Effect.gen(function* () {
     return { hosts, host, disk, storage };
   });
   const verifyTarget = Effect.fn("VirtualMachineService.verifyTarget")(function* (
-    target: VirtualMachineInventoryTarget,
+    target: VirtualMachineInventoryTarget | string,
     operation: string,
   ) {
     yield* requireEnabled();
     yield* requireAdoptedRegistry;
     yield* requirePolicyRegistry;
     const [owned, managed] = yield* Effect.all([cuaOwned, managedMachines()], { concurrency: 2 });
-    const key = machineKey(target.name);
+    const name = typeof target === "string" ? target : target.name;
+    const key = machineKey(name);
     const registered = managed.filter((entry) => machineKey(entry.name) === key);
-    if (registered.length > 1 || (registered.length === 1 && registered[0]?.name !== target.name))
+    if (registered.length > 1 || (registered.length === 1 && registered[0]?.name !== name))
       return yield* new VirtualMachineError({ operation, reason: "inventory-changed" });
     const managedVm = registered[0];
     if (!managedVm && owned.has(key))
       return yield* new VirtualMachineError({ operation, reason: "protected" });
-    const { hosts, host, disk, storage } = yield* identifyLumeTarget(target.name, operation);
-    if (disk.identity !== target.identity)
+    const { hosts, host, disk, storage } = yield* identifyLumeTarget(name, operation);
+    if (typeof target !== "string" && disk.identity !== target.identity)
       return yield* new VirtualMachineError({ operation, reason: "inventory-changed" });
     return {
       host,
@@ -1229,16 +1318,107 @@ const make = Effect.gen(function* () {
       disk,
       storage,
       managedVm,
-      adopted: isRegisteredInPlace(target.name),
+      cuaOwned: owned.has(key),
+      adopted: isRegisteredInPlace(name),
       cold:
         host.status === "stopped" &&
         host.savedState === false &&
         (!managedVm || managedVm.status === "stopped"),
-      idle: isIdle(target.name, yield* Ref.get(state)),
-      policy: policies.find(
-        (entry) => entry.name === target.name && entry.identity === target.identity,
-      ),
+      idle: isIdle(name, yield* Ref.get(state)),
+      policy: policies.find((entry) => entry.name === name && entry.identity === disk.identity),
     };
+  });
+  type Verified = Effect.Success<ReturnType<typeof verifyTarget>>;
+  const registration = Effect.fn("VirtualMachineService.registration")(
+    function* (name: string) {
+      const file = path.join(stateDir, `${name}.json`);
+      const directory = yield* fs.realPath(stateDir);
+      if ((yield* fs.realPath(file)) !== path.join(directory, `${name}.json`)) return;
+      const record = yield* fs
+        .readFileString(file)
+        .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Registration)));
+      return record.name === name ? record.created_at : undefined;
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+  // Match the exact state witnessed at creation or owner release, including saved
+  // memory, without reading disk contents or depending on Lume's internal filenames.
+  const fingerprint = Effect.fn("VirtualMachineService.fingerprint")(
+    function* (verified: Verified) {
+      const { host, storage, managedVm } = verified;
+      if (
+        !verified.cold &&
+        !(host.savedState && lumePower(host) === "suspended" && managedVm?.status === "stopped")
+      )
+        return;
+      const directory = path.join(storage, host.name);
+      const files = (yield* fs.readDirectory(directory)).toSorted();
+      if (files.length > 128) return;
+      const parts = [[lumePower(host), verified.disk.identity, verified.disk.modifiedAt]];
+      if (!files.includes("disk.img")) return;
+      const record = path.join(yield* fs.realPath(stateDir), `${host.name}.json`);
+      for (const file of [...files.map((entry) => path.join(directory, entry)), record]) {
+        const stat = yield* fs.stat(file);
+        if (
+          stat.type !== "File" ||
+          (yield* fs.realPath(file)) !== file ||
+          Option.isNone(stat.ino) ||
+          Option.isNone(stat.mtime) ||
+          Option.isNone(stat.birthtime) ||
+          Option.getOrUndefined(stat.nlink) !== 1n
+        )
+          return;
+        parts.push([
+          file,
+          String(stat.ino.value),
+          String(stat.size),
+          +stat.mtime.value,
+          +stat.birthtime.value,
+        ]);
+      }
+      return yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(yield* encodeJson(parts)),
+      );
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+  const releaseState = Effect.fn("VirtualMachineService.releaseState")(function* (
+    verified: Verified,
+  ) {
+    const snapshot = yield* fingerprint(verified);
+    if (!snapshot) return;
+    // A new release invalidates earlier offers even if the guest wrote nothing.
+    const reuseIdentity = Buffer.from(yield* random.randomBytes(32)).toString("hex");
+    return { fingerprint: snapshot, reuseIdentity };
+  });
+  const verifyLease = Effect.fn("VirtualMachineService.verifyLease")(function* (
+    policy: SavedPolicy,
+    operation: string,
+  ) {
+    const verified = yield* verifyTarget(policy, operation);
+    const lease = verified.policy?.provisioned;
+    if (
+      !lease ||
+      verified.policy?.policy !== "temporary" ||
+      verified.adopted ||
+      !verified.managedVm ||
+      verified.cuaOwned !== lease.cuaOwned ||
+      policies.filter((entry) => machineKey(entry.name) === machineKey(policy.name)).length !== 1 ||
+      (yield* registration(policy.name)) !== lease.registeredAt ||
+      verified.host.cpuCount !== lease.cpu ||
+      verified.host.memorySize !== lease.memory
+    )
+      return yield* new VirtualMachineError({ operation, reason: "protected" });
+    return { ...verified, lease };
+  });
+  const released = Effect.fn("VirtualMachineService.released")(function* (
+    verified: Verified & { readonly lease: Provisioned },
+  ) {
+    const { jobs, releasedState } = verified.lease;
+    if (!verified.idle || jobs.length > 0 || !releasedState) return;
+    if ((yield* fingerprint(verified)) === releasedState.fingerprint)
+      return releasedState.reuseIdentity;
   });
   const hostInventory = Effect.fn("VirtualMachineService.hostInventory")(function* () {
     yield* requireEnabled();
@@ -1343,27 +1523,14 @@ const make = Effect.gen(function* () {
     // token from there, and ports.json says the guest publishes that service. The folder
     // is created only for a clone, never for its source.
     const vmm = cuaVmm(name);
-    // The record goes last because it makes the clone visible to Cua and to T3.
+    // Publish the registration last. On failure the disk is discoverable in Lume,
+    // but there is no verified owner record to authorize a name-based rollback.
     yield* writePrivate(path.join(vmm, "setup"), "env-token", token).pipe(
       Effect.andThen(writePrivate(vmm, "ports.json", "[3211]")),
       Effect.andThen(encodeJson(record)),
       Effect.flatMap((contents) => writePrivate(stateDir, `${name}.json`, contents)),
       Effect.mapError(
         (cause) => new VirtualMachineError({ operation: "create", reason: "storage", cause }),
-      ),
-      // Without its record the clone is a Lume VM T3 cannot see, so it is removed.
-      Effect.tapError(() =>
-        fs.remove(vmm, { recursive: true, force: true }).pipe(
-          Effect.ignore,
-          Effect.andThen(
-            runner.run({
-              command: "lume",
-              args: ["delete", name, "--force", ...(storage ? ["--storage", storage] : [])],
-              timeout: "2 minutes",
-            }),
-          ),
-          Effect.ignore,
-        ),
       ),
     );
   });
@@ -1463,7 +1630,9 @@ const make = Effect.gen(function* () {
       );
       if (next.length === policies.length) return;
       idleSince.delete(input.identity);
+      const managed = temporaryPolicy(input.name);
       yield* Effect.uninterruptible(writePolicies(next));
+      if (managed) yield* list(true).pipe(Effect.ignore);
       return;
     }
     const verified = yield* verifyTarget(input, "set-policy");
@@ -1497,33 +1666,37 @@ const make = Effect.gen(function* () {
     target: VirtualMachineInventoryTarget,
     automatic = false,
   ) {
-    const verified = yield* verifyTarget(target, "delete");
+    const policy = policies.find(
+      (entry) => entry.identity === target.identity && entry.name === target.name,
+    );
+    const managed =
+      automatic && policy?.provisioned ? yield* verifyLease(policy, "delete") : undefined;
+    const verified = managed ?? (yield* verifyTarget(target, "delete"));
     if (
-      !verified.cold ||
+      (managed
+        ? !(yield* released(managed))
+        : !verified.cold || verified.managedVm || verified.policy?.provisioned) ||
       !verified.idle ||
       verified.adopted ||
-      verified.policy?.policy === "template" ||
-      verified.managedVm
+      verified.policy?.policy === "template"
     ) {
       idleSince.delete(target.identity);
       return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
     }
     if (automatic) {
-      if (verified.policy?.policy !== "temporary" || verified.policy.cleanupAfter === undefined)
-        return;
+      const deadline = cleanupDeadline(verified.policy);
+      if (verified.policy?.policy !== "temporary" || deadline === undefined) return;
       const now = yield* Clock.currentTimeMillis;
+      if (managed && (reservedUntil.get(managed.lease) ?? 0) > now) return;
       const since = idleSince.get(target.identity) ?? now;
       idleSince.set(target.identity, since);
       if (
         now <
-        Math.max(
-          verified.policy.cleanupAfter,
-          since + CLEANUP_IDLE_MS,
-          verified.disk.modifiedAt + CLEANUP_IDLE_MS,
-        )
+        Math.max(deadline, since + CLEANUP_IDLE_MS, verified.disk.modifiedAt + CLEANUP_IDLE_MS)
       )
         return;
     }
+    if (managed) return yield* changePower(target.name, true, managed);
     const args = ["delete", target.name, "--storage", verified.storage, "--force"];
     const result = yield* runner
       .run({ command: "lume", args, timeout: "2 minutes", maxOutputBytes: 1024 * 1024 })
@@ -1542,6 +1715,55 @@ const make = Effect.gen(function* () {
     yield* list(true).pipe(Effect.ignore);
   });
 
+  const registerTemporary = Effect.fn("VirtualMachineService.registerTemporary")(function* (
+    name: string,
+    threadId: ThreadId,
+    source: string,
+    storage: string,
+    startedAt: number,
+  ) {
+    const verified = yield* verifyTarget(name, "create");
+    const { disk, host } = verified;
+    const now = yield* Clock.currentTimeMillis;
+    const registeredAt = yield* registration(name);
+    if (
+      !registeredAt ||
+      !(Date.parse(registeredAt) >= startedAt - 1000 && Date.parse(registeredAt) <= now + 1000) ||
+      verified.storage !== storage ||
+      !verified.managedVm ||
+      verified.adopted ||
+      host.cpuCount == null ||
+      host.memorySize == null ||
+      policies.some((entry) => machineKey(entry.name) === machineKey(name))
+    )
+      return yield* new VirtualMachineError({
+        operation: "temporary-registration",
+        reason: "protected",
+      });
+    const releasedState = verified.cold ? yield* releaseState(verified) : undefined;
+    yield* Effect.uninterruptible(
+      writePolicies([
+        ...policies,
+        {
+          name,
+          identity: disk.identity,
+          policy: "temporary",
+          provisioned: {
+            cleanupAfter: now + TEMPORARY_MS,
+            threadId,
+            source,
+            registeredAt,
+            cuaOwned: verified.cuaOwned,
+            cpu: host.cpuCount,
+            memory: host.memorySize,
+            jobs: [],
+            ...(releasedState ? { releasedState } : {}),
+          },
+        },
+      ]),
+    );
+  });
+
   const create = Effect.fn("VirtualMachineService.create")(function* (
     input: VirtualMachineProvisionInput,
   ) {
@@ -1549,46 +1771,69 @@ const make = Effect.gen(function* () {
     const current = yield* list();
     if (!current.available)
       return yield* new VirtualMachineError({ operation: "create", reason: "unavailable" });
-    if (current.machines.some((machine) => machine.name === input.name))
-      return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
     if (current.operations.some((operation) => operation.status === "creating")) {
       return yield* new VirtualMachineError({ operation: "create", reason: "busy" });
     }
     if (input.source && input.from)
       return yield* new VirtualMachineError({ operation: "create", reason: "inventory-changed" });
     const from = input.source?.name ?? input.from;
+    const owner = from && input.mode !== "keep" ? input.threadId : undefined;
+    const key = machineKey(input.name);
+    if (input.threadId) yield* requirePolicyRegistry;
+    if (from && temporaryPolicy(from))
+      return yield* new VirtualMachineError({ operation: "temporary-owner", reason: "protected" });
     let lumeSource: VirtualMachineHostInventory["machines"][number] | undefined;
     let hosts: ReadonlyArray<LumeMachine> | undefined;
     let sourceStorage: string | undefined;
-    if (input.source) {
-      const verified = yield* verifyTarget(input.source, "create");
+    let sourceKey: string | undefined;
+    if (from && (input.source || owner)) {
+      const verified = yield* verifyTarget(input.source ?? from, "create");
+      if (verified.host.savedState || verified.host.status === "suspended")
+        return yield* new VirtualMachineError({
+          operation: "clone-saved-state",
+          reason: "source-running",
+        });
       if (
         !verified.cold ||
         !verified.idle ||
-        (input.source.kind === "template" && verified.policy?.policy !== "template")
+        (input.source?.kind === "template" && verified.policy?.policy !== "template")
       )
         return yield* new VirtualMachineError({ operation: "create", reason: "protected" });
       const { host } = verified;
       hosts = verified.hosts;
       sourceStorage = verified.storage;
-      lumeSource = {
-        name: host.name,
-        status: host.status,
-        cpu: host.cpuCount ?? null,
-        memoryGb: host.memorySize == null ? null : host.memorySize / 1024 ** 3,
-        managed: verified.managedVm !== undefined,
-      };
+      sourceKey = `${verified.disk.identity}:${verified.disk.modifiedAt}:${host.cpuCount}:${host.memorySize}`;
+      if (input.source || !verified.managedVm)
+        lumeSource = {
+          name: host.name,
+          status: host.status,
+          cpu: host.cpuCount ?? null,
+          memoryGb: host.memorySize == null ? null : host.memorySize / 1024 ** 3,
+          managed: verified.managedVm !== undefined,
+        };
     }
     if (from !== undefined) {
       hosts ??= yield* lumeMachines();
       const candidates = hosts.filter((machine) => machineKey(machine.name) === machineKey(from));
       if (candidates.length > 1)
         return yield* new VirtualMachineError({ operation: "create", reason: "inventory-changed" });
-      if (hosts.some((machine) => machineKey(machine.name) === machineKey(input.name)))
-        return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
-      if (!input.source) {
+      if (!input.source && !owner) {
         const source = current.machines.find((machine) => machine.name === from);
         const host = candidates[0]?.name === from ? candidates[0] : undefined;
+        // Cua reports suspended VMs as stopped. Forking a registered Lume image restores
+        // its live network state behind a new Cua gateway, even for forks of forks.
+        if (host && (host.savedState || host.status === "suspended")) {
+          const registeredLume =
+            !source ||
+            (yield* fs
+              .readFileString(path.join(stateDir, `${from}.json`))
+              .pipe(Effect.flatMap(Schema.decodeUnknownEffect(LumeImageRecord)), Effect.isSuccess));
+          if (registeredLume)
+            return yield* new VirtualMachineError({
+              operation: "clone-saved-state",
+              reason: "source-running",
+            });
+        }
         if (!source && host && isMacMachine(host)) {
           lumeSource = {
             name: host.name,
@@ -1605,6 +1850,48 @@ const make = Effect.gen(function* () {
           return yield* new VirtualMachineError({ operation: "create", reason: "source-running" });
       }
     }
+    if (owner && sourceKey && sourceStorage) {
+      const copies = policies.filter((policy) => policy.provisioned);
+      if (input.mode !== "clean") {
+        for (const policy of copies) {
+          if (policy.provisioned?.threadId !== owner || policy.provisioned.source !== sourceKey)
+            continue;
+          const verified = yield* verifyLease(policy, "reuse").pipe(Effect.option);
+          if (Option.isNone(verified)) continue;
+          const reuseIdentity = yield* released(verified.value);
+          if (!reuseIdentity) continue;
+          idleSince.delete(policy.identity);
+          return yield* new VirtualMachineError({
+            operation: "create",
+            reason: "reuse-available",
+            reusable: { name: policy.name, identity: policy.identity, reuseIdentity },
+          });
+        }
+      }
+      if (copies.length >= TEMPORARY_VM_LIMIT)
+        return yield* new VirtualMachineError({ operation: "create", reason: "temporary-limit" });
+      if (
+        isRegisteredInPlace(input.name) ||
+        policies.some((entry) => machineKey(entry.name) === key) ||
+        (yield* cuaOwned).has(key)
+      )
+        return yield* new VirtualMachineError({ operation: "create", reason: "inventory-changed" });
+      for (const file of [
+        path.join(sourceStorage, input.name),
+        cuaVmm(input.name),
+        path.join(stateDir, `${input.name}.json`),
+      ]) {
+        if (yield* fs.exists(file).pipe(Effect.orElseSucceed(() => true)))
+          return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
+      }
+    }
+    if (
+      temporaryPolicy(input.name) ||
+      current.machines.some((entry) => machineKey(entry.name) === key) ||
+      hosts?.some((entry) => machineKey(entry.name) === key)
+    )
+      return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
+    const startedAt = yield* Clock.currentTimeMillis;
     // A VM adopted under this name was deleted outside T3; the new one is T3's to delete.
     if (adopted.delete(input.name))
       yield* saveAdopted.pipe(
@@ -1630,6 +1917,23 @@ const make = Effect.gen(function* () {
               timeout: "10 minutes",
             });
     yield* withSlotHolders(command).pipe(
+      Effect.andThen(
+        owner && sourceStorage && sourceKey
+          ? TxReentrantLock.withWriteLock(
+              configurationLock,
+              registerTemporary(input.name, owner, sourceKey, sourceStorage, startedAt),
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new VirtualMachineError({
+                    operation: "temporary-registration",
+                    reason: "protected",
+                    cause,
+                  }),
+              ),
+            )
+          : Effect.void,
+      ),
       Effect.ensuring(
         Effect.sync(() => {
           cloningSource = undefined;
@@ -1710,7 +2014,29 @@ const make = Effect.gen(function* () {
       return yield* new VirtualMachineError({ operation: "viewer", reason: "invalid-response" });
     return { url, expiresAt };
   });
-  const open = Effect.fn("VirtualMachineService.open")(function* (input: VirtualMachineOpenInput) {
+  // The loopback proxy can return just EOF to spacesd. Only consider new gateway
+  // entries for the guest service, never output from an earlier boot or another port.
+  const gatewayRouteFailed = Effect.fn("VirtualMachineService.gatewayRouteFailed")(
+    function* (log: string, start: bigint) {
+      const file = yield* fs.open(log);
+      const { size } = yield* file.stat;
+      if (size <= start) return false;
+      yield* file.seek(size - start > 4096n ? size - 4096n : start, "start");
+      const bytes = yield* file.readAlloc(4096);
+      if (Option.isNone(bytes)) return false;
+      const latest = new TextDecoder()
+        .decode(bytes.value)
+        .split("\n")
+        .findLast((line) => line.includes(':3211":'));
+      return latest?.endsWith(": no route to host") ?? false;
+    },
+    Effect.scoped,
+    Effect.orElseSucceed(() => false),
+  );
+  const open = Effect.fn("VirtualMachineService.open")(function* (
+    input: VirtualMachineOpenRequest,
+    agentLeaseId?: string,
+  ) {
     const machine = yield* requireMachine(input.name);
     // Opens from other threads share the VM, but only one may start it.
     const resume = withKeyLock(
@@ -1725,6 +2051,16 @@ const make = Effect.gen(function* () {
     const ready = listedRunning
       ? yield* requestViewer(input.name).pipe(Effect.orElseSucceed(() => null))
       : null;
+    if (input.renew && !ready)
+      return yield* new VirtualMachineError({ operation: "viewer", reason: "not-open" });
+    const log = path.join(cuaVmm(input.name), "netgw.log");
+    const start =
+      ready === null
+        ? yield* fs.stat(log).pipe(
+            Effect.map((info) => info.size),
+            Effect.orElseSucceed(() => 0n),
+          )
+        : 0n;
     if (ready === null) yield* resume;
     const viewer =
       ready ??
@@ -1733,11 +2069,16 @@ const make = Effect.gen(function* () {
         Effect.timeoutOrElse({
           duration: "2 minutes",
           orElse: () =>
-            Effect.fail(
-              new VirtualMachineError({
-                operation: "desktop-startup",
-                reason: "command-failed",
-              }),
+            gatewayRouteFailed(log, start).pipe(
+              Effect.flatMap((routeFailed) =>
+                Effect.fail(
+                  new VirtualMachineError({
+                    operation: "desktop-startup",
+                    reason: "command-failed",
+                    failure: routeFailed ? "guest-route" : "timeout",
+                  }),
+                ),
+              ),
             ),
         }),
       ));
@@ -1759,6 +2100,13 @@ const make = Effect.gen(function* () {
       expiresAt,
     });
     closures.delete(sessionKey(input.threadId, input.name));
+    const session = { name: input.name, threadId: input.threadId };
+    const previous = (yield* Ref.get(state)).sessions.find(
+      (entry) => entry.name === input.name && entry.threadId === input.threadId,
+    );
+    const previousLease = previous && sessionLeases.get(previous);
+    const leaseId = input.renew ? previousLease : agentLeaseId;
+    if (leaseId && (!previous || previousLease === leaseId)) sessionLeases.set(session, leaseId);
     yield* publish((value) => ({
       ...value,
       ...(value.inventory
@@ -1783,7 +2131,7 @@ const make = Effect.gen(function* () {
         ...value.sessions.filter(
           (session) => session.threadId !== input.threadId || session.name !== input.name,
         ),
-        { name: input.name, threadId: input.threadId },
+        session,
       ],
       closedSessions: (value.closedSessions ?? []).filter(
         (session) => session.threadId !== input.threadId || session.name !== input.name,
@@ -1798,8 +2146,9 @@ const make = Effect.gen(function* () {
   const changePower = Effect.fn("VirtualMachineService.changePower")(function* (
     name: string,
     remove: boolean,
+    verifiedForCleanup?: Verified,
   ) {
-    yield* requireMachine(name);
+    if (!verifiedForCleanup) yield* requireMachine(name);
     yield* disconnectGuest(name);
     guestSettings.delete(name);
     yield* run(
@@ -1809,7 +2158,24 @@ const make = Effect.gen(function* () {
     );
     yield* forget(name, undefined, remove ? "delete" : "suspend");
     // An Xcode install survives a suspend, so only a deleted guest is probed again.
-    if (remove) guests.delete(name);
+    if (remove) {
+      guests.delete(name);
+      const policy = temporaryPolicy(name);
+      if (policy) {
+        idleSince.delete(policy.identity);
+        yield* leaseWrites
+          .withPermits(1)(
+            Effect.suspend(() =>
+              writePolicies(policies.filter((entry) => entry.identity !== policy.identity)),
+            ),
+          )
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not clear VM policy after deletion", error),
+            ),
+          );
+      }
+    }
     yield* publish((value) => ({
       ...value,
       ...(value.inventory
@@ -1971,10 +2337,11 @@ const make = Effect.gen(function* () {
     }
     const now = yield* Clock.currentTimeMillis;
     for (const policy of policies) {
+      const deadline = cleanupDeadline(policy);
       if (
         policy.policy !== "temporary" ||
-        policy.cleanupAfter === undefined ||
-        now < policy.cleanupAfter - CLEANUP_IDLE_MS
+        deadline === undefined ||
+        now < deadline - CLEANUP_IDLE_MS
       )
         continue;
       yield* TxReentrantLock.withWriteLock(
@@ -1999,6 +2366,28 @@ const make = Effect.gen(function* () {
 
   return VirtualMachineService.of({
     state: Ref.get(state),
+    reserve: Effect.fn("VirtualMachineService.reserve")(function* (name, threadId, expiresAt) {
+      return yield* withMachine(
+        name,
+        Effect.gen(function* () {
+          const current = yield* Ref.get(state);
+          if (
+            !current.machines.some((machine) => machine.name === name) ||
+            current.sessions.some(
+              (session) => session.name === name && session.threadId !== threadId,
+            )
+          )
+            return false;
+          const policy = temporaryPolicy(name);
+          if (policy?.provisioned) {
+            if (policy.name !== name || policy.provisioned.threadId !== threadId) return false;
+            reservedUntil.set(policy.provisioned, expiresAt);
+          }
+          return true;
+        }),
+        { exclusive: true },
+      );
+    }),
     sweepExpired: sweepExpired(),
     subscribe: PubSub.subscribe(changes),
     list: list(true),
@@ -2009,23 +2398,71 @@ const make = Effect.gen(function* () {
     create: Effect.fnUntraced(function* (input) {
       return yield* TxReentrantLock.withWriteLock(configurationLock, create(input));
     }),
-    open: Effect.fnUntraced(function* (input) {
+    open: Effect.fnUntraced(function* (input, agentLeaseId) {
       return yield* withMachine(
         input.name,
         Effect.gen(function* () {
-          if (cloningSource === machineKey(input.name))
+          if (
+            cloningSource === machineKey(input.name) ||
+            (yield* Ref.get(state)).operations.some(
+              (entry) =>
+                machineKey(entry.name) === machineKey(input.name) && entry.status === "creating",
+            )
+          )
             return yield* new VirtualMachineError({ operation: "open", reason: "busy" });
+          yield* requirePolicyRegistry;
+          if (input.renew) yield* requireOpen(input.threadId, input.name);
+          const policy = temporaryPolicy(input.name);
+          if (
+            input.reuseIdentity !== undefined &&
+            policy?.provisioned?.releasedState?.reuseIdentity !== input.reuseIdentity
+          )
+            return yield* new VirtualMachineError({
+              operation: "open",
+              reason: "inventory-changed",
+            });
+          if (policy) {
+            if (policy.provisioned?.threadId !== input.threadId || policy.name !== input.name)
+              return yield* new VirtualMachineError({
+                operation: "temporary-owner",
+                reason: "protected",
+              });
+            const verified = yield* verifyLease(policy, "open");
+            if (verified.lease.releasedState !== undefined && !(yield* released(verified)))
+              return yield* new VirtualMachineError({
+                operation: "open",
+                reason: "inventory-changed",
+              });
+            if (!input.renew)
+              yield* updateLease(input.name, ({ releasedState: _previous, ...lease }) => lease);
+          }
           for (const policy of policies)
             if (policy.name === input.name) idleSince.delete(policy.identity);
-          return yield* open(input);
+          return yield* open(input, agentLeaseId);
         }),
         { threadId: input.threadId },
       );
     }),
-    close: Effect.fnUntraced(function* (input) {
-      yield* withMachine(input.name, forget(input.name, input.threadId, "close"), {
-        threadId: input.threadId,
-      });
+    close: Effect.fnUntraced(function* (input, expectedLeaseId) {
+      yield* withMachine(
+        input.name,
+        Effect.gen(function* () {
+          if (
+            expectedLeaseId !== undefined &&
+            !(yield* Ref.get(state)).sessions.some(
+              (entry) =>
+                entry.threadId === input.threadId &&
+                entry.name === input.name &&
+                sessionLeases.get(entry) === expectedLeaseId,
+            )
+          )
+            return;
+          yield* forget(input.name, input.threadId, "close");
+        }),
+        {
+          threadId: input.threadId,
+        },
+      );
     }),
     stop: Effect.fnUntraced(function* (name, options) {
       const forThread = options?.forThread;
@@ -2041,18 +2478,67 @@ const make = Effect.gen(function* () {
               reason: "shared",
               otherThreads,
             });
+          if (forThread) yield* requirePolicyRegistry;
+          const policy = temporaryPolicy(name);
+          if (policy && forThread && policy.provisioned?.threadId !== forThread)
+            return yield* new VirtualMachineError({
+              operation: "temporary-owner",
+              reason: "protected",
+            });
+          if (!policy || !forThread || options?.preserve) {
+            if (options?.releaseIdentity !== undefined)
+              return yield* new VirtualMachineError({ operation: "release", reason: "protected" });
+            if (policy) yield* verifyLease(policy, "stop");
+            return yield* changePower(name, false);
+          }
+          const before = yield* verifyLease(policy, "stop");
+          yield* requireOpen(forThread, name);
+          if (
+            (options?.releaseIdentity !== undefined &&
+              before.disk.identity !== options.releaseIdentity) ||
+            before.host.status !== "running" ||
+            before.lease.jobs.length
+          )
+            return yield* new VirtualMachineError({ operation: "release", reason: "protected" });
           yield* changePower(name, false);
+          const after = yield* verifyLease(policy, "stop").pipe(Effect.option);
+          if (Option.isSome(after) && after.value.idle) {
+            const releasedState = yield* releaseState(after.value);
+            if (releasedState)
+              return yield* updateLease(name, (lease) => ({ ...lease, releasedState }));
+          }
+          return yield* new VirtualMachineError({
+            operation: "release-unverified",
+            reason: "protected",
+          });
         }),
         { exclusive: true },
       );
     }),
-    remove: Effect.fnUntraced(function* (name) {
+    remove: Effect.fnUntraced(function* (name, options) {
       yield* withMachine(
         name,
         Effect.gen(function* () {
           yield* requireAdoptedRegistry;
           if (cloningSource === machineKey(name))
             return yield* new VirtualMachineError({ operation: "delete", reason: "busy" });
+          if (
+            options?.forThread !== undefined &&
+            (yield* otherSessions(options.forThread, name)) > 0
+          )
+            return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
+          const forThread = options?.forThread;
+          const policy = temporaryPolicy(name);
+          if (policy) {
+            if (forThread && policy.provisioned?.threadId !== forThread)
+              return yield* new VirtualMachineError({
+                operation: "temporary-owner",
+                reason: "protected",
+              });
+            const verified = yield* verifyLease(policy, "delete");
+            if (forThread && !(yield* released(verified)))
+              return yield* new VirtualMachineError({ operation: "delete", reason: "protected" });
+          }
           if (adopted.has(name)) return yield* release(name);
           yield* requirePolicyRegistry;
           if (
@@ -2095,6 +2581,8 @@ const make = Effect.gen(function* () {
           const jobId = (yield* random.uuidV4().pipe(Effect.orDie))
             .replaceAll("-", "")
             .slice(0, 12);
+          // Record first. If the command loses its reply the guest may still be working.
+          yield* updateLease(input.name, (lease) => ({ ...lease, jobs: [...lease.jobs, jobId] }));
           const reply = yield* guestShell(
             input.name,
             startJobScript(jobId, input.command, input.cwd),
@@ -2132,6 +2620,12 @@ const make = Effect.gen(function* () {
           return yield* new VirtualMachineError({ operation: "job", reason: "not-found" });
         if (state !== "running" && state !== "exited" && state !== "lost")
           return yield* new VirtualMachineError({ operation: "job", reason: "invalid-response" });
+        if (state === "exited" && /^\d+$/.test(code ?? ""))
+          yield* updateLease(input.name, (lease) =>
+            lease.jobs.includes(input.jobId)
+              ? { ...lease, jobs: lease.jobs.filter((id) => id !== input.jobId) }
+              : lease,
+          );
         return {
           state,
           exitCode: state === "exited" && /^\d+$/.test(code ?? "") ? Number(code) : null,

@@ -220,7 +220,7 @@ describe("evaluatePullRequestWatch", () => {
     }
   });
 
-  it("baselines existing failures and conflicts, then reports new ones", () => {
+  it("reports initial merge blockers once while baselining pre-existing CI failures", () => {
     const broken = detail({
       checks: [check("lint", "failure"), check("test", "pending")],
       mergeability: "conflicting",
@@ -231,7 +231,7 @@ describe("evaluatePullRequestWatch", () => {
       broken,
       noRemarks,
     );
-    assert.deepEqual(baseline.changes, []);
+    assert.deepEqual(baseline.changes, [{ kind: "conflicting" }, { kind: "needs-rebase" }]);
     assert.deepEqual(baseline.next.failedChecks, ["lint"]);
     assert.isFalse(baseline.next.passed);
     assert.isTrue(baseline.next.conflicting);
@@ -312,7 +312,7 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
-  it("reports remarks after the watch started while baselining checks and conflicts", () => {
+  it("reports fresh remarks alongside an existing conflict", () => {
     const green = detail({
       checks: [check("test", "success")],
       mergeability: "conflicting",
@@ -322,10 +322,13 @@ describe("evaluatePullRequestWatch", () => {
       remark("reviewer", "2026-10-02T12:06:00Z"),
     ];
     const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), green, comments);
-    assert.deepEqual(baseline.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
+    assert.deepEqual(baseline.changes, [
+      { kind: "remarks", remarks: [comments[1]!] },
+      { kind: "conflicting" },
+    ]);
     assert.isTrue(baseline.next.passed);
     assert.isTrue(baseline.next.conflicting);
-    assert.equal(baseline.next.wakes, 1);
+    assert.equal(baseline.next.wakes, 0);
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
@@ -578,6 +581,12 @@ describe("evaluatePullRequestWatch", () => {
     const gated = evaluatePullRequestWatch(first.next, promoted, noRemarks);
     assert.deepEqual(gated.changes, [{ kind: "checks-passed", count: 2, required: true }]);
     assert.deepEqual(evaluatePullRequestWatch(gated.next, promoted, noRemarks).changes, []);
+    const partial = evaluatePullRequestWatch(
+      gated.next,
+      detail({ checks: [required("test", "success")] }),
+      noRemarks,
+    );
+    assert.deepEqual(evaluatePullRequestWatch(partial.next, promoted, noRemarks).changes, []);
 
     // Nothing else was pending when the required ones passed, so nothing more is owed.
     const green = evaluatePullRequestWatch(watch(), done, noRemarks);
@@ -907,6 +916,46 @@ describe("evaluatePullRequestWatch", () => {
     }
     return kinds;
   };
+
+  it("wakes a merge watch for an already actionable head without repeating unchanged news", () => {
+    for (const [read, kind] of [
+      [detail({ checks: [], mergeability: "conflicting" }), "conflicting"],
+      [detail({ checks: [check("lint", "failure")] }), "checks-failed"],
+      [detail({ checks: [check("deploy", "action-required")] }), "checks-awaiting-approval"],
+    ] as const) {
+      const first = evaluatePullRequestWatch(
+        watch({ awaitingBaseline: "all", until: "merged" }),
+        read,
+        noRemarks,
+      );
+      assert.deepEqual(
+        first.changes.map((c) => c.kind),
+        [kind],
+      );
+      assert.deepEqual(evaluatePullRequestWatch(first.next, read, noRemarks).changes, []);
+    }
+    assert.deepEqual(
+      anHourLater(
+        watch({ awaitingBaseline: "all", until: "merged" }),
+        detail({ checks: [], capabilities: capabilities(false) }),
+      ).flat(),
+      ["no-checks"],
+    );
+  });
+
+  it("keeps a missing pending result distinct from a head that never had CI", () => {
+    const pending = evaluatePullRequestWatch(watch({ until: "merged" }), detail(), noRemarks);
+    const missing = evaluatePullRequestWatch(pending.next, detail({ checks: [] }), noRemarks);
+    assert.equal(missing.next.readIssue, "incomplete");
+    assert.isTrue(missing.next.checksPending);
+    const recovered = evaluatePullRequestWatch(
+      missing.next,
+      detail({ checks: [check("test", "success")] }),
+      noRemarks,
+    );
+    assert.isUndefined(recovered.next.readIssue);
+    assert.deepEqual(recovered.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+  });
 
   it("starts the no-checks clock while a fresh watch awaits its baseline", () => {
     assert.deepEqual(

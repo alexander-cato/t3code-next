@@ -47,6 +47,7 @@ import {
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
+  AuthSourceControlWriteScope,
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
@@ -3218,8 +3219,14 @@ export const layerWsRpc = (
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.orchestratorsSubscribe]: () => orchestrators.subscribe,
-        [WS_METHODS.orchestratorsOpen]: ({ projectId }) =>
-          orchestrators.open(projectId).pipe(Effect.map((threadId) => ({ threadId }))),
+        [WS_METHODS.orchestratorsHistory]: (input) => orchestrators.history(input),
+        [WS_METHODS.orchestratorsProjectTasks]: (input) =>
+          orchestrators.projectTasks(
+            input,
+            currentSession.scopes.includes(AuthSourceControlWriteScope),
+          ),
+        [WS_METHODS.orchestratorsOpen]: ({ projectId, global }) =>
+          orchestrators.open(projectId, global).pipe(Effect.map((threadId) => ({ threadId }))),
         [WS_METHODS.orchestratorsBrief]: ({ projectId }) => orchestratorBriefs.watch(projectId),
         [WS_METHODS.orchestratorsSetAgent]: (input) => orchestrators.setAgent(input),
         [WS_METHODS.orchestratorsSetAgentLimit]: (input) => orchestrators.setAgentLimit(input),
@@ -4487,7 +4494,13 @@ export const layerWsRpc = (
         [WS_METHODS.virtualMachineCreate]: (input) => virtualMachines.create(input),
         [WS_METHODS.virtualMachineOpen]: (input) => virtualMachines.open(input),
         [WS_METHODS.virtualMachineClose]: (input) => virtualMachines.close(input),
-        [WS_METHODS.virtualMachineStop]: (input) => virtualMachines.stop(input.name),
+        [WS_METHODS.virtualMachineStop]: (input) =>
+          virtualMachines.stop(
+            input.name,
+            input.release
+              ? { forThread: input.release.threadId, releaseIdentity: input.release.identity }
+              : undefined,
+          ),
         [WS_METHODS.virtualMachineDelete]: (input) => virtualMachines.remove(input.name),
         [WS_METHODS.virtualMachineDeleteExternal]: (input) => virtualMachines.removeExternal(input),
         [WS_METHODS.virtualMachineSetPolicy]: (input) => virtualMachines.setPolicy(input),
@@ -4519,6 +4532,7 @@ export const layerWsRpc = (
             Effect.flatMap((workspaceRoot) => deviceService.open(input, { workspaceRoot })),
           ),
         [WS_METHODS.deviceClose]: (input) => deviceService.close(input),
+        [WS_METHODS.deviceIosSimulator]: (input) => deviceService.iosSimulator(input),
         [WS_METHODS.deviceShutdown]: (input) => deviceService.shutdown(input),
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
@@ -4876,6 +4890,8 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
+    const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4991,7 +5007,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),
-              Layer.provide(OtlpEndpointCheck.layer),
+              Layer.provide(Layer.succeed(OtlpEndpointCheck.OtlpEndpointCheck, otlpEndpointCheck)),
               Layer.provide(
                 Layer.succeed(
                   PullRequestReviewGuideService.PullRequestReviewGuideService,
@@ -5004,16 +5020,9 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
               Layer.provide(
-                SourceControlDiscovery.layer.pipe(
-                  Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
-                      Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
-                      ),
-                    ),
-                  ),
+                Layer.succeed(
+                  SourceControlDiscovery.SourceControlDiscovery,
+                  sourceControlDiscovery,
                 ),
               ),
             ),
@@ -5057,4 +5066,19 @@ export const layer = Layer.unwrap(
       ),
     );
   }),
-).pipe(Layer.provide([NpmRelease.layer, ProviderReleaseNotes.layer]));
+).pipe(
+  Layer.provide([
+    NpmRelease.layer,
+    ProviderReleaseNotes.layer,
+    OtlpEndpointCheck.layer,
+    SourceControlDiscovery.layer.pipe(
+      Layer.provide(
+        SourceControlProviderRegistry.layer.pipe(
+          Layer.provide(SourceControlBuiltInDrivers.layer),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+        ),
+      ),
+    ),
+  ]),
+);

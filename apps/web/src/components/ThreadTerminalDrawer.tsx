@@ -90,7 +90,7 @@ import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { attachedTerminalSessionAtom } from "../state/terminalSessions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { serverEnvironment } from "../state/server";
+import { EMPTY_AVAILABLE_EDITORS, serverEnvironment } from "../state/server";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
@@ -564,8 +564,14 @@ function TerminalSessionViewport({
   const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const [hoveredLink, setHoveredLink] = useState<{ text: string; fallback?: string } | null>(null);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const hostname = serverConfig?.hostname;
+  const hostname = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.hostname,
+  );
+  const availableEditors = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.availableEditors ?? EMPTY_AVAILABLE_EDITORS,
+  );
   const readHostname = useEffectEvent(() => hostname);
   const hoveredMetadataQuery = (text: string | undefined) =>
     text !== undefined && canOpenHostEditor && canReadFilesystem
@@ -616,7 +622,7 @@ function TerminalSessionViewport({
   });
   const openInPreferredEditor = useOpenInPreferredEditor(
     environmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors,
     worktreePath ?? cwd,
   );
   const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));

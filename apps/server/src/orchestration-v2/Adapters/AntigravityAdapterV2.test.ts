@@ -20,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
@@ -822,6 +823,195 @@ describe("AntigravityAdapterV2 client file system", () => {
       ).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(relativeEscape), "a relative path escaping cwd is denied");
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "syncs user skills before prompting and scopes client reads to profile skill folders only",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-profile-skills-",
+        });
+        const workspace = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-skills-ws-",
+        });
+        const outside = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-skills-outside-",
+        });
+        const callOrder: string[] = [];
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+        const promptDispatched = yield* Deferred.make<void>();
+        const instanceId = ProviderInstanceId.make("antigravity-profile-skills-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          profileDirectory,
+          syncUserSkills: Effect.sync(() => {
+            callOrder.push("sync");
+          }),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_HANG_PROMPT_FOREVER: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                prompt: (request) =>
+                  Effect.sync(() => {
+                    callOrder.push("prompt");
+                  }).pipe(
+                    Effect.andThen(Deferred.succeed(promptDispatched, undefined)),
+                    Effect.andThen(runtime.prompt(request)),
+                  ),
+                handleReadTextFile: (handler) =>
+                  Effect.sync(() => {
+                    readTextFile = handler;
+                  }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const skillFile = path.join(profileDirectory, "config", "skills", "review", "SKILL.md");
+        const cliSkillFile = path.join(
+          profileDirectory,
+          "antigravity-cli",
+          "skills",
+          "cli-tool",
+          "SKILL.md",
+        );
+        const siblingConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        const secretFile = path.join(outside, "secret.txt");
+        yield* fileSystem.makeDirectory(path.dirname(skillFile), { recursive: true });
+        yield* fileSystem.makeDirectory(path.dirname(cliSkillFile), { recursive: true });
+        yield* fileSystem.writeFileString(skillFile, "skill content");
+        yield* fileSystem.writeFileString(cliSkillFile, "cli skill content");
+        yield* fileSystem.writeFileString(siblingConfig, '{"mcpServers":{}}');
+        yield* fileSystem.writeFileString(secretFile, "outside secret");
+        if (symlinksSupported) {
+          yield* fileSystem.symlink(
+            secretFile,
+            path.join(profileDirectory, "config", "skills", "escaped-secret.txt"),
+          );
+        }
+
+        const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const threadId = ThreadId.make("thread-antigravity-profile-skills");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-profile-skills"),
+          modelSelection,
+          runtimePolicy: policy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy: policy,
+        });
+        const now = yield* DateTime.now;
+        yield* session
+          .startTurn({
+            appThread: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project-antigravity-profile-skills"),
+              title: "Antigravity profile skills",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: workspace,
+              activeProviderThreadId: providerThread.id,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            threadId,
+            runId: RunId.make("run-antigravity-profile-skills"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt-antigravity-profile-skills"),
+            rootNodeId: NodeId.make("node-antigravity-profile-skills"),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("message-antigravity-profile-skills"),
+              text: "use skill",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy: policy,
+          })
+          .pipe(Effect.forkScoped);
+
+        yield* Deferred.await(promptDispatched);
+        assert.deepEqual(callOrder, ["sync", "prompt"]);
+        if (readTextFile === undefined) {
+          return yield* Effect.die("Antigravity sessions must serve client file reads");
+        }
+        const context = { requestId: "test-skill-read", method: "fs/read_text_file" };
+        assert.equal(
+          (yield* readTextFile({ sessionId: "mock-session-1", path: skillFile }, context)).content,
+          "skill content",
+        );
+        assert.equal(
+          (yield* readTextFile({ sessionId: "mock-session-1", path: cliSkillFile }, context))
+            .content,
+          "cli skill content",
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* readTextFile({ sessionId: "mock-session-1", path: siblingConfig }, context).pipe(
+              Effect.exit,
+            ),
+          ),
+          "sibling config files inside GEMINI_HOME stay outside allowed client roots",
+        );
+        if (symlinksSupported) {
+          assert.isTrue(
+            Exit.isFailure(
+              yield* readTextFile(
+                {
+                  sessionId: "mock-session-1",
+                  path: path.join(profileDirectory, "config", "skills", "escaped-secret.txt"),
+                },
+                context,
+              ).pipe(Effect.exit),
+            ),
+            "escaping symlinks inside profile skills are denied",
+          );
+        }
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 

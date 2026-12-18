@@ -1,9 +1,10 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { isChatRunning } from "@t3tools/client-runtime/orchestrator-presentation";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
-import { RunningTaskGlyph, useTaskStatusChanges } from "../TaskStatusBadge";
+import { animateSidebarResult, RunningTaskGlyph, useTaskStatusChanges } from "../TaskStatusBadge";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import {
   OrchestratorOwnershipMark,
@@ -669,16 +670,29 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: {
+function TopStatusIcon({
+  icon,
+  className,
+  running,
+  onDoneMount,
+}: {
   icon: keyof typeof TOP_STATUS_ICONS;
   className: string;
   running: boolean;
+  onDoneMount: (element: HTMLSpanElement | null) => void;
 }) {
-  if (props.running && props.icon === "working") {
-    return <RunningTaskGlyph className={props.className} />;
+  if (running && icon === "working") {
+    return <RunningTaskGlyph rotate className={className} />;
   }
-  const Icon = TOP_STATUS_ICONS[props.icon];
-  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+  const Icon = TOP_STATUS_ICONS[icon];
+  if (icon === "done") {
+    return (
+      <span aria-hidden ref={onDoneMount} className={cn("inline-flex shrink-0", className)}>
+        <Icon className="size-full" />
+      </span>
+    );
+  }
+  return <Icon aria-hidden className={cn("shrink-0", className)} />;
 }
 
 type SidebarThreadRowProps = {
@@ -699,6 +713,7 @@ type SidebarThreadRowProps = {
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
+  takeWorkingResult?: (key: string, completedAt: string) => boolean;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1019,9 +1034,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           className: "text-muted-foreground",
         }
       : runStatus;
-  const statusChanges = useTaskStatusChanges(topStatus?.label ?? null);
+  const statusChanges = useTaskStatusChanges(topStatus?.icon ?? null);
+  const { section, takeWorkingResult, preview } = props;
+  // Requests and offline states can hide an old result on mount.
+  const lastDone = useRef(topStatus?.icon === "done" ? null : thread.latestRun?.completedAt);
+  // A folded Working row can return as Request before its new Done icon mounts.
+  const requestRef =
+    topStatus?.icon === "request" && statusChanges === 0 && section !== "working"
+      ? (element: HTMLSpanElement | null) => {
+          if (element && lastDone.current && takeWorkingResult?.(threadKey, lastDone.current)) {
+            lastDone.current = null;
+          }
+        }
+      : undefined;
+  const onDoneMount = (element: HTMLSpanElement | null) => {
+    const completedAt = thread.latestRun?.completedAt;
+    if (!element || preview || !completedAt || lastDone.current === completedAt) return;
+    lastDone.current = completedAt;
+    if (section === "working" || statusChanges === 0) {
+      if (!takeWorkingResult?.(threadKey, completedAt)) return;
+    }
+    animateSidebarResult(element);
+  };
   const actuallyRunning =
-    status === "working" && thread.runtime?.status === "running" && !thread.remoteWorking;
+    !preview && status === "working" && !thread.remoteWorking && isChatRunning(thread);
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1149,16 +1185,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onSnooze(threadRef, preset);
   };
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
+  const snoozeGateKey = [
+    thread.environmentId,
+    thread.id,
+    thread.runtime?.status ?? "",
+    thread.latestUserMessageAt ?? "",
+    thread.latestRun?.requestedAt ?? "",
+    thread.latestRun?.startedAt ?? "",
+    thread.latestRun?.completedAt ?? "",
+  ].join("\u0000");
   // The React Compiler caches render results on their inputs, so a clock read
-  // here would stay frozen until `thread` changes and a queued-turn gate would
-  // never reopen. The gate's clock is state, reset with the thread.
+  // here would stay frozen until queued-turn inputs change and a gate would
+  // never reopen. The gate's clock is state, reset with those inputs.
   const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
-    thread,
+    key: snoozeGateKey,
     now: new Date().toISOString(),
   }));
-  if (snoozeGateClock.thread !== thread) {
-    // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
-    setSnoozeGateClock({ thread, now: new Date().toISOString() });
+  if (snoozeGateClock.key !== snoozeGateKey) {
+    // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when queued-turn inputs change.
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date().toISOString() });
   }
   const snoozeGateNow = snoozeGateClock.now;
   const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })
@@ -1172,7 +1217,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : null;
   const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
-    setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
@@ -1397,7 +1442,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             type="button"
             aria-label={gt`Unpin thread`}
             onClick={handleUnpinClick}
-            className="group/unpin inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="group/unpin -m-1 inline-flex cursor-pointer items-center rounded-sm p-1 text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
         label={
@@ -1549,13 +1594,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : (
       <span
         key={statusChanges}
-        className={cn(
-          "inline-flex items-center gap-1 font-medium",
-          statusChanges > 0 && "motion-safe:animate-task-status-change",
-          topStatus.className,
-        )}
+        ref={requestRef}
+        className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
       >
-        <TopStatusIcon icon={topStatus.icon} running={actuallyRunning} className="size-4" />
+        <TopStatusIcon
+          onDoneMount={onDoneMount}
+          icon={topStatus.icon}
+          running={actuallyRunning}
+          className="size-4"
+        />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
@@ -1894,12 +1941,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   !outline && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                  jumpHintLabel && "[--sidebar-motion:paused]",
                 )}
               >
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    !isWoke && "group-any-hover/sidebar-row:sidebar-status-hidden",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
                     ((variantAction === "settle" && showSnoozeButton) || outline) &&
@@ -1907,7 +1955,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
                     // The open menu takes the row's hover, so it holds the label where hover put it.
                     // A Woke label stays in the layout, or the buttons slide from under the pointer.
-                    snoozeMenuOpen && !isWoke && "pointer-events-none absolute right-0 opacity-0",
+                    snoozeMenuOpen &&
+                      !isWoke &&
+                      "pointer-events-none absolute right-0 sidebar-status-hidden",
                   )}
                 >
                   {pendingSync ? (
@@ -1946,13 +1996,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
                       key={statusChanges}
+                      ref={requestRef}
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
-                        statusChanges > 0 && "motion-safe:animate-task-status-change",
                         topStatus.className,
                       )}
                     >
                       <TopStatusIcon
+                        onDoneMount={onDoneMount}
                         icon={topStatus.icon}
                         running={actuallyRunning}
                         className="size-3"
@@ -2146,6 +2197,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   statusInSlot && "min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                  jumpHintLabel && "[--sidebar-motion:paused]",
                 )}
               >
                 <span
@@ -2153,11 +2205,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     isWokeStatus && statusInSlot && !pendingSync
                       ? "pointer-events-auto"
                       : cn(
-                          "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
+                          "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:sidebar-status-hidden group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:sidebar-status-hidden",
                           // The open menu takes the row's hover, so it holds the label where hover
                           // put it. A Woke label stays in the layout, or the buttons slide from
                           // under the pointer.
-                          snoozeMenuOpen && "absolute right-0 opacity-0",
+                          snoozeMenuOpen && "absolute right-0 sidebar-status-hidden",
                         ),
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
@@ -2417,7 +2469,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-compact outline-none",
               props.isHighlighted || props.isRouteActive
                 ? "bg-sidebar-row-active text-sidebar-foreground"
                 : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
@@ -2453,7 +2505,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 isRegeneratingTitle
                   ? "relative text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive
-                    ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
+                    ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-foreground"
                     : "text-foreground",
               )}
             >
@@ -2470,7 +2522,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+            <span className="min-w-8 shrink-0 text-right text-xs text-secondary-label tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>

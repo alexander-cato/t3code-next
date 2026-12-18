@@ -254,6 +254,12 @@ export function useThreadComposerState(input: {
   const locale = useLocale();
   const selectedThreadProjection = useSelectedThreadProjection();
   const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
+  const conversationItems = useAtomValue(
+    environmentThreadDetails.conversationItemsAtom(selectedThreadDetailRef),
+  );
+  const backgroundRunId = useAtomValue(
+    environmentThreadDetails.backgroundRunIdAtom(selectedThreadDetailRef),
+  );
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
@@ -321,7 +327,7 @@ export function useThreadComposerState(input: {
       !selectedThreadMessages?.some((message) => message.id === pendingCreationMessage.messageId)
         ? [pendingThreadCreationMessage(pendingCreationMessage)]
         : [];
-    const feed = buildThreadFeed(selectedThreadVisibleTurnItems, {
+    const feed = buildThreadFeed(conversationItems, {
       anchoredMessages: pendingCreation,
       attempts: selectedThreadAttempts,
       nodes: selectedThreadNodes,
@@ -388,8 +394,11 @@ export function useThreadComposerState(input: {
   const selectedThreadActivityRun = selectedThreadProjection
     ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
     : (selectedThreadShell?.latestRun ?? null);
+  const backgroundReport =
+    backgroundRunId !== null && selectedThreadActivityRun?.runId === backgroundRunId;
+  const conversationRun = backgroundReport ? null : selectedThreadActivityRun;
   const selectedThreadAnnouncedRun = announcedRun(
-    selectedThreadActivityRun,
+    conversationRun,
     selectedThreadProjection?.projection.runs ?? [],
   );
   const selectedThreadDetailBehindShell = isDetailBehindShell(
@@ -460,7 +469,7 @@ export function useThreadComposerState(input: {
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
     : null;
   const activeWorkStartedAt = (() => {
-    if (!selectedThreadShell) {
+    if (!selectedThreadShell || backgroundReport) {
       return null;
     }
     return (
@@ -1092,7 +1101,7 @@ export function useThreadComposerState(input: {
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,
-    selectedThreadActivityRun,
+    selectedThreadActivityRun: conversationRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,

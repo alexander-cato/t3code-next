@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -9,18 +10,15 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   orchestratorHubChats,
+  orchestratorWorkGroups,
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+import { useProjects, useQuietThreadShell, useQuietThreadShells } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -70,6 +68,7 @@ import {
   Files,
   Globe2,
   MessagesSquare,
+  ListChecks,
   Plus,
   TerminalSquare,
   Volume2Icon,
@@ -120,7 +119,11 @@ import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { useTheme } from "~/hooks/useTheme";
 import { useDeviceState } from "~/state/device";
-import { useProjectStandings } from "~/state/orchestrators";
+import {
+  useOrchestratorArrangement,
+  useOrchestratorWork,
+  useProjectStandings,
+} from "~/state/orchestrators";
 import { useEnvironmentScope } from "~/state/session";
 import type { PreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import {
@@ -204,6 +207,7 @@ export interface RightPanelTabsProps {
   onAddSideChat?: (() => void) | undefined;
   /** Present only on an orchestrator's chat. */
   onAddHub?: (() => void) | undefined;
+  onAddProjectTasks?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
   /** Absent where designs are not offered, such as on an older server. */
@@ -239,6 +243,15 @@ export type PullRequestTabStatusSeed = Pick<PullRequestTabStatus, "state" | "isD
 function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | undefined): boolean {
   return pointerType !== "touch";
 }
+
+const PROJECT_TASKS_ACTION = {
+  label: msg("Tasks"),
+  description: msg("See progress and next steps across this project."),
+  icon: ListChecks,
+  shortcut: "K",
+  available: true,
+  disabledReason: "",
+} as const;
 
 const SURFACE_DISABLED_REASONS = {
   browser: msg("Browser previews are only available in the CCode desktop app."),
@@ -408,6 +421,7 @@ function RightPanelEmptyState(props: {
   onAddSideChat?: (() => void) | undefined;
   /** Present only on an orchestrator's chat. */
   onAddHub?: (() => void) | undefined;
+  onAddProjectTasks?: (() => void) | undefined;
   /** Absent where thread notes are not offered, such as on an older server. */
   onAddNotes?: (() => void) | undefined;
   /** Absent where designs are not offered, such as on an older server. */
@@ -513,6 +527,9 @@ function RightPanelEmptyState(props: {
             onClick: props.onAddSideChat,
           },
         ]
+      : []),
+    ...(props.onAddProjectTasks
+      ? [{ ...PROJECT_TASKS_ACTION, onClick: props.onAddProjectTasks }]
       : []),
     ...(props.onAddHub
       ? [
@@ -750,6 +767,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "project-pull-requests":
       return resolve(msg("Pull requests"));
+    case "project-tasks":
+      return resolve(msg("Tasks"));
     case "hub":
       return resolve(
         msg({ context: "right panel tab with a project's chats and shared files" })`Orchestrator`,
@@ -872,6 +891,8 @@ function SurfaceIcon({
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "project-pull-requests":
       return <PullRequestGlyph.pullRequest className="size-3 shrink-0" />;
+    case "project-tasks":
+      return <ListChecks className="size-3 shrink-0" />;
     case "hub":
       return <HubTabIcon threadRef={hubThreadRef} />;
     case "notes":
@@ -932,43 +953,51 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
-function useHubTabChats(threadRef: ScopedThreadRef | null) {
+function useHubTabCounts(threadRef: ScopedThreadRef) {
   const shell = useQuietThreadShell(threadRef);
-  const canWrite = useEnvironmentScope(
-    threadRef?.environmentId ?? null,
-    AuthSourceControlWriteScope,
-  );
+  const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const standings = useProjectStandings();
+  const hasWork = useOrchestratorArrangement().globalByEnvironmentId.has(threadRef.environmentId);
+  const work = orchestratorWorkGroups(useOrchestratorWork(threadRef).items);
+  // The global orchestrator's project only hosts its chat, so that project's chats are not its own.
+  if (hasWork) return { needsYou: work.inbox.length, failed: work.blocked.length };
   const standing =
     shell !== null
       ? standings.get(
           projectStandingKey({ environmentId: shell.environmentId, projectId: shell.projectId }),
         )
       : undefined;
-  return orchestratorHubChats(standing, shell, canWrite);
+  const chats = orchestratorHubChats(standing, shell, canWrite);
+  return { needsYou: chats["needs-you"].length, failed: chats.failed.length };
 }
 
-// Static dots: a hub tab can stay open for a whole session.
 function HubTabIcon({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
-  const chats = useHubTabChats(threadRef);
-  const dotClass =
-    chats["needs-you"].length > 0 ? "bg-warning" : chats.failed.length > 0 ? "bg-error" : null;
   return (
     <>
       <Network className="size-3 shrink-0" />
-      {dotClass === null ? null : (
-        <span
-          className={cn("absolute -top-0.5 -right-0.5 size-1.5 rounded-full", dotClass)}
-          aria-hidden
-        />
-      )}
+      {threadRef === null ? null : <HubTabDot threadRef={threadRef} />}
     </>
+  );
+}
+
+// Static dots: a hub tab can stay open for a whole session.
+function HubTabDot({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const { needsYou, failed } = useHubTabCounts(threadRef);
+  if (needsYou + failed === 0) return null;
+  return (
+    <span
+      className={cn(
+        "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+        needsYou > 0 ? "bg-warning" : "bg-error",
+      )}
+      aria-hidden
+    />
   );
 }
 
 function HubTabAttentionBadge({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const needsYouCount = useHubTabChats(threadRef)["needs-you"].length;
+  const needsYouCount = useHubTabCounts(threadRef).needsYou;
   if (needsYouCount === 0) return null;
   return (
     <span className="ms-1 shrink-0 font-medium text-2xs text-warning-foreground tabular-nums">
@@ -1075,15 +1104,14 @@ function PullRequestSurfaceIcon({
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
   const projects = useProjects();
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
   const project = projects.find(
     (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
   );
-  const configs = useServerConfigs();
-  const capabilities =
-    resolvedEnvironmentId === null
-      ? undefined
-      : configs.get(resolvedEnvironmentId)?.environment.capabilities;
+  const capabilities = useAtomValue(
+    serverEnvironment.configValueAtom(resolvedEnvironmentId),
+    (config) => config?.environment.capabilities,
+  );
   const reference = resolvePullRequestReferenceHost(
     {
       projectId: surface.projectId as ProjectId,
@@ -1598,6 +1626,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onClick: props.onAddSideChat,
           },
         ]
+      : []),
+    ...(props.onAddProjectTasks
+      ? [{ ...PROJECT_TASKS_ACTION, onClick: props.onAddProjectTasks }]
       : []),
     ...(props.onAddHub
       ? [
@@ -2172,6 +2203,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             onAddHub={props.onAddHub}
+            onAddProjectTasks={props.onAddProjectTasks}
             onAddNotes={props.onAddNotes}
             onAddDesign={props.onAddDesign}
             browserAvailable={props.browserAvailable}

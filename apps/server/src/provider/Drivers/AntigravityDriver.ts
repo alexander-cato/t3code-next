@@ -64,6 +64,7 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  syncAntigravityUserSkills,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
@@ -652,6 +653,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
+        platform: hostPlatform,
         baseEnv: processEnvironment,
         auth,
         userHome,
@@ -1198,6 +1200,11 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      syncUserSkills: syncAntigravityUserSkills({
+        profileDirectory,
+        userHome,
+        platform: hostPlatform,
+      }).pipe(Effect.provideService(Path.Path, path)),
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

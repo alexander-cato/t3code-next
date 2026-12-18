@@ -421,6 +421,8 @@ import {
   DeviceOpenInput,
   DeviceServiceState,
   DeviceSession,
+  IosSimulatorInput,
+  IosSimulatorCatalog,
   DeviceShutdownInput,
 } from "./device.ts";
 import {
@@ -429,6 +431,7 @@ import {
   VirtualMachineInventoryTarget,
   VirtualMachinePolicyInput,
   VirtualMachineOpenInput,
+  VirtualMachineOpenRequest,
   VirtualMachineScreenshot,
   VirtualMachineState,
   VirtualMachineTarget,
@@ -520,6 +523,10 @@ import {
   OrchestratorError,
   OrchestratorFileContent,
   OrchestratorList,
+  OrchestratorHistory,
+  OrchestratorHistoryInput,
+  ProjectTaskPage,
+  ProjectTasksInput,
   OrchestratorOpenInput,
   OrchestratorOpenResult,
   OrchestratorReadFileInput,
@@ -742,6 +749,7 @@ export const WS_METHODS = {
   deviceSimlockIdentity: "device.simlockIdentity",
   deviceOpen: "device.open",
   deviceClose: "device.close",
+  deviceIosSimulator: "device.iosSimulator",
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
@@ -820,6 +828,8 @@ export const WS_METHODS = {
 
   orchestratorsSubscribe: "orchestrators.subscribe",
   orchestratorsOpen: "orchestrators.open",
+  orchestratorsHistory: "orchestrators.history",
+  orchestratorsProjectTasks: "orchestrators.projectTasks",
   orchestratorsBrief: "orchestrators.brief",
   orchestratorsSetAgent: "orchestrators.setAgent",
   orchestratorsSetAgentLimit: "orchestrators.setAgentLimit",
@@ -2518,7 +2528,7 @@ const WsVmCreateRpc = Rpc.make(WS_METHODS.virtualMachineCreate, {
   error: vmRpcError,
 });
 const WsVmOpenRpc = Rpc.make(WS_METHODS.virtualMachineOpen, {
-  payload: VirtualMachineOpenInput,
+  payload: VirtualMachineOpenRequest,
   success: VirtualMachineViewer,
   error: vmRpcError,
 });
@@ -2527,7 +2537,15 @@ const WsVmCloseRpc = Rpc.make(WS_METHODS.virtualMachineClose, {
   error: vmRpcError,
 });
 const WsVmStopRpc = Rpc.make(WS_METHODS.virtualMachineStop, {
-  payload: VirtualMachineTarget,
+  payload: Schema.Struct({
+    ...VirtualMachineTarget.fields,
+    release: Schema.optionalKey(
+      Schema.Struct({
+        threadId: ThreadId,
+        identity: VirtualMachineInventoryTarget.fields.identity,
+      }),
+    ),
+  }),
   error: vmRpcError,
 });
 const WsVmDismissRpc = Rpc.make(WS_METHODS.virtualMachineDismiss, {
@@ -2601,6 +2619,12 @@ const WsDeviceOpenRpc = Rpc.make(WS_METHODS.deviceOpen, {
 
 const WsDeviceCloseRpc = Rpc.make(WS_METHODS.deviceClose, {
   payload: DeviceCloseInput,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceIosSimulatorRpc = Rpc.make(WS_METHODS.deviceIosSimulator, {
+  payload: IosSimulatorInput,
+  success: IosSimulatorCatalog,
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
@@ -2932,6 +2956,16 @@ const WsOrchestratorsSubscribeRpc = Rpc.make(WS_METHODS.orchestratorsSubscribe, 
   error: OrchestratorRpcError,
   stream: true,
 });
+const WsOrchestratorsProjectTasksRpc = Rpc.make(WS_METHODS.orchestratorsProjectTasks, {
+  payload: ProjectTasksInput,
+  success: ProjectTaskPage,
+  error: OrchestratorRpcError,
+});
+const WsOrchestratorsHistoryRpc = Rpc.make(WS_METHODS.orchestratorsHistory, {
+  payload: OrchestratorHistoryInput,
+  success: OrchestratorHistory,
+  error: OrchestratorRpcError,
+});
 const WsOrchestratorsOpenRpc = Rpc.make(WS_METHODS.orchestratorsOpen, {
   payload: OrchestratorOpenInput,
   success: OrchestratorOpenResult,
@@ -3245,6 +3279,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsDeleteDefinitionRpc,
   WsOrchestratorsSubscribeRpc,
   WsOrchestratorsOpenRpc,
+  WsOrchestratorsHistoryRpc,
+  WsOrchestratorsProjectTasksRpc,
   WsOrchestratorsBriefRpc,
   WsOrchestratorsSetAgentRpc,
   WsOrchestratorsSetAgentLimitRpc,
@@ -3440,6 +3476,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceSimlockIdentityRpc,
   WsDeviceOpenRpc,
   WsDeviceCloseRpc,
+  WsDeviceIosSimulatorRpc,
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,

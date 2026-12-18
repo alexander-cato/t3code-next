@@ -1,5 +1,7 @@
 import {
   OrchestratorMcpFailure,
+  OrchestratorResourceInput,
+  OrchestratorResourceResult,
   DeviceToolCloseInput,
   DeviceToolError,
   DeviceToolListResult,
@@ -21,6 +23,7 @@ import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as Resources from "../../../orchestrators/OrchestratorResources.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -36,9 +39,24 @@ const DeviceToolFailure = Schema.Union([
   OrchestratorMcpFailure,
 ]);
 
+const ResourceTool = Tool.make("t3_resource", {
+  description:
+    "Reserve in the working thread across projects. Renew hourly or release by leaseId. Build and display each have one slot. Set targets to compatible device IDs or managed VM names from device_list. Pass hostId for devices. Open the selected target with device_open. If busy wait or choose another. Authorized cleanup closes only sessions opened under this lease and stops exclusively agent-booted local iOS simulators. Never deletes a VM.",
+  parameters: OrchestratorResourceInput,
+  success: OrchestratorResourceResult,
+  failure: DeviceToolFailure,
+  dependencies: [...dependencies, Resources.OrchestratorResources],
+})
+  .annotate(Tool.Title, "Coordinate shared resources")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const ResourceToolkit = Toolkit.make(ResourceTool);
+
 const DeviceListTool = Tool.make("device_list", {
   description:
-    "List iOS Simulators, Android Emulators, and macOS VMs on every device host, what each host can run, and what is open in this thread's Device panel. For VMs it also reports what each opened guest can build, which other threads hold a VM open, and every macOS VM in Lume's store with the two-guest running limit. Call before `device_open` when you do not know a device id or VM name.",
+    "List iOS simulators, Android emulators, macOS VMs, hosts, owners and Lume slots before device_open.",
   // An empty struct serializes as `anyOf [object, array]`, which some
   // providers reject and then drop every tool on the server with it.
   parameters: Schema.Struct({
@@ -59,12 +77,13 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator, emulator, or macOS VM for this thread. Pass `deviceId` and `hostId`, or `virtualMachine`, from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns how to drive it: the `agent-device` CLI call pinned to a device, or the vm_* tools for a VM, with what the guest can build. To build, test or drive a macOS app, open a macOS VM and work there, not on the host Mac the user is using.",
+    "Open hostId + deviceId or virtualMachine from device_list here. Boots if needed. Returns pinned agent-device or VM controls. Build, test and drive macOS apps in a VM to keep the host free.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
   dependencies: [
     ...dependencies,
+    Resources.OrchestratorResources,
     FileSystem.FileSystem,
     Path.Path,
     ServerConfig.ServerConfig,
@@ -80,12 +99,11 @@ const DeviceOpenTool = Tool.make("device_open", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
-  description:
-    "Get a PNG of an open device's or VM's screen. For taps and text, use the `agent-device` CLI or `vm_control`.",
+  description: "Capture an open device or VM as PNG. Interact via agent-device or vm_control.",
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,
-  dependencies,
+  dependencies: [...dependencies, Resources.OrchestratorResources],
 })
   .annotate(Tool.Title, "Screenshot device")
   .annotate(Tool.Readonly, true)
@@ -96,11 +114,11 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
 
 const DeviceCloseTool = Tool.make("device_close", {
   description:
-    "Remove a device or VM from this thread's Device panel. `shutdown=true` also turns it off. A VM is suspended for every thread that has it open, so use it only when no other thread does.",
+    "Close here. shutdown=true stops devices or suspends unshared VMs. For 24h cleanup, finish jobs and name the temporary virtualMachine with shutdown=true.",
   parameters: DeviceToolCloseInput,
   success: Schema.Record(Schema.String, Schema.Never),
   failure: DeviceToolFailure,
-  dependencies,
+  dependencies: [...dependencies, Resources.OrchestratorResources],
 })
   .annotate(Tool.Title, "Close device")
   .annotate(Tool.Readonly, false)

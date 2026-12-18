@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { runIosSimulator } from "./IosSimulator.ts";
 import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
@@ -159,5 +160,33 @@ describe("readDeviceDetail", () => {
       });
       expect(detail.foregroundApp).toEqual({ id: "com.example.app" });
     }),
+  );
+});
+
+describe("iOS simulator management", () => {
+  it.effect.each(["Booted", "Booting", "Shutting Down", "Shutdown"])(
+    "rechecks %s state before deleting a simulator",
+    (state) =>
+      Effect.gen(function* () {
+        const deviceId = "F4BDB680-751F-47A7-9B4C-7119A37E1C88";
+        const { ready, calls } = makeReady(() => ({
+          stdout: JSON.stringify({
+            runtimes: [],
+            devices: {
+              "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+                { udid: deviceId, isAvailable: true, state },
+              ],
+            },
+          }),
+        }));
+        const result = yield* Effect.exit(
+          runIosSimulator(ready.run, { hostId: "local", type: "delete", deviceId }),
+        );
+        expect(calls.map((call) => call.args)).toEqual([
+          ["simctl", "list", "--json"],
+          ...(state === "Shutdown" ? [["simctl", "delete", deviceId]] : []),
+        ]);
+        expect(result._tag).toBe(state === "Shutdown" ? "Success" : "Failure");
+      }),
   );
 });

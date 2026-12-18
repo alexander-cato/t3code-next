@@ -65,6 +65,14 @@ function canOpenThreadInPanel(
   return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
 }
 
+export function subagentOpenIntent(intent: SideThreadOpenIntent): SideThreadOpenIntent {
+  return intent === "primary" &&
+    typeof window !== "undefined" &&
+    window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+    ? "main"
+    : intent;
+}
+
 /**
  * Opens a side chat or subagent where the click asked: as a tab beside `panelRef`, the thread the
  * click happened in, or on the main screen through `navigate`. Returns where it went.
@@ -73,18 +81,15 @@ export function openSideThread(input: {
   readonly threadRef: ScopedThreadRef;
   readonly panelRef: ScopedThreadRef | null;
   readonly intent: SideThreadOpenIntent;
+  readonly sideChat?: boolean;
   /** Links keep their native navigation when the main view wins. */
   readonly navigate?: (threadRef: ScopedThreadRef) => void;
 }): SideThreadOpenTarget {
   const { threadRef, panelRef } = input;
   const target = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
-    intent: input.intent,
-    panelAvailable:
-      canOpenThreadInPanel(threadRef, panelRef) &&
-      (input.intent !== "primary" ||
-        typeof window === "undefined" ||
-        !window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches),
+    intent: input.sideChat ? input.intent : subagentOpenIntent(input.intent),
+    panelAvailable: canOpenThreadInPanel(threadRef, panelRef),
   });
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
@@ -124,10 +129,11 @@ export function openLinkedThreadRead(input: {
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);
-    return;
+    return place;
   }
   void input.navigate({
     to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
     params: linkedThreadRouteParams(target),
   });
+  return place;
 }

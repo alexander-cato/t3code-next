@@ -357,7 +357,7 @@ export function SettingInheritance({
           <PopoverTrigger
             render={
               <Button
-                size="icon-micro"
+                size="icon-xs"
                 variant="ghost-muted"
                 aria-label={gt`${{ overrideSummary }}. Show where this value comes from`}
               />
@@ -368,7 +368,6 @@ export function SettingInheritance({
       >
         <LayersIcon
           className={cn(
-            "size-3",
             state === "overridden" && "text-primary",
             state === "mixed" && "text-warning",
           )}

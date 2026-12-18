@@ -1,4 +1,6 @@
 import {
+  type DeliveryStage,
+  type OrchestratorTask,
   isWellKnownTaskStageKey,
   type TaskStage,
   type ThreadPullRequestLink,
@@ -52,6 +54,13 @@ export interface TaskStagePosition {
   readonly reportableStages: ReadonlyArray<TaskStage>;
 }
 
+export function pullRequestProgress(links: ReadonlyArray<ThreadPullRequestLink>) {
+  const open = links.some(
+    (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",
+  );
+  return { open, merged: !open && links.some((link) => link.snapshot?.state === "merged") };
+}
+
 /**
  * Facts set the floor: an open pull request is in review, a merged one or a settled chat is done,
  * and work that never started is queued. A report moves a task past that floor, never below it.
@@ -60,11 +69,7 @@ export function taskStagePosition(
   facts: TaskStageFacts,
   stages: ReadonlyArray<TaskStage>,
 ): TaskStagePosition | null {
-  const links = visibleThreadPullRequests(facts.pullRequests ?? []);
-  const open = links.some(
-    (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",
-  );
-  const merged = !open && links.some((link) => link.snapshot?.state === "merged");
+  const { open, merged } = pullRequestProgress(visibleThreadPullRequests(facts.pullRequests ?? []));
   const floor: WellKnownTaskStageKey = open
     ? "review"
     : merged || facts.settled
@@ -90,5 +95,56 @@ export function taskStagePosition(
     reportableStages: stages
       .slice(floorIndex, end)
       .filter((candidate) => candidate.hidden !== true),
+  };
+}
+
+export const assignmentPullRequestId = (link: ThreadPullRequestLink) =>
+  `${link.host}/${link.repository}#${link.number}`;
+
+/** Links kept for watching someone else's work do not prove delivery of this task. */
+export function taskPullRequests(
+  chat: {
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+    readonly branch: string | null;
+  },
+  task?: OrchestratorTask,
+) {
+  const previous = task?.priorDelivery && new Set(task.priorDelivery.links);
+  return visibleThreadPullRequests(chat.pullRequests ?? []).filter(
+    (link) =>
+      !previous?.has(assignmentPullRequestId(link)) &&
+      (link.source === "created" ||
+        link.source === "manual" ||
+        (chat.branch !== null && link.snapshot?.headBranch === chat.branch)),
+  );
+}
+
+export function assignmentStage(stage: string | null | undefined, task?: OrchestratorTask) {
+  return stage === task?.priorDelivery?.stage ? undefined : stage;
+}
+
+export function deliveryFacts(
+  task: OrchestratorTask,
+  chat?: {
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+    readonly branch: string | null;
+    readonly stage?: string | null | undefined;
+  },
+) {
+  const links = chat ? taskPullRequests(chat, task) : [];
+  const { merged } = pullRequestProgress(links);
+  const reached = new Set<DeliveryStage>(task.evidence.map((proof) => proof.stage));
+  if (links.length > 0 && !merged) reached.delete("merged");
+  if (merged) reached.add("merged");
+  const reported = assignmentStage(chat?.stage, task);
+  if (reported === "released") reached.add("released");
+  if (reported === "done" || reached.size > 0) reached.add("implemented");
+  const stage = (
+    ["confirmed", "installed", "released", "merged", "verified", "implemented"] as const
+  ).find((candidate) => reached.has(candidate));
+  return {
+    stage,
+    complete: reached.has(task.outcome) && !task.dependsOn?.length,
+    merged: reached.has("merged"),
   };
 }

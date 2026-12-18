@@ -256,6 +256,7 @@ function schedulerFixture() {
     runs.push({
       id,
       run_number: id,
+      head_sha: sha,
       run_attempt: 2,
       path: WORKFLOW,
       head_branch: "main",

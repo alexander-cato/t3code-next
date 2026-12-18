@@ -1831,9 +1831,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
               },
-              ...(scopeUnit === undefined
-                ? {}
-                : { onProcessSpawn: (pid) => runSync(agentScope.hold(scopeUnit, pid)) }),
+              onProcessSpawn: (pid) => runSync(agentScope.hold(scopeUnit, pid)),
             },
             options.createHost,
           ).pipe(

@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import {
   VIRTUAL_MACHINE_RETENTION_DAYS,
+  TEMPORARY_VM_HOURS,
+  VirtualMachineError,
   VirtualMachineName,
   type EnvironmentId,
   type ScopedThreadRef,
@@ -10,6 +12,7 @@ import {
   type VirtualMachineInventoryTarget,
   type VirtualMachinePolicyInput,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import {
   ArrowUpRight,
@@ -70,9 +73,15 @@ import { isRunningVirtualMachine } from "./VirtualMachineDeviceView";
 import { requestVirtualMachineOpen } from "./virtualMachinePanelSession";
 
 const isValidName = Schema.is(VirtualMachineName);
+const isVirtualMachineError = Schema.is(VirtualMachineError);
 type CreateMode = "fresh" | "template" | "clone";
 type CreateSource = NonNullable<VirtualMachineProvisionInput["source"]>;
-type CreateDraft = { readonly mode: CreateMode; readonly source: CreateSource | null };
+type CreateDraft = {
+  readonly mode: CreateMode;
+  readonly source: CreateSource | null;
+  readonly keep?: boolean;
+  readonly reusable?: VirtualMachineError["reusable"];
+};
 const freshDraft: CreateDraft = { mode: "fresh", source: null };
 type InventoryAction = VirtualMachineInventoryTarget & {
   readonly action: "delete" | VirtualMachinePolicyInput["policy"];
@@ -129,7 +138,11 @@ function VmDetails(props: {
         </span>
       )}
       {cleanup && (
-        <span className="text-xs text-muted-foreground">{gt`Temporary · Cleanup after ${{ time: cleanup }} when shut down`}</span>
+        <span className="text-xs text-muted-foreground">
+          {origin === "managed"
+            ? gt`Temporary · Cleanup after ${{ time: cleanup }} when released`
+            : gt`Temporary · Cleanup after ${{ time: cleanup }} when shut down`}
+        </span>
       )}
     </>
   );
@@ -376,12 +389,16 @@ export function VirtualMachineDeviceSection(props: {
     if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause));
     return result._tag === "Success";
   };
-  const openMachine = (machineName: string) => {
-    requestVirtualMachineOpen(threadRef, machineName);
+  const openMachine = (machineName: string, reuseIdentity?: string) => {
+    requestVirtualMachineOpen(threadRef, machineName, reuseIdentity);
     useRightPanelStore.getState().openVirtualMachine(threadRef, machineName);
   };
-  const suspendMachine = async (machineName: string) => {
-    if (await run(machineName, () => stop({ environmentId, input: { name: machineName } })))
+  const suspendMachine = async (machineName: string, identity?: string) => {
+    const input = {
+      name: machineName,
+      ...(identity ? { release: { threadId: threadRef.threadId, identity } } : {}),
+    };
+    if (await run(machineName, () => stop({ environmentId, input })))
       useRightPanelStore.getState().releaseVirtualMachineTabs(environmentId, machineName);
   };
   const deleteMachine = async (machineName: string) => {
@@ -416,21 +433,39 @@ export function VirtualMachineDeviceSection(props: {
     (entry) => entry.name === draft.source?.name && entry.identity === draft.source?.identity,
   );
   const sourceUnavailable = draft.mode !== "fresh" && !selectedSource;
-  const createMachine = async () => {
+  const reusable =
+    draft.reusable &&
+    inventory.get(draft.reusable.name)?.identity === draft.reusable.identity &&
+    state.policies?.some(
+      (entry) => entry.identity === draft.reusable?.identity && entry.policy === "temporary",
+    )
+      ? draft.reusable
+      : undefined;
+  const createMachine = async (clean = false) => {
     if (!isValidName(name) || nameError || sourceUnavailable || !canOperate || busy !== null)
       return;
     const input: VirtualMachineProvisionInput = {
       name,
       cpu: 4,
       memoryGb: 8,
-      ...(draft.source ? { source: draft.source } : {}),
+      ...(draft.source ? { source: draft.source, threadId: threadRef.threadId } : {}),
+      ...(draft.keep ? { mode: "keep" } : clean ? { mode: "clean" } : {}),
     };
-    if (await run(name, () => create({ environmentId, input }))) {
-      setAttemptedSources((current) => ({ ...current, [name]: draft }));
-      setCreating(false);
-      setName("");
-      setDraft(freshDraft);
+    setBusy(name);
+    setError(null);
+    const result = await create({ environmentId, input });
+    setBusy(null);
+    if (result._tag === "Failure") {
+      const failure = Cause.squash(result.cause);
+      if (isVirtualMachineError(failure) && failure.reusable) {
+        setDraft({ ...draft, reusable: failure.reusable });
+      } else setError(formatEnvironmentQueryError(result.cause));
+      return;
     }
+    setAttemptedSources((current) => ({ ...current, [name]: draft }));
+    setCreating(false);
+    setName("");
+    setDraft(freshDraft);
   };
   const beginClone = (source: CreateSource) => {
     setName("");
@@ -623,7 +658,11 @@ export function VirtualMachineDeviceSection(props: {
                         const previous = operation.input?.source;
                         setDraft(
                           previous
-                            ? { mode: previous.kind, source: previous }
+                            ? {
+                                mode: previous.kind,
+                                source: previous,
+                                keep: operation.input?.mode === "keep",
+                              }
                             : (attemptedSources[operation.name] ??
                                 (operation.input?.from
                                   ? { mode: "clone", source: null }
@@ -660,6 +699,16 @@ export function VirtualMachineDeviceSection(props: {
           })}
           {machines.map((machine) => {
             const running = isRunningVirtualMachine(machine);
+            const details = inventory.get(machine.name);
+            const releaseIdentity =
+              running &&
+              details?.cleanupAfter !== undefined &&
+              state.sessions.some(
+                (session) =>
+                  session.name === machine.name && session.threadId === threadRef.threadId,
+              )
+                ? details.identity
+                : undefined;
             return (
               <div key={machine.name} className="flex items-center gap-3 px-3 py-3">
                 <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
@@ -747,10 +796,15 @@ export function VirtualMachineDeviceSection(props: {
                     <MoreHorizontal />
                   </MenuTrigger>
                   <MenuPopup align="end">
-                    <VmInventoryActions
-                      details={inventory.get(machine.name)}
-                      {...inventoryActions}
-                    />
+                    {releaseIdentity && (
+                      <MenuItem
+                        disabled={!canOperate || busy !== null}
+                        onClick={() => void suspendMachine(machine.name, releaseIdentity)}
+                      >
+                        <Timer /> <T>Release for cleanup</T>
+                      </MenuItem>
+                    )}
+                    <VmInventoryActions details={details} {...inventoryActions} />
                     <MenuItem
                       disabled={
                         !canOperate ||
@@ -987,6 +1041,7 @@ export function VirtualMachineDeviceSection(props: {
                       if (choice?.identity && draft.mode !== "fresh") {
                         setDraft({
                           mode: draft.mode,
+                          keep: draft.keep ?? false,
                           source: {
                             name: choice.name,
                             identity: choice.identity,
@@ -1049,6 +1104,39 @@ export function VirtualMachineDeviceSection(props: {
                     </>
                   )}
                 </div>
+                {draft.mode !== "fresh" && (
+                  <div className="space-y-1">
+                    <Label>
+                      <T>Keep VM</T>
+                      <Switch
+                        checked={draft.keep ?? false}
+                        onCheckedChange={(keep) =>
+                          setDraft({ mode: draft.mode, source: draft.source, keep })
+                        }
+                      />
+                    </Label>
+                    {!draft.keep && (
+                      <p className="text-xs text-muted-foreground">
+                        {gt`CCode deletes unused or released copies after ${{ hours: TEMPORARY_VM_HOURS }} hours. Choose Keep VM to save your files.`}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {reusable && !sourceUnavailable && (
+                  <div className="space-y-2 text-sm" role="status">
+                    <p>{gt`Reuse ${{ name: reusable.name }} with its previous files and settings? Create a clean copy for isolation or first-run tests.`}</p>
+                    <Button
+                      type="button"
+                      disabled={!canOperate || busy !== null}
+                      onClick={() => {
+                        setCreating(false);
+                        openMachine(reusable.name, reusable.reuseIdentity);
+                      }}
+                    >
+                      <Play /> <T>Reuse VM</T>
+                    </Button>
+                  </div>
+                )}
                 {sourceUnavailable && draft.source && (
                   <p role="alert" className="text-xs text-destructive">
                     <T>
@@ -1069,7 +1157,9 @@ export function VirtualMachineDeviceSection(props: {
                 <T>Cancel</T>
               </Button>
               <Button
-                type="submit"
+                type={reusable ? "button" : "submit"}
+                variant={reusable ? "outline" : "default"}
+                onClick={reusable ? () => void createMachine(true) : undefined}
                 disabled={
                   busy !== null ||
                   !canOperate ||
@@ -1079,7 +1169,13 @@ export function VirtualMachineDeviceSection(props: {
                 }
               >
                 {busy === name && <Spinner size="xs" />}
-                {draft.mode === "clone" ? <T>Clone VM</T> : <T>Create VM</T>}
+                {reusable ? (
+                  <T>Create clean copy</T>
+                ) : draft.mode === "clone" ? (
+                  <T>Clone VM</T>
+                ) : (
+                  <T>Create VM</T>
+                )}
               </Button>
             </WizardFooter>
           </form>
