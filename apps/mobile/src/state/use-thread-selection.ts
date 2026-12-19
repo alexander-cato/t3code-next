@@ -252,6 +252,19 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
     selectedThread,
     /** Whether the shell rows hold the thread; `selectedThread` can also come from its detail. */
     selectedThreadListed: selectedThreadShell !== null,
+    hasPendingCreation(ref: ScopedProjectRef & ScopedThreadRef) {
+      const key = scopedThreadKey(ref.environmentId, ref.threadId);
+      const queued = queuedMessagesByThreadKey[key];
+      const outcome = creationOutcome[key];
+      const message =
+        queued?.find((item) => item.creation !== undefined) ??
+        (outcome?.kind === "delivered" ? outcome.message : undefined);
+      return (
+        message?.environmentId === ref.environmentId &&
+        message.threadId === ref.threadId &&
+        message.creation?.projectId === ref.projectId
+      );
+    },
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedThreadProject,

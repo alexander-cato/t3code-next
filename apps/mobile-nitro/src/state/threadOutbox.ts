@@ -1,3 +1,9 @@
+import {
+  awaitingFirstRun,
+  type ProjectWorkCreation,
+} from "@t3tools/client-runtime/orchestrator-presentation";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -12,6 +18,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  AuthOrchestrationReadScope,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -33,7 +40,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { uploadAttachmentsForSend } from "./composerAttachments.ts";
-import { environmentShell } from "./environments.ts";
+import { environmentCatalog, environmentShell, environmentSnapshotAtom } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
@@ -145,6 +152,76 @@ export const launchingChatsAtom = Atom.make((get) => {
       get(environmentReadyAtom(chat.environmentId)),
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
+
+// Acknowledgment may precede both the shell and its first run. Keep display metadata only.
+type SendingWork = ProjectWorkCreation & {
+  readonly receipt?: { readonly sequence: number | undefined; readonly expiresAt: number };
+};
+export const sendingWorkAtom = Atom.make<readonly SendingWork[]>([]).pipe(Atom.keepAlive);
+
+// A disconnected stream or an older server without a receipt sequence can never confirm absence.
+// Bound that fallback with one deadline for the whole pending set, independent of delivery retries.
+const RECEIPT_LIFETIME_MS = 15 * 60_000;
+const retiredWorkAtom = Atom.make((get) => {
+  const pending = get(sendingWorkAtom);
+  if (!pending.length) return [];
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const enabled = new Set(enabledEnvironmentIds(catalog));
+  const now = Date.now();
+  let nextDeadline = Infinity;
+  const retired = pending.filter((item) => {
+    const { environmentId, receipt } = item;
+    const readable =
+      (!catalog.isReady || enabled.has(environmentId)) &&
+      !sessionDeniesScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthOrchestrationReadScope,
+      );
+    if (!receipt) return !readable;
+    if (receipt.expiresAt <= now) return true;
+    const snapshot = readable ? get(environmentSnapshotAtom(environmentId)) : null;
+    const live = snapshot && get(environmentShell.statusAtom(environmentId)) === "live";
+    if (
+      !awaitingFirstRun(
+        item,
+        readable ? environmentId : null,
+        snapshot,
+        live ? receipt.sequence : undefined,
+      )
+    )
+      return true;
+    nextDeadline = Math.min(nextDeadline, receipt.expiresAt);
+    return false;
+  });
+  if (Number.isFinite(nextDeadline)) {
+    const timer = setTimeout(() => get.refreshSelf(), nextDeadline - now);
+    get.addFinalizer(() => clearTimeout(timer));
+  }
+  return retired;
+});
+
+function showSendingWork(chat: QueuedNewChat) {
+  const { environmentId, threadId, projectId, title, createdAt } = chat;
+  const active: SendingWork = {
+    environmentId,
+    threadId,
+    projectId,
+    title,
+    createdAt,
+    phase: "sending",
+  };
+  appAtomRegistry.set(sendingWorkAtom, [...appAtomRegistry.get(sendingWorkAtom), active]);
+  return (receipt: SendingWork["receipt"]) => {
+    const current = appAtomRegistry.get(sendingWorkAtom);
+    if (!current.includes(active)) return;
+    appAtomRegistry.set(
+      sendingWorkAtom,
+      current.flatMap((item) =>
+        item !== active ? [item] : receipt ? [{ ...active, receipt }] : [],
+      ),
+    );
+  };
+}
 
 export type PendingTask = QueuedNewChat & { readonly key: string };
 
@@ -312,11 +389,14 @@ function fail(chat: QueuedNewChat, message: string) {
  */
 async function deliver(chat: QueuedNewChat) {
   inFlight.add(chat.messageId);
+  const finishSending = showSendingWork(chat);
+  let receipt: SendingWork["receipt"];
   try {
     const delivered = appAtomRegistry
       .get(environmentThreadShells.threadShellsAtom)
       .some((shell) => shell.environmentId === chat.environmentId && shell.id === chat.threadId);
     if (delivered) {
+      receipt = { sequence: undefined, expiresAt: Date.now() + RECEIPT_LIFETIME_MS };
       await finish(chat);
       return;
     }
@@ -380,12 +460,14 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
+      receipt = { sequence: result.value.sequence, expiresAt: Date.now() + RECEIPT_LIFETIME_MS };
       await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
   } finally {
     inFlight.delete(chat.messageId);
+    finishSending(receipt);
   }
 }
 
@@ -470,6 +552,14 @@ export function startThreadOutbox(): Promise<boolean> {
           const restored = chats.filter((chat) => !ids.has(chat.messageId));
           if (restored.length > 0) publishOutbox([...outbox, ...restored]);
         }
+        appAtomRegistry.subscribe(retiredWorkAtom, (retired) => {
+          if (!retired.length) return;
+          const current = appAtomRegistry.get(sendingWorkAtom);
+          appAtomRegistry.set(
+            sendingWorkAtom,
+            current.filter((entry) => !retired.includes(entry)),
+          );
+        });
         appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
         return true;
       },
