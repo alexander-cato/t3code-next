@@ -9,12 +9,12 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
-import { messageReadTarget } from "@t3tools/client-runtime/state/thread-visits";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
+  messageActivityLabel,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -32,6 +32,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  type ThreadFeedReadTarget,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
@@ -93,6 +94,7 @@ import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -106,6 +108,11 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
+import {
+  MessageActivityHeader,
+  SenderActivityHeader,
+  TaskActivityHeader,
+} from "./MessageActivityHeader.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
@@ -179,6 +186,7 @@ export interface TimelineRow {
   readonly dimmed?: boolean;
   readonly startsUnread?: boolean;
   readonly unread?: boolean;
+  readonly readTarget?: ThreadFeedReadTarget | undefined;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -317,7 +325,7 @@ const USER_OUTER_LAYOUT = {
   alignItems: "flex-end",
   gap: 6,
 } as const;
-const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
+const ACTIVITY_LAYOUT = { paddingLeft: 16, paddingRight: 16, gap: 4 } as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
   paddingLeft: 14,
@@ -522,6 +530,8 @@ function UserMessageBubbleContent(props: {
   readonly markdown: string | null;
   readonly text: string;
   readonly shown: string;
+  readonly foreground?: string;
+  readonly markdownVariant?: "userBubble" | "activity";
   readonly quotes: ReadonlyArray<{
     readonly record: ReviewCommentContextRecord;
     readonly start: number;
@@ -529,6 +539,7 @@ function UserMessageBubbleContent(props: {
 }) {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
+  const foreground = props.foreground ?? theme.userBubbleForeground;
   const bubbleImages = props.bubbleAttachments.filter(isImageAttachment);
   return (
     <>
@@ -550,15 +561,15 @@ function UserMessageBubbleContent(props: {
                 paddingBottom: 4,
               }}
               style={{
-                background: `${theme.userBubbleForeground}20`,
+                background: `${foreground}20`,
                 cornerRadius: 10,
               }}
             >
-              <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
+              <Icon name="text.bubble" size={11} color={foreground} />
               <Text
                 fontSize={12}
                 fontWeight="medium"
-                color={theme.userBubbleForeground}
+                color={foreground}
                 numberOfLines={1}
                 ellipsizeMode="tail"
                 iosRenderer="label"
@@ -587,7 +598,7 @@ function UserMessageBubbleContent(props: {
                   }
             }
             cornerRadius={14}
-            background={`${theme.userBubbleForeground}26`}
+            background={`${foreground}26`}
           />
         ) : (
           <AttachmentFileCard
@@ -603,10 +614,10 @@ function UserMessageBubbleContent(props: {
           threadRef={props.threadRef}
           workspaceRoot={workspaceRoot}
           text={props.markdown}
-          variant="userBubble"
+          variant={props.markdownVariant ?? "userBubble"}
         />
       ) : props.text.length > 0 ? (
-        <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground} numberOfLines={0}>
+        <Text fontSize={16} lineHeight={22} color={foreground} numberOfLines={0}>
           {props.shown}
         </Text>
       ) : null}
@@ -736,11 +747,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
+  readonly expanded: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, toggleRow } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -759,6 +771,14 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
+  const label = messageActivityLabel(presentation.attribution);
+  const sender =
+    message.linkedSender ??
+    (message.senderThreadId
+      ? { environmentId: threadRef.environmentId, threadId: message.senderThreadId }
+      : null);
+  const foreground = label ? theme.foreground : theme.userBubbleForeground;
+  const showBody = !label || props.expanded;
   const body = splitUserMessageFileQuotes(
     withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
     message.context?.records,
@@ -772,11 +792,10 @@ const UserMessage = memo(function UserMessage(props: {
   const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
-  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
+  const markdown = showBody && text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
   // apps/mobile: media stands above the bubble, and a message of only files is file cards.
-  const standaloneMedia =
-    presentation.attribution !== "agent" && presentation.attribution !== "guest";
+  const standaloneMedia = presentation.attribution === null;
   const media = standaloneMedia ? attachments.filter(isMediaAttachment) : [];
   const fileCards = standaloneMedia
     ? resolveUserMessageFileCards({
@@ -800,6 +819,14 @@ const UserMessage = memo(function UserMessage(props: {
     body.quotes.length === 0 &&
     hasAttachments &&
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+  const activity = label
+    ? {
+        label: message.linkedSender?.title.trim() || m(label),
+        summary: text.split(/\r?\n/, 1)[0] || attachments[0]?.name || "",
+        expanded: props.expanded,
+        onToggle: () => toggleRow(automationRowId(message.id)),
+      }
+    : null;
   return (
     <View>
       {modelSwitch ? (
@@ -808,25 +835,31 @@ const UserMessage = memo(function UserMessage(props: {
           modelSwitch={modelSwitch}
         />
       ) : null}
-      <View layout={USER_OUTER_LAYOUT}>
+      <View layout={label ? ACTIVITY_LAYOUT : USER_OUTER_LAYOUT}>
         {isOrchestratorThreadId(threadRef.threadId) &&
         message.createdBy === "user" &&
-        !message.scheduledTaskId &&
+        !label &&
         (message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer") &&
         message.projectedItem?.item.status === "pending" ? (
-          <Text fontSize={11} color={theme.muted} layout={USER_ATTRIBUTION_LAYOUT}>
+          <Text fontSize={11} color={theme.muted}>
             {m(msg("Waiting to be read"))}
           </Text>
         ) : null}
-        {presentation.attribution === "t3code" ? (
-          <Text
-            fontSize={11}
-            fontWeight="medium"
-            color={theme.muted}
-            layout={USER_ATTRIBUTION_LAYOUT}
-          >
-            {m(msg("Sent by CCode"))}
-          </Text>
+        {activity ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {presentation.scheduledTaskId && message.visibility === "local" ? (
+              <TaskActivityHeader
+                {...activity}
+                taskId={presentation.scheduledTaskId}
+                environmentId={threadRef.environmentId}
+              />
+            ) : sender ? (
+              <SenderActivityHeader {...activity} target={sender} />
+            ) : (
+              <MessageActivityHeader {...activity} />
+            )}
+            {sender ? <ThreadReadLink target={sender} /> : null}
+          </View>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
@@ -847,11 +880,12 @@ const UserMessage = memo(function UserMessage(props: {
             download
           />
         ))}
-        {fileCards === null &&
+        {showBody &&
+        fileCards === null &&
         (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0) ? (
           <View
             layout={voiceOnly ? { gap: 8 } : USER_BUBBLE_LAYOUT}
-            style={voiceOnly ? undefined : styles.userBubble}
+            style={label || voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
             {props.entry.pendingFileLabel ? (
@@ -894,16 +928,20 @@ const UserMessage = memo(function UserMessage(props: {
               markdown={markdown}
               text={text}
               shown={shown}
+              foreground={foreground}
+              markdownVariant={label ? "activity" : "userBubble"}
               quotes={body.quotes}
             />
           </View>
         ) : null}
-        <View layout={USER_META_LAYOUT}>
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
-          </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
-        </View>
+        {showBody ? (
+          <View layout={USER_META_LAYOUT}>
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {formatMessageTime(message.createdAt)}
+            </Text>
+            {text.length > 0 ? <CopyButton text={shown} /> : null}
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -1532,13 +1570,19 @@ function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   const theme = useTheme();
   const { threadRef } = useActions();
   const openLink = useThreadLinkPress(threadRef);
+  const m = useMessages();
+  const title = m(msg("Open thread"));
+  const open = () => openLink(hostedThreadLink(props.target));
   return (
-    <Pressable
-      onPress={() => openLink(hostedThreadLink(props.target))}
-      layout={THREAD_READ_LINK_LAYOUT}
-    >
+    <View layout={THREAD_READ_LINK_LAYOUT}>
       <Icon name="arrow.up.right" size={12} color={theme.iconSubtle} />
-    </Pressable>
+      <MenuOverlay
+        accessibilityTitle={title}
+        items={[{ id: "open", title, group: "", on: false }]}
+        onPress={open}
+        onSelect={open}
+      />
+    </View>
   );
 }
 
@@ -1588,7 +1632,9 @@ const WorkRow = memo(function WorkRow(props: {
           ?.title.trim() || readTarget.title;
   // A finished agent's notice opens that agent's thread instead of expanding.
   const notifiedThreadId =
-    item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+    item.type === "notification"
+      ? (item.sourceQuestion?.threadId ?? notificationChildThreadId(item.source))
+      : undefined;
   const answer = workEntry.questionAnswer;
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
@@ -2033,10 +2079,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
   const m = useMessages();
   const { registerReadCell, markMessageUnread } = useActions();
   const { entry } = props.row;
-  const target =
-    entry.type === "message"
-      ? messageReadTarget(entry.message.projectedItem, entry.createdAt)
-      : undefined;
+  const target = props.row.readTarget;
   const attach = useCallback(
     (view: NativeView | null) => {
       registerReadCell(entry.id, view);
@@ -2065,7 +2108,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
           tone="text"
           compact
           label={m(msg("Mark unread from here"))}
-          onPress={() => markMessageUnread(target.itemId)}
+          onPress={() => markMessageUnread(target.start.itemId)}
         />
       ) : null}
     </View>
@@ -2087,7 +2130,12 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           />
         );
       }
-      return <UserMessage entry={entry} />;
+      return (
+        <UserMessage
+          entry={entry}
+          expanded={props.row.expandedRowIds.includes(automationRowId(entry.message.id))}
+        />
+      );
     case "run-fold":
       return (
         <RunFold

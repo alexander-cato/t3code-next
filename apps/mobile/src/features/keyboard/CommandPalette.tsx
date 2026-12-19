@@ -110,6 +110,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
+  todos: "checklist",
   files: "doc.text",
   agents: "person.2",
   terminal: "terminal",
@@ -386,6 +387,13 @@ export function CommandPalette(props: {
         title: gt`Manage environments`,
         searchTerms: ["connections", "server", "remote"],
         run: () => openSettings(navigation, "SettingsEnvironments"),
+      },
+      {
+        key: "todos",
+        kind: "action",
+        title: gt`Your to-dos`,
+        searchTerms: ["todo", "backlog", "kanban", "reminders"],
+        run: () => openSettings(navigation, "SettingsTodos"),
       },
       {
         key: "scheduledTasks",

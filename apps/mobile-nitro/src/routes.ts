@@ -13,6 +13,7 @@ import type {
   SourceControlProviderKind,
   ThreadId,
   ThreadGroup,
+  TodoId,
   TurnItemId,
 } from "@t3tools/contracts";
 
@@ -347,6 +348,11 @@ export type SettingsRoutes = {
     readonly environmentId: EnvironmentId;
     readonly tracker: string;
     readonly accountId?: string;
+  };
+  Todos: undefined;
+  /** One of the user's to-dos, or a new one when `todo` is null. */
+  Todo: {
+    readonly todo: { readonly environmentId: EnvironmentId; readonly id: TodoId } | null;
   };
   ScheduledTasks: undefined;
   HomeWidgets: undefined;

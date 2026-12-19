@@ -1,4 +1,5 @@
 import { orchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
+import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -30,6 +31,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  type ComposerContextId,
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -66,7 +68,6 @@ import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import {
   memo,
-  type RefObject,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -115,6 +116,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  draftLoaders,
   deferFailedDraft,
   failedDraftsAtom,
   type FailedDraft,
@@ -531,14 +533,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Dictation can outlive the composer that started it and finish in a reopened thread.
-const draftLoaders = new Map<
-  string,
-  {
-    readonly replace: (text: string, start?: number, end?: number) => void;
-    readonly selection: RefObject<Selection | null>;
-    readonly editor: RefObject<ComposerEditorHandle | null>;
-  }
->();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -584,6 +578,12 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
   if (assistantCitationDraftWithinLimit(next)) setComposerDraftText(key, next);
 }
+
+// A resolved approval can disappear from the projection before its reply reaches the sender.
+// Keep its comments with the pending message even if a side chat starts in that window.
+const pendingApprovalComments = Atom.family((_key: string) =>
+  Atom.make<ReadonlySet<ComposerContextId> | null>(null).pipe(Atom.keepAlive),
+);
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
@@ -1031,10 +1031,6 @@ export const Composer = memo(function Composer(props: {
     !savingEdit &&
     !uploading &&
     !handingOff;
-  const canSend = hasContent && sendOpen && !dictating;
-  // Send stops the microphone. Check the draft again once the recording or transcript lands.
-  const canSendDictation =
-    sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
@@ -1047,7 +1043,20 @@ export const Composer = memo(function Composer(props: {
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
-  const lead = useAtomValue(environmentThreadDetails.orchestratorThreadAtom(props.threadRef));
+  const lead = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
+  const pendingApprovalSend = pendingApprovalComments(composerKey);
+  const sendingApproval = useAtomValue(pendingApprovalSend) !== null;
+  const isThreadDraft =
+    props.run !== undefined && props.onSend === undefined && queuedEdit === null;
+  const leadRedirect = lead != null && isThreadDraft && redirectsApproval;
+  const feedbackOnly = leadRedirect && props.run?.approvals[0]?.supportsFeedback === true;
+  const needsFeedback = feedbackOnly && draft.trim() === "";
+  const sendsToThread = isThreadDraft && !draftRunsLocally;
+  const sendAvailable = sendOpen && !(sendsToThread && sendingApproval);
+  const canSend = hasContent && sendAvailable && !dictating && !needsFeedback;
+  // Send stops the microphone. Check the draft again once the recording or transcript lands.
+  const canSendDictation =
+    sendAvailable && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const presentation = resolveComposerSendPresentation(
     {
       leadAction: orchestratorFollowUp(
@@ -1056,6 +1065,7 @@ export const Composer = memo(function Composer(props: {
           selection: picks.selection,
           hasAttachments: attachments.length > 0,
           redirectsApproval,
+          approvals: props.run?.approvals ?? [],
         },
         m,
       ),
@@ -1087,26 +1097,22 @@ export const Composer = memo(function Composer(props: {
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
-  const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend || !attachmentsCurrent()) return;
+  const submitDraft = async (
+    followUp: ActiveTurnComposerAction | undefined,
+    sendingReviewCommentIds: ReadonlySet<ComposerContextId>,
+  ) => {
+    const typed = draftRef.current;
+    if (isThreadDraft && draftRunsLocally && typed !== draft) return;
+    if (leadRedirect && (typed !== draft || readComposerDraft(draftKey).text !== typed)) return;
+    const text = trimMessageText(typed);
+    if (feedbackOnly && !text.trim()) return;
     setError(null);
     const sending = attachments;
     const draftAtSend = readComposerDraft(draftKey);
-    const typed = draftRef.current;
-    const text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
-    const sendingReviewCommentIds = new Set(
-      appAtomRegistry
-        .get(pendingReviewCommentsAtom(props.threadRef))
-        .map((comment) => comment.record.contextId),
-    );
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
-    const threadCommand =
-      props.run !== undefined &&
-      props.onSend === undefined &&
-      queuedEdit === null &&
-      approvals.length === 0;
+    const threadCommand = isThreadDraft && approvals.length === 0;
     if (queuedEdit !== null && parseSideChatCommand(text)) {
       void showAlert(
         "Queued message not updated",
@@ -1187,13 +1193,22 @@ export const Composer = memo(function Composer(props: {
       });
       return;
     }
+    // A command with context records can fall through to ordinary delivery.
+    if (
+      isThreadDraft &&
+      draftRunsLocally &&
+      !sideChat &&
+      appAtomRegistry.get(pendingApprovalSend) !== null
+    )
+      return;
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
       // The queue can switch edits or reopen the same message while its attachment uploads.
-      if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+      if (props.run && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+      if (leadRedirect && !attachmentsCurrent()) return;
       if (uploaded._tag === "Failed") {
         setError(uploaded.message);
         return;
@@ -1350,6 +1365,26 @@ export const Composer = memo(function Composer(props: {
     settle(failure);
   };
 
+  const send = async (followUp?: ActiveTurnComposerAction) => {
+    if (!canSend || !attachmentsCurrent()) return;
+    if (props.run && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+    const pending = isThreadDraft ? appAtomRegistry.get(pendingApprovalSend) : null;
+    if (sendsToThread && pending !== null) return;
+    const ids = new Set(
+      appAtomRegistry
+        .get(pendingReviewCommentsAtom(props.threadRef))
+        .map((comment) => comment.record.contextId)
+        .filter((id) => !pending?.has(id)),
+    );
+    if (!leadRedirect || draftRunsLocally) return submitDraft(followUp, ids);
+    appAtomRegistry.set(pendingApprovalSend, ids);
+    try {
+      await submitDraft(followUp, ids);
+    } finally {
+      appAtomRegistry.set(pendingApprovalSend, null);
+    }
+  };
+
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
@@ -1374,12 +1409,22 @@ export const Composer = memo(function Composer(props: {
     setResuming(false);
   };
 
-  const placeholder = redirectsApproval
-    ? props.run?.approvals[0]?.supportsFeedback
-      ? m(msg("Send feedback to decline this request"))
-      : m(msg("Send a message to decline and redirect the agent"))
-    : (props.placeholder ?? m(msg("Ask anything")));
-  const message = error ?? attachmentBlock;
+  const firstApproval = props.run?.approvals[0];
+  const placeholder =
+    redirectsApproval &&
+    (!lead ||
+      (!operateDenied && queuedEdit === null && firstApproval?.responseCapability === "live"))
+      ? firstApproval?.supportsFeedback
+        ? m(msg("Send feedback to decline this request"))
+        : m(msg("Send a message to decline and redirect the agent"))
+      : (props.placeholder ?? m(msg("Ask anything")));
+  const message =
+    error ??
+    attachmentBlock ??
+    (!operateDenied && needsFeedback && hasContent
+      ? m(msg("Enter feedback text to decline this request."))
+      : null);
+  const unavailableTitle = leadRedirect && operateDenied ? m(msg("Sending unavailable")) : null;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
     compatibility?.message &&
@@ -1409,7 +1454,8 @@ export const Composer = memo(function Composer(props: {
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
-    if (!editable) return;
+    if (!editable || draftRef.current !== state.text) return;
+    const pastedDraftKey = draftKey;
     const range = { start: state.selectionStart, end: state.selectionEnd };
     const insert = () => {
       const insertion = replaceTextSelection({ value: state.text, selection: range, text });
@@ -1426,13 +1472,19 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     const existingAttachmentNames = keptAttachments.map(({ name }) => name);
+    const beforePaste = readComposerDraft(pastedDraftKey);
     if (
       await addPastedTextAttachment({
-        key: draftKey,
+        key: pastedDraftKey,
         environmentId,
         text,
         existingAttachmentNames,
       })
+    )
+      return;
+    if (
+      shownDraftKey.current !== pastedDraftKey ||
+      readComposerDraft(pastedDraftKey) !== beforePaste
     )
       return;
     if (!wouldExceedInputLimit) insert();
@@ -1749,7 +1801,7 @@ export const Composer = memo(function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               dictation.cancel();
-              endQueuedRunEdit(props.threadRef);
+              endQueuedRunEdit(props.threadRef, queuedEdit);
             }}
             layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >
@@ -1892,13 +1944,14 @@ export const Composer = memo(function Composer(props: {
                 editable={editable}
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
-                submitTitle={presentation.label}
+                submitTitle={unavailableTitle ?? presentation.label}
                 alternateSubmitTitle={
-                  presentation.alternate === null
+                  unavailableTitle ??
+                  (presentation.alternate === null
                     ? presentation.label
                     : presentation.alternate === "steer" && presentation.leadAction
                       ? presentation.leadAction.label
-                      : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
+                      : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate]))
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}

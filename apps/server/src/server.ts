@@ -23,6 +23,7 @@ import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts"
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostComputerUse from "./computerUse/HostComputerUse.ts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -276,6 +277,7 @@ import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementSer
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import * as SideChatExpiryService from "./orchestration-v2/SideChatExpiryService.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as Todos from "./todos/Todos.ts";
 import * as Designs from "./design/Designs.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
@@ -756,6 +758,11 @@ const layerThreadNotes = ThreadNotes.layerCleanup.pipe(
   Layer.provide(ProjectionStoreV2.layer),
 );
 
+const layerTodos = Todos.layerCleanup.pipe(
+  Layer.provideMerge(Todos.layer),
+  Layer.provide(ProjectStore.layer),
+);
+
 const layerSideChatExpiryWorker = SideChatExpiryService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
 );
@@ -826,6 +833,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   layerSideChatExpiryWorker,
   layerThreadNotes,
+  layerTodos,
   Designs.layer,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
@@ -1076,6 +1084,16 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
+  ),
+  Layer.unwrap(
+    Effect.map(HostProcess.Platform, (platform) =>
+      platform === "darwin"
+        ? HostComputerUse.layerRevocation.pipe(
+            Layer.provide(HostComputerUse.layer),
+            Layer.provide(ProjectionStoreV2.layer),
+          )
+        : Layer.empty,
+    ),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(

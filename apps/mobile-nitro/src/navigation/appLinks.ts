@@ -105,6 +105,7 @@ export type SettingsLinkScreen =
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
+        | "Todo"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
@@ -145,6 +146,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "source-control": { name: "ServerSettings", page: "source-control" },
   worktrees: { name: "ServerSettings", page: "worktrees" },
   maintenance: { name: "ServerSettings", page: "maintenance" },
+  todos: { name: "Todos" },
   "scheduled-tasks": { name: "ScheduledTasks" },
   "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },

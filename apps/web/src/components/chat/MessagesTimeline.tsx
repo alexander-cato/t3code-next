@@ -36,6 +36,10 @@ import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import {
+  messageActivityLabel,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
@@ -96,12 +100,14 @@ import {
   BotIcon,
   CircleAlertIcon,
   MessageSquareIcon,
+  MailIcon,
   MessagesSquareIcon,
   Minimize2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
@@ -2146,56 +2152,76 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const frame = requestAnimationFrame(landUnreadJump);
     return () => cancelAnimationFrame(frame);
   }, [pendingUnreadJump, listIdentityKey, readAnchorMissing, gapBeforeUnread]);
-  const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
-    <TimelineRowCtx value={sharedState}>
-      {gapControls(item.id)}
-      <div
-        className="messages-timeline-row-frame"
-        onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
-        onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
-      >
-        <div
-          ref={observeLaneWidth}
-          // An HTML preview can run wider than this lane, which stays the chat column's width.
-          className={cn(
-            "chat-content-lane group/read-message",
-            item.kind !== "html-render" && "overflow-x-clip",
-          )}
-          data-timeline-root="true"
+  const renderItem = ({ item }: { item: MessagesTimelineRow }) => {
+    const activity =
+      item.kind === "message" &&
+      item.message.role === "user" &&
+      messageActivityLabel(resolveUserMessagePresentation(item.message).attribution) !== null;
+    const unreadButton =
+      canOperateThread && readThreadRef && targets.has(item.id) ? (
+        <button
+          type="button"
+          className={
+            activity
+              ? "grid size-7 place-items-center rounded-md text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring group-hover/read-message:opacity-100 pointer-coarse:opacity-100"
+              : "flex min-h-7 w-fit items-center rounded-sm px-1 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 group-hover/read-message:opacity-100 pointer-coarse:opacity-100"
+          }
+          onClick={() => {
+            const target = targets.get(item.id);
+            if (target === undefined) return;
+            reader.reset();
+            void markUnread({
+              environmentId: readThreadRef.environmentId,
+              input: {
+                threadId: readThreadRef.threadId,
+                fromItemId: target.start.itemId,
+              },
+            });
+          }}
         >
-          {item.id === unreadEntry?.id ? (
-            <div className="mb-2 border-border border-b pb-1 font-medium text-muted-foreground text-xs">
-              <T>New since you last read</T>
-            </div>
-          ) : null}
-          <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
-          </AudioPreviewUnmountContext>
-          {canOperateThread && readThreadRef && targets.has(item.id) ? (
-            <button
-              type="button"
-              className="flex min-h-7 w-fit items-center rounded-sm px-1 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 group-hover/read-message:opacity-100 pointer-coarse:opacity-100"
-              onClick={() => {
-                const target = targets.get(item.id);
-                if (target === undefined) return;
-                reader.reset();
-                void markUnread({
-                  environmentId: readThreadRef.environmentId,
-                  input: {
-                    threadId: readThreadRef.threadId,
-                    fromItemId: target.start.itemId,
-                  },
-                });
-              }}
-            >
-              <T>Mark unread from here</T>
-            </button>
-          ) : null}
+          {activity ? <MailIcon aria-hidden className="size-3.5" /> : null}
+          <span className={activity ? "sr-only" : undefined}>
+            <T>Mark unread from here</T>
+          </span>
+        </button>
+      ) : null;
+    return (
+      <TimelineRowCtx value={sharedState}>
+        {gapControls(item.id)}
+        <div
+          className="messages-timeline-row-frame"
+          onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
+          onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
+        >
+          <div
+            ref={observeLaneWidth}
+            // An HTML preview can run wider than this lane, which stays the chat column's width.
+            className={cn(
+              "chat-content-lane group/read-message",
+              activity && "grid grid-cols-[minmax(0,1fr)_auto] items-start",
+              item.kind !== "html-render" && "overflow-x-clip",
+            )}
+            data-timeline-root="true"
+          >
+            {item.id === unreadEntry?.id ? (
+              <div className="col-span-full mb-2 border-border border-b pb-1 font-medium text-muted-foreground text-xs">
+                <T>New since you last read</T>
+              </div>
+            ) : null}
+            <AudioPreviewUnmountContext value={onAudioUnmount}>
+              <TimelineRowContent row={item} activity={activity} />
+            </AudioPreviewUnmountContext>
+            {activity && unreadButton ? (
+              <SharedTooltipTrigger render={unreadButton} label={<T>Mark unread from here</T>} />
+            ) : (
+              unreadButton
+            )}
+          </div>
         </div>
-      </div>
-    </TimelineRowCtx>
-  );
+      </TimelineRowCtx>
+    );
+  };
   const listExtraData = {
     identity: listIdentityKey,
     rowCount: rows.length,
@@ -2549,7 +2575,13 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  activity,
+}: {
+  row: TimelineRow;
+  activity: boolean;
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2567,7 +2599,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   return (
     <div
       className={cn(
-        isWorkLogRow || isWorkLogEvent
+        isWorkLogRow || isWorkLogEvent || activity
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"
             ? "pb-1.5"

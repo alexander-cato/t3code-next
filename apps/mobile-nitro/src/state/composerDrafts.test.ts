@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { type ComposerContextRecord, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -121,6 +121,25 @@ it("keeps an earlier failure separate even after the newer draft is sent", async
   await reopened.flushComposerDrafts();
   expect(reopened.composerDraftContext(key, first.text)).toEqual([record]);
   expect(JSON.parse(writeCacheFile.mock.lastCall?.[1] ?? "{}").failed?.[key]).toBeUndefined();
+});
+
+it("drops every deleted chip kind from the persistent draft while keeping live undo", async () => {
+  for (const [index, kind] of ["thread", "file", "future"].entries()) {
+    const key = `deleted-chip-${kind}`;
+    const record = {
+      version: 1,
+      kind,
+      contextId: `deleted-${kind}-${index}`,
+      label: "Mention",
+    } as ComposerContextRecord;
+    addComposerDraftRecord(key, record);
+    setComposerDraftText(key, formatComposerContextReference(record));
+    setComposerDraftText(key, "");
+
+    expect(readComposerDraft(key).records).toEqual([record]);
+    await flushComposerDrafts();
+    expect(writeCacheFile.mock.lastCall?.[1]).not.toContain(record.contextId);
+  }
 });
 
 it("keeps the follow-up typed while a failed send was pending", () => {

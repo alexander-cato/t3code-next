@@ -81,9 +81,15 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
+import { isComputerUseTool, namesComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import {
+  htmlRenderFromToolItem,
+  OPENCODE_CODE_MODE_TOOL_NAME,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -1323,6 +1329,14 @@ function withoutWebhookSigningSecret(toolInput: unknown): unknown {
 const COMMAND_PREFIX = "$ ";
 
 function turnItemText(item: OrchestrationV2TurnItem): string | null {
+  const text = turnItemTextContent(item);
+  if (item.type !== "dynamic_tool" && text !== null && namesComputerUseTool(text)) {
+    return WITHHELD;
+  }
+  return text;
+}
+
+function turnItemTextContent(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
@@ -1418,12 +1432,31 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
         : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
-    case "dynamic_tool":
+    case "dynamic_tool": {
+      // The reading thread can have a guest, who must not see what another thread typed or saw.
+      if (
+        isComputerUseTool(item.toolName) ||
+        item.toolName === OPENCODE_CODE_MODE_TOOL_NAME ||
+        namesComputerUseTool(jsonText([item.title, item.input, item.output]))
+      ) {
+        const htmlRender = htmlRenderFromToolItem(item);
+        const sentMessage = sentMessageFromToolItem(item);
+        const visibleOutput =
+          item.toolName === OPENCODE_CODE_MODE_TOOL_NAME &&
+          (htmlRender !== undefined || sentMessage !== undefined)
+            ? {
+                ...(htmlRender === undefined ? {} : { htmlRender }),
+                ...(sentMessage === undefined ? {} : { sentMessage }),
+              }
+            : WITHHELD;
+        return jsonText({ toolName: item.toolName, input: WITHHELD, output: visibleOutput });
+      }
       return jsonText({
         toolName: item.toolName,
         input: withoutWebhookSigningSecret(item.input),
         output: item.output,
       });
+    }
   }
 }
 

@@ -110,19 +110,21 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func chooseOption(title: String, options: [ChoiceOption]) throws -> any Promise<Double> {
     return .async { @MainActor in
-      guard let presenter = topViewController() else { return -1 }
+      guard let presenter = topViewController() else { return -2 }
       return await withCheckedContinuation { (continuation: CheckedContinuation<Double, Never>) in
+        let state = ChoiceContinuation(continuation)
         let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
         for (index, option) in options.enumerated() {
           let action = UIAlertAction(title: option.title, style: .default) { _ in
-            continuation.resume(returning: Double(index))
+            state.finish(Double(index))
           }
           action.setValue(option.selected, forKey: "checked")
           alert.addAction(action)
         }
         alert.addAction(UIAlertAction(title: Self.cancelTitle, style: .cancel) { _ in
-          continuation.resume(returning: -1)
+          state.finish(-1)
         })
+        alert.presentationController?.delegate = state
         if let popover = alert.popoverPresentationController {
           popover.sourceView = presenter.view
           popover.sourceRect = CGRect(
@@ -130,6 +132,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
           popover.permittedArrowDirections = []
         }
         presenter.present(alert, animated: true)
+        state.watchInterruption(of: alert, presenter: presenter)
       }
     }
   }
@@ -396,15 +399,15 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func pickDate(title: String, confirmTitle: String, initialIso: String, minimumIso: String) throws
-    -> any Promise<String?>
-  {
+  func pickDate(
+    title: String, confirmTitle: String, initialIso: String, minimumIso: String, dayOnly: Bool
+  ) throws -> any Promise<String?> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return nil }
       return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
         let picker = DatePickerController(
           title: title, confirmTitle: confirmTitle, initial: parseIsoDate(initialIso) ?? Date(),
-          minimum: parseIsoDate(minimumIso)
+          minimum: parseIsoDate(minimumIso), dayOnly: dayOnly
         ) { date in
           continuation.resume(returning: date.map { isoFormatter.string(from: $0) })
         }
@@ -604,7 +607,7 @@ private func parseIsoDate(_ value: String) -> Date? {
   isoFormatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
 }
 
-/// An inline date and time picker with Cancel and a confirm button; reports once.
+/// An inline date picker, with the time unless `dayOnly`, and with Cancel and a confirm button; reports once.
 @MainActor
 private final class DatePickerController: UIViewController,
   UIAdaptivePresentationControllerDelegate
@@ -614,14 +617,14 @@ private final class DatePickerController: UIViewController,
   private var onFinish: ((Date?) -> Void)?
 
   init(
-    title: String, confirmTitle: String, initial: Date, minimum: Date?,
+    title: String, confirmTitle: String, initial: Date, minimum: Date?, dayOnly: Bool,
     onFinish: @escaping (Date?) -> Void
   ) {
     self.confirmTitle = confirmTitle
     self.onFinish = onFinish
     super.init(nibName: nil, bundle: nil)
     self.title = title
-    picker.datePickerMode = .dateAndTime
+    picker.datePickerMode = dayOnly ? .date : .dateAndTime
     picker.preferredDatePickerStyle = .wheels
     picker.minimumDate = minimum
     picker.date = max(initial, minimum ?? initial)
@@ -661,6 +664,64 @@ private final class DatePickerController: UIViewController,
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     onFinish?(nil)
     onFinish = nil
+  }
+}
+
+
+/// A choice sheet's one continuation. Interactive dismissal reports at once through the
+/// presentation delegate; a presenter torn down underneath the sheet does not, so the watcher
+/// treats losing the presenter (or the alert itself) as interruption instead of leaking the await.
+@MainActor
+private final class ChoiceContinuation: NSObject, UIAdaptivePresentationControllerDelegate {
+  private var continuation: CheckedContinuation<Double, Never>?
+  private var sawPresentation = false
+  private var interruptionVotes = 0
+
+  init(_ continuation: CheckedContinuation<Double, Never>) {
+    self.continuation = continuation
+  }
+
+  var finished: Bool { continuation == nil }
+
+  func finish(_ value: Double) {
+    guard let continuation else { return }
+    self.continuation = nil
+    continuation.resume(returning: value)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    finish(-2)
+  }
+
+  func watchInterruption(of alert: UIAlertController, presenter: UIViewController) {
+    Task { @MainActor [weak alert, weak presenter] in
+      try? await Task.sleep(for: .milliseconds(500))
+      while !self.finished {
+        guard let alert else {
+          self.finish(-2)
+          break
+        }
+        let presenterGone = presenter == nil || presenter?.view.window == nil
+        var interrupted = alert.isBeingDismissed || presenterGone
+        if alert.presentingViewController != nil {
+          self.sawPresentation = true
+        } else if self.sawPresentation || !alert.isBeingPresented {
+          interrupted = true
+        }
+        // A tapped action and UIKit's dismissal race on the same run loop; one extra scan lets
+        // the action report its index or -1 before absence is treated as interruption.
+        if interrupted {
+          self.interruptionVotes += 1
+          if self.interruptionVotes >= 2 {
+            self.finish(-2)
+            break
+          }
+        } else {
+          self.interruptionVotes = 0
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+    }
   }
 }
 

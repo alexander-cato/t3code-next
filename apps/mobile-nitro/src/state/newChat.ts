@@ -70,8 +70,11 @@ export type NewChatDraft = {
   readonly pullRequestReference?: string;
 };
 
-const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
-  threadId: ThreadId.make(randomUUID()),
+const freshDraft = (
+  previous?: NewChatDraft,
+  threadId = ThreadId.make(randomUUID()),
+): NewChatDraft => ({
+  threadId,
   environmentId: previous?.environmentId ?? null,
   projectId: previous?.projectId ?? null,
   workspaceMode: null,
@@ -106,7 +109,8 @@ function newChatTitle(text: string, attachments: ReadonlyArray<DraftAttachment>)
   );
 }
 
-const creationStartedAtom = Atom.family(({ environmentId, threadId }: ScopedThreadRef) =>
+/** Whether a chat has left its draft: waiting in the outbox, or listed. */
+export const creationStartedAtom = Atom.family(({ environmentId, threadId }: ScopedThreadRef) =>
   Atom.make(
     (get) =>
       get(threadPendingMessageAtom(`${environmentId}:${threadId}`)) !== null ||
@@ -197,6 +201,11 @@ export function sendNewChat<T>(threadId: ThreadId, run: () => Promise<T>): Promi
   return pending;
 }
 
+/** Whether this draft's send still owns its handoff/reset. */
+export function isNewChatSending(threadId: ThreadId): boolean {
+  return sending.has(threadId);
+}
+
 /** Settles once the draft's send has handed off and reset, or failed. */
 export function newChatSent(threadId: ThreadId): Promise<void> {
   return (sending.get(threadId) ?? Promise.resolve()).then(
@@ -206,10 +215,11 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
 }
 
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
-export function beginNewChat(): void {
+/** Starts a fresh draft, for the chat with `threadId` when something already links to it. */
+export function beginNewChat(threadId?: ThreadId): void {
   const preferences = readPreferences();
   if (!preferences.useLastProjectForNewThreads) {
-    appAtomRegistry.set(newChatDraftAtom, freshDraft());
+    appAtomRegistry.set(newChatDraftAtom, freshDraft(undefined, threadId));
     return;
   }
   const previous = appAtomRegistry.get(newChatDraftAtom);
@@ -224,7 +234,7 @@ export function beginNewChat(): void {
         ? { environmentId: previous.environmentId, projectId: previous.projectId }
         : undefined;
   appAtomRegistry.set(newChatDraftAtom, {
-    ...freshDraft(),
+    ...freshDraft(undefined, threadId),
     ...(seed === undefined ? {} : seed),
   });
 }

@@ -1211,7 +1211,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   }
   const notifiedSubagentThreadId =
     row.projectedItem.item.type === "notification"
-      ? notificationChildThreadId(row.projectedItem.item.source)
+      ? (row.projectedItem.item.sourceQuestion?.threadId ??
+        notificationChildThreadId(row.projectedItem.item.source))
       : undefined;
   const notice = row.projectedItem.item;
   const mcpSignInTarget: McpSignInTarget | null =

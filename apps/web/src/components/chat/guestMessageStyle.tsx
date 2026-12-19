@@ -5,7 +5,6 @@ export function guestBubbleClassName(pending: boolean): string {
   return pending ? "border border-dashed border-guest/50 bg-transparent" : "bg-guest-surface";
 }
 
-/** The guest's name above their message, where "Sent by CCode" sits for server messages. */
 export function GuestMessageName({ name }: { readonly name: string }) {
   const gt = useGT();
   return (

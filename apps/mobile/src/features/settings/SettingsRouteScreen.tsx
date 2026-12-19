@@ -262,6 +262,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
         page("SettingsVoice", "mic", gt`Voice`),
+        page("SettingsTodos", "checklist", gt`Your to-dos`),
       ],
     },
     {

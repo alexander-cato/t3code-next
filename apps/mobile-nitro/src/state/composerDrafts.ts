@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
+import type { RefObject } from "react";
 
 import { t3Platform } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
@@ -57,9 +58,29 @@ export interface ComposerDraft {
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly seenMentions?: ReadonlySet<ComposerContextRecord>;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
+
+export type ComposerDraftSelection = { readonly start: number; readonly end: number };
+export type ComposerDraftLoader = {
+  readonly replace: (text: string, start?: number, end?: number) => void;
+  readonly selection: RefObject<ComposerDraftSelection | null>;
+  readonly editor: RefObject<{
+    readonly readDocument: () => {
+      readonly text: string;
+      readonly selectionStart: number;
+      readonly selectionEnd: number;
+    };
+  } | null>;
+};
+
+/**
+ * The mounted composer showing a draft keyed here. State updates use it so external recovery does
+ * not leave the native editor showing the pre-recovery text.
+ */
+export const draftLoaders = new Map<string, ComposerDraftLoader>();
 
 const QUEUED_EDIT_MARKER = "~queued-edit~";
 
@@ -153,11 +174,23 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (isEmptyComposerDraft(drafts[threadKey] ?? EMPTY_DRAFT)) {
+          drafts[threadKey] = { ...draft, text };
+        }
       }
       appAtomRegistry.set(state, { drafts, failed, ready: true });
     });
   return loading;
+}
+
+// Keep undo history in the editor. A reload cannot undo a deleted chip.
+function recordsForCache(draft: ComposerDraft) {
+  const seen = draft.seenMentions;
+  if (!seen?.size) return draft.records;
+  const referenced = new Set(
+    collectComposerContextReferences(draft.text).map((ref) => ref.contextId),
+  );
+  return draft.records.filter((record) => !seen.has(record) || referenced.has(record.contextId));
 }
 
 function save() {
@@ -176,23 +209,26 @@ function save() {
         }),
       );
       const drafts = Object.fromEntries(
-        Object.entries(current.drafts).flatMap(([key, draft]) =>
-          isEmptyDraft(draft) && !draft.newChatPicks?.attachments.length
-            ? []
-            : [
-                [
-                  key,
-                  {
-                    text: draft.text,
-                    ...(draft.newChat ? { newChat: draft.newChat } : {}),
-                    ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
-                    ...(draft.records.length > 0
-                      ? { context: { version: 1 as const, records: draft.records } }
-                      : {}),
-                  },
-                ] as const,
-              ],
-        ),
+        Object.entries(current.drafts).flatMap(([key, draft]) => {
+          const records = recordsForCache(draft);
+          if (
+            draft.text.trim() === "" &&
+            records.length === 0 &&
+            !draft.newChatPicks?.attachments.length
+          )
+            return [];
+          return [
+            [
+              key,
+              {
+                text: draft.text,
+                ...(draft.newChat ? { newChat: draft.newChat } : {}),
+                ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
+              },
+            ] as const,
+          ];
+        }),
       );
       return t3Platform().writeCacheFile(
         DRAFTS_FILE,
@@ -260,9 +296,32 @@ export function forgetNewChatTarget(key: string): void {
   update(key, ({ text, records }) => ({ text, records }));
 }
 
+// Keep deleted chips for undo. An unattached record may still be waiting for insertion.
+function isEmptyComposerDraft(draft: ComposerDraft): boolean {
+  return (
+    draft.text.trim() === "" && draft.records.every((record) => draft.seenMentions?.has(record))
+  );
+}
+
 export function setComposerDraftText(key: string, text: string): void {
-  if (readComposerDraft(key).text === text) return;
-  update(key, (draft) => ({ ...draft, text }));
+  const draft = readComposerDraft(key);
+  if (draft.text === text) return;
+  if (!draft.text || draft.records.length === 0) {
+    update(key, () => ({ ...draft, text }));
+    return;
+  }
+  const unseen = draft.records.filter((record) => !draft.seenMentions?.has(record));
+  if (unseen.length) {
+    const references = collectComposerContextReferences(draft.text);
+    const seenMentions = new Set(draft.seenMentions);
+    for (const record of unseen) {
+      if (references.some((ref) => ref.contextId === record.contextId && ref.kind === record.kind))
+        seenMentions.add(record);
+    }
+    update(key, () => ({ ...draft, text, seenMentions }));
+    return;
+  }
+  update(key, () => ({ ...draft, text }));
 }
 
 /**
@@ -275,6 +334,13 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
   if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
   update(key, (draft) => ({
     ...draft,
+    ...(attached && draft.seenMentions
+      ? {
+          seenMentions: new Set(
+            [...draft.seenMentions].filter((seen) => seen.contextId !== record.contextId),
+          ),
+        }
+      : {}),
     records: attached
       ? draft.records.map((existing) =>
           existing.contextId === record.contextId ? record : existing,

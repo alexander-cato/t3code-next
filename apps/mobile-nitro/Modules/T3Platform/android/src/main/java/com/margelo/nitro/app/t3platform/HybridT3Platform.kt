@@ -555,6 +555,12 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun openAndroidLiveUpdateSettings(): Boolean =
     T3AgentNotifications.openLiveUpdateSettings(AndroidHost.context)
 
+  override fun getIncomingShareBatches(): Array<IncomingShareBatch> =
+    T3AndroidIncomingShareStore.getBatches(AndroidHost.context)
+
+  override fun acknowledgeIncomingShare(id: String): Boolean =
+    T3AndroidIncomingShareStore.acknowledge(AndroidHost.context, id)
+
   override fun getIncomingSharePayloads(): Array<IncomingSharePayload> =
     T3AndroidIncomingShareStore.getPayloads(AndroidHost.context)
 

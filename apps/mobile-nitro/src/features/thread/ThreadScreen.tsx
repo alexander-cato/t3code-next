@@ -48,7 +48,6 @@ import {
   isExplicitThreadUnread,
   isUnreadHistoryMissing,
   isUnreadMessage,
-  messageReadTarget,
   orchestratorReadThrough,
   readPositionSince,
   unreadGapBefore,
@@ -68,6 +67,7 @@ import {
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
+  threadFeedReadTargets,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
@@ -395,6 +395,10 @@ const sameEntryRow = (
   left.data.entry === right.data.entry &&
   left.data.startsUnread === right.data.startsUnread &&
   left.data.unread === right.data.unread &&
+  left.data.readTarget?.start.itemId === right.data.readTarget?.start.itemId &&
+  left.data.readTarget?.receipt.itemId === right.data.readTarget?.receipt.itemId &&
+  left.data.readTarget?.receipt.ordinal === right.data.readTarget?.receipt.ordinal &&
+  left.data.readTarget?.receipt.at === right.data.readTarget?.receipt.at &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
@@ -514,7 +518,8 @@ function expandedIdsForEntry(
   if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
   if (entry.type === "message") {
     const rowId = automationRowId(entry.message.id);
-    return expandedRows.has(rowId) ? [rowId] : NO_EXPANDED_ROWS;
+    const matching = [rowId, entry.id].filter((id) => expandedRows.has(id));
+    return matching.length > 0 ? matching : NO_EXPANDED_ROWS;
   }
   if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
@@ -1895,30 +1900,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const bounds = viewport.current?.getFrameInWindow();
     const snapshot = rows.getSnapshot();
     if (readRows.current?.snapshot !== snapshot) {
-      const firstMessage = snapshot.entries.find(
-        ({ item }) =>
-          "entry" in item.data &&
-          item.data.entry.type === "message" &&
-          item.data.entry.message.projectedItem?.visibility === "local",
-      );
-      const entry =
-        firstMessage && "entry" in firstMessage.item.data ? firstMessage.item.data.entry : null;
+      const oldest = snapshot.entries.find(
+        ({ item }) => "entry" in item.data && item.data.readTarget,
+      )?.item.data;
       readRows.current = {
         snapshot,
         unread: snapshot.entries.filter(({ item }) => "unread" in item.data && item.data.unread),
-        oldest:
-          entry?.type === "message"
-            ? messageReadTarget(entry.message.projectedItem, entry.createdAt)
-            : undefined,
+        oldest: oldest && "entry" in oldest ? oldest.readTarget?.start : undefined,
       };
     }
     const { unread, oldest } = readRows.current;
     const first = unread[0]?.item;
-    const firstEntry = first && "entry" in first.data ? first.data.entry : undefined;
-    const firstTarget =
-      firstEntry?.type === "message"
-        ? messageReadTarget(firstEntry.message.projectedItem, firstEntry.createdAt)
-        : undefined;
+    const firstTarget = first && "entry" in first.data ? first.data.readTarget?.receipt : undefined;
     const firstGap = unreadGapBefore(historyGaps, readPosition?.ordinal, firstTarget);
     setReadGapItemId(firstGap?.seamItemId ?? null);
     const historyMissing = isUnreadHistoryMissing(
@@ -1949,13 +1942,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           latestRun,
           readPosition,
           reply.message,
-          messageReadTarget(reply.message.projectedItem, reply.createdAt),
+          lastUnread && "entry" in lastUnread.data
+            ? lastUnread.data.readTarget?.receipt
+            : undefined,
         );
       }
       for (const { item } of unread) {
-        if (!("entry" in item.data) || item.data.entry.type !== "message") break;
+        if (!("entry" in item.data)) break;
         const entry = item.data.entry;
-        const target = messageReadTarget(entry.message.projectedItem, entry.createdAt);
+        const target = item.data.readTarget?.receipt;
         const visible = cellIsVisible(entry.id, true);
         if (item === first) firstVisible = visible;
         if ((target?.ordinal ?? Infinity) <= earned) continue;
@@ -1964,21 +1959,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         )
           break;
         if (!visible) break;
-        if (entry.message.streaming) break;
+        if (entry.type === "message" && entry.message.streaming) break;
         candidate = target;
       }
       if (candidate === undefined && readPosition !== undefined && latestRun?.completedAt) {
         const last = snapshot.entries.find(
           ({ item }) =>
             "entry" in item.data &&
-            item.data.entry.type === "message" &&
-            item.data.entry.message.projectedItem?.item.id === readPosition.itemId &&
-            item.data.entry.message.runId === latestRun.runId,
-        );
-        const entry = last && "entry" in last.item.data ? last.item.data.entry : null;
-        if (entry?.type === "message" && cellIsVisible(entry.id, false)) {
-          const point = messageReadTarget(entry.message.projectedItem, entry.createdAt);
-          if (point !== undefined) candidate = { ...point, completedAt: latestRun.completedAt };
+            item.data.readTarget?.receipt.itemId === readPosition.itemId &&
+            item.data.readTarget.runId === latestRun.runId,
+        )?.item.data;
+        if (last && "entry" in last && last.readTarget && cellIsVisible(last.entry.id, false)) {
+          candidate = { ...last.readTarget.receipt, completedAt: latestRun.completedAt };
         }
       }
     }
@@ -2142,17 +2134,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       readPosition === undefined && isExplicitThreadUnread(visitedAt, latestRun?.completedAt)
         ? latestRun?.runId
         : undefined;
+    const targets = threadFeedReadTargets(presented, items, historyGaps);
     const unreadEntries = new Set(
       presented.flatMap((entry) => {
-        const target =
-          entry.type === "message"
-            ? messageReadTarget(entry.message.projectedItem, entry.createdAt)
-            : undefined;
+        const target = targets.get(entry.id);
         return target !== undefined &&
-          ((explicitlyUnreadRun !== undefined &&
-            entry.type === "message" &&
-            entry.message.runId === explicitlyUnreadRun) ||
-            isUnreadMessage(target, readPosition, visitedAt))
+          ((explicitlyUnreadRun !== undefined && target.runId === explicitlyUnreadRun) ||
+            isUnreadMessage(target.receipt, readPosition, visitedAt))
           ? [entry.id]
           : [];
       }),
@@ -2185,6 +2173,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           dimmed: syncingMessages,
           startsUnread: entry.id === firstUnread,
           unread: unreadEntries.has(entry.id),
+          readTarget: targets.get(entry.id),
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };

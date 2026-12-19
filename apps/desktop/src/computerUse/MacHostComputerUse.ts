@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import {
+  HOST_COMPUTER_USE_GRANT_PATH,
   HostComputerUseAuditEntry,
   HostComputerUsePermissions,
   HostComputerUsePreview,
@@ -17,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m } from "../i18n/messages.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
@@ -68,6 +70,7 @@ const safeLabel = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu, " ");
 export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const window = yield* ElectronWindow.ElectronWindow;
+  const backend = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
   const context = yield* Effect.context<never>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -84,6 +87,13 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
         "t3-host-computer-use",
       );
   const auditPath = join(environment.stateDir, "host-computer-use", "audit.jsonl");
+  const grantPath = join(environment.stateDir, HOST_COMPUTER_USE_GRANT_PATH);
+  // A fixed name, so a copy left by a crash is always found and removed.
+  const stagedGrantPath = grantPath + ".staged";
+  const clearGrant = async () => {
+    await NodeFSP.rm(stagedGrantPath, { force: true });
+    await NodeFSP.rm(grantPath, { force: true });
+  };
   const [kernelMajor = 0, kernelMinor = 0] = NodeOS.release().split(".").map(Number);
   const available =
     environment.platform === "darwin" &&
@@ -97,7 +107,7 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
   let approvalOwner: Electron.BrowserWindow | null = null;
 
   const invoke = (
-    command: "permissions" | "request-permission" | "list" | "act" | "preview",
+    command: "permissions" | "request-permission" | "list" | "act" | "preview" | "watch",
     request: object,
     signal?: AbortSignal,
   ) =>
@@ -105,7 +115,12 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
       const child = NodeChildProcess.execFile(
         helper,
         [command],
-        { signal, timeout: 10_000, maxBuffer: 4 * 1024 * 1024, killSignal: "SIGKILL" },
+        {
+          signal,
+          timeout: command === "watch" ? 0 : 10_000,
+          maxBuffer: 4 * 1024 * 1024,
+          killSignal: "SIGKILL",
+        },
         (error, stdout, stderr) => {
           if (error) {
             reject(
@@ -183,28 +198,60 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
     async preview(target, signal) {
       return decodePreview(await invoke("preview", { target }, signal));
     },
-    async shareWithAgent(target, signal, act, preview) {
+    async approveAgent(target, audience, signal) {
       const owner = Option.getOrNull(await runPromise(window.main));
-      if (!owner || !owner.isFocused() || !owner.isVisible() || signal.aborted) return null;
+      if (!owner || !owner.isFocused() || !owner.isVisible() || signal.aborted) return false;
       const { response } = await Electron.dialog.showMessageBox(owner, {
         type: "warning",
         buttons: [m(msg("Cancel")), m(msg("Allow agent access"))],
         defaultId: 0,
         cancelId: 0,
         signal,
-        message: m(msg("Share this session with an agent?")),
+        message:
+          audience.kind === "thread"
+            ? m(
+                msg`Share this session with the agent in “${{ title: safeLabel(audience.title) }}”?`,
+              )
+            : m(msg("Share this session with an agent?")),
         detail: [
           safeLabel(target.name) + " (" + safeLabel(target.bundleId) + ")",
-          m(
-            msg(
-              "Anyone running on this Mac with the copied instructions can control this app window until this session ends.",
-            ),
-          ),
+          audience.kind === "thread"
+            ? m(
+                msg(
+                  "The agent in this thread can see this app window and click, type and use its menus until this session ends.",
+                ),
+              )
+            : m(
+                msg(
+                  "Anyone running on this Mac with the copied instructions can control this app window until this session ends.",
+                ),
+              ),
         ].join("\n"),
       });
-      if (response !== 1 || signal.aborted) return null;
-      return openAgentSocket({ signal, act, preview });
+      return response === 1 && !signal.aborted;
     },
+    openAgentSocket,
+    sealGrant: (grant) => runPromise(backend.sealComputerUseGrant(grant)),
+    async windowClosed(target, signal) {
+      await invoke("watch", { target }, signal);
+    },
+    async writeGrant(sealed) {
+      if (sealed === null) {
+        await clearGrant();
+        return;
+      }
+      await NodeFSP.mkdir(dirname(grantPath), { recursive: true, mode: 0o700 });
+      // Write beside the grant and rename, so the server never reads half a file.
+      await NodeFSP.rm(stagedGrantPath, { force: true });
+      try {
+        await NodeFSP.writeFile(stagedGrantPath, sealed, { mode: 0o600, flag: "wx" });
+        await NodeFSP.rename(stagedGrantPath, grantPath);
+      } catch (error) {
+        await clearGrant().catch(() => undefined);
+        throw error;
+      }
+    },
+    sleep: (milliseconds) => runPromise(Effect.sleep(milliseconds)),
     async appendAudit(entry) {
       await NodeFSP.mkdir(dirname(auditPath), { recursive: true, mode: 0o700 });
       const file = await NodeFSP.open(
@@ -237,6 +284,8 @@ export const make = Effect.fn("desktop.hostComputerUse.make")(function* () {
       return () => timer.interruptUnsafe();
     },
   });
+  // A grant left by a crash names a socket that no longer exists; clear it before any session.
+  yield* Effect.promise(() => clearGrant().catch(() => undefined));
   yield* Effect.addFinalizer(() => Effect.promise(() => service.stop().catch(() => undefined)));
   return service;
 });
