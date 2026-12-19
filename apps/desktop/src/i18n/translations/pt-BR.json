@@ -244,5 +244,7 @@
     "). Pare-o com `",
     ["command"],
     "` e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ]
+  ],
+  "a47fd3d683ef960f": ["Compartilhar esta sessão com o agente em “", ["title"], "”?"],
+  "6711f8217e3a1037": "O agente desta conversa pode ver esta janela do app e clicar, digitar e usar seus menus até a sessão terminar."
 }

@@ -72,6 +72,10 @@ import {
   VmStandardToolkit,
   VmControlToolkit,
 } from "../../apps/server/src/mcp/toolkits/vm/tools.ts";
+import {
+  ComputerActToolkit,
+  ComputerScreenshotToolkit,
+} from "../../apps/server/src/mcp/toolkits/computerUse/tools.ts";
 import { DeviceToolkit, ResourceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -583,6 +587,8 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   VmStandardToolkit,
   VmControlToolkit,
+  ComputerScreenshotToolkit,
+  ComputerActToolkit,
   ResourceToolkit,
   HtmlToolkit,
   MessageToolkit,

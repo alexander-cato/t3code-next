@@ -241,5 +241,7 @@
     "). Zatrzymaj ją poleceniem `",
     ["command"],
     "`, a następnie otwórz CCode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
-  ]
+  ],
+  "a47fd3d683ef960f": ["Udostępnić tę sesję agentowi w „", ["title"], "”?"],
+  "6711f8217e3a1037": "Agent w tym wątku może widzieć to okno aplikacji, klikać w nim, pisać i używać jego menu aż do końca sesji."
 }

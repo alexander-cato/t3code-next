@@ -128,6 +128,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { isComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
@@ -15048,9 +15049,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const command = inputRecordValue(nativeToolInput, "command");
           const prompt =
             (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
-            callbackOptions.title ??
-            callbackOptions.description ??
-            callbackOptions.decisionReason ??
+            // Guest links recognize these prompts by the tool name, which a title can leave out.
+            (isComputerUseTool(toolName)
+              ? undefined
+              : (callbackOptions.title ??
+                callbackOptions.description ??
+                callbackOptions.decisionReason)) ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
