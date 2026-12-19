@@ -1404,7 +1404,7 @@ export function ProviderInstanceCard({
           tabIndex={statusDiagnostic ? 0 : undefined}
           className="flex min-w-0 items-start gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          {statusDotNode ? <span className="mt-2 shrink-0">{statusDotNode}</span> : null}
+          {statusDotNode ? <span className="mt-2 flex shrink-0">{statusDotNode}</span> : null}
           {editorStatusNode}
         </div>
       </ProviderStatusDiagnostic>

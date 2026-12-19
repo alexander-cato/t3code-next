@@ -121,6 +121,7 @@ import {
   freshSessionAtom,
   queuedEditDraftKey,
   readComposerDraft,
+  removeFailedDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
   setComposerDraftText,
@@ -1216,6 +1217,8 @@ export const Composer = memo(function Composer(props: {
           cleared,
           failed,
           !isCurrentQueuedRunEdit(props.threadRef, null) ||
+            loadingPasteRef.current ||
+            draftImportsPending(composerKey) ||
             readDraftAttachments(composerKey).length > 0,
         )
       ) {
@@ -1692,18 +1695,21 @@ export const Composer = memo(function Composer(props: {
           </Text>
           <Button
             label={m(msg("Restore draft"))}
-            disabled={!editable || dictating || draft !== "" || attachments.length > 0}
+            disabled={
+              !editable || dictating || importsPending || draft !== "" || attachments.length > 0
+            }
             onPress={() => {
               const queue = appAtomRegistry.get(failedDrafts);
               if (
                 queue[0] !== failedDraft ||
+                !attachmentsCurrent() ||
                 !isCurrentQueuedRunEdit(props.threadRef, null) ||
                 readComposerDraft(composerKey).text !== "" ||
                 readDraftAttachments(composerKey).length > 0
               )
                 return;
               restoreDraft(failedDraft);
-              appAtomRegistry.set(failedDrafts, queue.slice(1));
+              removeFailedDraft(composerKey, failedDraft);
               setError(null);
             }}
           />
