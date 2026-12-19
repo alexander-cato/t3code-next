@@ -1,7 +1,9 @@
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
+import type { HostComputerUseGrant } from "@t3tools/contracts";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
+import { sealHostComputerUseGrant } from "@t3tools/shared/hostComputerUseGrant";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
@@ -62,6 +64,13 @@ export class DesktopBackendConfiguration extends Context.Service<
     >;
     readonly resolvePrimaryLabel: Effect.Effect<string>;
     readonly currentBootstrapToken: Effect.Effect<string, PlatformError.PlatformError>;
+    /** Seals a computer use grant so that only the server this app launched can use it. */
+    readonly sealComputerUseGrant: (
+      grant: HostComputerUseGrant,
+    ) => Effect.Effect<
+      { readonly text: string; readonly token: string },
+      PlatformError.PlatformError
+    >;
   }
 >()("@t3tools/desktop/backend/DesktopBackendConfiguration") {}
 
@@ -920,6 +929,13 @@ export const make = Effect.gen(function* () {
 
   return DesktopBackendConfiguration.of({
     currentBootstrapToken,
+    sealComputerUseGrant: Effect.fn("desktop.backendConfiguration.sealComputerUseGrant")(
+      function* (grant) {
+        return yield* sealHostComputerUseGrant(yield* getOrCreateBootstrapSecret, grant).pipe(
+          Effect.provideService(Mac.Mac, mac),
+        );
+      },
+    ),
     resolvePrimary: Effect.gen(function* () {
       const { useWsl, wslRequested } = yield* describePrimary;
       if (useWsl) {

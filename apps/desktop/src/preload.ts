@@ -136,6 +136,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         operation: "agentInstructions",
         sessionId,
       }),
+    shareWithThread: (input) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "shareWithThread",
+        ...input,
+      }),
+    stopSharing: (sessionId) =>
+      ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
+        operation: "stopSharing",
+        sessionId,
+      }),
     openPermissions: (permission) =>
       ipcRenderer.invoke(IpcChannels.HOST_COMPUTER_USE_CHANNEL, {
         operation: "openPermissions",

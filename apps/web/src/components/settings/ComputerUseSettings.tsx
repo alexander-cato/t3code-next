@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useAtomValue } from "@effect/atom-react";
 import type {
   HostComputerUseAuditEntry,
   HostComputerUseBridge,
@@ -7,17 +8,36 @@ import type {
   HostComputerUseState,
   HostComputerUseTarget,
 } from "@t3tools/contracts";
-import { AppWindowIcon, ClipboardCopyIcon, OctagonXIcon, RefreshCwIcon } from "lucide-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  AppWindowIcon,
+  CheckIcon,
+  CircleOffIcon,
+  ClipboardCopyIcon,
+  OctagonXIcon,
+  RefreshCwIcon,
+  Share2Icon,
+} from "lucide-react";
 import { getMessages, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useVisibleThreadShells } from "../../state/entities";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { formatExpiresInLabel, formatShortTimestamp } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
@@ -30,6 +50,7 @@ import {
   getHostComputerUseBridge,
   liveComputerUseSession,
   missingComputerUsePermissions,
+  shareableComputerUseThreads,
   type ComputerUsePermission,
 } from "./ComputerUseSettings.logic";
 import {
@@ -288,6 +309,7 @@ export function ComputerUseSettings() {
               nowMs={nowMs}
               stopping={busy === "stop"}
               onStop={() => void stop()}
+              onChanged={() => void refresh(bridge)}
             />
           ) : (
             <SettingsRow
@@ -369,16 +391,67 @@ function ActiveSession({
   nowMs,
   stopping,
   onStop,
+  onChanged,
 }: {
   bridge: HostComputerUseBridge;
   session: HostComputerUseSession;
   nowMs: number;
   stopping: boolean;
   onStop: () => void;
+  onChanged: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [sharing, setSharing] = useState(false);
+  const threads = shareableComputerUseThreads(
+    useVisibleThreadShells(),
+    useAtomValue(primaryEnvironmentIdAtom),
+  );
+  const sharedTitle =
+    threads.find((thread) => thread.id === session.threadId)?.title ?? gt`another thread`;
+  const shareWithThread = async (thread: EnvironmentThreadShell) => {
+    if (!bridge.shareWithThread || sharing) return;
+    setSharing(true);
+    try {
+      const shared = await bridge.shareWithThread({
+        sessionId: session.id,
+        threadId: thread.id,
+        threadTitle: thread.title,
+      });
+      if (shared) {
+        toastManager.add({
+          type: "success",
+          title: gt`Shared with “${{ title: thread.title }}”`,
+          description: gt`Its agent can now look at and use this window with its computer tools.`,
+        });
+      } else {
+        toastManager.add({ type: "info", title: gt`Session not shared` });
+      }
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't share the session`,
+        description: errorText(error, messages),
+      });
+    }
+    setSharing(false);
+    onChanged();
+  };
+  const stopSharing = async () => {
+    if (!bridge.stopSharing || sharing) return;
+    setSharing(true);
+    try {
+      await bridge.stopSharing(session.id);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't stop sharing`,
+        description: errorText(error, messages),
+      });
+    }
+    setSharing(false);
+    onChanged();
+  };
   // The instructions carry this session's local access, so they go straight to the clipboard
   // on a click and are never kept in state.
   const copyAgentInstructions = async () => {
@@ -409,7 +482,11 @@ function ActiveSession({
     <>
       <SettingsRow
         title={computerUseTargetLabel(session.target)}
-        description={gt`${{ expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages) }}. Bring this window to the front to let the agent use it.`}
+        description={
+          session.threadId
+            ? gt`Shared with “${{ title: sharedTitle }}”. ${{ expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages) }}. Bring this window to the front to let the agent use it.`
+            : gt`${{ expiry: formatExpiresInLabel(session.expiresAt, nowMs, messages) }}. Bring this window to the front to let the agent use it.`
+        }
         status={
           <T>
             Stop from any app with{" "}
@@ -422,7 +499,47 @@ function ActiveSession({
         }
         control={
           <>
-            {bridge.agentInstructions ? (
+            {bridge.shareWithThread ? (
+              <Menu>
+                <MenuTrigger
+                  render={<Button size="xs" variant="outline" />}
+                  disabled={sharing || stopping}
+                >
+                  {sharing ? <Spinner className="size-3" /> : <Share2Icon />}
+                  <T>Share with agent</T>
+                </MenuTrigger>
+                <MenuPopup align="end" className="max-w-80">
+                  <MenuGroup>
+                    <MenuGroupLabel>
+                      <T>Threads on this Mac</T>
+                    </MenuGroupLabel>
+                    {threads.length === 0 ? (
+                      <MenuItem disabled>
+                        <T>No threads yet</T>
+                      </MenuItem>
+                    ) : (
+                      threads.map((thread) => (
+                        <MenuItem key={thread.id} onClick={() => void shareWithThread(thread)}>
+                          <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                          {thread.id === session.threadId ? <CheckIcon /> : null}
+                        </MenuItem>
+                      ))
+                    )}
+                  </MenuGroup>
+                  <MenuSeparator />
+                  {bridge.stopSharing && session.threadId ? (
+                    <MenuItem onClick={() => void stopSharing()}>
+                      <CircleOffIcon />
+                      <T>Stop sharing with this thread</T>
+                    </MenuItem>
+                  ) : null}
+                  <MenuItem onClick={() => void copyAgentInstructions()}>
+                    <ClipboardCopyIcon />
+                    <T>Copy instructions for another agent</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            ) : bridge.agentInstructions ? (
               <Button
                 size="xs"
                 variant="outline"
@@ -440,7 +557,7 @@ function ActiveSession({
           </>
         }
       />
-      <SessionPreview bridge={bridge} sessionId={session.id} />
+      <SessionPreview bridge={bridge} sessionId={session.id} onFailed={onChanged} />
     </>
   );
 }
@@ -448,13 +565,17 @@ function ActiveSession({
 function SessionPreview({
   bridge,
   sessionId,
+  onFailed,
 }: {
   bridge: HostComputerUseBridge;
   sessionId: string;
+  onFailed: () => void;
 }) {
   const gt = useGT();
   const [preview, setPreview] = useState<HostComputerUsePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Closing the window ends the session from outside this page, so a failed read checks it again.
+  const failed = useEffectEvent(onFailed);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the desktop's window capture about once a second while the page is visible; the next read waits for the last
   useEffect(() => {
@@ -471,6 +592,7 @@ function SessionPreview({
           const m = await getMessages();
           if (cancelled) return;
           setError(errorText(cause, m));
+          failed();
         }
       }
       if (!cancelled) timer = window.setTimeout(() => void tick(), PREVIEW_INTERVAL_MS);
