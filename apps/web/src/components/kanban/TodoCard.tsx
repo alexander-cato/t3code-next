@@ -94,14 +94,15 @@ export function TodoCard(props: {
         {todo.notes.trim() !== "" ? (
           <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">{todo.notes}</span>
         ) : null}
-        <span className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground empty:hidden">
           {props.project ? (
             <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
           ) : null}
-          <span className="min-w-0 flex-1 truncate">
-            {props.project?.title ??
-              (todo.projectId === null ? gt`No project` : gt`Unknown project`)}
-          </span>
+          {todo.projectId === null ? null : (
+            <span className="min-w-0 flex-1 truncate">
+              {props.project?.title ?? gt`Unknown project`}
+            </span>
+          )}
           {todo.priority !== "none" ? (
             <span
               className={cn(
@@ -134,7 +135,7 @@ export function TodoCard(props: {
           </span>
         ) : null}
       </button>
-      <span className="absolute top-3 left-3 flex">
+      <span className="absolute top-3.5 left-3 flex">
         <Checkbox
           checked={todo.status === "done"}
           disabled={!canWrite}

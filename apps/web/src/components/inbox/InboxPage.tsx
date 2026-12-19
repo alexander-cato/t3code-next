@@ -17,7 +17,7 @@ import {
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, GlobeIcon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, GlobeIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -36,6 +36,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTime } from "../RelativeTime";
 import { TodoDialog } from "../todos/TodoDialog";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -183,20 +184,18 @@ function InboxDueTodos(props: {
             key={`${todo.environmentId}:${todo.id}`}
             className="flex items-center gap-1 rounded-md hover:bg-accent"
           >
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="ms-1"
-              aria-label={gt`Mark ${{ title: todo.title }} done`}
-              onClick={() =>
-                void complete({
-                  environmentId: todo.environmentId,
-                  input: { id: todo.id, status: "done" },
-                })
-              }
-            >
-              <CheckIcon aria-hidden="true" />
-            </Button>
+            <span className="flex size-8 shrink-0 items-center justify-center">
+              <Checkbox
+                checked={false}
+                aria-label={gt`Mark ${{ title: todo.title }} done`}
+                onCheckedChange={() =>
+                  void complete({
+                    environmentId: todo.environmentId,
+                    input: { id: todo.id, status: "done" },
+                  })
+                }
+              />
+            </span>
             <button
               type="button"
               className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pe-2 text-left"
@@ -206,7 +205,7 @@ function InboxDueTodos(props: {
                 <span className="block truncate text-sm">{todo.title}</span>
                 <span className="block truncate text-xs text-muted-foreground">
                   {todo.projectId === null
-                    ? gt`No project`
+                    ? null
                     : projectName({ environmentId: todo.environmentId, projectId: todo.projectId })}
                 </span>
               </span>

@@ -18,6 +18,7 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
+import { readLocalApi } from "~/localApi";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useProjects } from "~/state/entities";
 import { todosEnvironment, useTodoEnvironmentIds } from "~/state/todos";
@@ -118,6 +119,11 @@ export function TodoDialog(props: { target: TodoDialogTarget; onClose: () => voi
 
   const deleteTodo = async () => {
     if (editing === null) return;
+    const confirmed = await readLocalApi()?.dialogs.confirm(
+      gt`Delete "${{ title: editing.title }}"?`,
+      { variant: "destructive" },
+    );
+    if (confirmed !== true) return;
     const result = await remove({
       environmentId: editing.environmentId,
       input: { id: editing.id },
@@ -210,6 +216,7 @@ export function TodoDialog(props: { target: TodoDialogTarget; onClose: () => voi
                     id={`${id}-due`}
                     className="h-9 sm:h-8"
                     type="date"
+                    max="9999-12-31"
                     value={dueDate}
                     onChange={(event) => setDueDate(event.target.value)}
                   />
