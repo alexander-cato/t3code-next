@@ -19,13 +19,13 @@ Yes.
 
 ## How much does CCode cost?
 
-Nothing. You pay your own model/agent providers. T3 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+Nothing. You pay your own model/agent providers. CCloud is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
 
 ## Can I fork or redistribute CCode?
 
 Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/blob/main/LICENSE) covers source code only—not T3 Code's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).
 
-## Can I connect more than 3 machines with T3 Connect?
+## Can I connect more than 3 machines with CCloud?
 
 Yes. Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat**: T3 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with T3 Chat](./remote-access.md#more-machines-with-t3-chat).
 
@@ -35,15 +35,15 @@ Since v0.1.7, Claude in CCode drains your 5-hour limit at the same rate as Claud
 
 ## How do I use CCode remotely?
 
-Your agents run wherever the CCode server runs (desktop, server, or VPS). Run `t3 up` on that machine and connect via T3 Connect, LAN, Tailscale, or [app.t3.codes](https://app.t3.codes). See [Remote access](./remote-access.md).
+Your agents run wherever the CCode server runs (desktop, server, or VPS). Run `t3 up` on that machine and connect via CCloud, LAN, Tailscale, or [app.t3.codes](https://app.t3.codes). See [Remote access](./remote-access.md).
 
 ## How do I use CCode on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t3tools.t3code) app and connect it to your computer with T3 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+Install the [iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.t3tools.t3code) app and connect it to your computer with CCloud or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
 
-## Why does T3 Connect keep disconnecting?
+## Why does CCloud keep disconnecting?
 
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [CCloud troubleshooting](./t3-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
 
 ## Will I get banned for using my subscription?
 
@@ -63,7 +63,7 @@ No. CCode focuses on frontier coding agents.
 
 ## Does my code go to CCode servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With T3 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); CCode's relay coordinates the link without proxying your HTTP/WebSocket sessions.
+No. Code and prompts go directly from your machine to your chosen provider. With CCloud, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); the CCloud relay coordinates the link without proxying your HTTP/WebSocket sessions. By default T3 Tools, which makes the upstream T3 Code, operates that relay. See [Who runs CCloud](./remote-access.md#who-runs-ccloud).
 
 Usage events leave your machine only if whoever builds or runs your server set up their own receiver; this fork has no default destination. They hold provider, model, and token totals, never prompts or file contents. Turn them off in **Settings → Maintenance → Privacy**, or with `T3CODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`. See [Product usage data](./telemetry.md).
 

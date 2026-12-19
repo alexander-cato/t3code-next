@@ -1284,6 +1284,15 @@ describe("/usage-limits", () => {
       [],
       [],
     ]);
+    // An agent's own limits do not stand for the other agents its driver runs.
+    const registry = { driver: ProviderDriverKind.make("acpRegistry") };
+    const copilotLimits = { ...limits, poolDriver: ProviderDriverKind.make("copilot") };
+    expect(
+      withUsageLimitsCommands(
+        [provider({ ...registry, usageLimits: copilotLimits }), provider(registry)],
+        [],
+      ).map((entry) => entry.slashCommands.length),
+    ).toEqual([1, 0]);
     expect(mixed[2]).toBe(unrelated);
     expect(mixed[3]).toBe(disabled);
   });

@@ -114,7 +114,7 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * `false`, with nothing changed, for a platform-managed environment. `adopt` is a T3 Connect
+     * `false`, with nothing changed, for a platform-managed environment. `adopt` is a CCloud
      * listing's `relayGeneration`: it skips one saved or removed here, or ended by a later sign-out.
      * `knownAddressOnly` fails like `assertKnownAddress`. Every route takes the registration's label.
      * `onCommit` runs after the durable write, before installing the connection.

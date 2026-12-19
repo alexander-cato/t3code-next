@@ -84,7 +84,7 @@ export const setOidcSession = DesktopIpc.makeIpcMethod({
         Effect.mapError(
           (cause) =>
             new DesktopOidcSessionError({
-              detail: "Could not remove the T3 Connect session.",
+              detail: "Could not remove the CCloud session.",
               cause,
             }),
         ),
@@ -94,14 +94,14 @@ export const setOidcSession = DesktopIpc.makeIpcMethod({
     // Tokens are never written in plain text; without OS encryption the session stays in memory.
     if (!(yield* safeStorage.isEncryptionAvailable.pipe(Effect.orElseSucceed(() => false)))) {
       return yield* new DesktopOidcSessionError({
-        detail: "Secure storage is unavailable, so the T3 Connect session cannot be saved.",
+        detail: "Secure storage is unavailable, so the CCloud session cannot be saved.",
       });
     }
     const encrypted = yield* safeStorage.encryptString(value).pipe(
       Effect.mapError(
         (cause) =>
           new DesktopOidcSessionError({
-            detail: "Could not encrypt the T3 Connect session.",
+            detail: "Could not encrypt the CCloud session.",
             cause,
           }),
       ),
@@ -110,7 +110,7 @@ export const setOidcSession = DesktopIpc.makeIpcMethod({
       Effect.mapError(
         (cause) =>
           new DesktopOidcSessionError({
-            detail: "Could not save the T3 Connect session.",
+            detail: "Could not save the CCloud session.",
             cause,
           }),
       ),
@@ -144,7 +144,7 @@ export function isTrustedOidcTokenRequest(
 }
 
 const unreachable = () =>
-  new DesktopOidcSessionError({ detail: "Could not reach the T3 Connect sign-in provider." });
+  new DesktopOidcSessionError({ detail: "Could not reach the CCloud sign-in provider." });
 
 let trustedTokenEndpoint: string | null = null;
 

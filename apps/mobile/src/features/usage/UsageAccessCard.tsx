@@ -1,6 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import {
+  usageAccessNamesCurrentAgent,
+  usageAccessReadsLabel,
+} from "@t3tools/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -62,10 +65,11 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
     setSaving(true);
     setError(null);
     const results = await Promise.all(
-      prompts.map((prompt, index) => {
+      prompts.flatMap((prompt, index) => {
+        const config = configs[index];
+        if (!config || !usageAccessNamesCurrentAgent(prompt, config.settings)) return [];
         const access: ProviderUsageAccess =
           allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
-        const config = configs[index];
         return mutateProviderInstance({
           environmentId: prompt.environmentId,
           input: {
@@ -74,7 +78,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
               operation: "upsert",
               instanceId: prompt.instanceId,
               instance: withProviderUsageAccess(
-                config?.settings.providerInstances[prompt.instanceId],
+                config.settings.providerInstances[prompt.instanceId],
                 prompt.driver,
                 access,
               ),
@@ -126,8 +130,8 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
                 label={label}
                 description={
                   showEnvironment
-                    ? gt`${{ environment: prompt.environmentLabel }} · ${{ detail: usageAccessReadsLabel(prompt.driver, messages) }}`
-                    : usageAccessReadsLabel(prompt.driver, messages)
+                    ? gt`${{ environment: prompt.environmentLabel }} · ${{ detail: usageAccessReadsLabel(prompt.provider, messages) }}`
+                    : usageAccessReadsLabel(prompt.provider, messages)
                 }
                 disabled={saving}
                 accessory={

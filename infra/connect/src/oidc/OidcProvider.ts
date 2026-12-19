@@ -167,7 +167,7 @@ function renderHtmlPage(options: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapeHtml(options.title)} · T3 Connect</title>
+  <title>${escapeHtml(options.title)} · CCloud</title>
   <style>
     :root {
       color-scheme: dark;
@@ -515,7 +515,7 @@ export class OidcProvider {
       : `<p class="note">Need an account? Ask the server admin for an invite link or run <code>t3-connect invite create</code>.</p>`;
     const res = renderHtmlPage({
       title: "Sign in",
-      subtitle: "Sign in to your self-hosted T3 Connect server.",
+      subtitle: "Sign in to your self-hosted CCloud server.",
       bodyHtml: `
         ${options.error ? `<p class="error">${escapeHtml(options.error)}</p>` : ""}
         <form method="post" action="/oauth/login">
@@ -616,7 +616,7 @@ export class OidcProvider {
     if (user && !authorize) {
       return renderHtmlPage({
         title: "Signed in",
-        subtitle: `You are signed in as ${user.email}. You can return to the T3 app or close this tab.`,
+        subtitle: `You are signed in as ${user.email}. You can return to the CCode app or close this tab.`,
         bodyHtml: `<a href="/oauth/logout"><button type="button" class="secondary">Sign out</button></a>`,
       });
     }
@@ -747,7 +747,7 @@ export class OidcProvider {
     const csrfToken = randomOpaqueToken(24);
     const res = renderHtmlPage({
       title: "Create account",
-      subtitle: "Set up your account on this T3 Connect server.",
+      subtitle: "Set up your account on this CCloud server.",
       bodyHtml: `
         ${options.error ? `<p class="error">${escapeHtml(options.error)}</p>` : ""}
         <form method="post" action="/oauth/signup">
@@ -865,7 +865,7 @@ export class OidcProvider {
 
     const done = renderHtmlPage({
       title: "Account created",
-      subtitle: `Signed in as ${user.email}. You can now sign in to T3 Connect from the app or CLI.`,
+      subtitle: `Signed in as ${user.email}. You can now sign in to CCloud from the app or CLI.`,
       bodyHtml: "",
     });
     const headers = new Headers(done.headers);

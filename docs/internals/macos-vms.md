@@ -44,13 +44,13 @@ can resume a NAT guest behind a new Cua gateway with no route to its guest
 service. Use a fully shut down base instead. The Device panel uses a cold Lume clone for both a one-off copy and a
 new guest from a template. Copying cold avoids resuming another guest's saved
 memory. The template designation stores a reference to the source disk and
-does not reserve extra storage. T3 holds that source against concurrent T3
+does not reserve extra storage. CCode holds that source against concurrent CCode
 starts, removal and adoption until cloning finishes.
 
 Lume VM names and guest machine identifiers can be reused. Template references
-and retention policy bind to the backing disk's filesystem identity. T3 offers
+and retention policy bind to the backing disk's filesystem identity. CCode offers
 template, clone and cleanup actions when it can verify the disk in the standard
-`~/.lume` directory. Lume prints its storage paths without escaping, so T3
+`~/.lume` directory. Lume prints its storage paths without escaping, so CCode
 requires the standard home to be the only configured store. It uses Lume's
 Foundation path expansion to verify the store and passes that path to new Lume
 clone and delete operations and re-reads inventory before applying an action.
@@ -125,14 +125,14 @@ that changes them breaks this path at `device_open` and nothing else.
 Cua's own VMs sit behind its network gateway, which forwards guest ports to
 127.0.0.1. A clone made this way stays on Lume's NAT, and Cua reaches its guest
 service at the guest's 192.168.64.x address. macOS lets an app reach that
-address only with Local Network permission, so the app that runs the T3 server
+address only with Local Network permission, so the app that runs the CCode server
 needs it. Without it, `device_open` waits for the desktop and fails.
 
 VM tabs stay mounted while hidden
 ([`VirtualMachineTabs`](../../apps/web/src/components/vm/VirtualMachineTabs.tsx)):
 remounting reopens the VM and restarts Cua's stream, which takes seconds where a
 device stream takes a frame. Moving an iframe in the DOM also reloads it, so the
-tabs render in id order, not tab order. On web, T3 draws the VM's controls rail
+tabs render in id order, not tab order. On web, CCode draws the VM's controls rail
 and the bridge hides Cua's toolbar; fullscreen and file pickers inside the frame
 need the frame's own user activation, so they cannot move to the rail.
 

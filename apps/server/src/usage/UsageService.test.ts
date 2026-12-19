@@ -1347,7 +1347,11 @@ describe("UsageService", () => {
       assert.strictEqual(totalOutputTokens(pending), 5);
       assert.deepStrictEqual(museSources(pending), [["muse", "ok", true]]);
       assert.deepStrictEqual(museSources(refreshed), [
-        [NodePath.join(museHome, "sessions"), "ok", undefined],
+        [
+          yield* Effect.promise(() => NodeFSP.realpath(NodePath.join(museHome, "sessions"))),
+          "ok",
+          undefined,
+        ],
       ]);
     }),
   );
@@ -1809,6 +1813,18 @@ describe("UsageService", () => {
         driver: ProviderDriverKind.make("claudeAgent"),
         config: { homePath: NodePath.join(home, "claude") },
       };
+      const registryAgent = (agentId: string): ProviderInstanceConfig => ({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        config: { agentId },
+      });
+      // Of the registry's agents, only those whose usage can be read are asked about.
+      const copilotRequest = {
+        instanceId: ProviderInstanceId.make("copilot"),
+        driver: ProviderDriverKind.make("acpRegistry"),
+        provider: "copilot" as const,
+        paths: [],
+      };
       yield* Effect.gen(function* () {
         const settingsService = yield* ServerSettings.ServerSettingsService;
         const setClaude = (instance: ProviderInstanceConfig) =>
@@ -1817,6 +1833,8 @@ describe("UsageService", () => {
               providerInstances: {
                 ...current.providerInstances,
                 [ProviderInstanceId.make("claudeAgent")]: instance,
+                [ProviderInstanceId.make("copilot")]: registryAgent("github-copilot-cli"),
+                [ProviderInstanceId.make("junie")]: registryAgent("junie"),
               },
             }),
           );
@@ -1833,18 +1851,19 @@ describe("UsageService", () => {
             provider: "claude",
             paths: [NodePath.join(home, "claude", "projects")],
           },
+          copilotRequest,
         ]);
 
         yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
         const allowed = yield* service.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(allowed), 5);
-        assert.deepStrictEqual(allowed.accessRequests, []);
+        assert.deepStrictEqual(allowed.accessRequests, [copilotRequest]);
 
         // Denying stops counting history already scanned, and a denied agent is not asked again.
         yield* setClaude({ ...claude, enabled: true, usageAccess: "denied" });
         const denied = yield* service.readSummary(WINDOW);
         assert.isFalse(denied.buckets.some((bucket) => bucket.provider === "claude"));
-        assert.deepStrictEqual(denied.accessRequests, []);
+        assert.deepStrictEqual(denied.accessRequests, [copilotRequest]);
       }).pipe(
         Effect.scoped,
         Effect.provide(

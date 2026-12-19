@@ -8,7 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { checkProductName } from "./lib/product-name-check.ts";
+import { checkProductName, checkProductText } from "./lib/product-name-check.ts";
 
 const APPS = ["apps/web", "apps/mobile", "apps/desktop"];
 const root = NodePath.resolve(import.meta.dirname, "..");
@@ -49,12 +49,12 @@ for (const app of APPS) {
 }
 
 // This fork is called CCode; see scripts/lib/product-name-check.ts.
-const productNameProblems = checkProductName(root, APPS);
+const productNameProblems = [...checkProductName(root, APPS), ...checkProductText(root)];
 if (productNameProblems.length > 0) {
   failed = true;
   console.error(
-    `Catalog messages name T3 instead of CCode:\n  ${productNameProblems.join("\n  ")}\n` +
-      "Write CCode in the source string (and its translations); keep only upstream service names.",
+    `User-facing text names T3 instead of CCode or CCloud:\n  ${productNameProblems.join("\n  ")}\n` +
+      "Write CCode, or CCloud for the hosted service, in the source (and its translations). Keep only names that are not the fork's.",
   );
 }
 
