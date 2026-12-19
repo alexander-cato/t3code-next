@@ -37,8 +37,9 @@ const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_MEMORY_BYTES,
 );
 
-const THREAD_FIND_IGNORE_PROPS = {
+const TRANSCRIPT_HEADER_PROPS = {
   "data-thread-find-ignore": "",
+  className: "min-h-9 pb-1.5",
 } as React.HTMLAttributes<HTMLDivElement>;
 
 export function MarkdownCodeBlockFrame({
@@ -72,7 +73,7 @@ export function MarkdownCodeBlockFrame({
       <div
         {...headerProps}
         className={cn(
-          "chat-markdown-codeblock-header flex min-h-9 items-center justify-between gap-2 py-1.5 pr-1.5 pl-3 select-none",
+          "chat-markdown-codeblock-header flex items-center justify-between gap-2 pt-1.5 pr-1.5 pb-0 pl-3 select-none",
           headerProps?.className,
         )}
       >
@@ -220,7 +221,7 @@ export function MarkdownCodeBlock({
       fenceTitle={fenceTitle}
       theme={theme}
       wrapped={canWrap && wrapped}
-      headerProps={THREAD_FIND_IGNORE_PROPS}
+      headerProps={TRANSCRIPT_HEADER_PROPS}
       actions={
         <span
           className="flex shrink-0 items-center gap-1"

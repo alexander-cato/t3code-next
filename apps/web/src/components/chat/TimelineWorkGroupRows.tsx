@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -128,8 +129,6 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
   );
 }
 
-const groupedWorkEntryHeight = 28;
-const workGroupOverflowAllowance = 2 * groupedWorkEntryHeight;
 const workGroupOverflowAllowanceVar = "--work-group-overflow-allowance";
 
 // The thumbnail strip below the group is its own virtualized row, so the gallery an expanded
@@ -190,6 +189,10 @@ function ExpandedWorkGroupEntries({
 }) {
   const { workGroupViewState: viewState, onToggleWorkEntry } = use(TimelineRowCtx);
   const gt = useGT();
+  const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
+  // The grouped row's min-h-7 is 1.75rem, including at non-default interface sizes.
+  const groupedWorkEntryHeight = interfaceFontSize * 1.75;
+  const workGroupOverflowAllowance = 2 * groupedWorkEntryHeight;
   const [initialScrollIndex] = useState(() =>
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
   );
@@ -281,10 +284,12 @@ function ExpandedWorkGroupEntries({
       if (hasAllowance && overflow() > 1) setAllowance(false);
       updateScrollFades();
     };
+    // Start at the full two-row limit so exact fits survive the resize hysteresis.
+    setAllowance(true);
     updateLayout();
     const content = element.firstElementChild;
     return observeResize(content ? [element, content] : element, updateLayout);
-  }, [updateScrollFades]);
+  }, [updateScrollFades, workGroupOverflowAllowance]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <div className="min-h-7">
@@ -306,7 +311,11 @@ function ExpandedWorkGroupEntries({
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads expanded row sizes from LegendList's measured state after layout
-  useLayoutEffect(updateExpandedContentHeight, [entries, updateExpandedContentHeight]);
+  useLayoutEffect(updateExpandedContentHeight, [
+    entries,
+    groupedWorkEntryHeight,
+    updateExpandedContentHeight,
+  ]);
 
   return (
     <WorkGroupViewCtx value={groupView}>
