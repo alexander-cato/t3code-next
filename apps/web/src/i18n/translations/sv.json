@@ -25312,5 +25312,16 @@
     "Kör CCode Codes CLI som `t3` från valfri terminal i WSL (",
     ["distro"],
     ")."
-  ]
+  ],
+  "74302cad49751327": "Avslå med kommentar",
+  "6d920de861902b3c": "Texten används för att avslå bara den första begäran. Bilagorna finns kvar i utkastet.",
+  "bbd5e954259027d4": "Texten används för att avslå bara den första begäran. Inget nytt meddelande skickas.",
+  "d8f42099265a0550": "När du skickar försöker appen genast avslå en aktiv begäran.",
+  "026abc1bc0427c15": "När du skickar försöker appen genast avslå alla aktiva förfrågningar.",
+  "e97db40b089bdf0a": "Skicka eller köa",
+  "22c48a0645d30bed": "Om turen fortsätter får meddelandet vänta i kön.",
+  "14d5b1b4b6521e00": "Meddelandet kan hamna i kö.",
+  "d7c94e1578c24f6f": "Direktleverans skulle avbryta och starta om den pågående turen.",
+  "7feb50b857ccbbc5": "Den pågående turen kan inte ta emot meddelandet. Det kanske inte går att skicka det.",
+  "700b7efbfc7e3d6e": "Direktleverans kan avbryta den pågående turen."
 }

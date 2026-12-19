@@ -15060,5 +15060,18 @@
     "Mantén pulsado un espacio vacío de la pantalla de inicio, toca Editar y luego Añadir widget. Busca CCode y añade Custom Widget. Después mantenlo pulsado, toca Editar widget y elige «",
     ["title"],
     "»."
-  ]
+  ],
+  "74302cad49751327": "Rechazar con comentarios",
+  "6d920de861902b3c": "Con tu texto solo se rechazará la primera solicitud. Los adjuntos se quedarán en el borrador.",
+  "bbd5e954259027d4": "Con tu texto solo se rechazará la primera solicitud. No se enviará ningún mensaje nuevo.",
+  "d8f42099265a0550": "Al enviar se intentará rechazar de inmediato una solicitud activa.",
+  "026abc1bc0427c15": "Al enviar se intentará rechazar de inmediato todas las solicitudes activas.",
+  "e97db40b089bdf0a": "Enviar o poner en cola",
+  "22c48a0645d30bed": "Si el turno continúa, el mensaje esperará en la cola.",
+  "14d5b1b4b6521e00": "El mensaje puede quedar en cola.",
+  "d7c94e1578c24f6f": "La entrega inmediata interrumpiría y reiniciaría el turno actual.",
+  "7feb50b857ccbbc5": "El turno actual no admite este mensaje. El envío puede fallar.",
+  "700b7efbfc7e3d6e": "La entrega inmediata puede interrumpir el turno actual.",
+  "85920e61ab3e97e7": "Escribe un comentario para rechazar esta solicitud.",
+  "e58fe46c606ebb57": "Envío no disponible"
 }
