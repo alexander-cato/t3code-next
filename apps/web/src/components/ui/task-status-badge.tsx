@@ -63,9 +63,6 @@ const TASK_STATUS_PRESENTATION = {
   idle: { Icon: CircleIcon, className: "text-task-idle font-normal" },
 } as const satisfies Record<TaskStatusColor, { Icon: LucideIcon; className: string }>;
 
-const observeRunningGlyph = (element: HTMLSpanElement | null) =>
-  observeVisibleAnimation(element, { pauseWhileBlurred: true });
-
 // A transform on an HTML wrapper can composite without animating the SVG itself.
 export function RunningTaskGlyph({
   className,
@@ -78,7 +75,7 @@ export function RunningTaskGlyph({
     <span
       aria-hidden
       data-slot="running-task-glyph"
-      ref={rotate ? observeRunningGlyph : undefined}
+      ref={rotate ? observeVisibleAnimation : undefined}
       className={cn("inline-flex shrink-0", rotate && "motion-safe:sidebar-working", className)}
     >
       <LoaderCircleIcon className="size-full" />
@@ -87,7 +84,7 @@ export function RunningTaskGlyph({
 }
 
 export function animateSidebarResult(element: HTMLSpanElement | null) {
-  if (!element || document.hidden || !document.hasFocus()) return;
+  if (!element || document.hidden) return;
   if (typeof IntersectionObserver === "undefined") return;
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   if (motion.matches) return;
@@ -99,7 +96,6 @@ export function animateSidebarResult(element: HTMLSpanElement | null) {
     animation?.cancel();
     motion.removeEventListener("change", stop);
     document.removeEventListener("visibilitychange", stop);
-    window.removeEventListener("blur", stop);
   };
   const observer = new IntersectionObserver(([entry]) => {
     if (
@@ -118,7 +114,6 @@ export function animateSidebarResult(element: HTMLSpanElement | null) {
   });
   motion.addEventListener("change", stop);
   document.addEventListener("visibilitychange", stop);
-  window.addEventListener("blur", stop);
   observer.observe(element);
   return stop;
 }
