@@ -72,6 +72,7 @@ import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
+import { cn } from "../../lib/cn";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
@@ -213,6 +214,9 @@ export function FormField(props: {
   readonly disabled?: boolean;
   readonly placeholder?: string;
   readonly borderTop?: boolean;
+  readonly autoFocus?: boolean;
+  readonly maxLength?: number;
+  readonly multiline?: boolean;
 }) {
   return (
     <View
@@ -226,11 +230,14 @@ export function FormField(props: {
         value={props.value}
         readOnly={props.disabled}
         onChangeText={props.onChange}
-        textAlignVertical="center"
+        autoFocus={props.autoFocus}
+        maxLength={props.maxLength}
+        multiline={props.multiline}
+        textAlignVertical={props.multiline ? "top" : "center"}
         keyboardType={props.keyboardType}
         placeholder={props.placeholder}
         placeholderTextColorClassName="accent-foreground-muted"
-        className="min-h-8 font-sans text-base text-foreground"
+        className={cn("min-h-8 font-sans text-base text-foreground", props.multiline && "min-h-24")}
       />
     </View>
   );

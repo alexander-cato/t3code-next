@@ -38,7 +38,7 @@ import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
@@ -51,7 +51,7 @@ import { todoEnvironmentIdsAtom, todosAtom, todosEnvironment } from "../../state
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { SelectRow } from "./SettingsScheduledTasksRouteScreen";
+import { FormField, SelectRow } from "./SettingsScheduledTasksRouteScreen";
 import { useTodoChat } from "./useTodoChat";
 
 const NO_PROJECT = "none";
@@ -421,24 +421,22 @@ function TodoForm({ opened }: { readonly opened: EnvironmentTodo | null }) {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection>
-          <TextInput
-            accessibilityLabel={gt({ context: "name of a to-do" })`Title`}
+          <FormField
+            label={gt({ context: "name of a to-do" })`Title`}
             autoFocus={opened === null}
             value={title}
             maxLength={TODO_TITLE_MAX_LENGTH}
             placeholder={gt`What needs doing?`}
-            className="min-h-14 px-4 py-3 text-base"
-            onChangeText={setTitle}
+            onChange={setTitle}
           />
-          <TextInput
+          <FormField
+            borderTop
             multiline
-            accessibilityLabel={gt`Notes`}
+            label={gt`Notes`}
             value={notes}
             maxLength={TODO_NOTES_MAX_LENGTH}
             placeholder={gt`Context, links, acceptance criteria`}
-            textAlignVertical="top"
-            className="min-h-28 border-t border-border-subtle px-4 py-3 text-base"
-            onChangeText={setNotes}
+            onChange={setNotes}
           />
         </SettingsSection>
         <SettingsSection>
