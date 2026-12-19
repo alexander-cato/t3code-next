@@ -15,6 +15,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
+import { minuteTick } from "../clock.ts";
 import { createQuestionInbox, reconcileQuestionQueue } from "./questionInbox.ts";
 import * as Cause from "effect/Cause";
 import {
@@ -276,6 +277,8 @@ const projection: OrchestrationV2ThreadProjection = {
 describe("pending v2 questions", () => {
   it("sends only to the displayed owner once and never answers a replacement", async () => {
     const registry = AtomRegistry.make();
+    using clock = vi.spyOn(minuteTick, "getSnapshot").mockReturnValue("2026-06-21T00:00");
+    using ticks = vi.spyOn(minuteTick, "subscribe").mockImplementation(() => () => {});
     const owners = [EnvironmentId.make("local"), EnvironmentId.make("remote")].map((id) => ({
       ...presentThreadShell(id, {
         ...v2ThreadShell,
@@ -290,6 +293,8 @@ describe("pending v2 questions", () => {
             : null,
       }),
       hasPendingApprovals: id === "remote",
+      snoozedAt: "2026-06-20T23:59:00.000Z",
+      snoozedUntil: "2026-06-21T00:01:00.000Z",
     }));
     const pending = derivePendingThreadRequests(projection);
     const remote = Atom.make(pending);
@@ -310,6 +315,13 @@ describe("pending v2 questions", () => {
       },
       () => true,
     );
+    const unmount = registry.mount(inbox.count);
+    expect(registry.get(inbox.count)).toBe(1);
+    clock.mockReturnValue("2026-06-21T00:01");
+    ticks.mock.calls[0]![0]();
+    expect(registry.get(inbox.count)).toBe(2);
+    // Re-subscribing inside a tick would add the listener back into the live iteration.
+    expect(ticks).toHaveBeenCalledTimes(1);
     registry.set(local, { approvals: [], userInputs: [] });
     expect(registry.get(inbox.count)).toBe(1);
     expect(registry.get(inbox.sources)).toEqual([owners[1]]);
@@ -331,6 +343,7 @@ describe("pending v2 questions", () => {
     expect(dismiss).not.toHaveBeenCalled();
     registry.set(remote, { approvals: [], userInputs: [] });
     expect(registry.get(inbox.queue).entries.map((item) => item.source)).toEqual([owners[0]]);
+    unmount();
     inbox.dispose();
     registry.dispose();
   });

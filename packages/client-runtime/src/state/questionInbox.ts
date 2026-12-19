@@ -150,10 +150,15 @@ export function createQuestionInbox(
     },
   );
 
+  // Keep the subscription stable while the clock iterates its live listener set.
+  const minute = Atom.make((get) => {
+    get.addFinalizer(minuteTick.subscribe(() => get.setSelf(minuteTick.getSnapshot())));
+    return minuteTick.getSnapshot();
+  });
+
   // Read owners directly, including delegated children. Parent roll-ups are not extra requests.
   const candidates = Atom.make((get) => {
-    get.addFinalizer(minuteTick.subscribe(() => get.refreshSelf()));
-    const now = `${minuteTick.getSnapshot()}:00.000Z`;
+    const now = `${get(minute)}:00.000Z`;
     return get(shells.quietThreadShellsAtom).filter(
       (source) =>
         source.deletedAt === null &&
