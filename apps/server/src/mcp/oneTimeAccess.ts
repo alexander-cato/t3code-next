@@ -48,6 +48,8 @@ export interface AccessDescription {
   readonly values: ReadonlyArray<AccessValue>;
   /** State of the target the card does not show. An approval ends when it changes. */
   readonly bound?: unknown;
+  /** The modes of the chat the call sends into, when it names none itself. It may reach no further. */
+  readonly limits?: CallerLimits;
 }
 
 // Clients translate these by action; this English goes to clients that do not know the action.
@@ -63,6 +65,11 @@ const QUESTIONS = {
   "thread-interrupt": "stop work in a chat with broader access",
   "thread-change": "change a chat with broader access",
   "thread-launch": "start a chat with broader access",
+  "pull-request-link": "link pull requests to a chat with broader access",
+  "pull-request-unlink": "remove pull request links from a chat with broader access",
+  "pull-request-unwatch": "stop a chat with broader access from watching a pull request",
+  "issue-link": "link an issue to a chat with broader access",
+  "issue-unlink": "remove an issue link from a chat with broader access",
 } as const;
 
 /** Every given field of a call as text, so nothing the call carries is left out of the question. */
@@ -155,17 +162,45 @@ const approvedDigest = Effect.fnUntraced(function* (
   return asked[1];
 });
 
-/** Nobody is expected to watch a run a schedule started, so it never waits for an answer. */
-const startedBySchedule = Effect.fnUntraced(function* (caller: Caller, runId: RunId) {
-  const threadId = caller.caller!.id;
+/**
+ * Nobody is expected to watch work a schedule started, so it never waits for an answer. Such work
+ * includes what the scheduled run delegated, the turn that wakes it when that ends, and a turn
+ * continued after a restart.
+ */
+const startedBySchedule = Effect.fnUntraced(function* ({ caller, threads }: Caller, runId: RunId) {
+  let thread = caller!;
+  let current = runId;
+  const seen = new Set<RunId>();
   return yield* Effect.gen(function* () {
-    const { runs } = yield* caller.threads.getThreadRecords(threadId, ["runs"], {
-      runIds: [runId],
-    });
-    const run = runs.find((candidate) => candidate.id === runId);
-    if (run === undefined) return true;
-    const messages = yield* caller.threads.getMessagesById(threadId, [run.userMessageId]);
-    return messages.get(run.userMessageId)?.scheduledTaskId !== undefined;
+    while (!seen.has(current)) {
+      seen.add(current);
+      const { runs } = yield* threads.getThreadRecords(thread.id, ["runs"], { runIds: [current] });
+      const run = runs.find(({ id }) => id === current);
+      if (run === undefined) return true;
+      const message = (yield* threads.getMessagesById(thread.id, [run.userMessageId])).get(
+        run.userMessageId,
+      );
+      if (message?.scheduledTaskId !== undefined) return true;
+      const earlier = run.restartContinuationOfRunId ?? message?.delegatedCompletion?.parentRunId;
+      if (earlier !== undefined) {
+        current = earlier;
+        continue;
+      }
+      const { parentThreadId, relationshipToParent } = thread.lineage;
+      if (
+        relationshipToParent !== "subagent" ||
+        parentThreadId === null ||
+        message?.senderThreadId !== parentThreadId
+      )
+        return false;
+      const { subagents } = yield* threads.getThreadRecords(parentThreadId, ["subagents"]);
+      const delegated = subagents.find(({ childThreadId }) => childThreadId === thread.id);
+      const parent = yield* threads.getThreadShell(parentThreadId);
+      if (parent === null || delegated === undefined || delegated.runId === null) return true;
+      thread = parent;
+      current = delegated.runId;
+    }
+    return true;
   }).pipe(Effect.orElseSucceed(() => true));
 });
 
@@ -186,7 +221,10 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
         /** The broadest mode the call reaches. An administrator's ceiling below it stays a refusal. */
         readonly reach: RuntimeMode;
         readonly describe: Effect.Effect<AccessDescription, E2, R3>;
-        readonly approved: (runId: RunId) => Effect.Effect<A, E, R>;
+        readonly approved: (
+          runId: RunId,
+          limits: CallerLimits | undefined,
+        ) => Effect.Effect<A, E, R>;
       },
     E2,
     R2
@@ -216,12 +254,15 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
         `${refusal.message} A scheduled run does not wait for the user to allow a call.`,
       );
     }
-    const { action, scopes, bound, ...described } = yield* call.describe;
-    const values = described.values.map(({ field, name, value }) => ({
-      field: visible(field),
-      ...(name === undefined ? {} : { name: visible(name) }),
-      value: visible(value),
-    }));
+    const { action, scopes, bound, limits, ...described } = yield* call.describe;
+    // The tool is always shown, so no two tools share a card.
+    const values = [...described.values, { field: "tool", value: tool }].map(
+      ({ field, name, value }: AccessValue) => ({
+        field: visible(field),
+        ...(name === undefined ? {} : { name: visible(name) }),
+        value: visible(value),
+      }),
+    );
     const digest = hashToolInput({
       tool,
       params,
@@ -229,12 +270,13 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
       scopes,
       values,
       bound,
+      reaches: limits,
       runId,
       limits: caller.limits,
       reach: call.reach,
     });
     if (approved !== undefined) {
-      if (approved === digest) return yield* call.approved(runId);
+      if (approved === digest) return yield* call.approved(runId, limits);
       return yield* refused(
         "The call or what it changes is not what the user was shown any more, so nothing changed. Check the current state and call again to ask them.",
       );

@@ -21,7 +21,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { accessValues } from "../../oneTimeAccess.ts";
+import { accessValues, threadValues } from "../../oneTimeAccess.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -258,22 +258,42 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             code: "invalid_request",
             message: "The scheduled task was not found.",
           });
-        const { prompt, runtimeMode, interactionMode, gateScript, modelSelection } = task;
-        const { workspaceStrategy, projectId, threadId, threadMode, sendMode } = task;
-        return {
-          action: "scheduled-task-run",
+        const { prompt, gateScript, threadMode, sendMode } = task;
+        const request = {
+          action: "scheduled-task-run" as const,
           scopes: [AuthOrchestrationOperateScope],
+        };
+        const saved = [
+          { field: "task", name: task.title, value: task.id },
+          ...accessValues({ prompt, gateScript, threadMode }),
+        ];
+        if (task.threadId === null) {
+          const { runtimeMode, interactionMode, modelSelection } = task;
+          const { projectId, workspaceStrategy } = task;
+          return {
+            ...request,
+            values: [
+              ...saved,
+              ...accessValues({ runtimeMode, interactionMode, modelSelection }),
+              ...accessValues({ projectId, workspaceStrategy }),
+            ],
+            bound: { sendMode },
+          };
+        }
+        // Its run goes to that chat as it is now. The modes and model saved with the task are unused.
+        const { thread } = yield* readThread(ThreadId.make(task.threadId), []).pipe(
+          Effect.map(({ projection }) => projection),
+        );
+        const { runtimeMode, interactionMode, modelSelection, projectId } = thread;
+        return {
+          ...request,
           values: [
-            { field: "task", name: task.title, value: task.id },
-            ...accessValues({ prompt, runtimeMode, interactionMode, gateScript, modelSelection }),
-            ...accessValues({
-              projectId,
-              threadId: threadId ?? undefined,
-              threadMode,
-              workspaceStrategy,
-            }),
+            ...saved,
+            ...threadValues(thread),
+            ...accessValues({ interactionMode, modelSelection, projectId }),
           ],
-          bound: { sendMode },
+          bound: { sendMode, archivedAt: thread.archivedAt },
+          limits: { runtimeMode, interactionMode },
         };
       }),
     },

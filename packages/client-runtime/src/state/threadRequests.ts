@@ -386,6 +386,19 @@ const ACCESS_REQUEST_QUESTIONS: Readonly<Record<string, string>> = {
   "thread-interrupt": msg("Allow the agent to stop work in a chat with broader access, once?"),
   "thread-change": msg("Allow the agent to change a chat with broader access, once?"),
   "thread-launch": msg("Allow the agent to start a chat with broader access, once?"),
+  "pull-request-link": msg(
+    "Allow the agent to link pull requests to a chat with broader access, once?",
+  ),
+  "pull-request-unlink": msg(
+    "Allow the agent to remove pull request links from a chat with broader access, once?",
+  ),
+  "pull-request-unwatch": msg(
+    "Allow the agent to stop a chat with broader access from watching a pull request, once?",
+  ),
+  "issue-link": msg("Allow the agent to link an issue to a chat with broader access, once?"),
+  "issue-unlink": msg(
+    "Allow the agent to remove an issue link from a chat with broader access, once?",
+  ),
 };
 
 const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
@@ -407,6 +420,11 @@ const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   "script.autoOpenPreview": msg("Open preview automatically when this action runs"),
   scriptRemoved: msg("Removed script"),
   scriptsKept: msg("Unchanged scripts"),
+  scriptOrder: msg("New script order"),
+  trackedFolders: msg("Extra folders"),
+  "current.workspaceRoot": msg("Current folder"),
+  "current.trackedFolders": msg("Current extra folders"),
+  tool: msg("CCode tool"),
   task: msg("Scheduled task"),
   prompt: msg({ context: "noun, instructions for an agent" })`Prompt`,
   gateScript: msg("Check script"),
@@ -423,6 +441,8 @@ const ACCESS_MODES: Readonly<Record<string, string | Msg>> = {
 };
 
 const SWITCHES: Readonly<Record<string, string>> = { true: msg("Yes"), false: msg("No") };
+
+const CURRENT_VALUE = msg({ context: "label of a setting's value before a change" })`Current value`;
 
 const known = <Value>(table: Readonly<Record<string, Value>>, key: string) =>
   Object.hasOwn(table, key) ? table[key] : undefined;
@@ -453,12 +473,23 @@ export function accessRequestView(
         ? (approval.detail?.split("\n", 1)[0] ?? accessRequest.action)
         : resolve(question),
     rows: accessRequest.values.map(({ field, name, value }) => {
-      const label = known(ACCESS_REQUEST_FIELDS, field);
+      const current = field.startsWith("current.") ? field.slice("current.".length) : undefined;
+      const setting = current ?? field;
+      const replaced = known(ACCESS_REQUEST_FIELDS, field);
+      const plain = known(ACCESS_REQUEST_FIELDS, setting);
+      const label =
+        replaced === undefined && current !== undefined
+          ? `${resolve(CURRENT_VALUE)}: ${plain === undefined ? setting : resolve(plain)}`
+          : replaced && resolve(replaced);
       const words =
-        field === "runtimeMode" ? ACCESS_MODES : field.startsWith("script.") ? SWITCHES : undefined;
+        setting === "runtimeMode"
+          ? ACCESS_MODES
+          : setting.startsWith("script.")
+            ? SWITCHES
+            : undefined;
       const word = words && known(words, value);
       return {
-        label: label === undefined ? field : resolve(label),
+        label: label ?? field,
         ...(name === undefined ? {} : { name }),
         code: word === undefined ? value : resolve(word),
       };

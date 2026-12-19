@@ -28,7 +28,7 @@ When a chat below **Full access** tries a CCode action its mode doesn't cover, s
 - **Decline** changes nothing, and the agent is told you declined. A request nobody answers closes after 30 minutes.
 - If you stop the turn, or what the call would change is different by the time you answer, nothing runs.
 
-This works with Claude and Codex. Other providers, Plan mode, scheduled runs, linked environments and anything above a [managed policy](./managed-policy.md#permission-modes) limit are still refused, as are actions with lasting effects, such as adding an MCP server or scheduling work in a broader mode. To answer, your own connection needs permission to make the change; otherwise you can only decline.
+This works with Claude and Codex. Other providers, Plan mode, scheduled runs, linked environments and anything above a [managed policy](./managed-policy.md#permission-modes) limit are still refused, as are actions with lasting effects, such as adding an MCP server, scheduling work in a broader mode, watching a pull request from a broader chat, or saving a project script that runs by itself. Deleting a project together with its chats is refused too. To answer, your own connection needs permission to make the change; otherwise you can only decline.
 
 ## Git push hooks below Full access
 

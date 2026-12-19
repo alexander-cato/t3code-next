@@ -583,6 +583,13 @@ it("offers an access request to a session with its permissions, in words it know
   const allowed = accessRequestView(approval("thread-send", "runtimeMode"), true)!;
   expect(allowed.rows).toEqual([{ label: "Access mode", code: "Full access" }]);
   expect(allowed.options.map(({ decision }) => decision)).toEqual(["decline", "accept"]);
+  const replaced = accessRequestView(
+    approval("project-update", "current.script.runOnSettle"),
+    true,
+  )!;
+  expect(replaced.rows[0]?.label).toBe(
+    "Current value: Run in the thread's worktree when the thread settles",
+  );
   // From a newer server. An inherited property is not a name this client knows.
   const unknown = accessRequestView(approval("constructor", "toString"), false)!;
   expect(unknown.question).toBe("Allow the agent to water the plants, once?");

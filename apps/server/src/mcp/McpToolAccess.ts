@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
@@ -505,10 +506,11 @@ export const writesEnvironment = <P extends object, A, E, R, R2 = never>(
       caller,
       reach: "full-access" as const,
       describe: allowedOnce(params),
-      approved: (runId: RunId) =>
+      approved: (runId: RunId, limits: CallerLimits | undefined) =>
         check.pipe(
           Effect.andThen(handle(params, check)),
           Effect.provideService(OneTimeAccess.OneTimeAccess, { settings: runId }),
+          limits === undefined ? identity : Effect.provideService(DispatchModeLimit, limits),
         ),
     };
   });

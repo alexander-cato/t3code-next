@@ -7,7 +7,9 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   makeOrchestratorThreadId,
+  type OrchestrationV2ConversationMessage,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -30,12 +32,27 @@ import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as Project from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
+import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OneTimeAccess from "./oneTimeAccess.ts";
@@ -55,13 +72,50 @@ const adapter = {
   openSession: () => Effect.die("unused"),
 } as ProviderAdapter.ProviderAdapter["Service"];
 
+const layerPullRequests = PullRequestService.layer.pipe(
+  Layer.provide(PullRequestProviderRegistry.layer),
+  Layer.provide(PullRequestFilesViewed.layer),
+  Layer.provide(PullRequestReadCache.layer),
+  Layer.provide(SourceControlRateLimit.layer),
+);
+const layerGitManager = GitManager.layer.pipe(Layer.provide(layerPullRequests));
+const layerPullRequestsAndIssues = Layer.mergeAll(
+  layerPullRequests,
+  layerGitManager,
+  PullRequestReviewGuideService.layer.pipe(
+    Layer.provide(PullRequestReviewGuides.layer),
+    Layer.provide(layerPullRequests),
+  ),
+  PullRequestSyncReactor.layer.pipe(
+    Layer.provide(layerGitManager),
+    Layer.provide(layerPullRequests),
+  ),
+  ThreadIssueService.layer.pipe(
+    Layer.provideMerge(
+      IssueService.layer.pipe(
+        Layer.provide(
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([]),
+          ),
+        ),
+        Layer.provide(IssueTrackerBindings.layer),
+      ),
+    ),
+  ),
+  WorkspaceFolders.layer,
+);
+
 const layerServer = (maxRuntimeMode?: RuntimeMode) =>
   HttpRouter.serve(
     McpHttpServer.layerMcpTransport(
       Layer.mergeAll(
         McpHttpServer.layerOrchestratorToolkit,
         McpHttpServer.layerProjectRegistration,
-      ),
+        McpHttpServer.layerThreadToolkit,
+        McpHttpServer.layerPullRequestsToolkit,
+        McpHttpServer.layerIssuesToolkit,
+      ).pipe(Layer.provide(layerPullRequestsAndIssues)),
     ),
     { disableListenLog: true, disableLogger: true },
   ).pipe(
@@ -116,6 +170,7 @@ const setRun = Effect.fnUntraced(function* (
   run: string,
   status: "running" | "completed",
   ordinal = 1,
+  userMessageId = MessageId.make(`message:${threadId}`),
 ) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`${run}:${threadId}`);
@@ -132,7 +187,7 @@ const setRun = Effect.fnUntraced(function* (
       providerInstanceId: instanceId,
       modelSelection,
       providerThreadId: null,
-      userMessageId: MessageId.make(`message:${threadId}`),
+      userMessageId,
       rootNodeId: null,
       activeAttemptId: null,
       status,
@@ -145,7 +200,11 @@ const setRun = Effect.fnUntraced(function* (
   });
 });
 
-const seedMessage = Effect.fnUntraced(function* (threadId: ThreadId, scheduled: boolean) {
+const seedMessage = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  scheduled: boolean,
+  overrides?: Partial<OrchestrationV2ConversationMessage>,
+) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   yield* projections.apply({
     id: EventId.make(`message:${threadId}`),
@@ -166,6 +225,7 @@ const seedMessage = Effect.fnUntraced(function* (threadId: ThreadId, scheduled: 
       ...(scheduled ? { scheduledTaskId: ScheduledTaskId.make("task:nightly") } : {}),
       createdAt: EPOCH,
       updatedAt: EPOCH,
+      ...overrides,
     },
   });
 });
@@ -176,6 +236,8 @@ const makeChat = Effect.fnUntraced(function* (options: {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
   readonly scheduled?: boolean;
+  /** Set for a chat the scheduled chat delegated to. */
+  readonly message?: Partial<OrchestrationV2ConversationMessage>;
 }) {
   const sessions = yield* McpProviderSessions.McpProviderSessions;
   yield* sessions.showsApprovalRequests(instanceId);
@@ -186,7 +248,7 @@ const makeChat = Effect.fnUntraced(function* (options: {
     options.runtimeMode ?? "auto-accept-edits",
     options.interactionMode,
   );
-  yield* seedMessage(threadId, options.scheduled ?? false);
+  yield* seedMessage(threadId, options.scheduled ?? false, options.message);
   yield* setRun(threadId, "run", "running");
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const issued = yield* registry.issue({
@@ -300,6 +362,7 @@ it.effect("an orchestrator below full access sends to a full-access chat once, i
         { field: "thread", name: "Garden release", value: targetThreadId },
         { field: "runtimeMode", value: "full-access" },
         { field: "message", value: send.message },
+        { field: "tool", value: "t3_thread_send" },
       ],
     });
     refused(yield* lead.answer(declined, false, "t3_thread_send", send), "did not allow");
@@ -383,7 +446,7 @@ it.effect("a project's script is shown in full, and changes once", () =>
       name: "Dev server",
       command: "npm run dev -- --port 4100",
       icon: "play",
-      runOnWorktreeCreate: true,
+      runOnWorktreeCreate: false,
     };
     const update = { projectId: garden.id, scripts: [script] };
     const asked = yield* chat.ask("t3_project_update", update);
@@ -394,13 +457,243 @@ it.effect("a project's script is shown in full, and changes once", () =>
       name: script.name,
       value: script.command,
     });
-    assert.include(asked.message, "script.runOnWorktreeCreate: Dev server: true");
+    assert.include(asked.message, "script.runOnWorktreeCreate: Dev server: false");
     const updated = yield* chat.answer(asked, true, "t3_project_update", update);
     ran(updated);
 
     const read = yield* chat.call("t3_project_read", { projectId: garden.id });
     assert.include(read.text, script.command);
     yield* chat.ask("t3_project_update", { projectId: garden.id, scripts: [] });
+
+    // What a change replaces is on the card beside what it sets.
+    const { card } = yield* chat.ask("t3_project_update", {
+      projectId: garden.id,
+      workspaceRoot: "/garden",
+      scripts: [{ ...script, icon: "test" }],
+    });
+    assert.includeDeepMembers(
+      [...card.values],
+      [
+        { field: "current.workspaceRoot", value: process.cwd() },
+        { field: "workspaceRoot", value: "/garden" },
+        { field: "current.script.icon", name: script.name, value: "play" },
+        { field: "script.icon", name: script.name, value: "test" },
+      ],
+    );
+  }).pipe(Effect.provide(layerServer())),
+);
+
+it.effect("no approval covers a script that runs by itself, or a project's chats", () =>
+  Effect.gen(function* () {
+    const projects = yield* Project.ProjectService;
+    const manual = {
+      id: "clean",
+      name: "Clean",
+      command: "./clean.sh",
+      icon: "play" as const,
+      runOnWorktreeCreate: false,
+    };
+    const automatic = { ...manual, id: "setup", name: "Setup", runOnWorktreeCreate: true };
+    const garden = yield* projects.create({
+      commandId: CommandId.make("create-garden"),
+      projectId,
+      title: "Garden",
+      workspaceRoot: process.cwd(),
+      scripts: [manual, automatic],
+    });
+    const chat = yield* makeChat({ id: "thread:garden-scripts" });
+    const update = (change: Record<string, unknown>) => ({ projectId: garden.id, ...change });
+    for (const change of [
+      { scripts: [{ ...manual, runOnSettle: true }, automatic] },
+      { scripts: [manual, { ...automatic, command: "./other.sh" }] },
+      { scripts: [manual, automatic, { ...automatic, id: "later" }] },
+      { workspaceRoot: "/garden" },
+    ])
+      refused(
+        yield* chat.call("t3_project_update", update(change)),
+        "cannot be allowed for one call",
+      );
+    refused(
+      yield* chat.call("t3_project_create", {
+        title: "Orchard",
+        workspaceRoot: "/orchard",
+        scripts: [{ ...manual, runOnSettle: true }],
+      }),
+      "cannot be allowed for one call",
+    );
+    // One that already runs by itself stays as it is, beside a manual change.
+    yield* chat.ask(
+      "t3_project_update",
+      update({ scripts: [{ ...manual, command: "./tidy.sh" }, automatic] }),
+    );
+
+    refused(
+      yield* chat.call("t3_project_delete", { projectId: garden.id, force: true }),
+      "cannot be allowed for one call",
+    );
+    yield* chat.ask("t3_project_delete", { projectId: garden.id });
+  }).pipe(Effect.provide(layerServer())),
+);
+
+it.effect("a pull request or issue card names its operation, and a watch is never offered", () =>
+  Effect.gen(function* () {
+    yield* createThread(targetThreadId, "Garden release", "full-access");
+    const chat = yield* makeChat({ id: "thread:garden" });
+    const pullRequest = {
+      threadId: targetThreadId,
+      url: "https://github.com/garden/garden/pull/7",
+    };
+    const issue = { threadId: targetThreadId, url: "https://github.com/garden/garden/issues/7" };
+    const cards = yield* Effect.forEach(
+      [
+        ["link_pull_request", pullRequest],
+        ["unlink_pull_request", pullRequest],
+        ["unwatch_pull_request", pullRequest],
+        ["link_issue", issue],
+        ["unlink_issue", issue],
+      ] as const,
+      ([tool, input]) => Effect.map(chat.ask(tool, input), ({ card }) => ({ tool, card })),
+    );
+    assert.equal(new Set(cards.map(({ card }) => card.action)).size, cards.length);
+    for (const { tool, card } of cards)
+      assert.deepEqual(card.values.at(-1), { field: "tool", value: tool });
+    refused(yield* chat.call("watch_pull_request", pullRequest), "above this caller's");
+  }).pipe(Effect.provide(layerServer())),
+);
+
+it.effect("a task bound to a chat is shown and allowed with the chat's own access", () =>
+  Effect.gen(function* () {
+    const projects = yield* Project.ProjectService;
+    yield* projects.create({
+      commandId: CommandId.make("create-garden"),
+      projectId,
+      title: "Garden",
+      workspaceRoot: process.cwd(),
+    });
+    yield* createThread(targetThreadId, "Garden release", "auto");
+    const scheduler = yield* ScheduledTaskService.ScheduledTaskService;
+    const { task } = yield* scheduler.upsert({
+      enabled: true,
+      title: "Nightly notes",
+      prompt: "Publish the notes.",
+      schedule: { type: "interval", everyMs: 86_400_000 },
+      projectId,
+      threadId: targetThreadId,
+      workspaceStrategy: { type: "root" },
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const setMode = (runtimeMode: RuntimeMode) =>
+      orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(`mode:${runtimeMode}`),
+        threadId: targetThreadId,
+        runtimeMode,
+      });
+    const chat = yield* makeChat({ id: "thread:garden" });
+    const run = { taskId: task.id };
+
+    const asked = yield* chat.ask("run_scheduled_task_now", run);
+    assert.includeDeepMembers(
+      [...asked.card.values],
+      [
+        { field: "thread", name: "Garden release", value: targetThreadId },
+        { field: "runtimeMode", value: "auto" },
+      ],
+    );
+    assert.lengthOf(
+      asked.card.values.filter(({ field }) => field === "runtimeMode"),
+      1,
+    );
+    yield* setMode("full-access");
+    refused(
+      yield* chat.answer(asked, true, "run_scheduled_task_now", run),
+      "not what the user was",
+    );
+    assert.deepEqual(yield* targetMessages, []);
+
+    const allowed = yield* chat.ask("run_scheduled_task_now", run);
+    ran(yield* chat.answer(allowed, true, "run_scheduled_task_now", run));
+    assert.deepEqual(yield* targetMessages, [task.prompt]);
+  }).pipe(Effect.provide(layerServer())),
+);
+
+it.effect("work a scheduled run delegated, and the turn that wakes it, do not wait either", () =>
+  Effect.gen(function* () {
+    yield* createThread(targetThreadId, "Garden release", "full-access");
+    const nightly = yield* makeChat({ id: "thread:nightly", scheduled: true });
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const wakeId = MessageId.make("message:wake");
+    yield* seedMessage(nightly.threadId, false, {
+      id: wakeId,
+      createdBy: "agent",
+      delegatedCompletion: {
+        parentRunId: RunId.make(`run:${nightly.threadId}`),
+        generation: 1,
+        taskIds: [NodeId.make("node:task")],
+      },
+    });
+    yield* setRun(nightly.threadId, "run", "completed");
+    yield* setRun(nightly.threadId, "wake", "running", 2, wakeId);
+    refused(yield* nightly.call("t3_thread_send", send), "scheduled run does not wait");
+
+    const delegateOf = Effect.fnUntraced(function* (parent: { readonly threadId: ThreadId }) {
+      const child = yield* makeChat({
+        id: `${parent.threadId}-child`,
+        message: { createdBy: "agent", senderThreadId: parent.threadId },
+      });
+      const { thread } = yield* projections.getThreadProjection(child.threadId);
+      yield* projections.apply({
+        id: EventId.make(`lineage:${child.threadId}`),
+        type: "thread.metadata-updated",
+        threadId: child.threadId,
+        occurredAt: EPOCH,
+        payload: {
+          ...thread,
+          lineage: {
+            parentThreadId: parent.threadId,
+            relationshipToParent: "subagent",
+            rootThreadId: parent.threadId,
+          },
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`task:${child.threadId}`),
+        type: "subagent.updated",
+        threadId: parent.threadId,
+        occurredAt: EPOCH,
+        payload: {
+          id: NodeId.make(`node:${child.threadId}`),
+          threadId: parent.threadId,
+          runId: RunId.make(`run:${parent.threadId}`),
+          parentNodeId: NodeId.make(`root:${child.threadId}`),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: instanceId,
+          providerThreadId: null,
+          childThreadId: child.threadId,
+          nativeTaskRef: null,
+          prompt: "Check the links.",
+          title: null,
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: EPOCH,
+          completedAt: null,
+          updatedAt: EPOCH,
+        },
+      });
+      return child;
+    });
+    const unattended = yield* delegateOf(nightly);
+    refused(yield* unattended.call("t3_thread_send", send), "scheduled run does not wait");
+    const attended = yield* delegateOf(yield* makeChat({ id: "thread:garden" }));
+    yield* attended.ask("t3_thread_send", send);
   }).pipe(Effect.provide(layerServer())),
 );
 
@@ -441,7 +734,7 @@ it.effect("what a person reads leaves nothing out and hides no character", () =>
       "Ship \u{1f468}\u200d\u{1f469}\u2764\ufe0f\u202e txt\u{e0041}\u200d\nruntimeMode: auto";
     const asked = yield* chat.ask("t3_thread_send", { threadId: targetThreadId, message: hidden });
     assert.equal(
-      asked.card.values.at(-1)?.value,
+      asked.card.values.at(-2)?.value,
       "Ship \u{1f468}\u200d\u{1f469}\u2764\ufe0f\\u{202e} txt\\u{e0041}\\u{200d}\nruntimeMode: auto",
     );
     assert.include(asked.message, "\n  runtimeMode: auto");
