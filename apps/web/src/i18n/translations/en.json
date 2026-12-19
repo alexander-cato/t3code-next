@@ -25193,5 +25193,7 @@
   "2f1e8bcecafd5a7c": "Share with agent",
   "8aae058add15fcc4": "Threads on this Mac",
   "e2e0975e22365f21": "Stop sharing with this thread",
-  "435f8795c6699230": "Copy instructions for another agent"
+  "435f8795c6699230": "Copy instructions for another agent",
+  "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn.",
+  "dee5e88e16d38c55": "Retry queue"
 }
