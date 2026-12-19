@@ -24550,6 +24550,20 @@
   "7396d44bd1e6a2d7": "Clear search",
   "726238e4463d9d75": "No tasks yet.",
   "e4a8231595b1df3b": "Evidence",
+  "380d0e68bf5b2bb7": ["Temporary · Cleanup after ", ["time"], " when released"],
+  "ef1265feed401740": [
+    "CCode deletes unused or released copies after ",
+    ["hours"],
+    " hours. Choose Keep VM to save your files."
+  ],
+  "04174fb5b634eeee": [
+    "Reuse ",
+    ["name"],
+    " with its previous files and settings? Create a clean copy for isolation or first-run tests."
+  ],
+  "4ea2008cc469f2c8": "Reuse VM",
+  "5f6412f745f17956": "Create clean copy",
+  "50faed2ee9b10258": "Release for cleanup",
   "256c13ce072cd267": "This chat",
   "28911012ce383be6": "Back to Agents",
   "a33622b911f05719": "Connect an environment",

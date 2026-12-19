@@ -82,6 +82,23 @@ designation** keeps the source and takes it out of the picker. Choose **Clone
 VM** on a shut-down VM to copy it once. Copies have independent disks and include
 the source's apps, files, settings, and any credentials stored in the guest.
 
+Fresh installs and existing VMs stay yours. New copies are temporary by default.
+Turn on **Keep VM** when creating a copy if you plan to keep its files or use it
+as a base. You can also choose **Keep VM** from the VM's actions menu later.
+
+When a compatible copy is available in this thread, CCode offers **Reuse VM**
+before making another. Reuse includes previous files, settings and any saved
+desktop. Choose **Create clean copy** for first-run tests or work that must be
+isolated from previous runs. A clean copy still includes everything on the base.
+
+Save your results outside a temporary VM. When finished, choose **Release for
+cleanup** from the open VM's actions menu. This suspends the VM and makes it
+eligible for deletion after 24 hours. An unused copy can expire 24 hours after
+creation. Closing a tab or choosing **Suspend** alone keeps your work. At most four
+temporary copies can be pending per environment. To make room, reuse one or
+review the copies in Devices. **Keep VM** removes a copy from the limit and
+clears a stale cleanup entry without deleting any files.
+
 The panel distinguishes VMs managed by this environment, VMs you adopted from
 Lume, and VMs discovered in Lume. For discoveries, Lume can report the storage
 location and allocated disk space, but generally cannot tell CCode what created
@@ -100,10 +117,15 @@ VM name.
 Use **Schedule cleanup** to designate an eligible discovered Lume VM temporary.
 CCode waits at least seven days, then cleans up when the VM is fully shut down and idle. The
 cleanup date appears on the VM. **Keep VM** cancels cleanup, and marking it as
-a template also cancels cleanup. This policy is opt-in per VM. Keep VMs managed
+a template also cancels cleanup. Discovered VMs require opt-in. Keep VMs managed
 by other tools under those tools' own retention policies.
 
-Agents can still use `vm_create` with `from` to clone a stopped VM. Lume copies
+When an agent finishes with a temporary copy, it should check background jobs
+with `vm_job`, save the results and call `device_close` with `virtualMachine`
+set to the exact VM name and `shutdown: true`. Closing all devices preserves
+these copies. A missing job result pauses cleanup. An agent can use
+`vm_create` with `from` for a fully shut-down base and `mode: "keep"` for
+a permanent copy. Lume copies
 start stopped. To open them in CCode, the guest must run Cua's guest service and the
 app running the environment server needs **System Settings → Privacy & Security
 → Local Network** permission on the host. See

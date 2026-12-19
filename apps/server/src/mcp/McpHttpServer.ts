@@ -1092,6 +1092,7 @@ const isVirtualMachineError = Schema.is(VirtualMachineError);
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const vms = yield* VirtualMachineService.VirtualMachineService;
+  const resources = yield* Resources.OrchestratorResources;
   const settings = yield* ServerSettings.ServerSettingsService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
@@ -1105,6 +1106,7 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
       effect.pipe(
         Effect.provideService(DeviceService.DeviceService, devices),
         Effect.provideService(VirtualMachineService.VirtualMachineService, vms),
+        Effect.provideService(Resources.OrchestratorResources, resources),
         Effect.provideService(ServerSettings.ServerSettingsService, settings),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),

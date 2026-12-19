@@ -30,9 +30,17 @@ export const VirtualMachineSavedPolicy = Schema.Struct({
 export type VirtualMachineSavedPolicy = typeof VirtualMachineSavedPolicy.Type;
 
 export const VIRTUAL_MACHINE_RETENTION_DAYS = 7;
+export const TEMPORARY_VM_HOURS = 24;
+export const TEMPORARY_VM_LIMIT = 4;
 
 export const VirtualMachineCreateInput = Schema.Struct({
   name: VirtualMachineName,
+  mode: Schema.optionalKey(
+    Schema.Literals(["clean", "keep"]).annotate({
+      description:
+        "Omit for reuse. Use clean only for required fresh state, keep for permanent copies.",
+    }),
+  ),
   cpu: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 16 })).annotate({
     description: "vCPUs for a new VM. A clone keeps its source's.",
   }),
@@ -42,7 +50,7 @@ export const VirtualMachineCreateInput = Schema.Struct({
   from: Schema.optional(
     VirtualMachineName.annotate({
       description:
-        "Clone this stopped VM instead of downloading a new one. Native Cua images may be suspended. Imported Lume images and their forks need a full shutdown without saved memory. You can use a macOS 27 base listed under host with managed: false. The clone is a new machine with the source's disk, apps and permission grants, ready in seconds.",
+        'Copy a fully shut down base from device_list with its files, apps and grants. For macOS 27 choose a prepared Lume base under host. Only native Cua guests can fork saved memory, with mode "keep".',
     }),
   ),
 });
@@ -50,6 +58,7 @@ export type VirtualMachineCreateInput = typeof VirtualMachineCreateInput.Type;
 
 export const VirtualMachineProvisionInput = Schema.Struct({
   ...VirtualMachineCreateInput.fields,
+  threadId: Schema.optionalKey(ThreadId),
   source: Schema.optionalKey(
     Schema.Struct({
       ...VirtualMachineInventoryTarget.fields,
@@ -64,6 +73,13 @@ export const VirtualMachineOpenInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type VirtualMachineOpenInput = typeof VirtualMachineOpenInput.Type;
+
+export const VirtualMachineOpenRequest = Schema.Struct({
+  ...VirtualMachineOpenInput.fields,
+  renew: Schema.optionalKey(Schema.Boolean),
+  reuseIdentity: Schema.optionalKey(VirtualMachineInventoryTarget.fields.identity),
+});
+export type VirtualMachineOpenRequest = typeof VirtualMachineOpenRequest.Type;
 
 const VirtualMachineSession = Schema.Struct({
   name: VirtualMachineName,
@@ -265,10 +281,18 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
       "protected",
       "shared",
       "already-exists",
+      "reuse-available",
+      "temporary-limit",
       "command-failed",
       "invalid-response",
       "storage",
     ]),
+    reusable: Schema.optionalKey(
+      Schema.Struct({
+        ...VirtualMachineInventoryTarget.fields,
+        reuseIdentity: VirtualMachineInventoryTarget.fields.identity,
+      }),
+    ),
     command: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
     exitCode: Schema.optional(Schema.Int),
     failure: Schema.optional(
@@ -331,6 +355,10 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
         }
       case "busy":
         return "A virtual machine operation is already running.";
+      case "reuse-available":
+        return `No VM was created. This thread can reuse ${this.reusable?.name} with its previous files and settings. If safe, call device_open with virtualMachine "${this.reusable?.name}" and reuseIdentity "${this.reusable?.reuseIdentity}". For isolation or first-run tests, retry vm_create with mode "clean".`;
+      case "temporary-limit":
+        return `This environment already has ${TEMPORARY_VM_LIMIT} temporary VMs. Reuse a compatible copy or choose Release for cleanup in Devices. Use Keep VM to clear a stale schedule or retain a guest.`;
       case "source-running":
         if (this.operation === "clone-saved-state")
           return "This Lume VM has saved memory. A fork can lose access to the guest network. Choose a fully shut down base without saved memory.";
@@ -340,6 +368,14 @@ export class VirtualMachineError extends Schema.TaggedError<VirtualMachineError>
       case "inventory-changed":
         return "Lume could not verify the same unique VM. Refresh the VM list and select it again.";
       case "protected":
+        if (this.operation === "release-unverified")
+          return "The VM was suspended, but CCode could not verify its saved state. Automatic cleanup is paused. Reopen it and release it again or choose Keep VM.";
+        if (this.operation === "release")
+          return "Open the temporary VM in its original thread and check that background jobs have finished before releasing it.";
+        if (this.operation === "temporary-owner")
+          return "Temporary VMs are private to their thread. Choose Keep VM in Devices before sharing one or using it as a base.";
+        if (this.operation === "temporary-registration")
+          return "The new VM could not be verified for cleanup. CCode kept it. Check Devices before creating another copy.";
         return "This VM is in use, has saved memory, is a template, or is outside the scope of this action. Refresh the VM list.";
       case "shared":
         return `${this.otherThreads ?? "Other"} other thread${this.otherThreads === 1 ? " has" : "s have"} this VM open, and suspending it would end their sessions. Call device_close without shutdown, or ask the user to suspend it from the Device panel.`;
