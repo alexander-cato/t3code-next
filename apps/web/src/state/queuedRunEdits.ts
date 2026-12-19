@@ -1,0 +1,30 @@
+import { makeQueuedRunEditStore } from "@t3tools/client-runtime/queued-run-edit";
+import type {
+  ChatAttachment,
+  MessageId,
+  ModelSelection,
+  OrchestrationMessageContext,
+  ResponseContextRecord,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+
+export interface EditingQueuedRun {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly messageId: MessageId;
+  readonly originalText: string;
+  readonly originalModelSelection?: ModelSelection;
+  readonly followsThreadSelection: boolean;
+  readonly originalAttachments: ReadonlyArray<ChatAttachment>;
+  readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly originalReplyContextId?: ResponseContextRecord["contextId"] | undefined;
+}
+
+// Keyed by the route thread, so an edit survives navigating away and back.
+export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
+  registry: appAtomRegistry,
+  label: "web-queued-run-edits",
+});

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import {
   derivePendingThreadRequests,
+  questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -404,6 +405,18 @@ export function usePendingThreadRequests(input: {
       existing.includes(requestId) ? existing : [...existing, requestId],
     );
     const prepareAndRespond = async () => {
+      const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const pick =
+        typeof composerDraftTarget !== "string" &&
+        draft?.modelSelectionExplicit &&
+        draft.activeProvider
+          ? draft.modelSelectionByProvider[draft.activeProvider]
+          : undefined;
+      const model = questionAnswerModel(
+        pendingInput,
+        serverProjection?.thread.modelSelection,
+        pick,
+      );
       const ready = await prepareQuestionAnswer(
         { environmentId, threadId: activeThreadId },
         pendingInput,
@@ -414,7 +427,7 @@ export function usePendingThreadRequests(input: {
       if (!ready) return;
       const result = await questionInbox
         .actions({ environmentId, threadId: activeThreadId }, pendingInput)
-        .sendPrepared(ready.answers, ready.attachments);
+        .sendPrepared(ready.answers, ready.attachments, model);
       if (!result) return;
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -481,6 +494,7 @@ export function usePendingThreadRequests(input: {
           questionId,
         )
       : null;
+    if (questionTarget && notifyIfDraftWorkPending(questionTarget, m)) return false;
     // The answer can be attachments alone, so they leave the question with or without text.
     // Without room for them the option is not taken: they would be sent with it.
     const attachmentIds =

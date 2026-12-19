@@ -1,9 +1,11 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { questionAnswerModel } from "@t3tools/client-runtime/state/thread-requests";
 import { Atom } from "effect/reactivity";
 import {
   createQuestionInbox,
   type QuestionDrafts,
 } from "@t3tools/client-runtime/state/question-inbox";
+import { notifyIfDraftWorkPending } from "../components/chat/pendingDraftWork";
 import { useComposerDraftStore } from "../composerDraftStore";
 import {
   carryDisplacedCustomAnswerIntoPrompt,
@@ -18,6 +20,7 @@ import {
   useQuestionAttachmentPreparation,
 } from "../questionAttachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { queuedRunEdits } from "./queuedRunEdits";
 import { readEnvironmentScope } from "./session";
 import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "./threads";
 
@@ -29,6 +32,7 @@ export const questionInbox = createQuestionInbox(
   readEnvironmentScope,
   {
     model(ref, request) {
+      if (queuedRunEdits.get(scopedThreadKey(ref))) return undefined;
       const saved = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread
         .modelSelection;
       const draft = useComposerDraftStore.getState().getComposerDraft(ref);
@@ -55,6 +59,7 @@ export const questionInbox = createQuestionInbox(
         question.id,
       );
       if (
+        notifyIfDraftWorkPending(target) ||
         (useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0 ||
         hasActiveVoiceInputForQuestionRequest(
           environmentId,

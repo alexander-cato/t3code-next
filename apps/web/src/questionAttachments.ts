@@ -22,6 +22,7 @@ import {
   type UserInputAttachments,
 } from "@t3tools/contracts";
 import { create } from "zustand";
+import { notifyIfDraftWorkPending } from "./components/chat/pendingDraftWork";
 import { movePendingKeys, pendingKeyOwners } from "./components/chat/pendingKeys";
 import {
   type ComposerThreadTarget,
@@ -503,6 +504,7 @@ export async function prepareQuestionAnswer(
     const draft = useComposerDraftStore.getState().getComposerDraft(target);
     return { question, target, draft };
   });
+  if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target))) return null;
   for (const { question, target, draft } of questionDrafts) {
     if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return null;
     // A skipped optional question has no entry and must not gain an undefined one.
@@ -547,6 +549,7 @@ export async function prepareQuestionAnswer(
     return null;
   }
 
+  if (questionDrafts.some(({ target }) => notifyIfDraftWorkPending(target))) return null;
   return {
     answers: providerAnswers,
     attachments: attachmentsByQuestionId.size

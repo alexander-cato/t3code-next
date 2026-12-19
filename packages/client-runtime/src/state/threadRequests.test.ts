@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
   NodeId,
@@ -301,6 +302,8 @@ describe("pending v2 questions", () => {
     const local = Atom.make(pending);
     const send = vi.fn(() => Effect.succeed({ sequence: 1 }));
     const dismiss = vi.fn(() => Effect.succeed({ sequence: 2 }));
+    const pick = { instanceId: ProviderInstanceId.make("provider-a"), model: "chosen" };
+    let selection: typeof pick | undefined;
     const inbox = createQuestionInbox(
       registry,
       { quietThreadShellsAtom: Atom.make(owners) },
@@ -314,6 +317,10 @@ describe("pending v2 questions", () => {
         dismissUserInput: { label: "dismiss", run: dismiss },
       },
       () => true,
+      {
+        model: () => selection,
+        prepare: (_, __, answers) => ({ answers }),
+      },
     );
     const unmount = registry.mount(inbox.count);
     expect(registry.get(inbox.count)).toBe(1);
@@ -343,6 +350,23 @@ describe("pending v2 questions", () => {
     expect(dismiss).not.toHaveBeenCalled();
     registry.set(remote, { approvals: [], userInputs: [] });
     expect(registry.get(inbox.queue).entries.map((item) => item.source)).toEqual([owners[0]]);
+    const sibling = registry.get(inbox.queue).entries[0]!;
+    const reply = inbox.actions(sibling.ref, sibling.request, undefined, {
+      next: { selectedOptionValues: ["  continue  "] },
+    });
+    selection = pick;
+    const submitted = reply.send(false);
+    selection = undefined;
+    await submitted;
+    expect(send).toHaveBeenLastCalledWith(registry, {
+      environmentId: owners[0]!.environmentId,
+      input: {
+        threadId: owners[0]!.id,
+        requestId,
+        answers: { next: "  continue  " },
+        modelSelection: pick,
+      },
+    });
     unmount();
     inbox.dispose();
     registry.dispose();

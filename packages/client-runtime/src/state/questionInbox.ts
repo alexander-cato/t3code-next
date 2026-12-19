@@ -71,6 +71,7 @@ export function reconcileQuestionQueue(
 
 export type QuestionDrafts = Record<string, Record<string, PendingUserInputDraftAnswer>>;
 interface PreparedAnswer {
+  readonly model?: { readonly modelSelection?: ModelSelection } | undefined;
   readonly answers: ProviderUserInputAnswers;
   readonly attachments?: UserInputAttachments | undefined;
 }
@@ -256,6 +257,12 @@ export function createQuestionInbox(
       )
         return;
       if (tap) lastTap = { key, at: performance.now() };
+      const modelSelection =
+        answer !== undefined && request.responseCapability === "message"
+          ? prepared?.model
+            ? prepared.model.modelSelection
+            : editing.model?.(ref, request)
+          : undefined;
       const sending = status("sending");
       const fail = () => {
         if (registry.get(states)[key] === sending) status("failed");
@@ -282,10 +289,6 @@ export function createQuestionInbox(
       const attachments = prepared?.attachments;
       const input = { threadId: ref.threadId, requestId: request.requestId };
       const environmentId = ref.environmentId;
-      const modelSelection =
-        answer !== undefined && request.responseCapability === "message"
-          ? editing.model?.(ref, request)
-          : undefined;
       const result =
         answer === undefined
           ? await runAtomCommand(registry, commands.dismissUserInput, { environmentId, input })
@@ -346,8 +349,11 @@ export function createQuestionInbox(
         edit(question, draft);
       },
       send: (tap = true) => submit(answers, tap),
-      sendPrepared: (prepared: ProviderUserInputAnswers, attachments?: UserInputAttachments) =>
-        submit(prepared, false, { answers: prepared, attachments }),
+      sendPrepared: (
+        prepared: ProviderUserInputAnswers,
+        attachments?: UserInputAttachments,
+        model?: PreparedAnswer["model"],
+      ) => submit(prepared, false, { answers: prepared, attachments, model }),
       dismiss: (tap = true) => submit(undefined, tap),
     };
   }
