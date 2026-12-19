@@ -35,7 +35,10 @@ export type ThreadListStatusInput = Pick<
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?:
-    | Pick<EnvironmentThreadShell["source"], "id" | "latestRunQuiet" | "quietCompletion">
+    | Pick<
+        EnvironmentThreadShell["source"],
+        "id" | "latestRunQuiet" | "quietCompletion" | "readPosition"
+      >
     | undefined;
 };
 
@@ -60,7 +63,10 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
     isOrchestratorThreadId(thread.source.id) &&
     thread.latestRun?.status === "completed"
   ) {
-    return isExplicitThreadUnread(thread.lastVisitedAt, completedAt);
+    const position = thread.source.readPosition;
+    return position === undefined
+      ? isExplicitThreadUnread(thread.lastVisitedAt, completedAt)
+      : position.before === true;
   }
   if (thread.latestRun?.status === "interrupted" || thread.latestRun?.status === "cancelled") {
     return false;

@@ -35,6 +35,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -293,6 +294,35 @@ describe("resolveThreadListStatus", () => {
     expect(threadHasUnseenCompletion(lead)).toBe(false);
     expect(threadHasUnseenCompletion({ ...lead, lastVisitedAt: "2026-06-01T23:59:59.999Z" })).toBe(
       true,
+    );
+  });
+
+  it("keeps a message marked unread across quiet lead reports until a targeted read", () => {
+    const target = {
+      itemId: TurnItemId.make("earlier-reply"),
+      ordinal: 7,
+      at: "2026-06-02T10:00:00.000Z",
+    };
+    const report = makeRawThreadShell({
+      id: ThreadId.make("orchestrator:maple"),
+      latestRunId: RunId.make("later-report"),
+      status: "completed",
+      quietCompletion: true,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-06-02T10:10:00.000Z"),
+      lastVisitedAt: DateTime.makeUnsafe("2026-06-02T09:59:59.999Z"),
+      readResetId: CommandId.make("mark-7"),
+      readPosition: { ...target, before: true },
+    });
+    expect(threadHasUnseenCompletion(presentThreadShell(environmentId, report))).toBe(true);
+    const read = presentThreadShell(environmentId, {
+      ...report,
+      readPosition: target,
+      lastVisitedAt: DateTime.makeUnsafe(target.at),
+    });
+    expect(threadHasUnseenCompletion(read)).toBe(false);
+    // A through-position still wins if its timestamp happens to equal the whole-thread mark.
+    expect(threadHasUnseenCompletion({ ...read, lastVisitedAt: "2026-06-02T10:09:59.999Z" })).toBe(
+      false,
     );
   });
 
