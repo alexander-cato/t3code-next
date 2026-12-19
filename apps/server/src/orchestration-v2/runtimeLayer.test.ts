@@ -42,6 +42,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ProviderThread,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -119,7 +120,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const layerProjectSetupScriptRunnerNoScript = Layer.succeed(
@@ -4512,7 +4513,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               runId: run.id,
               nodeId: rootNode.id,
               occurredAt: startedAt,
-              payload: { ...attempt, status: "running", startedAt },
+              payload: { ...attempt, status: "running", promptDelivery: "prepared", startedAt },
             },
             {
               id: EventId.make(`${threadId}:running:node`),
@@ -4536,8 +4537,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             CommandId.make(`command:restart-resend:${run.id}`),
           );
           assert.deepEqual(
-            starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id }],
+            starts
+              .filter((effect) => effect.status === "pending")
+              .map((effect) => [
+                effect.request.type,
+                effect.request.type === "provider-turn.start" ? effect.request.runId : null,
+              ]),
+            [["provider-turn.start", run.id]],
           );
         });
         yield* recovery.reconcile(trigger);
@@ -4901,6 +4907,172 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
       assert.isNull(rewound.thread.rollbackFailure);
       assert.equal(rewound.runs[0]?.status, "rolled_back");
       assert.equal(rollbackThread.mock.calls.length, 0);
+    }),
+  );
+
+  it.effect("a Stop pending while provider start fails still settles the run", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectId = ProjectId.make("runtime-layer-stop-start-fail-project");
+      const threadId = ThreadId.make("runtime-layer-stop-start-fail-thread");
+      const providerSessionId = ProviderSessionId.make("session:stop-start-fail");
+      const providerThreadId = ProviderThreadId.make("provider-thread:stop-start-fail");
+      const providerTurnId = ProviderTurnId.make("provider-turn:stop-start-fail");
+      const now = yield* DateTime.now;
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver,
+        providerInstanceId: modelSelection.instanceId,
+        providerSessionId,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+      const turnStarted = yield* Deferred.make<void>();
+      const releaseStart = yield* Deferred.make<void>();
+      const sessionRuntime = {
+        instanceId: modelSelection.instanceId,
+        driver,
+        providerSessionId,
+        providerSession: {
+          id: providerSessionId,
+          driver,
+          providerInstanceId: modelSelection.instanceId,
+          status: "ready",
+          cwd: "/tmp/runtime-layer-stop-start-fail",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.fromQueue(eventQueue),
+        ensureThread: () => Effect.succeed(providerThread),
+        resumeThread: () => Effect.succeed(providerThread),
+        startTurn: (input: ProviderAdapter.ProviderAdapterTurnInput) =>
+          Queue.offer(eventQueue, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: {
+              id: providerTurnId,
+              providerThreadId: input.providerThread.id,
+              nodeId: input.rootNodeId,
+              runAttemptId: input.attemptId,
+              nativeTurnRef: null,
+              ordinal: input.providerTurnOrdinal,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            },
+          }).pipe(
+            Effect.andThen(Deferred.succeed(turnStarted, undefined)),
+            Effect.andThen(Deferred.await(releaseStart)),
+            Effect.andThen(
+              Effect.fail(
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver,
+                  threadId,
+                  providerThreadId: input.providerThread.id,
+                  runId: input.runId,
+                  cause: new Error("provider start failed"),
+                }),
+              ),
+            ),
+          ),
+        steerTurn: () => Effect.void,
+        interruptTurn: () => Effect.void,
+      } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
+      const sessionSpy = vi
+        .spyOn(sessions, "open")
+        .mockImplementation(() => Effect.succeed(sessionRuntime));
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-stop-start-fail-project-create"),
+        projectId,
+        title: "Stop start-fail project",
+        workspaceRoot: "/tmp/runtime-layer-stop-start-fail-project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-stop-start-fail-create"),
+        threadId,
+        projectId,
+        title: "Stop start-fail",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const storedEvents = yield* Queue.unbounded<void>();
+      yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* orchestrator.getThreadEventSequence(threadId),
+        })
+        .pipe(
+          Stream.runForEach((stored) =>
+            stored.event.type === "provider-turn.updated" ||
+            (stored.event.type === "run.updated" && stored.event.payload.status === "interrupted")
+              ? Queue.offer(storedEvents, undefined)
+              : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+      yield* Effect.yieldNow;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-stop-start-fail-message"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-stop-start-fail-message"),
+        text: "Stop while the start fails.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      // The start effect blocks inside startTurn, so pump the worker on its own fiber.
+      const drainer = yield* effectWorker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(turnStarted);
+      // The turn row must commit before Stop or it settles through the no-turn branch instead.
+      yield* Queue.take(storedEvents);
+      yield* threadManagement.interruptThread({
+        projectId,
+        commandId: CommandId.make("runtime-layer-stop-start-fail-interrupt"),
+        threadId,
+        runId: run.id,
+      });
+      // The provider turn is open, so Stop defers settlement to a terminal nobody can write:
+      // the start fiber is dead and no session turn exists for interrupt to settle.
+      yield* Deferred.succeed(releaseStart, undefined);
+      yield* Fiber.join(drainer);
+      yield* effectWorker.drain();
+      const settled = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(settled.runs[0]?.status, "interrupted");
+      assert.isTrue(
+        settled.turnItems.some(
+          (item) => item.runId === run.id && item.type === "run_interrupt_result",
+        ),
+      );
     }),
   );
 });

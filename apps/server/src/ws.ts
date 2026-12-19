@@ -2369,16 +2369,22 @@ export const layerServerConfigWsRpc = (options: {
         });
 
         return {
-          environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
-              ? {
-                  ...environment,
-                  capabilities: {
-                    ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
-                  },
-                }
-              : environment,
+          environment: {
+            ...environment,
+            capabilities: {
+              ...environment.capabilities,
+              ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined
+                ? { fileAttachments: directFileAttachments }
+                : {}),
+              // A reconnect must not retransmit a cached Retry under a read-only session.
+              queueSettlementRetry:
+                environment.capabilities.queueSettlementRetry === true &&
+                currentSession.scopes.includes(AuthOrchestrationOperateScope),
+              versionedQueueSettlementRetry:
+                environment.capabilities.versionedQueueSettlementRetry === true &&
+                currentSession.scopes.includes(AuthOrchestrationOperateScope),
+            },
+          },
           auth,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,

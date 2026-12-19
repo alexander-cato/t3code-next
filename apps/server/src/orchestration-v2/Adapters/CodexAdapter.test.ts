@@ -1498,6 +1498,150 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("matches an unpublished restart by attempt and content without resending it", () =>
+    Effect.gen(function* () {
+      let history: unknown[] = [];
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "restart-before-local-turn",
+        client: {
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "thread/turns/list"
+              ? Effect.succeed({ data: history, nextCursor: null })
+              : fallback(),
+        },
+      });
+      const providerThread = thread.currentProviderThread();
+      const attemptId = RunAttemptId.make("attempt:unpublished");
+      const receipt = yield* Deferred.make<{ nativeThreadId: string; digest: string }>();
+      yield* harness.session.startTurn({
+        appThread: thread.appThread,
+        threadId: thread.threadId,
+        runId: RunId.make("run:unpublished"),
+        restartContinuationOfRunId: RunId.make("run:previous"),
+        runOrdinal: 2,
+        providerTurnOrdinal: 2,
+        attemptId,
+        rootNodeId: NodeId.make("node:unpublished"),
+        providerThread,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        message: AdapterHarness.turnMessage("Check the pending ticket."),
+        beforePrompt: (nativeThreadId, digest) => {
+          if (!nativeThreadId || !digest) return Effect.die("Missing native restart receipt");
+          return Deferred.succeed(receipt, { nativeThreadId, digest }).pipe(Effect.asVoid);
+        },
+      });
+      const { nativeThreadId, digest } = yield* Deferred.await(receipt);
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      assert.isDefined(start);
+      const { input, clientUserMessageId } = start.params as {
+        readonly input: unknown;
+        readonly clientUserMessageId: string;
+      };
+      assert.equal(clientUserMessageId, `t3-start:${attemptId}`);
+      const source = {
+        providerThreadId: providerThread.id,
+        runAttemptId: attemptId,
+        restartPromptDigest: digest,
+        nativeTurnRef: null,
+      };
+      const verify = () =>
+        harness.session.verifyRestartPrompt!(providerThread, source, {
+          id: attemptId,
+          providerThreadId: providerThread.id,
+          nativeThreadId,
+          restartPromptDigest: digest,
+          promptDelivery: "sending",
+        });
+      assert.equal(yield* verify(), "unknown");
+      const turn = (clientId: string, content: unknown, status = "interrupted") => ({
+        id: "turn:accepted",
+        status,
+        items: [{ type: "userMessage", clientId, content }],
+      });
+      history = [turn("other", input)];
+      assert.equal(yield* verify(), "unknown");
+      history = [turn(clientUserMessageId, [])];
+      assert.equal(yield* verify(), "unknown");
+      history = [turn(clientUserMessageId, input, "completed")];
+      assert.equal(yield* verify(), "finished");
+      history = [turn(clientUserMessageId, input)];
+      assert.equal(yield* verify(), "confirmed");
+      assert.lengthOf(
+        controller.requests().filter((request) => request.method === "turn/start"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "before transport keeps the prompt not offered",
+      failReceipt: true,
+      failStart: false,
+      notOffered: true,
+      refused: true,
+    },
+    {
+      name: "after transport stays uncertain",
+      failReceipt: false,
+      failStart: true,
+      notOffered: false,
+      refused: false,
+    },
+  ] as const)(
+    "classifies a start failure $name",
+    ({ failReceipt, failStart, notOffered, refused }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `start-delivery-${failReceipt ? "pre" : "post"}-transport`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "turn/start" && failStart
+                ? Effect.fail(codexRpcError(method, -32000, "turn/start rejected"))
+                : fallback(),
+          },
+        });
+        const providerThread = thread.currentProviderThread();
+        const error = yield* harness.session
+          .startTurn({
+            appThread: thread.appThread,
+            threadId: thread.threadId,
+            runId: RunId.make("run:delivery-class"),
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: RunAttemptId.make("attempt:delivery-class"),
+            rootNodeId: NodeId.make("node:delivery-class"),
+            providerThread,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+            message: AdapterHarness.turnMessage("Check the delivery."),
+            beforePrompt: () =>
+              failReceipt
+                ? Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: CODEX_DRIVER_KIND,
+                      threadId: thread.threadId,
+                      providerThreadId: providerThread.id,
+                      runId: RunId.make("run:delivery-class"),
+                      cause: new Error("receipt write failed"),
+                    }),
+                  )
+                : Effect.void,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.equal(
+          (error as ProviderAdapter.ProviderAdapterTurnStartError).promptNotOffered === true,
+          notOffered,
+        );
+        assert.equal(
+          (error as ProviderAdapter.ProviderAdapterTurnStartError).refusedBeforePrompt === true,
+          refused,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("sends the restart continuation prompt to Codex when no goal is active", () =>
     Effect.gen(function* () {
       const { thread, controller } = yield* openCodexHarness({
