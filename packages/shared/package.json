@@ -302,6 +302,10 @@
       "types": "./src/desktopBootstrapToken.ts",
       "import": "./src/desktopBootstrapToken.ts"
     },
+    "./hostComputerUseGrant": {
+      "types": "./src/hostComputerUseGrant.ts",
+      "import": "./src/hostComputerUseGrant.ts"
+    },
     "./desktopReadinessProof": {
       "types": "./src/desktopReadinessProof.ts",
       "import": "./src/desktopReadinessProof.ts"

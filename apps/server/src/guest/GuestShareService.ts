@@ -21,7 +21,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { isComputerUseTool, namesComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  htmlRenderFromToolItem,
+  OPENCODE_CODE_MODE_TOOL_NAME,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -72,6 +77,7 @@ import {
 } from "../orchestration-v2/WireProjection.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { WITHHELD } from "../scheduledTasks/webhookUrlToken.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { guestShareView, guestThreadModel } from "./guestView.ts";
@@ -241,11 +247,68 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** Keep file contents and the operator's approval details out of guest projections. */
+const jsonText = (value: unknown): string => {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+};
+const mentionsComputerUseTool = (value: unknown): boolean => namesComputerUseTool(jsonText(value));
+
+type DynamicToolTurnItem = Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+const withholdDynamicTool = (item: DynamicToolTurnItem): DynamicToolTurnItem => {
+  const { output: _output, ...shown } = item;
+  return { ...shown, title: null, input: null };
+};
+
+/**
+ * Keep file contents, the operator's approval details and what a shared Mac window showed out of
+ * guest projections.
+ */
 const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
-  if (item.type === "approval_request" && item.approvalDetails !== undefined) {
-    const { approvalDetails: _details, ...shown } = item;
-    return shown;
+  if (item.type === "approval_request") {
+    const { approvalDetails: details, ...shown } = item;
+    if (!namesComputerUseTool(JSON.stringify([item.title, item.prompt, item.reason, details]))) {
+      return shown;
+    }
+    const { prompt: _prompt, reason: _reason, ...withheld } = shown;
+    return { ...withheld, title: null };
+  }
+  if (item.type === "dynamic_tool" && isComputerUseTool(item.toolName)) {
+    return withholdDynamicTool(item);
+  }
+  if (item.type === "dynamic_tool" && item.toolName === OPENCODE_CODE_MODE_TOOL_NAME) {
+    // A script can build a tool's name, so searching it for computer tools would miss some.
+    const { output: _output, ...shown } = item;
+    const htmlRender = htmlRenderFromToolItem(item);
+    const sentMessage = sentMessageFromToolItem(item);
+    return {
+      ...shown,
+      title: null,
+      input: null,
+      ...(htmlRender === undefined && sentMessage === undefined
+        ? {}
+        : {
+            output: {
+              ...(htmlRender === undefined ? {} : { htmlRender }),
+              ...(sentMessage === undefined ? {} : { sentMessage }),
+            },
+          }),
+    };
+  }
+  if (
+    item.type === "dynamic_tool" &&
+    mentionsComputerUseTool([item.title, item.input, item.output])
+  ) {
+    return withholdDynamicTool(item);
+  }
+  if (
+    item.type === "command_execution" &&
+    mentionsComputerUseTool([item.title, item.description, item.input, item.output])
+  ) {
+    const { output: _output, description: _description, ...shown } = item;
+    return { ...shown, title: null, input: WITHHELD };
   }
   if (item.type !== "file_change") return item;
   const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
@@ -819,6 +882,9 @@ const make = Effect.gen(function* () {
   ) {
     const { thread, share, item } = yield* threadItem(session, itemId);
     if (item.type !== "command_execution") return yield* unavailable;
+    if (mentionsComputerUseTool([item.title, item.description, item.input, item.output])) {
+      return yield* unavailable;
+    }
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(thread.id)
       .pipe(Effect.mapError(() => unavailable));
