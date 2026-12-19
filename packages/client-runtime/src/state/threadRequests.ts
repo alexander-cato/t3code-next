@@ -399,7 +399,12 @@ const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
   title: msg({ context: "noun, field label" })`Title`,
   script: msg({ context: "a project script's new command" })`Script command`,
   scriptBefore: msg({ context: "a project script's command before a change" })`Current command`,
-  scriptSettings: msg("Script settings"),
+  "script.icon": msg("Icon"),
+  "script.runOnWorktreeCreate": msg("Run automatically on worktree creation"),
+  "script.runOnSettle": msg("Run in the thread's worktree when the thread settles"),
+  "script.stopOnSettle": msg("Stop this action when the thread settles"),
+  "script.previewUrl": msg("Preview URL"),
+  "script.autoOpenPreview": msg("Open preview automatically when this action runs"),
   scriptRemoved: msg("Removed script"),
   scriptsKept: msg("Unchanged scripts"),
   task: msg("Scheduled task"),
@@ -416,6 +421,8 @@ const ACCESS_MODES: Readonly<Record<string, string | Msg>> = {
   auto: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
   "full-access": msg("Full access"),
 };
+
+const SWITCHES: Readonly<Record<string, string>> = { true: msg("Yes"), false: msg("No") };
 
 const known = <Value>(table: Readonly<Record<string, Value>>, key: string) =>
   Object.hasOwn(table, key) ? table[key] : undefined;
@@ -447,11 +454,13 @@ export function accessRequestView(
         : resolve(question),
     rows: accessRequest.values.map(({ field, name, value }) => {
       const label = known(ACCESS_REQUEST_FIELDS, field);
-      const mode = field === "runtimeMode" ? known(ACCESS_MODES, value) : undefined;
+      const words =
+        field === "runtimeMode" ? ACCESS_MODES : field.startsWith("script.") ? SWITCHES : undefined;
+      const word = words && known(words, value);
       return {
         label: label === undefined ? field : resolve(label),
         ...(name === undefined ? {} : { name }),
-        code: mode === undefined ? value : resolve(mode),
+        code: word === undefined ? value : resolve(word),
       };
     }),
     note: resolve(canAllow ? ACCESS_REQUEST_NOTE : ACCESS_REQUEST_DENIED_NOTE),

@@ -299,9 +299,7 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
 );
 
 const scriptSettings = ({ id: _id, name: _name, command: _command, ...settings }: ProjectScript) =>
-  accessValues(settings)
-    .map(({ field, value }) => `${field}: ${value}`)
-    .join("\n");
+  accessValues({ script: settings });
 
 /** A call replaces every script, so what it adds, changes and drops is told apart here. */
 const scriptValues = (
@@ -316,7 +314,7 @@ const scriptValues = (
     if (
       before?.name === script.name &&
       before.command === script.command &&
-      scriptSettings(before) === settings
+      JSON.stringify(scriptSettings(before)) === JSON.stringify(settings)
     ) {
       kept.push(script.name);
       return [];
@@ -326,7 +324,7 @@ const scriptValues = (
         ? []
         : [{ field: "scriptBefore", name: before.name, value: before.command }]),
       { field: "script", name: script.name, value: script.command },
-      { field: "scriptSettings", name: script.name, value: settings },
+      ...settings.map((setting) => ({ ...setting, name: script.name })),
     ];
   });
   return [

@@ -394,7 +394,7 @@ it.effect("a project's script is shown in full, and changes once", () =>
       name: script.name,
       value: script.command,
     });
-    assert.include(asked.message, "runOnWorktreeCreate: true");
+    assert.include(asked.message, "script.runOnWorktreeCreate: Dev server: true");
     const updated = yield* chat.answer(asked, true, "t3_project_update", update);
     ran(updated);
 
