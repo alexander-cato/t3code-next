@@ -136,7 +136,15 @@ function McpServerForm({
     setAttempted(true);
     if (removed || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
-    const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
+    // An import is off only when every agent that names it has it switched off.
+    const config = configOf(
+      draft,
+      mode.kind === "edit"
+        ? mode.config
+        : mode.kind === "import"
+          ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
+          : undefined,
+    );
     setSaving(true);
     setFailure(null);
     const result = await save({
@@ -256,8 +264,8 @@ function McpServerForm({
             </>
           )}
           <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label render={<span />}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label render={<span />} className="grow basis-0">
                 {http ? <T>Headers</T> : <T>Environment variables</T>}
               </Label>
               <Button

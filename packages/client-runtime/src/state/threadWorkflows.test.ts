@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  orchestratorFollowUp,
   resolveLatestMergeBackRun,
+  queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
@@ -34,12 +36,18 @@ const capabilities = (input?: {
 
 describe("thread workflows", () => {
   it.each([
-    ["queue only", { queued: true }, false, false, false],
-    ["session still attaching", undefined, false, false, true],
-    ["native steering", { steer: true }, false, false, true],
-    ["interrupt and restart", { interrupt: true, restartSteer: true }, false, false, true],
-    ["explicit compaction", { steer: true }, true, false, false],
-    ["a run Stop has reached", { steer: true }, false, true, false],
+    ["queue only", { queued: true }, false, false, null],
+    ["session still attaching", undefined, false, false, "Send (may interrupt)"],
+    ["native steering", { steer: true }, false, false, "Send"],
+    [
+      "interrupt and restart",
+      { interrupt: true, restartSteer: true },
+      false,
+      false,
+      "Interrupt and send",
+    ],
+    ["explicit compaction", { steer: true }, true, false, null],
+    ["a run Stop has reached", { steer: true }, false, true, null],
   ] as const)(
     "gates composer steering for %s",
     (_, turns, compactCommandIsActive, stopRequested, expected) => {
@@ -62,7 +70,19 @@ describe("thread workflows", () => {
           compactionRunning: false,
           activeRunId: projection.runs[0]!.id,
         }),
-      ).toBe(expected);
+      ).toBe(expected !== null);
+      if (expected !== null) {
+        const input = {
+          projection,
+          selection: null,
+          hasAttachments: false,
+          redirectsApproval: false,
+        };
+        expect(orchestratorFollowUp(input)?.label).toBe(expected);
+        expect(orchestratorFollowUp({ ...input, redirectsApproval: true })?.label).toBe(
+          "Decline and send",
+        );
+      }
     },
   );
 
@@ -482,4 +502,18 @@ describe("thread workflows", () => {
       expect(resolveLatestMergeBackRun(projection)).toBeNull();
     },
   );
+
+  it("resolves queued run reorder targets for move up and move down", () => {
+    const a = RunId.make("run-a");
+    const b = RunId.make("run-b");
+    const c = RunId.make("run-c");
+    const queued = [a, b, c].map((id) => ({ run: { id } }));
+    const targets = (index: number) =>
+      queuedRunMoves(queued, index).map((move) => move.beforeRunId);
+    expect(targets(0)).toEqual([undefined, c]);
+    expect(targets(1)).toEqual([a, null]);
+    expect(targets(2)).toEqual([b, undefined]);
+    expect(targets(-1)).toEqual([]);
+    expect(queuedRunMoves(queued.slice(0, 1), 0)).toEqual([]);
+  });
 });

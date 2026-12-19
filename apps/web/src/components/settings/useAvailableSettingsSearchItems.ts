@@ -26,7 +26,6 @@ export function useHasSecretProvidersEnvironment() {
   );
 }
 
-/** Any environment with the Labs MCP gateway on; gates the Tools page, nav and search. */
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.

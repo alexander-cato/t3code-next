@@ -121,6 +121,8 @@ const make = Effect.gen(function* () {
       turnItems.some(
         (item) =>
           item.type === "user_message" &&
+          // A recovery replaces the run's message, so the original prompt is not a newcomer.
+          item.inputIntent !== "turn_start" &&
           item.messageId !== run.userMessageId &&
           (item.createdBy === "user" || item.creationSource === "mcp"),
       )

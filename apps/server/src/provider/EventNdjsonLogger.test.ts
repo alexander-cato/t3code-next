@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads, truncates and lists the log files the logger wrote, synchronously
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -323,6 +323,80 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
             .map((line) => parseLogLine(line).payload),
           ['{"id":"finished-again"}'],
         );
+      } finally {
+        NodeFS.rmSync(tempDir, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("drops transient ACP chunk updates across payload and params shapes", () =>
+    Effect.gen(function* () {
+      const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-provider-log-"));
+      const basePath = NodePath.join(tempDir, "events.log");
+
+      try {
+        const store = yield* makeEventNdjsonLogStore(basePath, { batchWindowMs: 0 });
+        const native = store.logger("native");
+        const threadId = ThreadId.make("thread-acp-chunks");
+
+        for (const kind of [
+          "agent_message_chunk",
+          "agent_thought_chunk",
+          "user_message_chunk",
+          "tool_call_content_chunk",
+          "terminal_output_chunk",
+          "compaction_summary_chunk",
+        ]) {
+          yield* native.write(
+            {
+              event: {
+                stage: "decoded",
+                payload: {
+                  method: "session/update",
+                  payload: { update: { sessionUpdate: kind } },
+                },
+              },
+            },
+            threadId,
+          );
+          yield* native.write(
+            {
+              method: "session/update",
+              params: { update: { sessionUpdate: kind } },
+            },
+            threadId,
+          );
+        }
+
+        yield* native.write(
+          {
+            method: "session/update",
+            params: { update: { sessionUpdate: "tool_call", toolCallId: "tc-1" } },
+          },
+          threadId,
+        );
+        yield* native.write(
+          {
+            event: {
+              stage: "decoded",
+              payload: {
+                method: "session/update",
+                payload: { update: { sessionUpdate: "plan" } },
+              },
+            },
+          },
+          threadId,
+        );
+        yield* store.close();
+
+        const records = NodeFS.readFileSync(ownedLogPath(basePath, "thread-acp-chunks"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => decodeUnknownJson(parseLogLine(line).payload));
+
+        assert.lengthOf(records, 2);
+        assert.nestedPropertyVal(records[0], "params.update.sessionUpdate", "tool_call");
+        assert.nestedPropertyVal(records[1], "event.payload.payload.update.sessionUpdate", "plan");
       } finally {
         NodeFS.rmSync(tempDir, { recursive: true, force: true });
       }

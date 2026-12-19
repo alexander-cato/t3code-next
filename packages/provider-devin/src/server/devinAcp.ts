@@ -1,8 +1,8 @@
 import type * as AcpSchema from "effect-acp/compat";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type {
-  AcpAdapterV2Flavor,
-  AcpAdapterV2SubagentUpdate,
+  AcpAdapterFlavor,
+  AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
@@ -42,7 +42,7 @@ export function normalizeDevinToolCall(tool: AcpToolCallState): AcpToolCallState
 
 export function extractDevinSubagentUpdate(
   tool: AcpToolCallState,
-): AcpAdapterV2SubagentUpdate | undefined {
+): AcpAdapterSubagentUpdate | undefined {
   const meta = record(tool.data.meta);
   const completed = record(meta?.["cognition.ai/subagent_completed"]);
   const started = record(meta?.["cognition.ai/subagent_started"]);
@@ -87,4 +87,4 @@ export const DEVIN_ACP_FLAVOR = {
   normalizeToolCall: normalizeDevinToolCall,
   extractSubagentUpdate: extractDevinSubagentUpdate,
   answerablePermissionOptions: devinAnswerablePermissionOptions,
-} satisfies Partial<AcpAdapterV2Flavor>;
+} satisfies Partial<AcpAdapterFlavor>;

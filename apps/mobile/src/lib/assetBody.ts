@@ -1,4 +1,4 @@
-import { downloadPinnedAssetFile } from "./pinnedAssetFile";
+import { type AssetFileLease, downloadPinnedAssetFile } from "./pinnedAssetFile";
 import { isPinnedTlsAddress } from "../native/pinnedTlsAddress";
 
 interface AssetBody {
@@ -10,6 +10,31 @@ interface AssetBody {
   readonly text: () => Promise<string>;
 }
 
+interface AssetSources {
+  readonly fetch: (
+    uri: string,
+    init: { readonly signal: AbortSignal; readonly headers?: Record<string, string> },
+  ) => Promise<AssetBody>;
+  readonly download: (
+    ...args: [
+      url: URL,
+      signal: AbortSignal,
+      headers: Record<string, string> | undefined,
+      maxBytes: number | undefined,
+    ]
+  ) => Promise<AssetFileLease | null>;
+  readonly openFile: (uri: string) => Promise<{
+    readonly readableStream: () => ReadableStream<Uint8Array<ArrayBuffer>>;
+    readonly text: () => Promise<string>;
+  }>;
+}
+
+const deviceSources: AssetSources = {
+  fetch: async (uri, init) => (await import("expo/fetch")).fetch(uri, init),
+  download: (...args) => downloadPinnedAssetFile(...args),
+  openFile: async (uri) => new (await import("expo-file-system")).File(uri),
+};
+
 export async function withAssetBody<A>(
   uri: string,
   options: {
@@ -20,11 +45,11 @@ export async function withAssetBody<A>(
     readonly pinnedRange?: false;
   },
   consume: (response: AssetBody) => Promise<A>,
+  sources = deviceSources,
 ): Promise<A> {
   if (!isPinnedTlsAddress(uri)) {
-    const { fetch } = await import("expo/fetch");
     return consume(
-      await fetch(uri, {
+      await sources.fetch(uri, {
         signal: options.signal,
         ...(options.headers ? { headers: options.headers } : {}),
       }),
@@ -37,7 +62,7 @@ export async function withAssetBody<A>(
     options.pinnedRange === false || options.pinnedPrefixBytes === Infinity
       ? options.headers
       : { ...options.headers, Range: `bytes=0-${options.pinnedPrefixBytes - 1}` };
-  const copy = await downloadPinnedAssetFile(
+  const copy = await sources.download(
     url,
     options.signal,
     headers,
@@ -46,8 +71,7 @@ export async function withAssetBody<A>(
   if (copy === null) throw new Error("Asset read cancelled.");
   const readerState: { stream: Response["body"] } = { stream: null };
   try {
-    const { File } = await import("expo-file-system");
-    const local = new File(copy.uri);
+    const local = await sources.openFile(copy.uri);
     if (options.signal.aborted) throw new Error("Asset read cancelled.");
     return await consume({
       get body() {

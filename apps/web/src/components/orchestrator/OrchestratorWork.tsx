@@ -1,3 +1,4 @@
+import { useAtom } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   matchesOrchestratorWork,
@@ -40,6 +41,7 @@ import {
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentShellStatus } from "../../state/shell";
+import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { AgentElapsed } from "../chat/AgentElapsed";
 import { Button } from "../ui/button";
@@ -49,6 +51,7 @@ import { Spinner } from "../ui/spinner";
 import {
   ChatPullRequestChip,
   OpenChatButton,
+  openOrchestratorChatLink,
   OrchestratorRequestDetails,
   PeekChatButton,
   RelativeTime,
@@ -79,6 +82,9 @@ export function OrchestratorWork({
   readonly history: boolean;
 }) {
   const { items: work, queue } = useOrchestratorWork(threadRef);
+  const [showActivity, setShowActivity] = useAtom(
+    environmentThreadDetails.showOrchestratorActivityAtom(threadRef),
+  );
   const gt = useGT();
   const live = useEnvironmentShellStatus(threadRef.environmentId) === "live";
   const projects = useProjects();
@@ -100,6 +106,9 @@ export function OrchestratorWork({
       ) : (
         <OpenWork threadRef={threadRef} titles={titles} work={work} queue={queue} />
       )}
+      <Button variant="ghost-muted" size="sm" onClick={() => setShowActivity(!showActivity)}>
+        {showActivity ? gt`Hide background activity` : gt`Show background activity`}
+      </Button>
     </div>
   );
 }
@@ -376,7 +385,12 @@ function WorkRow({
             {task.nextAction}
           </dd>
           {task.dependsOn?.map((id) => (
-            <Dependency key={id} threadRef={scopeThreadRef(threadRef.environmentId, id)} />
+            <Dependency
+              key={id}
+              hostRef={threadRef}
+              threadRef={scopeThreadRef(threadRef.environmentId, id)}
+              launched={task.launchedDependencies?.includes(id) === true}
+            />
           ))}
           <dt className="text-muted-foreground">
             {gt({ context: "label before the outcome a task must reach" })`Goal`}
@@ -501,7 +515,15 @@ function RecentDeliveries({
   );
 }
 
-function Dependency({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function Dependency({
+  hostRef,
+  threadRef,
+  launched,
+}: {
+  readonly hostRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef;
+  readonly launched: boolean;
+}) {
   const gt = useGT();
   const shell = useQuietThreadShell(threadRef);
   if (!shell || shell.archivedAt !== null || shell.deletedAt !== null) return null;
@@ -514,6 +536,7 @@ function Dependency({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
         <Link
           to="/$environmentId/$threadId"
           params={buildThreadRouteParams(threadRef)}
+          onClick={(event) => openOrchestratorChatLink(event, hostRef, threadRef, launched)}
           dir="auto"
           className="line-clamp-2 wrap-anywhere underline underline-offset-2"
         >
@@ -582,7 +605,11 @@ function HistoryResults({
     m,
   );
   const unarchive = useUnarchiveTask(environmentId);
-  const results = uniqueOrchestratorHistory(work, [...page.previous, ...(data?.items ?? [])]);
+  const history = [...page.previous, ...(data?.items ?? [])];
+  const results = uniqueOrchestratorHistory(work, history);
+  const launched = new Set(
+    history.filter((item) => item.addedBy === "orchestrator").map((item) => item.threadId),
+  );
   const current = new Map<OrchestratorHistoryItem["threadId"], OrchestratorWorkItem>();
   // Unfetched pages may still contain rows newer than the tail of the local cache.
   const through =
@@ -635,6 +662,9 @@ function HistoryResults({
                   className="wrap-anywhere text-sm hover:underline"
                   to="/$environmentId/$threadId"
                   params={buildThreadRouteParams(ref)}
+                  onClick={(event) =>
+                    openOrchestratorChatLink(event, threadRef, ref, launched.has(item.threadId))
+                  }
                 >
                   {item.title}
                 </Link>

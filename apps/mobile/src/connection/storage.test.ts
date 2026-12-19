@@ -43,7 +43,7 @@ describe("mobile connection catalog storage", () => {
   it.effect("keeps a failed durable catalog read distinguishable from a missing catalog", () =>
     Effect.gen(function* () {
       const memory = makeStorage({ [CONNECTION_CATALOG_KEY]: "{not-json" });
-      const catalog = yield* make().pipe(
+      const catalog = yield* make(() => "catalog-recovery-id").pipe(
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );
 
@@ -61,7 +61,7 @@ describe("mobile connection catalog storage", () => {
       const memory = makeStorage({
         [CONNECTION_CATALOG_KEY]: "{not-json",
       });
-      const catalog = yield* make().pipe(
+      const catalog = yield* make(() => "catalog-recovery-id").pipe(
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );
 
@@ -93,7 +93,7 @@ describe("mobile connection catalog storage", () => {
           ],
         }),
       });
-      const catalog = yield* make().pipe(
+      const catalog = yield* make(() => "catalog-recovery-id").pipe(
         Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
       );
 

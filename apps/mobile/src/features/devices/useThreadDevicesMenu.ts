@@ -4,7 +4,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react-native";
 
 import type { AppBarMenu } from "../../components/ui/AppBar.types";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { deviceEnvironment } from "../../state/device";
 import { useEnvironmentQuery } from "../../state/query";
 import { useVirtualMachineState, virtualMachineEnvironment } from "../../state/virtualMachines";
@@ -49,7 +49,7 @@ export type ThreadDevicesMenu = NonNullable<ReturnType<typeof useThreadDevicesMe
 
 export function threadDevicesAppBarMenu(
   menu: ThreadDevicesMenu,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): AppBarMenu {
   return {
     title: resolve(msg({ context: "device list heading" })`Devices`),

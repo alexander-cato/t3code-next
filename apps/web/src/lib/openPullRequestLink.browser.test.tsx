@@ -37,7 +37,7 @@ vi.mock("../state/server", async (original) => {
 });
 
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { BackgroundWorkPullRequestLink } from "../components/chat/BackgroundWorkDetails";
+import { BackgroundWorkPullRequestLink } from "../components/chat/BackgroundWorkPullRequest";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -142,13 +142,11 @@ it("opens a thread's pull request beside it when its project is a folder with no
 
 it("opens a watched PR in the thread panel from the keyboard", async () => {
   setup();
-  const onOpened = vi.fn();
   await using screen = await render(
     <AppAtomRegistryProvider>
       <BackgroundWorkPullRequestLink
         threadRef={threadRef}
         pullRequest={{ number: 86, label: "#86", url: pullRequestUrl }}
-        onOpened={onOpened}
       />
     </AppAtomRegistryProvider>,
   );
@@ -160,6 +158,5 @@ it("opens a watched PR in the thread panel from the keyboard", async () => {
     isOpen: true,
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
-  expect(onOpened).toHaveBeenCalledOnce();
   expect(state.openLink).not.toHaveBeenCalled();
 });

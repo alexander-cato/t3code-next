@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Exercises real TLS sockets and an HTTPS carrier.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Exercises real TLS sockets and an HTTPS carrier.
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";

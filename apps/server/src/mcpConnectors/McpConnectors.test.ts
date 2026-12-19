@@ -1,14 +1,16 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type McpConnectorConfig } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 
-import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import { layer, McpConnectors } from "./McpConnectors.ts";
 
 const first = ProviderInstanceId.make("codex-personal");
@@ -30,16 +32,11 @@ const config: McpConnectorConfig = {
   ],
 };
 
-function secretStore() {
-  let stored: Uint8Array | undefined;
-  return Layer.mock(ServerSecretStore)({
-    get: () => Effect.sync(() => Option.fromUndefinedOr(stored)),
-    set: (_, value) =>
-      Effect.sync(() => {
-        stored = value;
-      }),
-  });
-}
+const layerConnectors = layer.pipe(
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-connectors-" })),
+  Layer.provide([NodeServices.layer, NodeCrypto.layer]),
+);
 
 const callbackFrom = (authorizationUrl: string) => {
   const authorization = new URL(authorizationUrl);
@@ -151,9 +148,45 @@ describe("managed MCP connectors", () => {
       assert.strictEqual((yield* registry.list)[0]?.status, "disconnected");
       yield* registry.remove(config.name);
       expect(yield* registry.list).toEqual([]);
-    }).pipe(
-      Effect.provide(layer.pipe(Layer.provide(Layer.merge(secretStore(), NodeCrypto.layer)))),
-    ),
+    }).pipe(Effect.provide(layerConnectors)),
+  );
+
+  it.effect("finishes revoking the refresh token when revoking the access token fails", () =>
+    Effect.gen(function* () {
+      const refreshStarted = yield* Deferred.make<AbortSignal>();
+      const accessRevocation = Promise.withResolvers<Response>();
+      const refreshRevocation = Promise.withResolvers<Response>();
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init = {}) => {
+        if (url === config.oauth.tokenUrl) {
+          return Response.json({
+            token_type: "Bearer",
+            access_token: "access",
+            refresh_token: "refresh",
+          });
+        }
+        expect(url).toBe(config.oauth.revocationUrl);
+        if (new URLSearchParams(String(init.body)).get("token") === "access") {
+          return accessRevocation.promise;
+        }
+        Deferred.doneUnsafe(refreshStarted, Effect.succeed(init.signal!));
+        return refreshRevocation.promise;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
+
+      const registry = yield* McpConnectors;
+      yield* registry.save(config);
+      const { authorizationUrl } = yield* registry.start(config.name, "session");
+      yield* registry.complete(config.name, "session", callbackFrom(authorizationUrl).href);
+      const revoking = yield* Effect.forkScoped(registry.revoke(config.name));
+      const refreshSignal = yield* Deferred.await(refreshStarted);
+      accessRevocation.reject(new TypeError("connection reset"));
+      // Lets the failure reach the revocation before the refresh token's request answers.
+      yield* TestClock.adjust("1 second");
+      expect(refreshSignal.aborted).toBe(false);
+      expect(revoking.pollUnsafe()).toBeUndefined();
+      refreshRevocation.resolve(new Response(null, { status: 200 }));
+      expect(yield* Fiber.join(revoking)).toEqual({ remoteRevoked: false });
+    }).pipe(Effect.provide(layerConnectors)),
   );
 
   it.effect(
@@ -191,8 +224,6 @@ describe("managed MCP connectors", () => {
           "denied",
         );
         expect(fetch.mock.calls).toHaveLength(2);
-      }).pipe(
-        Effect.provide(layer.pipe(Layer.provide(Layer.merge(secretStore(), NodeCrypto.layer)))),
-      ),
+      }).pipe(Effect.provide(layerConnectors)),
   );
 });

@@ -3,6 +3,22 @@ import { describe, expect, it } from "vite-plus/test";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 
 describe("normalizeDesktopUpdateReleaseNotes", () => {
+  it("preserves version and threshold comparisons mixed with HTML", () => {
+    const releaseNotes = normalizeDesktopUpdateReleaseNotes(
+      "- Warn on Node < 24\n- Allow files > 1 MB\n- <b>Fix</b> flags",
+      "1.2.2",
+      "1.2.3",
+      "latest",
+    );
+    expect(releaseNotes).toEqual([
+      {
+        version: "1.2.3",
+        items: ["Fix flags", "Allow files > 1 MB", "Warn on Node < 24"],
+        totalItems: 3,
+      },
+    ]);
+  });
+
   it("shows all changes in newest-first order", () => {
     const result = normalizeDesktopUpdateReleaseNotes(
       [

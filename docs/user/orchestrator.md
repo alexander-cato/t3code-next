@@ -19,9 +19,15 @@ Open **Work** in the global or project orchestrator to see what needs attention.
 - **Ready** includes changes awaiting review, release or installation.
 - **History** searches past work. Recently delivered items highlight outcomes with evidence.
 
-Choose **Show summary** to get a short project summary with links to the chats it mentions. Summaries start collapsed. Expanding a summary lets your text generation model write it and refresh it as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
+### Web and desktop
 
-The project conversation shows activity even while the orchestrator is idle or the summary is collapsed. Open **Chats** in the project panel to manage agents and their queue.
+Project summaries start collapsed. Choose **Summary** (the chevron beside **Hub** on narrow screens) to see a project summary with links to the chats it mentions. While it’s expanded, your text generation model refreshes the summary as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
+
+Answer the orchestrator’s questions above the message box. Use the arrows to switch questions without losing a draft. **Needs you** lists other requests, including approvals and questions from agents. Open a chat from that list to respond.
+
+Even when the orchestrator is idle, **Agents** above the message box shows work in progress, including pending CI checks. Scroll through the list to open any active chat. Open **Chats** in the project panel to manage agents and their queue.
+
+The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation.
 
 On web and desktop, open **+ → Agents** beside the orchestrator. **This chat** shows work delegated by the current conversation. **Project** opens the Hub with project chats, queued work and shared files. When only one section is available it opens directly. In the picker, press **A** for this chat or **H** for the project. Choose **Side chat** to ask a separate question.
 
@@ -29,7 +35,9 @@ On web and desktop, open **+ → Agents** beside the orchestrator. **This chat**
 
 Tell the global orchestrator which projects need to work together. It hands each part to that project’s lead. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.
 
-You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. Your chat’s steer or queue setting and the provider’s ability to steer still apply. Agent reports are grouped while the lead is busy. In a Git project, agents normally get their own worktrees from the default branch.
+You can keep writing while work runs. The lead handles quick answers and delegates longer investigations, reviews, builds and verification. In a Git project, agents normally get their own worktrees from the default branch.
+
+**Send** passes a message to the lead during its current turn when the provider supports it. If sending could interrupt the turn or decline a pending request, the composer warns you. **Queue** saves the message for the next turn. Your chat’s steer or queue setting still controls the default. Once the lead reads a follow-up, it looks like any other message.
 
 Agents are ordinary chats. You can open one, message it or stop it, and the orchestrator keeps track. It gets a message when an agent finishes, fails, asks something or goes quiet. It starts the next steps you authorized as soon as their prerequisites are ready. It checks how the changes work together and sends gaps back to the agents before reporting the result. If you press **Stop** on the orchestrator, it stays still until your next message.
 

@@ -6,8 +6,9 @@ export default defineConfig({
     environment: "node",
     // A megabyte approval-text test takes up to about 7s on the fork's 4-vCPU CI runners.
     testTimeout: 15_000,
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "stories/**/*.story.ts", "benchmarks/**/*.test.ts"],
     setupFiles: [
+      "../shared/src/testing/i18n.ts",
       "../shared/src/testing/longTempDir.ts",
       "../shared/src/testing/providerEnv.ts",
       "../shared/src/testing/gitEnv.ts",

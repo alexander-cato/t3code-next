@@ -17,7 +17,7 @@ import { isElectron } from "~/env";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
-import { useProjects, useThreadShells } from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
 import {
@@ -49,7 +49,7 @@ function threadActivityAt(thread: EnvironmentThreadShell): string {
 export function KanbanPage() {
   const gt = useGT();
   const now = `${useNowMinute()}:00.000Z`;
-  const threads = useThreadShells();
+  const threads = useVisibleThreadShells();
   const columns = buildKanbanColumns(threads, now);
   const drafts = useBoardDrafts();
   const projectOf = useProjectLookup();

@@ -5,9 +5,9 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface McpConnectorDraft {
   readonly name: string;
@@ -115,7 +115,7 @@ export function mcpConnectorDraftProblem(
 
 export function mcpConnectorDraftProblemMessage(
   problem: McpConnectorDraftProblem,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (problem) {
     case "name":
@@ -169,7 +169,7 @@ export function mcpConnectorIdentityLocked(status: McpConnectorStatus["status"] 
 
 export function mcpConnectorStatusLabel(
   status: McpConnectorStatus["status"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (status) {
     case "connected":

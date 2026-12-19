@@ -15,7 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildHomeProjectScopes } from "../home/homeThreadList";
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "../threads/threadListV2";
+import { buildThreadListItems, buildThreadListRowItems } from "../threads/threadList";
 import {
   buildOrchestratorListItems,
   withOrchestratorItems,
@@ -108,7 +108,7 @@ const build = ({
     selectedThreadKey: null,
     now: NOW,
     agentRows: (items) =>
-      buildThreadListV2ListItems({
+      buildThreadListRowItems({
         items,
         pendingTasks: [],
         snoozeLabelNow: NOW,
@@ -118,7 +118,7 @@ const build = ({
   });
 const keys = (items: ReturnType<typeof build>) => items.map((item) => item.key);
 const rows = (items: ReturnType<typeof build>) =>
-  items.flatMap((item) => (item.type === "v2-orchestrator" ? [item] : []));
+  items.flatMap((item) => (item.type === "list-orchestrator" ? [item] : []));
 const activeAt = (index: number) => {
   const { createdAt } = projects[index]!;
   return { projectId: projectId(index), createdAt, updatedAt: createdAt };
@@ -146,7 +146,7 @@ describe("threads listed under their orchestrator", () => {
 
   it("finds agents again while searching", () => {
     const list = (searchQuery: string) =>
-      buildThreadListV2Items({
+      buildThreadListItems({
         threads,
         environmentId: null,
         searchQuery,
@@ -168,17 +168,17 @@ describe("threads listed under their orchestrator", () => {
         }),
       ),
     ).toEqual([
-      "v2-orchestrators",
-      "v2-orchestrator:environment-1:project-0",
-      "v2-agent:environment-1:open",
-      "v2-agent:environment-1:pinned",
+      "list-orchestrators",
+      "list-orchestrator:environment-1:project-0",
+      "list-agent:environment-1:open",
+      "list-agent:environment-1:pinned",
     ]);
     const selected = scopedThreadKey(environmentId, ThreadId.make("open"));
     expect(
       keys(
         build({ ...input, orchestrators: { arrangement: nested }, selectedThreadKey: selected }),
       ).slice(2),
-    ).toEqual(["v2-agent:environment-1:open"]);
+    ).toEqual(["list-agent:environment-1:open"]);
   });
 });
 
@@ -253,16 +253,16 @@ describe("project rows", () => {
       selectedThreadKey: scopedThreadKey(environmentId, orchestratorId),
     });
     expect(listedProjects(items)).toEqual([9, 0, 1, 2, 3, 4, 5, 6, 7, 11]);
-    expect(items.at(-1)).toMatchObject({ type: "v2-orchestrators-more", hiddenCount: 2 });
+    expect(items.at(-1)).toMatchObject({ type: "list-orchestrators-more", hiddenCount: 2 });
   });
 
   it("offers fewer again once all are listed", () => {
     const items = build({ orchestrators: { showsAll: true } });
     expect(rows(items)).toHaveLength(12);
-    expect(items.at(-1)).toMatchObject({ type: "v2-orchestrators-more", hiddenCount: 0 });
+    expect(items.at(-1)).toMatchObject({ type: "list-orchestrators-more", hiddenCount: 0 });
     expect(
       build({ orchestrators: { showsAll: true, projects: projects.slice(0, 3) } }).at(-1)?.type,
-    ).toBe("v2-orchestrator");
+    ).toBe("list-orchestrator");
   });
 
   it("shows the most pressing state, counting the orchestrator's own question", () => {
@@ -321,9 +321,9 @@ describe("project rows", () => {
         threads: [thread("asks", { hasPendingUserInput: true })],
       }),
     ).toMatchObject([
-      { type: "v2-orchestrators", shelf: "needs-you", collapsed: false, count: 1 },
-      { type: "v2-orchestrator", state: "needs-you" },
-      { type: "v2-orchestrators", shelf: "projects", collapsed: true },
+      { type: "list-orchestrators", shelf: "needs-you", collapsed: false, count: 1 },
+      { type: "list-orchestrator", state: "needs-you" },
+      { type: "list-orchestrators", shelf: "projects", collapsed: true },
     ]);
   });
 

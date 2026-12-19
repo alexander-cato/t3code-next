@@ -14,12 +14,14 @@ import {
 import { Cause } from "effect";
 import { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Atom, AsyncResult } from "effect/reactivity";
-import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
-import { findTerminalMatches, type TerminalFindMatch } from "~/terminal/ghostty/find";
+import type {
+  GhosttyTerminalSurfaceOptions,
+  TerminalFindMatch,
+} from "@t3tools/terminal-ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { extractTerminalLinks } from "../terminal-links";
+import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -29,6 +31,7 @@ const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
+  emitFocusInput: false,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
@@ -92,20 +95,23 @@ const fixture = vi.hoisted(() => ({
 }));
 
 // Every other surface method is a no-op; `then` stays undefined so awaiting the surface resolves to it.
-const createFakeSurface = (): object =>
+const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
   new Proxy(
     {
       input: document.createElement("textarea"),
+      focus: () => {
+        fixture.surfaceFocusCount += 1;
+        if (fixture.emitFocusInput) options.onData("\u001b[I");
+      },
       write: (data: string) => fixture.messages.push(data),
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
-      findMatches: (query: string) => findTerminalMatches(fixture.findLines, 0, query),
-      viewportTopRow: () => 0,
-      revealFindMatch: (match: TerminalFindMatch) => fixture.revealedMatches.push(match),
-      focus: () => {
-        fixture.surfaceFocusCount += 1;
-      },
+      findMatches: (query: string) =>
+        fixture.findLines.flatMap((line, row) =>
+          line.toLowerCase().includes(query.toLowerCase()) ? [{ row, index: 0 }] : [],
+        ),
+      revealMatch: (match: TerminalFindMatch) => fixture.revealedMatches.push(match),
       // The real surface re-reports its measured grid.
       resendSize: () => {
         const size = fixture.reportedSize;
@@ -117,7 +123,7 @@ const createFakeSurface = (): object =>
         key === "then" ? undefined : key in target ? Reflect.get(target, key) : () => undefined,
     },
   );
-vi.mock("~/terminal/ghostty/surface", () => ({
+vi.mock("@t3tools/terminal-ghostty/surface", () => ({
   GhosttyTerminalSurface: {
     create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
@@ -126,7 +132,7 @@ vi.mock("~/terminal/ghostty/surface", () => ({
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
-          resolve(createFakeSurface());
+          resolve(createFakeSurface(options));
         });
       }),
   },
@@ -201,6 +207,7 @@ vi.mock("../state/terminalSessions", async () => {
       version: 0,
     });
   };
+  // oxlint-disable-next-line typescript/no-useless-default-assignment -- the fixture's declared sessionEvent signature makes pid optional, so the implementation keeps the same default
   fixture.sessionEvent = (thread, type, pid = 123, options = {}) => {
     const key = JSON.stringify([thread.environmentId, thread.threadId]);
     const atom = session(thread.environmentId, thread.threadId);
@@ -394,6 +401,7 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
     [other.threadId, "running"],
   ]);
   fixture.pendingSurfaces = [];
+  fixture.emitFocusInput = false;
   fixture.typeIntoSurface = null;
   fixture.pressKey = null;
   fixture.writes = [];
@@ -415,6 +423,21 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());
   return { original, other };
 }
+
+it("accepts focus reports when a terminal finishes loading while focused", async () => {
+  const { other: threadRef } = setup();
+  fixture.emitFocusInput = true;
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  const mount = fixture.surfaceMounts.at(-1)!;
+  mount.focus();
+  expect(mount.ownerDocument.activeElement).toBe(mount);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await vi.waitFor(() =>
+    expect(fixture.writes).toContainEqual(expect.objectContaining({ data: "\u001b[I" })),
+  );
+});
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
   const { original, other } = setup();
@@ -489,7 +512,7 @@ it("opens find from the terminal and steps through matches without sending keys 
 
   // Ctrl+F stays with the shell (readline forward-char) outside macOS.
   expect(press({ key: "f", code: "KeyF", ctrlKey: true })).toBe(true);
-  expect(screen.container.querySelector("[data-terminal-find-bar]")).toBeNull();
+  expect(screen.container.querySelector("[role=search]")).toBeNull();
 
   let handled = true;
   await act(() => {
@@ -499,22 +522,21 @@ it("opens find from the terminal and steps through matches without sending keys 
   const input = screen.getByRole("searchbox", { name: "Find in terminal" });
   await expect.element(input).toHaveFocus();
 
-  const count = () =>
-    screen.container.querySelector("[data-terminal-find-bar] [aria-live]")?.textContent;
+  const count = () => screen.container.querySelector("[role=search] [aria-live]")?.textContent;
   await userEvent.fill(input, "error");
-  await expect.poll(count).toBe("1/2");
-  await userEvent.keyboard("{Enter}");
   await expect.poll(count).toBe("2/2");
-  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  await userEvent.keyboard("{Enter}");
   await expect.poll(count).toBe("1/2");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  await expect.poll(count).toBe("2/2");
   expect(fixture.revealedMatches).toEqual([
-    { row: 0, startColumn: 0, endColumn: 4 },
-    { row: 2, startColumn: 0, endColumn: 4 },
-    { row: 0, startColumn: 0, endColumn: 4 },
+    { row: 2, index: 0 },
+    { row: 0, index: 0 },
+    { row: 2, index: 0 },
   ]);
 
   await userEvent.keyboard("{Escape}");
-  expect(screen.container.querySelector("[data-terminal-find-bar]")).toBeNull();
+  expect(screen.container.querySelector("[role=search]")).toBeNull();
   expect(fixture.surfaceFocusCount).toBeGreaterThan(0);
   expect(fixture.writes).toEqual([]);
 });
@@ -550,7 +572,7 @@ it.each([900, 280])(
     // A match enables previous/next, so every control can take a pointer.
     await userEvent.fill(input, "error");
     await expect.element(screen.getByRole("button", { name: "Next match" })).toBeEnabled();
-    const findBar = screen.container.querySelector<HTMLElement>("[data-terminal-find-bar]")!;
+    const findBar = screen.container.querySelector<HTMLElement>("[role=search]")!;
     const actions = screen.container.querySelector<HTMLElement>("[data-terminal-pane-actions]")!;
     const bar = findBar.getBoundingClientRect();
     const toolbar = actions.firstElementChild!.getBoundingClientRect();
@@ -571,9 +593,49 @@ it.each([900, 280])(
       expect(button.contains(hit), button.getAttribute("aria-label") ?? "").toBe(true);
     }
     await userEvent.click(screen.getByRole("button", { name: "Close find" }));
-    expect(screen.container.querySelector("[data-terminal-find-bar]")).toBeNull();
+    expect(screen.container.querySelector("[role=search]")).toBeNull();
   },
 );
+
+it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _screen = await render(
+    <Drawer
+      threadRef={threadRef}
+      keybindings={compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS)}
+      onCloseTerminal={() => {}}
+    />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const findShortcut = () =>
+    new KeyboardEvent("keydown", {
+      key: "F",
+      code: "KeyF",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+  await act(async () => {
+    fixture.surfaceOptions.at(-1)!.beforeKey(findShortcut());
+  });
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Find in terminal"]')!;
+  await userEvent.type(input, "needle");
+  const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!;
+  next.focus();
+
+  const event = findShortcut();
+  await act(async () => {
+    next.dispatchEvent(event);
+  });
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["needle", 0, 6]);
+});
 
 it("only activates terminal paths confirmed to exist on their environment", async () => {
   const { other: threadRef } = setup();
@@ -604,8 +666,8 @@ it("only activates terminal paths confirmed to exist on their environment", asyn
   });
   const canActivate = (text: string) => fixture.surfaceOptions.at(-1)!.canActivateLink!(text);
   const validate = (text: string) => fixture.surfaceOptions.at(-1)!.validateLink!(text);
-  const hover = (text: string | null, fallback?: string) =>
-    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, fallback));
+  const hover = (text: string | null, ...fallbacks: string[]) =>
+    act(() => fixture.surfaceOptions.at(-1)!.onLinkHover!(text, ...fallbacks));
 
   expect(canActivate("https://example.com")).toBe(true);
   for (const branch of ["t3/fix-html-image-details", "t3/fix-html-…mage-details"]) {

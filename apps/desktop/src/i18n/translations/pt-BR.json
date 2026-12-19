@@ -7,13 +7,6 @@
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
-  "bf2b26aeee1552f1": [
-    "A versão ",
-    ["version"],
-    " iniciou corretamente neste computador. Baixe e instale-a para voltar."
-  ],
-  "518893f91e445430": ["Baixar ", ["version"]],
-  "60372d4553a730fd": "Obtenha outra versão na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
@@ -153,14 +146,6 @@
   "ff004535ca69196e": "Usar o serviço em segundo plano em execução?",
   "8361fdfa5dbf8882": "Abra o app como cliente e conecte-se ao serviço pelo seletor de ambientes. O serviço mantém seus agentes em execução após você fechar o app.",
   "f6aabad7adba3d46": "Abrir como cliente",
-  "b160c3bd9599c75c": ["Baixando ", ["version"], ". O CCode reinicia quando o download terminar."],
-  "a9fe68b63c76c6d2": [
-    "Baixando ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). O CCode reinicia quando o download terminar."
-  ],
   "b5e01d439ba8f0c1": "A política gerenciada da sua organização impediu o CCode de iniciar. Envie os detalhes abaixo para o administrador de TI.",
   "a8c98ad5ead7429a": "O CCode não pôde iniciar",
   "9604bba6e101067b": [
@@ -172,22 +157,6 @@
   "c85e252e021c7054": "O CCode vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
   "58f579a04335a3bb": "Usando o backend do Windows para que o CCode possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
   "17b4102eb17e9937": "Outro servidor do CCode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `--base-dir` com o CCode home do serviço em cada comando. Depois, reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "05ef1129972ca2dc": [
-    "O serviço em segundo plano do CCode está usando este CCode home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    ", versão ",
-    ["version"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este CCode home, e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
-  "6ad52a026506a439": [
-    "O serviço em segundo plano do CCode está usando este CCode home (PID ",
-    ["pid"],
-    ", porta ",
-    ["port"],
-    "). Pare-o com `t3 service uninstall`, passando `--base-dir` com este CCode home, e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
-  ],
   "faba19e06f35f2e3": [
     "Outro servidor do CCode (por exemplo, `t3 serve` ou um iniciado por SSH) está usando este CCode home (PID ",
     ["pid"],
@@ -225,5 +194,55 @@
   "5fffb30273be1bd7": ["O CCode ", ["version"], " já está sendo baixado."],
   "3afb627bdc53c6f1": "Uma nova versão do CCode está pronta para instalar.",
   "ca1a9503ec337a71": ["O CCode ", ["version"], " está pronto para instalar."],
-  "833ca2f4b65e8f08": "O CCode será reiniciado para instalá-la. As tarefas em execução serão interrompidas."
+  "833ca2f4b65e8f08": "O CCode será reiniciado para instalá-la. As tarefas em execução serão interrompidas.",
+  "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Ao mudar, ",
+    ["runningApp"],
+    " será fechado. Os comandos nos terminais locais vão parar, e os agentes em execução podem ser interrompidos."
+  ],
+  "ca6445ddae9080f7": ["Mudar para ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Não é possível mudar para ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Verifique se o aplicativo ainda está instalado e se você tem permissão para abri-lo.",
+  "bc6141a0927f0417": [
+    "Depois desta mensagem, ",
+    ["runningApp"],
+    " será fechado. Abra ",
+    ["requestedApp"],
+    " manualmente para continuar."
+  ],
+  "6c20f0e321c37953": ["Baixando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Baixando ", ["version"], " (", ["percent"], "%)."],
+  "542df728e6d87def": "Confira se há atualizações na página de versões.",
+  "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
+  "1cf3eda3c00343a1": "Se você extraiu um AppImage, altere o atalho para abrir o AppImage original ou instale o pacote .deb no Ubuntu ou Debian. Se usou um gerenciador de pacotes, atualize por ele.",
+  "c38ec1ad5100c82e": "Atualização manual necessária",
+  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
+  "9836bb67559ddebc": "Abrir página de downloads",
+  "5314beed6f0699b5": "Esta versão do CCode não é compatível com o histórico de migrações do banco de dados. Use a versão que gravou dados nele pela última vez ou instale uma atualização compatível.",
+  "6c7b288cc43cdcc9": [
+    "Outro servidor do CCode, como o serviço em segundo plano, está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare esse servidor ou tente `t3 update`. Se o inicializador mais antigo não conseguir atualizar, execute `t3 service uninstall` e, se quiser, reinstale com `t3 service install` a partir de uma CLI atual. Use `npx t3@latest` se o `t3` estiver ausente ou desatualizado e passe `",
+    ["flag"],
+    "` em cada comando. Depois, reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "e04ea1c325c18d2a": [
+    "O serviço em segundo plano do CCode está usando este CCode home (PID ",
+    ["pid"],
+    ", porta ",
+    ["port"],
+    ", versão ",
+    ["version"],
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
+  "9abd0fa4346de844": [
+    "O serviço em segundo plano do CCode está usando este CCode home (PID ",
+    ["pid"],
+    ", porta ",
+    ["port"],
+    "). Pare-o com `",
+    ["command"],
+    "` e reabra o CCode. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ]
 }

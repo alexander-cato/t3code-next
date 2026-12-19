@@ -1,5 +1,5 @@
 import type { OrchestrationV2ThreadShell, RunId, ScopedThreadRef } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
@@ -114,14 +114,14 @@ const ATTENTION_COPY = {
 
 export function delegatedWorkerAttentionTitle(
   reason: DelegatedWorkerAttentionReason,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(ATTENTION_COPY[reason].title);
 }
 
 export function delegatedWorkerAttentionDescription(
   reason: DelegatedWorkerAttentionReason,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(ATTENTION_COPY[reason].description);
 }

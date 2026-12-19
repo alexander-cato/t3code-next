@@ -18,7 +18,7 @@ import { useState } from "react";
 import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useOpenOrchestrator } from "~/hooks/useOpenOrchestrator";
-import { useProjects, useThreadShells, useQuietThreadShells } from "~/state/entities";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useGlobalOrchestrators } from "~/state/orchestrators";
@@ -265,7 +265,7 @@ function EnvironmentRecaps(props: {
   );
   const saveRecap = useAtomCommand(threadNotesEnvironment.saveRecap, "daily recap save");
   const deleteRecap = useAtomCommand(threadNotesEnvironment.deleteRecap, "daily recap delete");
-  const threads = useThreadShells().filter(
+  const threads = useQuietThreadShells().filter(
     (thread) => thread.environmentId === props.environmentId,
   );
   const projectName = useProjectName();

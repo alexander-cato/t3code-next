@@ -12,11 +12,11 @@ import {
   type ProviderSettingsFormSchemaAnnotation,
   type SecretReference,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
-import { Button } from "../ui/button";
+import type { MessageResolver } from "../../i18n/messages";
+import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { SecretInput } from "./SecretInput";
@@ -36,6 +36,7 @@ export interface ProviderSettingsFieldModel {
   readonly control: ProviderSettingsFormControl;
   readonly label: string;
   readonly description?: string | undefined;
+  readonly descriptionLink?: ProviderSettingsFormAnnotation["descriptionLink"];
   readonly placeholder?: string | undefined;
   readonly clearWhenEmpty: "omit" | "persist";
   /** Kept in the server's secret store: a saved value arrives as `SECRET_REDACTED` and never shows. */
@@ -229,11 +230,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("With an API token instead of an access token."),
   ],
   [
-    "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
-    msg(
-      "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
-    ),
+    "Reaches every repository your Atlassian account can.",
+    msg("Reaches every repository your Atlassian account can."),
   ],
+  ["Create an API token", msg("Create an API token")],
   [
     "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     msg(
@@ -281,7 +281,7 @@ function hasConfiguredValue(config: unknown, key: string): boolean {
 export function deriveProviderSettingsFields(
   definition: SettingsFormDefinition,
   value?: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
@@ -346,6 +346,14 @@ export function deriveProviderSettingsFields(
               ? { placeholder: packageFieldText(formAnnotation.placeholder, resolve) }
               : {}),
           clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
+          ...(formAnnotation.descriptionLink
+            ? {
+                descriptionLink: {
+                  label: packageFieldText(formAnnotation.descriptionLink.label, resolve),
+                  href: formAnnotation.descriptionLink.href,
+                },
+              }
+            : {}),
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
           ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
           ...(formAnnotation.control === "switch"
@@ -764,14 +772,32 @@ function ProviderSettingsFieldRow({
   const inputId = `${idPrefix}-${field.key}`;
   const descriptionClassName = "block text-xs leading-relaxed text-muted-foreground";
   const label = <span className="text-sm font-medium text-foreground">{field.label}</span>;
-  const description = field.description ? (
+  const descriptionContent =
+    field.description || field.descriptionLink ? (
+      <>
+        {field.description}
+        {field.descriptionLink ? (
+          <>
+            {" "}
+            <InlineButton
+              render={
+                <a href={field.descriptionLink.href} target="_blank" rel="noreferrer noopener" />
+              }
+            >
+              {field.descriptionLink.label}
+            </InlineButton>
+          </>
+        ) : null}
+      </>
+    ) : null;
+  const description = descriptionContent ? (
     <span id={`${inputId}-description`} className={descriptionClassName}>
-      {field.description}
+      {descriptionContent}
     </span>
   ) : null;
 
   if (variant === "settings") {
-    const descriptionId = field.description ? `${inputId}-description` : undefined;
+    const descriptionId = descriptionContent ? `${inputId}-description` : undefined;
     const secretConfigured =
       field.secret === true && readProviderConfigString(value, field.key).length > 0;
     const control =
@@ -855,7 +881,7 @@ function ProviderSettingsFieldRow({
           </label>
         }
         description={
-          field.description ? <span id={descriptionId}>{field.description}</span> : undefined
+          descriptionContent ? <span id={descriptionId}>{descriptionContent}</span> : undefined
         }
         control={control}
         managed={managedReason}

@@ -1,11 +1,14 @@
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** Off, then the idle windows offered in Settings, in minutes. */
 export const SIDE_CHAT_IDLE_EXPIRY_OPTIONS = [null, 30, 60, 240, 1440, 10080] as const;
 
-export function sideChatIdleExpiryLabel(minutes: number | null, resolve: MessageResolver = m) {
+export function sideChatIdleExpiryLabel(
+  minutes: number | null,
+  resolve: MessageResolver = mSource,
+) {
   if (minutes === null) return resolve(msg({ context: "never archive idle side chats" })`Never`);
   if (minutes < 60) {
     return resolve(

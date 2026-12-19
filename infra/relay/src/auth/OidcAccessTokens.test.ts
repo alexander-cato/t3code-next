@@ -10,19 +10,25 @@ import {
 import { oidcAccountId } from "@t3tools/shared/oidc";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Etag from "effect/http/Etag";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayHttpApi from "../http/Api.ts";
+import { makePgliteRelayDb } from "../../testkit/PGliteRelayDb.ts";
+import { getTestKeys, makeTestDpopKey } from "../../testkit/story/Crypto.ts";
+import * as CloudMintSigner from "./CloudMintSigner.ts";
 import * as DpopProofs from "./DpopProofs.ts";
+import * as IdentityProvider from "./IdentityProvider.ts";
 import { makeOidcAccessTokenVerifier } from "./OidcAccessTokens.ts";
 import * as RelayTokens from "./RelayTokens.ts";
 
@@ -86,24 +92,42 @@ describe("OIDC relay authentication", () => {
     Effect.gen(function* () {
       const { issue, verifyAccessToken } = yield* Effect.promise(fixture);
       const accessToken = yield* Effect.promise(() => issue());
+      const mintKeys = getTestKeys();
       const settings = RelayConfiguration.RelayConfiguration.of({
         oidc: { verifyAccessToken },
         relayIssuer,
         apns: null,
         apnsDeliveryJobSigningSecret: Redacted.make("unused"),
-        cloudMintPrivateKey: Redacted.make("unused"),
-        cloudMintPublicKey: "unused",
+        cloudMintPrivateKey: Redacted.make(mintKeys.cloudMintPrivateKey),
+        cloudMintPublicKey: mintKeys.cloudMintPublicKey,
         managedEndpointBaseDomain: undefined,
         managedEndpointNamespace: undefined,
       });
-      const identity = yield* RelayHttpApi.verifyRelayClientBearerToken(settings, accessToken);
+      const layerIdentity = IdentityProvider.layer.pipe(
+        Layer.provide(RelayConfiguration.layer(settings)),
+      );
+      const identityProvider = yield* IdentityProvider.IdentityProvider.pipe(
+        Effect.provide(layerIdentity),
+      );
+      const identity = yield* RelayHttpApi.verifyRelayClientBearerToken(
+        settings,
+        identityProvider,
+        accessToken,
+      );
       expect(identity).toEqual({
         mode: "oidc_access_bearer",
         sub: oidcAccountId(accessToken, issuer),
       });
       expect(identity.sub).toMatch(/^oidc:[0-9a-f]{64}$/);
 
-      const issuedFor: string[] = [];
+      const database = yield* makePgliteRelayDb;
+      const proofKey = makeTestDpopKey();
+      const layerTokens = RelayTokens.layer.pipe(
+        Layer.provide(CloudMintSigner.layer),
+        Layer.provide(RelayConfiguration.layer(settings)),
+        Layer.provide(Signature.layerWebCrypto),
+        Layer.provide(SecureRandom.layerWebCrypto),
+      );
       const layer = HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.token)).pipe(
         Layer.provide(RelayHttpApi.layerTokenApi),
         Layer.provide([
@@ -115,31 +139,27 @@ describe("OIDC relay authentication", () => {
         Layer.provide(
           Layer.mergeAll(
             RelayConfiguration.layer(settings),
-            Layer.mock(DpopProofs.DpopProofReplay, {
-              verifyAndConsume: () => Effect.succeed("fixture-key"),
-            }),
-            Layer.mock(RelayTokens.RelayTokens, {
-              resolveDpopAccessTokenScopes: () => ["environment:connect"],
-              issueDpopAccessToken: ({ userId }) =>
-                Effect.sync(() => {
-                  issuedFor.push(userId);
-                  return "relay-bound-token";
-                }),
-            }),
+            layerIdentity,
+            DpopProofs.layer.pipe(Layer.provide(database.layer)),
+            layerTokens,
           ),
         ),
       );
       const httpEffect = yield* HttpRouter.toHttpEffect(layer).pipe(
         Effect.provideService(HttpRouter.RouterConfig, RelayHttpApi.RELAY_HTTP_ROUTER_CONFIG),
       );
+      const exchangeUrl = `${relayIssuer}/v1/client/dpop-token`;
       const exchange = (token: string) =>
         httpEffect.pipe(
           Effect.provideService(
             HttpServerRequest.HttpServerRequest,
             HttpServerRequest.fromWeb(
-              new Request(`${relayIssuer}/v1/client/dpop-token`, {
+              new Request(exchangeUrl, {
                 method: "POST",
-                headers: { dpop: "fixture-proof" },
+                headers: {
+                  host: new URL(exchangeUrl).host,
+                  dpop: proofKey.signProof({ method: "POST", url: exchangeUrl, iat: 0 }),
+                },
                 body: new URLSearchParams({
                   grant_type: RelayDpopTokenExchangeGrantType,
                   subject_token: token,
@@ -153,10 +173,22 @@ describe("OIDC relay authentication", () => {
             ),
           ),
         );
-      expect((yield* exchange(accessToken)).status).toBe(200);
+      const exchanged = yield* exchange(accessToken);
+      expect(exchanged.status).toBe(200);
+      const { access_token: relayToken } = yield* Effect.promise(
+        () => HttpServerResponse.toWeb(exchanged).json() as Promise<{ access_token: string }>,
+      );
+      const claims = yield* RelayTokens.RelayTokens.pipe(
+        Effect.flatMap((tokens) => tokens.verifyDpopAccessToken({ token: relayToken })),
+        Effect.provide(layerTokens),
+      );
+      expect(claims).toMatchObject({
+        sub: identity.sub,
+        scope: ["environment:connect"],
+        cnf: { jkt: proofKey.thumbprint },
+      });
       const idToken = yield* Effect.promise(() => issue({ tokenType: "JWT", claimType: "ID" }));
       expect((yield* exchange(idToken)).status).toBe(401);
-      expect(issuedFor).toEqual([identity.sub]);
     }).pipe(Effect.scoped),
   );
 

@@ -8,11 +8,11 @@ import type {
   HostComputerUseTarget,
 } from "@t3tools/contracts";
 import { AppWindowIcon, ClipboardCopyIcon, OctagonXIcon, RefreshCwIcon } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { getMessages, T, useGT, useMessages, Var } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
 import { formatExpiresInLabel, formatShortTimestamp } from "../../timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -44,7 +44,7 @@ const SESSION_REFRESH_MS = 2000;
 const PREVIEW_INTERVAL_MS = 1000;
 const AUDIT_ROWS_SHOWN = 50;
 
-function errorText(error: unknown): string {
+function errorText(error: unknown, m: MessageResolver): string {
   return thrownErrorMessage(error, m) ?? (error instanceof Error ? error.message : String(error));
 }
 
@@ -76,7 +76,7 @@ export function ComputerUseSettings() {
       setLoadError(null);
       setNowMs(Date.now());
     } catch (error) {
-      if (id === readId.current) setLoadError(errorText(error));
+      if (id === readId.current) setLoadError(errorText(error, messages));
     }
   };
 
@@ -124,7 +124,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: next ? gt`Couldn't turn on computer use` : gt`Couldn't turn off computer use`,
-        description: errorText(error),
+        description: errorText(error, messages),
       });
     }
     setBusy(null);
@@ -138,7 +138,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: gt`Couldn't open System Settings`,
-        description: errorText(error),
+        description: errorText(error, messages),
       });
     }
   };
@@ -150,7 +150,7 @@ export function ComputerUseSettings() {
     try {
       setTargets(await bridge.listTargets());
     } catch (error) {
-      setTargetsError(errorText(error));
+      setTargetsError(errorText(error, messages));
     }
   };
 
@@ -170,7 +170,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: gt`Couldn't start a session`,
-        description: errorText(error),
+        description: errorText(error, messages),
       });
     }
     await refresh(bridge);
@@ -186,7 +186,7 @@ export function ComputerUseSettings() {
       toastManager.add({
         type: "error",
         title: gt`Couldn't stop the session`,
-        description: gt`${{ error: errorText(error) }} Press Command-Shift-Escape to stop it from any app.`,
+        description: gt`${{ error: errorText(error, messages) }} Press Command-Shift-Escape to stop it from any app.`,
       });
     }
     await refresh(bridge);
@@ -400,7 +400,7 @@ function ActiveSession({
       toastManager.add({
         type: "error",
         title: gt`Couldn't copy agent instructions`,
-        description: errorText(error),
+        description: errorText(error, messages),
       });
     }
     setSharing(false);
@@ -468,8 +468,9 @@ function SessionPreview({
           setPreview(next);
           setError(null);
         } catch (cause) {
+          const m = await getMessages();
           if (cancelled) return;
-          setError(errorText(cause));
+          setError(errorText(cause, m));
         }
       }
       if (!cancelled) timer = window.setTimeout(() => void tick(), PREVIEW_INTERVAL_MS);

@@ -1,10 +1,12 @@
 import {
+  lastConnectedRoutesFromCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   forgetRemovedConnectionsInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
   removeCatalogValue,
   replaceCatalogValue,
@@ -26,6 +28,7 @@ import * as Option from "effect/Option";
 
 import { mobileThreadTriageOutboxStore } from "../state/thread-triage-outbox-storage";
 import { reconcilePendingPinnedTlsEnrollments } from "../native/pinnedTls";
+import { uuidv4 } from "../lib/uuid";
 import * as CatalogStore from "./catalog-store";
 
 function targetPersistenceError(
@@ -48,7 +51,7 @@ function targetPersistenceError(
 
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
-    const catalog = yield* CatalogStore.make();
+    const catalog = yield* CatalogStore.make(uuidv4);
     const context = yield* Effect.context<never>();
     yield* Effect.tryPromise({
       try: () =>
@@ -81,6 +84,10 @@ export const layer = Layer.effectContext(
       listPinned: catalog.read.pipe(
         Effect.map((document) => document.pinnedEnvironmentIds),
         Effect.mapError((error) => targetPersistenceError("list-pinned-targets", error)),
+      ),
+      listLastConnectedRoutes: catalog.read.pipe(
+        Effect.map(lastConnectedRoutesFromCatalog),
+        Effect.mapError((error) => targetPersistenceError("list-targets", error)),
       ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
@@ -122,6 +129,13 @@ export const layer = Layer.effectContext(
             .pipe(
               Effect.mapError((error) => targetPersistenceError("set-connection-pinned", error)),
             ),
+      ),
+      setLastConnectedRoute: Effect.fn(
+        "Persistence.ConnectionRegistrationStore.setLastConnectedRoute",
+      )((environmentId, routeId) =>
+        catalog
+          .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
+          .pipe(Effect.mapError((error) => targetPersistenceError("set-connection-routes", error))),
       ),
     });
     const profileStore = ProfileStore.make({

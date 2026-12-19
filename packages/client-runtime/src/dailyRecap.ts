@@ -1,6 +1,6 @@
-// @effect-diagnostics globalDate:off - Recap days follow the local calendar of the client that saves them.
+// oxlint-disable effecttsgo/global-date -- Recap days follow the local calendar of the client that saves them.
 import { DAILY_RECAP_MAX_LENGTH, isListedThreadLineage } from "@t3tools/contracts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
@@ -78,7 +78,7 @@ export function buildDailyRecap(input: {
   readonly dayOf?: (iso: string) => string;
   readonly resolve?: M;
 }): DailyRecapDraft {
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   const dayOf = input.dayOf ?? localDayOf;
   const threads = input.threads.filter(
     (thread) =>

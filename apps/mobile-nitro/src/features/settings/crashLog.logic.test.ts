@@ -48,6 +48,24 @@ describe("crashLog.logic", () => {
     expect(report).toContain("TypeError: cannot read x");
   });
 
+  it("keeps the error line once when the stack already starts with it", () => {
+    const error = new TypeError("boom");
+    expect(createStartupCrashRecord(error).detail).toBe(error.stack);
+
+    const emptyMessageError = new Error("");
+    emptyMessageError.stack = "Error\n    at App (App.tsx:42:5)";
+    const record = createStartupCrashRecord(emptyMessageError);
+    expect(record.description).toBe("Error");
+    expect(record.detail).toBe(emptyMessageError.stack);
+  });
+
+  it("keeps the current message when the stack header is stale", () => {
+    const error = new Error("boom");
+    const stack = error.stack;
+    error.message = "boo";
+    expect(createStartupCrashRecord(error).detail).toBe(`Error: boo\n${stack}`);
+  });
+
   it("handles corrupt crash log JSON safely", () => {
     expect(decodeStartupCrashRecords("{not valid")).toEqual([]);
     expect(pruneStartupCrashRecords([])).toEqual([]);

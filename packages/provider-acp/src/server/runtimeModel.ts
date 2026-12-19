@@ -27,19 +27,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+import {
+  parseSessionModeState,
+  type AcpSessionMode,
+  type AcpSessionModeState,
+  type AcpSessionSetupResponse,
+} from "./sessionConfig.ts";
+export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
+
 // Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
 const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
-
-export interface AcpSessionMode {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string;
-}
-
-export interface AcpSessionModeState {
-  readonly currentModeId: string;
-  readonly availableModes: ReadonlyArray<AcpSessionMode>;
-}
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
@@ -81,16 +78,6 @@ const MAX_ACP_TERMINAL_OUTPUT_BYTES = 4 * MAX_AGENT_TERMINAL_OUTPUT_CHARS;
 const ACP_TERMINAL_OUTPUT_TRIM_BYTES = 256 * 1024;
 const MAX_ACP_TERMINAL_FRAME_BYTES = 16 * 1024 * 1024;
 
-function isBase64DataCode(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 43 ||
-    code === 47
-  );
-}
-
 function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   if (encoded.length > Math.ceil(MAX_ACP_TERMINAL_FRAME_BYTES / 3) * 4) {
     return undefined;
@@ -105,9 +92,7 @@ function decodeBase64TerminalFrame(encoded: string): Uint8Array | undefined {
   ) {
     return undefined;
   }
-  for (let index = 0; index < dataLength; index += 1) {
-    if (!isBase64DataCode(encoded.charCodeAt(index))) return undefined;
-  }
+  if (/[^A-Za-z0-9+/]/.test(encoded.slice(0, dataLength))) return undefined;
   const decoded = Buffer.from(encoded, "base64");
   return decoded.byteLength <= MAX_ACP_TERMINAL_FRAME_BYTES ? decoded : undefined;
 }
@@ -155,6 +140,11 @@ function appendTerminalOutput(
   const combinedBytes = outputBytes + Buffer.byteLength(text, "utf8");
   const excess = combinedBytes - MAX_ACP_TERMINAL_OUTPUT_BYTES;
   if (excess <= 0) return { output: combined, outputBytes: combinedBytes };
+  // Bytes equal code units only for ASCII, where every unit is one byte.
+  if (combinedBytes === combined.length) {
+    const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
+    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+  }
   let start = 0;
   let dropped = 0;
   while (dropped < excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES) {
@@ -323,7 +313,8 @@ const boundedContentMetadata = (value: string | null | undefined, maximumLength:
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
+export const boundedContentText = (value: string): string =>
+  value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);
@@ -406,12 +397,6 @@ function sanitizeAcpToolCallContent(
   });
 }
 
-type AcpSessionSetupResponse =
-  | EffectAcpSchema.ForkSessionResponse
-  | EffectAcpSchema.LoadSessionResponse
-  | EffectAcpSchema.NewSessionResponse
-  | EffectAcpSchema.ResumeSessionResponse;
-
 type AcpToolCallUpdate = Extract<
   EffectAcpSchema.SessionNotification["update"],
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
@@ -459,54 +444,6 @@ export function collectSessionConfigOptionValues(
   return configOption.options.flatMap((entry) =>
     "value" in entry ? [entry.value] : entry.options.map((option) => option.value),
   );
-}
-
-export function parseSessionModeState(
-  sessionResponse: AcpSessionSetupResponse,
-): AcpSessionModeState | undefined {
-  const modeConfig = sessionResponse.configOptions?.find(
-    (option) => option.category === "mode" && option.type === "select",
-  );
-  const modes =
-    sessionResponse.modes ??
-    (modeConfig?.type === "select"
-      ? {
-          currentModeId: modeConfig.currentValue,
-          availableModes: modeConfig.options
-            .flatMap((option) => ("options" in option ? option.options : [option]))
-            .map((option) => ({
-              id: option.value,
-              name: option.name,
-              description: option.description,
-            })),
-        }
-      : undefined);
-  if (!modes) return undefined;
-  const currentModeId = modes.currentModeId.trim();
-  if (!currentModeId) {
-    return undefined;
-  }
-  const availableModes: Array<AcpSessionMode> = [];
-  for (const mode of modes.availableModes) {
-    const id = mode.id.trim();
-    const name = mode.name.trim();
-    if (!id || !name) {
-      continue;
-    }
-    const description = mode.description?.trim() || undefined;
-    availableModes.push(
-      description !== undefined
-        ? ({ id, name, description } satisfies AcpSessionMode)
-        : ({ id, name } satisfies AcpSessionMode),
-    );
-  }
-  if (availableModes.length === 0) {
-    return undefined;
-  }
-  return {
-    currentModeId,
-    availableModes,
-  };
 }
 
 function normalizePlanStepStatus(
@@ -1100,7 +1037,8 @@ export function toolCallVisibleOutputChanged(
     previous.detail !== next.detail ||
     toolCallLocationsChanged(previous, next) ||
     toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput)
+    (previous.data.rawOutput !== next.data.rawOutput &&
+      JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
   );
 }
 
@@ -1138,34 +1076,8 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_MARKER = /(?:^|[\s"'=])acp-mcp-call(?=[\s"'])/gu;
-
-function readAcpMcpFallbackCall(command: string): { tool: string; args: string } | undefined {
-  if (!command.includes("acp-mcp-call")) return undefined;
-  const text = command.trimEnd();
-  const lastLineBreak = Math.max(
-    text.lastIndexOf("\n"),
-    text.lastIndexOf("\r"),
-    text.lastIndexOf("\u2028"),
-    text.lastIndexOf("\u2029"),
-  );
-  for (const marker of text.matchAll(ACP_MCP_FALLBACK_MARKER)) {
-    let toolStart = marker.index + marker[0].length;
-    while (/^[\s"']$/u.test(text.charAt(toolStart))) toolStart++;
-
-    let toolEnd = toolStart;
-    while (/^[A-Za-z0-9_.-]$/u.test(text.charAt(toolEnd))) toolEnd++;
-    if (toolEnd === toolStart || text.charAt(toolEnd).trim() !== "") continue;
-
-    let argsStart = toolEnd;
-    while (argsStart < text.length && text.charAt(argsStart).trim() === "") argsStart++;
-    // Arguments must fit on one line, after any whitespace separating them from the tool.
-    if (argsStart > lastLineBreak) {
-      return { tool: text.slice(toolStart, toolEnd), args: text.slice(argsStart) };
-    }
-  }
-  return undefined;
-}
+const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
+const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
 
 function readQualifiedMcpToolName(name: string): AcpMcpToolCallIdentity | undefined {
   const prefixLength = "mcp__".length;
@@ -1176,7 +1088,8 @@ function readQualifiedMcpToolName(name: string): AcpMcpToolCallIdentity | undefi
   return { server: name.slice(prefixLength, separator), tool: name.slice(separator + 2) };
 }
 
-function acpMcpFallbackInput(value: string): Record<string, unknown> | undefined {
+function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
   const trimmed = value.trim();
   if (trimmed === "") return undefined;
   const candidates = [
@@ -1229,7 +1142,9 @@ function unwrapT3ToolCallProxy(
       ? rawInput
       : isRecord(rawInput?.arguments)
         ? rawInput.arguments
-        : undefined;
+        : isRecord(rawInput?.tool_input)
+          ? rawInput.tool_input
+          : undefined;
   const delegated = typeof innerRaw?.name === "string" ? innerRaw.name.trim() : "";
   if (
     delegated.length === 0 ||
@@ -1345,6 +1260,7 @@ export function extractMcpToolCallIdentity(
     }
   }
   const candidates = [
+    toolCall.data.name,
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
@@ -1380,13 +1296,44 @@ export function extractMcpToolCallIdentity(
     ...(options?.embeddedTerminalCommands ?? []),
   ];
   for (const command of commands) {
-    const call = readAcpMcpFallbackCall(command);
-    if (call !== undefined) {
-      const input = acpMcpFallbackInput(call.args);
-      return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: call.tool, ...(input === undefined ? {} : { input }) },
-        input,
-      );
+    const identity = acpMcpFallbackCall(command);
+    if (identity !== undefined) return unwrapT3ToolCallProxy(identity, identity.input);
+  }
+  return undefined;
+}
+
+// The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell
+// does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not T3 calls.
+function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  let heredocEnd: string | undefined;
+  let lineStart = 0;
+  for (const line of command.split("\n")) {
+    const offset = lineStart;
+    lineStart += line.length + 1;
+    if (heredocEnd !== undefined) {
+      if (line.trim() === heredocEnd) heredocEnd = undefined;
+      continue;
+    }
+    if (line.trimStart().startsWith("#")) continue;
+    heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
+    for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
+      const tool = match[1];
+      if (tool === undefined || !(T3_MCP_TOOL_NAMES.has(tool) || tool === T3_MCP_TOOL_CALL_PROXY)) {
+        continue;
+      }
+      // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
+      // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
+      const args = command.slice(offset + match.index + match[0].length);
+      const stdin =
+        heredocEnd === undefined || !/^\s+-(?!\S)/.test(args)
+          ? []
+          : command.slice(lineStart).split("\n");
+      const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
+      const input =
+        acpMcpFallbackInput(args) ??
+        acpMcpFallbackInput(args.split("\n", 1)[0]) ??
+        acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
+      return { server: "t3-code", tool, ...(input === undefined ? {} : { input }) };
     }
   }
   return undefined;

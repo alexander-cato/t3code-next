@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import -- A one-shot CI check; synchronous Node APIs keep it small.
 // The fork is called CCode. Upstream syncs keep adding "T3" copy, so this flags catalog messages
 // that name T3 outside the upstream names the fork keeps (T3 Connect, T3 Chat, the upstream
 // installs it imports from, ...). Source strings are covered by t3code/no-t3-product-name.

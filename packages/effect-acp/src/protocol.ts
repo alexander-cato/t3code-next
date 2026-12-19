@@ -84,6 +84,7 @@ export interface AcpPatchedProtocolOptions {
     method: string,
     payload: unknown,
   ) => Effect.Effect<void, never>;
+  readonly getProtocolGeneration?: () => 1 | 2 | undefined;
 
   readonly transformSessionUpdate?: (
     notification:
@@ -168,33 +169,104 @@ interface AcpOutgoingWriterState {
   readonly terminalError?: AcpError.AcpError;
 }
 
-const decodeSessionUpdate = Schema.decodeUnknownEffect(
+// ACP v2 lists work that outlives foreground work on every state update; alpha.3 omits that
+// field. Items stay loose so one the client cannot read does not drop the state update.
+const backgroundSnapshot = Schema.optionalKey(
+  Schema.NullOr(
+    Schema.Array(
+      Schema.StructWithRest(Schema.Struct({ type: Schema.String }), [
+        Schema.Record(Schema.String, Schema.Json),
+      ]),
+    ),
+  ),
+);
+const IdleStateUpdateSchema = Schema.Struct({
+  ...AcpSchema.UpdateSessionNotification.fields,
+  update: Schema.Struct({
+    sessionUpdate: Schema.Literal("state_update"),
+    state: Schema.Literal("idle"),
+    stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
+    usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
+    error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+    background: backgroundSnapshot,
+    _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+  }),
+});
+const ActiveStateUpdateSchema = Schema.Struct({
+  ...AcpSchema.UpdateSessionNotification.fields,
+  update: Schema.Struct({
+    sessionUpdate: Schema.Literal("state_update"),
+    state: Schema.Literals(["running", "requires_action"]),
+    background: backgroundSnapshot,
+    _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+  }),
+});
+const FxToolCallUpdateSchema = Schema.Struct({
+  ...AcpSchemaV1.SessionNotification.fields,
+  update: Schema.Struct({
+    ...AcpSchemaV1.ToolCallUpdate.fields,
+    sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
+    command_result: Schema.Json,
+  }),
+});
+const decodeV2IdleStateUpdate = Schema.decodeUnknownEffect(IdleStateUpdateSchema);
+const decodeV2ActiveStateUpdate = Schema.decodeUnknownEffect(ActiveStateUpdateSchema);
+const decodeFxToolCallUpdate = Schema.decodeUnknownEffect(FxToolCallUpdateSchema);
+const decodeV2SessionUpdate = Schema.decodeUnknownEffect(AcpSchema.UpdateSessionNotification);
+const decodeV1SessionUpdate = Schema.decodeUnknownEffect(AcpSchemaV1.SessionNotification);
+const decodeSessionUpdateFallback = Schema.decodeUnknownEffect(
   Schema.Union([
     // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
-    Schema.Struct({
-      ...AcpSchema.UpdateSessionNotification.fields,
-      update: Schema.Struct({
-        sessionUpdate: Schema.Literal("state_update"),
-        state: Schema.Literal("idle"),
-        stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
-        usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
-        error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
-        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
-      }),
-    }),
+    IdleStateUpdateSchema,
+    ActiveStateUpdateSchema,
     // fx reports command cancellation outside ACP's standard tool fields.
-    Schema.Struct({
-      ...AcpSchemaV1.SessionNotification.fields,
-      update: Schema.Struct({
-        ...AcpSchemaV1.ToolCallUpdate.fields,
-        sessionUpdate: Schema.Literals(["tool_call", "tool_call_update"]),
-        command_result: Schema.Json,
-      }),
-    }),
+    FxToolCallUpdateSchema,
     AcpSchema.UpdateSessionNotification,
     AcpSchemaV1.SessionNotification,
   ]),
 );
+
+function decodeSessionUpdateFor(payload: unknown, generation: 1 | 2 | undefined) {
+  if (typeof payload === "object" && payload !== null && "update" in payload) {
+    const update = (payload as { readonly update?: unknown }).update;
+    if (typeof update === "object" && update !== null && "sessionUpdate" in update) {
+      const record = update as {
+        readonly sessionUpdate?: unknown;
+        readonly state?: unknown;
+      };
+      if (record.sessionUpdate === "state_update" && record.state === "idle") {
+        return decodeV2IdleStateUpdate(payload).pipe(
+          Effect.catch(() => decodeSessionUpdateFallback(payload)),
+        );
+      }
+      if (
+        record.sessionUpdate === "state_update" &&
+        (record.state === "running" || record.state === "requires_action")
+      ) {
+        return decodeV2ActiveStateUpdate(payload).pipe(
+          Effect.catch(() => decodeSessionUpdateFallback(payload)),
+        );
+      }
+      if (
+        (record.sessionUpdate === "tool_call" || record.sessionUpdate === "tool_call_update") &&
+        "command_result" in record
+      ) {
+        return decodeFxToolCallUpdate(payload).pipe(
+          Effect.catch(() => decodeSessionUpdateFallback(payload)),
+        );
+      }
+      if (generation === 1) {
+        return decodeV1SessionUpdate(payload).pipe(
+          Effect.catch(() => decodeSessionUpdateFallback(payload)),
+        );
+      }
+      return decodeV2SessionUpdate(payload).pipe(
+        Effect.catch(() => decodeSessionUpdateFallback(payload)),
+      );
+    }
+  }
+  return decodeSessionUpdateFallback(payload);
+}
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
@@ -696,7 +768,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
   const handleRequestEncoded = (message: RpcMessage.RequestEncoded, lineLength: number) => {
     if (message.id === "") {
       if (message.tag === CLIENT_METHODS.session_update) {
-        return decodeSessionUpdate(message.payload).pipe(
+        return decodeSessionUpdateFor(message.payload, options.getProtocolGeneration?.()).pipe(
           Effect.matchEffect({
             onFailure: dropUndecodableNotification(CLIENT_METHODS.session_update, message.payload),
             onSuccess: (params) =>

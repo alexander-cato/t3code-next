@@ -1,5 +1,4 @@
-// @effect-diagnostics globalFetch:off - This browser transport runs without an Effect runtime, like the live stream.
-// @effect-diagnostics globalTimers:off - React Native lacks AbortSignal.timeout in its fetch runtime.
+// oxlint-disable effecttsgo/global-timers -- React Native lacks AbortSignal.timeout in its fetch runtime.
 import { msg } from "gt-i18n";
 import * as Base64 from "effect/encoding/Base64";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";

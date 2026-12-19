@@ -17,7 +17,6 @@ import { useGT, useMessages } from "gt-react";
 import { ArrowUpIcon } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 
-import { m } from "~/i18n/messages";
 import { cn, newMessageId } from "~/lib/utils";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -59,7 +58,7 @@ export function NativeSubagentReplyForm(props: {
       setDraft((current) => (current.trim() === value ? "" : current));
     } else if (!isAtomCommandInterrupted(result)) {
       setSendError(
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+        thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
           gt`Could not send the message to the subagent.`,
       );
     }

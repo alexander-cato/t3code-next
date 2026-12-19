@@ -1,6 +1,4 @@
-// @effect-diagnostics globalDate:off - The tracker runs in an atom subscription, outside an Effect runtime.
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -10,19 +8,6 @@ import { impactHaptic } from "../../ui/uikit.ts";
 import { shouldTickStreamHaptic, type StreamingMessageMark } from "./threadStreamHaptics.logic.ts";
 
 export { shouldTickStreamHaptic, type StreamingMessageMark };
-
-function latestStreamingAssistantMessage(
-  thread: EnvironmentThread | null,
-): StreamingMessageMark | null {
-  const messages = thread?.projection.messages ?? [];
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role === "assistant" && message.streaming) {
-      return { id: message.id, textLength: message.text.length };
-    }
-  }
-  return null;
-}
 
 const streamHapticsFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
@@ -48,9 +33,8 @@ const streamHapticsFamily = Atom.family((key: string) => {
       { immediate: true },
     );
     get.subscribe(
-      environmentThreadDetails.threadAtom(ref),
-      (thread) => {
-        const latest = latestStreamingAssistantMessage(thread);
+      environmentThreadDetails.streamingAssistantAtom(ref),
+      (latest) => {
         const now = Date.now();
         const tick =
           seeded &&

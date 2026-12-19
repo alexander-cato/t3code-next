@@ -5,9 +5,9 @@ import {
   isOrchestratorThreadId,
   linkOriginIsFenced,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type OrchestratorMenuId = "orchestrator-add" | "orchestrator-remove";
 
@@ -33,7 +33,7 @@ export function canBeOrchestratorAgent(
 
 export function buildOrchestratorMenuItems(
   state: OrchestratorMenuState | null | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<OrchestratorMenuId>> {
   return [
     ...(state?.canAdd

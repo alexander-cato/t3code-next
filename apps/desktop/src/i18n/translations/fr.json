@@ -11,13 +11,6 @@
     " est disponible. Elle peut contenir un correctif."
   ],
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
-  "bf2b26aeee1552f1": [
-    "La version ",
-    ["version"],
-    " a démarré correctement sur cet ordinateur. Téléchargez-la et installez-la pour y revenir."
-  ],
-  "518893f91e445430": ["Télécharger ", ["version"]],
-  "60372d4553a730fd": "Obtenez une autre version depuis la page des versions.",
   "c53bda742e62e95f": "Ouvrir les versions",
   "2a1bb6d6e945a5e9": "Copier les détails",
   "36376190a4b2e0fa": "Quitter",
@@ -157,18 +150,6 @@
   "ff004535ca69196e": "Utiliser le service en arrière-plan en cours d’exécution ?",
   "8361fdfa5dbf8882": "Ouvrez l’application en mode client et connectez-vous au service depuis le sélecteur d’environnements. Le service garde vos agents actifs après la fermeture de l’application.",
   "f6aabad7adba3d46": "Ouvrir en mode client",
-  "b160c3bd9599c75c": [
-    "Téléchargement de ",
-    ["version"],
-    ". CCode redémarrera une fois le téléchargement terminé."
-  ],
-  "a9fe68b63c76c6d2": [
-    "Téléchargement de ",
-    ["version"],
-    " (",
-    ["percent"],
-    " %). CCode redémarrera une fois le téléchargement terminé."
-  ],
   "b5e01d439ba8f0c1": "La politique gérée de votre organisation a empêché CCode de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
   "a8c98ad5ead7429a": "CCode n’a pas pu démarrer",
   "9604bba6e101067b": [
@@ -180,22 +161,6 @@
   "c85e252e021c7054": "CCode utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "58f579a04335a3bb": "Retour au backend Windows pour que CCode puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
   "17b4102eb17e9937": "Un autre serveur CCode, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t3 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t3 service uninstall` puis, si besoin, réinstallez avec `t3 service install` depuis une CLI à jour. Utilisez `npx t3@latest` si `t3` est absent ou obsolète, et passez `--base-dir` avec le home CCode du service à chaque commande. Rouvrez ensuite CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution.",
-  "05ef1129972ca2dc": [
-    "Le service en arrière-plan de CCode utilise ce home CCode (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Arrêtez-le avec `t3 service uninstall` en passant `--base-dir` avec ce home CCode, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
-  ],
-  "6ad52a026506a439": [
-    "Le service en arrière-plan de CCode utilise ce home CCode (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Arrêtez-le avec `t3 service uninstall` en passant `--base-dir` avec ce home CCode, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
-  ],
   "faba19e06f35f2e3": [
     "Un autre serveur CCode (par exemple `t3 serve`, ou un serveur démarré via SSH) utilise ce home CCode (PID ",
     ["pid"],
@@ -233,5 +198,55 @@
   "5fffb30273be1bd7": ["CCode ", ["version"], " est déjà en cours de téléchargement."],
   "3afb627bdc53c6f1": "Une nouvelle version de CCode est prête à être installée.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " est prêt à être installé."],
-  "833ca2f4b65e8f08": "CCode va redémarrer pour l’installer. Les tâches en cours seront interrompues."
+  "833ca2f4b65e8f08": "CCode va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
+  "a296e790f9a214aa": ["Passer à ", ["requestedApp"], " ?"],
+  "0ce4afa127b42905": [
+    "Le changement fermera ",
+    ["runningApp"],
+    ". Les commandes des terminaux locaux s’arrêteront et les agents en cours d’exécution pourraient être interrompus."
+  ],
+  "ca6445ddae9080f7": ["Passer à ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Impossible de passer à ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Vérifiez que l’application est toujours installée et que vous avez l’autorisation de l’ouvrir.",
+  "bc6141a0927f0417": [
+    "Après ce message, ",
+    ["runningApp"],
+    " se fermera. Ouvrez ",
+    ["requestedApp"],
+    " vous-même pour continuer."
+  ],
+  "6c20f0e321c37953": ["Téléchargement de ", ["version"], "."],
+  "c94fd55a1205c79a": ["Téléchargement de ", ["version"], " (", ["percent"], " %)."],
+  "542df728e6d87def": "Consultez la page des versions pour trouver une mise à jour.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Journaux : ", ["logDir"]],
+  "1cf3eda3c00343a1": "Si vous avez extrait une AppImage, faites pointer votre raccourci vers le fichier AppImage d’origine ou installez le paquet .deb sous Ubuntu ou Debian. Si vous avez utilisé un gestionnaire de paquets, passez par celui-ci pour les mises à jour.",
+  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
+  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
+  "9836bb67559ddebc": "Voir les téléchargements",
+  "5314beed6f0699b5": "Cette version de CCode ne prend pas en charge l’historique des migrations de la base de données. Utilisez la version qui a écrit en dernier dans la base ou installez une mise à jour compatible.",
+  "6c7b288cc43cdcc9": [
+    "Un autre serveur CCode, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t3 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t3 service uninstall` puis, si besoin, réinstallez avec `t3 service install` depuis une CLI à jour. Utilisez `npx t3@latest` si `t3` est absent ou obsolète, et passez `",
+    ["flag"],
+    "` à chaque commande. Rouvrez ensuite CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+  ],
+  "e04ea1c325c18d2a": [
+    "Le service en arrière-plan de CCode utilise ce home CCode (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    ", version ",
+    ["version"],
+    "). Arrêtez-le avec `",
+    ["command"],
+    "`, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+  ],
+  "9abd0fa4346de844": [
+    "Le service en arrière-plan de CCode utilise ce home CCode (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). Arrêtez-le avec `",
+    ["command"],
+    "`, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+  ]
 }

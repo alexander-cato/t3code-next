@@ -1,21 +1,19 @@
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import {
+  MessageId,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-
-const state = vi.hoisted(() => ({ send: vi.fn() }));
-
-vi.mock("../../state/use-orchestration-command", () => ({
-  useOrchestrationCommand: () => state.send,
-}));
-vi.mock("../../state/threads", () => ({ threadEnvironment: { sendNativeSubagentMessage: {} } }));
-
+import { connectTestEnvironment, type RpcAnswer } from "../../../test/testEnvironment";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { NativeSubagentReplyForm } from "./NativeSubagentReplyForm";
 
-const environmentId = EnvironmentId.make("env");
 const threadId = ThreadId.make("native-child");
 const queued = {
   id: MessageId.make("sent"),
@@ -26,15 +24,32 @@ const queued = {
   updatedAt: DateTime.makeUnsafe("2026-11-29T00:00:01.000Z"),
 };
 
+async function setup() {
+  const dispatch = vi.fn<RpcAnswer<typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand>>(() =>
+    Effect.succeed({ sequence: 1 }),
+  );
+  const environment = await connectTestEnvironment({
+    answers: { [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: dispatch },
+  });
+  return {
+    dispatch,
+    form: (props: Pick<ComponentProps<typeof NativeSubagentReplyForm>, "reply" | "canOperate">) => (
+      <AppAtomRegistryProvider>
+        <NativeSubagentReplyForm
+          environmentId={environment.environmentId}
+          threadId={threadId}
+          {...props}
+        />
+      </AppAtomRegistryProvider>
+    ),
+    [Symbol.asyncDispose]: () => environment[Symbol.asyncDispose](),
+  };
+}
+
 it("sends to an addressable child, discloses resume, and reports queued, not delivered", async () => {
-  state.send.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  await using server = await setup();
   await using screen = await render(
-    <NativeSubagentReplyForm
-      environmentId={environmentId}
-      threadId={threadId}
-      reply={{ canSend: true, latest: queued }}
-      canOperate
-    />,
+    server.form({ reply: { canSend: true, latest: queued }, canOperate: true }),
   );
   await expect
     .element(screen.getByRole("status"))
@@ -42,24 +57,28 @@ it("sends to an addressable child, discloses resume, and reports queued, not del
   await expect.element(screen.getByText(/Claude resumes the same subagent/)).toBeInTheDocument();
   await screen.getByRole("textbox", { name: "Message the subagent" }).fill("  Also run lint  ");
   await screen.getByRole("button", { name: "Send to subagent" }).click();
-  expect(state.send).toHaveBeenCalledWith({
-    environmentId,
-    input: expect.objectContaining({ threadId, text: "Also run lint" }),
-  });
+  await vi.waitFor(() =>
+    expect(server.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "thread.native-subagent-message.send",
+        threadId,
+        text: "Also run lint",
+      }),
+    ),
+  );
   await expect.element(screen.getByRole("textbox")).toHaveValue("");
 });
 
 it("shows the server's failure for a finished child without offering a composer", async () => {
+  await using server = await setup();
   await using screen = await render(
-    <NativeSubagentReplyForm
-      environmentId={environmentId}
-      threadId={threadId}
-      reply={{
+    server.form({
+      reply: {
         canSend: false,
         latest: { ...queued, status: "failed", error: "The subagent finished first." },
-      }}
-      canOperate
-    />,
+      },
+      canOperate: true,
+    }),
   );
   await expect
     .element(screen.getByRole("status"))
@@ -68,16 +87,18 @@ it("shows the server's failure for a finished child without offering a composer"
 });
 
 it("keeps the draft and shows the error when the server refuses the send", async () => {
-  state.send
-    .mockReset()
-    .mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Subagent is not addressable."))));
+  await using server = await setup();
+  server.dispatch.mockImplementation((command) =>
+    Effect.fail(
+      new OrchestrationV2DispatchCommandError({
+        commandId: command.commandId,
+        commandType: command.type,
+        message: "Subagent is not addressable.",
+      }),
+    ),
+  );
   await using screen = await render(
-    <NativeSubagentReplyForm
-      environmentId={environmentId}
-      threadId={threadId}
-      reply={{ canSend: true, latest: null }}
-      canOperate
-    />,
+    server.form({ reply: { canSend: true, latest: null }, canOperate: true }),
   );
   await screen.getByRole("textbox", { name: "Message the subagent" }).fill("Stop after tests");
   await screen.getByRole("textbox", { name: "Message the subagent" }).click();
@@ -89,13 +110,9 @@ it("keeps the draft and shows the error when the server refuses the send", async
 });
 
 it("explains a connection without permission instead of offering a disabled box", async () => {
+  await using server = await setup();
   await using screen = await render(
-    <NativeSubagentReplyForm
-      environmentId={environmentId}
-      threadId={threadId}
-      reply={{ canSend: true, latest: null }}
-      canOperate={false}
-    />,
+    server.form({ reply: { canSend: true, latest: null }, canOperate: false }),
   );
   await expect
     .element(screen.getByText("This connection cannot message subagents."))

@@ -1,4 +1,5 @@
 import type * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
@@ -14,13 +15,14 @@ import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
+  type ThreadSyncError,
 } from "@t3tools/client-runtime/state/threads";
 import {
   arrayElementsEqual,
   parseThreadKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef, ThreadIssueLink } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -33,16 +35,19 @@ import type {
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
-import { m } from "../i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
+import { hasAnyThreadSubagents } from "@t3tools/client-runtime/state/thread-subagents";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -58,6 +63,9 @@ const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>
 ).pipe(Atom.withLabel("web-thread-shells:empty"));
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("web-thread-shell:empty"),
+);
+const EMPTY_THREAD_WORKSPACE_ATOM = Atom.make(null).pipe(
+  Atom.withLabel("web-thread-workspace:empty"),
 );
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
@@ -77,7 +85,7 @@ const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
 const EMPTY_LAST_VISITED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
   Atom.withLabel("web-thread-last-visited:empty"),
 );
-const EMPTY_THREAD_ERROR_ATOM = Atom.make<string | null>(null).pipe(
+const EMPTY_THREAD_ERROR_ATOM = Atom.make<ThreadSyncError | null>(null).pipe(
   Atom.withLabel("web-thread-error:empty"),
 );
 const EMPTY_UPDATED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
@@ -113,12 +121,6 @@ export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
 }
 
-export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
-  );
-}
-
 /** Whether any connected environment is hiding tagged threads right now. */
 export function useAnyEnvironmentHiding(): boolean {
   return useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
@@ -136,6 +138,30 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
+// Only the scheduled task destination picker reads this, so it reseeds from live rows on each open.
+const destinationThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+);
+
+/** Visible thread shells held through streaming ticks and recorded opens while `enabled`. */
+export function useDestinationThreadShells(
+  enabled: boolean,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
+}
+
+// Only the command palette reads this, and it mounts only while open, so it reseeds from live
+// rows on each open. It ranks Recent Threads by recorded opens, so it follows them.
+const paletteThreadShellsAtom = quietThreadShellList(
+  environmentThreadShells.visibleThreadShellsAtom,
+  { followOpens: true },
+);
+
+/** Visible thread shells held through streaming ticks while mounted. */
+export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(paletteThreadShellsAtom);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
@@ -147,12 +173,6 @@ export function useAllEnvironmentProjectSnapshotsReady(): boolean {
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
 export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);
-}
-
-export function useThreadShellsForProjectRefs(
-  refs: ReadonlyArray<ScopedProjectRef>,
-): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
@@ -170,6 +190,40 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
   );
+}
+
+/** One field of the quiet shell; re-renders only when the selected value changes. */
+export function useQuietThreadShellSelector<A>(
+  ref: ScopedThreadRef | null,
+  select: (shell: EnvironmentThreadShell | null) => A,
+): A {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+    select,
+  );
+}
+
+/** The thread's `{ projectId, worktreePath }`, holding through non-workspace shell changes. */
+export function useThreadWorkspace(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_WORKSPACE_ATOM : environmentThreadShells.threadWorkspaceAtom(ref),
+  );
+}
+
+const EMPTY_THREAD_ISSUES: ReadonlyArray<ThreadIssueLink> = Object.freeze([]);
+
+// Shell rebuilds can hand back an equal `issues` in a new array, so compare structurally.
+const threadIssueLinksAtom = Atom.family((key: string) =>
+  Atom.make(
+    (get) =>
+      get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(key)))?.issues ??
+      EMPTY_THREAD_ISSUES,
+  ).pipe(Atom.withEquality(Equal.equals), Atom.withLabel(`web-thread-issue-links:${key}`)),
+);
+
+/** The thread's linked issues, holding through shell changes that leave them alone. */
+export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadIssueLink> {
+  return useAtomValue(threadIssueLinksAtom(threadKey(ref)));
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
@@ -234,7 +288,7 @@ export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadS
   );
 }
 
-export function useThreadError(ref: ScopedThreadRef | null): string | null {
+export function useThreadError(ref: ScopedThreadRef | null): ThreadSyncError | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_ERROR_ATOM : environmentThreadDetails.errorAtom(ref),
   );
@@ -342,7 +396,7 @@ export function waitForProject(
     let unsubscribe: (() => void) | null = null;
     const timeout = setTimeout(() => {
       unsubscribe?.();
-      reject(new Error(m(msg("The project did not appear in the desktop app."))));
+      reject(translatableError(msg("The project did not appear in the desktop app.")));
     }, timeoutMs);
     const finish = (project: EnvironmentProject | null) => {
       if (project === null) return;
@@ -373,6 +427,17 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   );
 }
 
+/** An environment's thread shells with `threadId`'s family, which the shell can leave out. */
+export function readEnvironmentThreadsWithFamily(environmentId: EnvironmentId, threadId: ThreadId) {
+  return threadFamilies.readWithFamily(appAtomRegistry, environmentId, threadId, () =>
+    appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+  );
+}
+
+export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
+  return appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
@@ -399,11 +464,21 @@ export function waitForThreadShellRemoval(
   });
 }
 
+const FALSE_BOOLEAN_ATOM = Atom.make(false).pipe(Atom.withLabel("web-boolean:false"));
+
+const environmentSupportsServerBrowserAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+        .serverBrowser === true,
+  ).pipe(Atom.withLabel(`web-env-supports-server-browser:${environmentId}`)),
+);
+
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
-  const configs = useServerConfigs();
-  return (
-    environmentId !== null &&
-    configs.get(environmentId)?.environment.capabilities.serverBrowser === true
+  return useAtomValue(
+    environmentId === null
+      ? FALSE_BOOLEAN_ATOM
+      : environmentSupportsServerBrowserAtomFamily(environmentId),
   );
 }
 
@@ -441,6 +516,10 @@ export function readEnvironmentThreadRefs(
 
 export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+}
+
+export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
 }
 
 export function readDelegatedUnderParent(): ReadonlySet<string> {
@@ -526,11 +605,32 @@ export function useDescendantSubagentShells(
   );
 }
 
+const NO_SUBAGENTS_ATOM = Atom.make(false);
+
+const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    hasAnyThreadSubagents({
+      currentThreadId: ref.threadId,
+      projection: get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
+      shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
+    }),
+  ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
+});
+
+/** Whether the thread's projection or child shells show a subagent; holds while that answer does. */
+export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? NO_SUBAGENTS_ATOM : threadHasSubagentsAtomFamily(threadKey(ref)),
+  );
+}
+
 const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
 const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
 
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
+  let previous: ReadonlySet<NodeId> = EMPTY_NODE_ID_SET;
   return Atom.make((get) => {
     const reopened = new Set<NodeId>();
     const seen = new Set<string>();
@@ -549,7 +649,19 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
         reopened.add(task.id);
       }
     }
-    return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
+    const next = reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
+    if (previous.size === next.size) {
+      let same = true;
+      for (const id of next) {
+        if (!previous.has(id)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previous;
+    }
+    previous = next;
+    return next;
   }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
 });
 
@@ -560,11 +672,79 @@ export function useReopenedRemoteTasks(ref: ScopedThreadRef | null): ReadonlySet
   );
 }
 
+// Closing Details should release shell and title subscriptions, but reopening it offline
+// must not bring back a child its environment already confirmed was missing.
+const missingRemoteChildrenAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+);
+
+export const remoteSubagentTitlesAtom = Atom.family((key: string) => {
+  const keys = JSON.parse(key) as string[];
+  return Atom.make((get) => {
+    const titles = new Map<string, string | null | undefined>();
+    const pending = new Map<EnvironmentId, ThreadId[]>();
+    const missing = get.once(missingRemoteChildrenAtom);
+    let next: Set<string> | undefined;
+    const record = (id: string, title: string | null) => {
+      titles.set(id, title);
+      if (missing.has(id) === (title === null)) return;
+      next ??= new Set(missing);
+      if (title === null) next.add(id);
+      else next.delete(id);
+    };
+    for (const id of keys) {
+      const ref = parseThreadKey(id);
+      const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+      if (shell !== null) {
+        record(id, shell.deletedAt === null ? shell.title : null);
+        continue;
+      }
+      titles.set(id, missing.has(id) ? null : undefined);
+      const batch = pending.get(ref.environmentId);
+      if (batch) batch.push(ref.threadId);
+      else pending.set(ref.environmentId, [ref.threadId]);
+    }
+    for (const [environmentId, threadIds] of pending) {
+      if (get(environmentPresentations.connectionPhaseAtom(environmentId)) !== "connected")
+        continue;
+      const result = get(
+        orchestrationEnvironment.threadTitles({ environmentId, input: { threadIds } }),
+      );
+      if (result._tag !== "Success" || result.waiting) continue;
+      for (const threadId of threadIds) {
+        record(
+          threadKey({ environmentId, threadId }),
+          Object.hasOwn(result.value, threadId) ? result.value[threadId]! : null,
+        );
+      }
+    }
+    if (next) get.set(missingRemoteChildrenAtom, next);
+    return titles;
+  });
+});
+
+export function useRemoteSubagentTitles(keys: ReadonlyArray<string>) {
+  return useAtomValue(remoteSubagentTitlesAtom(JSON.stringify(keys)));
+}
+
 interface SubagentChild {
   readonly threadId: ThreadId;
   /** Set when the task ran on a linked environment, which holds its thread. */
   readonly environmentId?: EnvironmentId;
   readonly title: string | null | undefined;
+}
+
+/** Idle children can be missing from the shell while the parent still lists their tasks. */
+export function readThreadHasSubagent(ref: ScopedThreadRef, threadId: ThreadId): boolean {
+  const tasks = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection
+    .subagents;
+  return (
+    tasks?.some(
+      (task) =>
+        task.childThreadId === threadId ||
+        task.workflow?.agents.some((agent) => agent.childThreadId === threadId),
+    ) ?? false
+  );
 }
 
 /**

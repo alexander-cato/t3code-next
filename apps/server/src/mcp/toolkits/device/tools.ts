@@ -41,7 +41,7 @@ const DeviceToolFailure = Schema.Union([
 
 const ResourceTool = Tool.make("t3_resource", {
   description:
-    "Reserve in the working thread across projects. Renew hourly or release by leaseId. Build and display each have one slot. Set targets to compatible device IDs or managed VM names from device_list. Pass hostId for devices. Open the selected target with device_open. If busy wait or choose another. Authorized cleanup closes only sessions opened under this lease and stops exclusively agent-booted local iOS simulators. Never deletes a VM.",
+    "Reserve in the working thread across projects. Renew hourly or release by leaseId. Build and display each have one slot. targets: compatible device IDs or managed VM names from device_list. Pass hostId for devices. Open the target with device_open. If busy wait or choose another. Authorized cleanup closes only this lease's sessions and stops local iOS simulators only agents booted. Never deletes a VM.",
   parameters: OrchestratorResourceInput,
   success: OrchestratorResourceResult,
   failure: DeviceToolFailure,

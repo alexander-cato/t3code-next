@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - SQLite backup and streaming gzip use native APIs.
+// oxlint-disable effecttsgo/node-builtin-import -- SQLite backup and streaming gzip use native APIs.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeSqlite from "node:sqlite";
@@ -7,6 +7,7 @@ import * as NodeZlib from "node:zlib";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -68,9 +69,15 @@ const copyDatabase = (source: string, destination: string) =>
     catch: (cause) => new DatabaseFileError({ operation: "copy", cause }),
   });
 
+export const SqliteBackup = Context.Reference<typeof NodeSqlite.backup>(
+  "t3/persistence/DatabaseBackup/SqliteBackup",
+  { defaultValue: () => NodeSqlite.backup },
+);
+
 export const guardReplacement = Effect.fn("DatabaseBackup.guardReplacement")(function* (
   databasePath: string,
 ) {
+  const backup = yield* SqliteBackup;
   const observer = yield* Effect.acquireRelease(
     Effect.try({
       try: () => new NodeSqlite.DatabaseSync(databasePath, { timeout: 0 }),
@@ -101,7 +108,7 @@ export const guardReplacement = Effect.fn("DatabaseBackup.guardReplacement")(fun
         // The first partial step holds SQLite's destination write lock. WAL lets the observer
         // check for earlier commits under that lock. Throwing aborts the unfinished backup.
         let checked = false;
-        await NodeSqlite.backup(reader, databasePath, {
+        await backup(reader, databasePath, {
           rate: Math.min(256, pages - 1),
           progress: () => {
             if (checked) return;

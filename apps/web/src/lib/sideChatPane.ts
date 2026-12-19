@@ -11,12 +11,15 @@ import type {
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import type { MouseEvent } from "react";
 import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { isThreadPoppedOut } from "../threadPopoutStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
@@ -36,23 +39,30 @@ export interface SideChatParentPanel {
 }
 
 /**
- * Where opening `threadRef` should route. A side chat shows as a tab of its parent, so this opens
- * that tab and returns the parent; any other thread returns `threadRef`.
+ * Where opening `threadRef` should route. A side chat opens as a tab of its parent and returns the
+ * parent; any other thread returns `threadRef`. So does the side chat of a parent in a thread
+ * pop-out, which shows no such tab, and for a click in a pop-out (`fromPopout`) a side chat in
+ * its own window, which the pop-out's router raises. The main window keeps the parent.
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
   thread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  fromPopout: boolean,
 ): ScopedThreadRef {
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
+  if (isThreadPoppedOut(parentRef) || (fromPopout && isThreadPoppedOut(threadRef))) {
+    return threadRef;
+  }
   useRightPanelStore.getState().openThread(parentRef, threadRef.threadId);
   return parentRef;
 }
 
 /**
  * Whether `panelRef`'s right panel can show `threadRef` as a tab: a thread of the same environment
- * that is not the one the panel belongs to.
+ * that is not the one the panel belongs to. A thread pop-out shows one conversation, so its panel
+ * takes none.
  */
 function canOpenThreadInPanel(
   threadRef: ScopedThreadRef,
@@ -60,7 +70,19 @@ function canOpenThreadInPanel(
 ): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
   const host = rightPanelHostRef(panelRef);
-  return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
+  return (
+    host.environmentId === threadRef.environmentId &&
+    host.threadId !== threadRef.threadId &&
+    !isThreadPoppedOut(host)
+  );
+}
+
+export function subagentOpenIntent(intent: SideThreadOpenIntent): SideThreadOpenIntent {
+  return intent === "primary" &&
+    typeof window !== "undefined" &&
+    window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+    ? "main"
+    : intent;
 }
 
 /**
@@ -71,20 +93,34 @@ export function openSideThread(input: {
   readonly threadRef: ScopedThreadRef;
   readonly panelRef: ScopedThreadRef | null;
   readonly intent: SideThreadOpenIntent;
-  readonly navigate: (threadRef: ScopedThreadRef) => void;
+  readonly sideChat?: boolean;
+  /** Links keep their native navigation when the main view wins. */
+  readonly navigate?: (threadRef: ScopedThreadRef) => void;
 }): SideThreadOpenTarget {
   const { threadRef, panelRef } = input;
   const target = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
-    intent: input.intent,
+    intent: input.sideChat ? input.intent : subagentOpenIntent(input.intent),
     panelAvailable: canOpenThreadInPanel(threadRef, panelRef),
   });
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
   } else {
-    input.navigate(threadRef);
+    input.navigate?.(threadRef);
   }
   return target;
+}
+
+export function openSideThreadLink(
+  event: MouseEvent,
+  panelRef: ScopedThreadRef,
+  threadRef: ScopedThreadRef,
+) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return;
+  if (openSideThread({ panelRef, threadRef, intent: "primary" }) === "panel") {
+    event.preventDefault();
+  }
 }
 
 /**
@@ -101,14 +137,15 @@ export function openLinkedThreadRead(input: {
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: panelRef !== null,
+    panelAvailable: panelRef !== null && !isThreadPoppedOut(rightPanelHostRef(panelRef)),
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);
-    return;
+    return place;
   }
   void input.navigate({
     to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
     params: linkedThreadRouteParams(target),
   });
+  return place;
 }

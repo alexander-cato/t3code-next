@@ -539,10 +539,6 @@ export function orchestratorProjectActivityHostLabel(host: EnvironmentThreadShel
   return m(msg`Orchestrator · ${{ phase }}`);
 }
 
-export function orchestratorProjectActivityOverflowLabel(count: number, m: M) {
-  return m(msg`Show ${{ count }} more`);
-}
-
 /** "2 chats need you" while each holds one request, else "3 requests need you". */
 export function orchestratorNeedsYouCount(count: number, m: M, chatCount = count) {
   return m(
@@ -693,6 +689,10 @@ export function orchestratorRequestRowCopy(request: OrchestratorRequestRow, m: M
   };
 }
 
+export type OrchestratorRequestChat = EnvironmentThreadShell & {
+  readonly inlineDecisionIds?: ReadonlySet<string>;
+};
+
 export function createOrchestratorRequestRowsAtom(input: {
   readonly childThreadInputsAtom: (
     ref: ScopedThreadRef,
@@ -704,7 +704,7 @@ export function createOrchestratorRequestRowsAtom(input: {
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<ThreadStructureVisibleTurnItem>>;
 }) {
-  return Atom.family((chat: EnvironmentThreadShell) =>
+  return Atom.family((chat: OrchestratorRequestChat) =>
     Atom.make((get) => {
       const ref = { environmentId: chat.environmentId, threadId: chat.id };
       const rolledUp = chat.pendingSubagentRequest != null;
@@ -715,10 +715,20 @@ export function createOrchestratorRequestRowsAtom(input: {
       const rows: OrchestratorRequestRow[] = [];
       const add = (source: EnvironmentThreadShell, status: RequestStatus) => {
         const target = { environmentId: source.environmentId, threadId: source.id };
-        const pending =
+        const allPending =
           status.phase === "approval" || status.phase === "question"
             ? get(input.pendingRequestsAtom(target))
             : null;
+        const excluded = source === chat ? chat.inlineDecisionIds : undefined;
+        const pending =
+          allPending && excluded
+            ? {
+                ...allPending,
+                userInputs: allPending.userInputs.filter(
+                  (request) => !excluded.has(request.requestId),
+                ),
+              }
+            : allPending;
         const runtimeRequest = source.source.pendingRuntimeRequest;
         const privateRequest =
           runtimeRequest?.userOnly === true && runtimeRequest.orchestratorDecision !== true
@@ -983,6 +993,7 @@ export function orchestratorCatchUpLabel(
         merged.add(pr.url);
     }
   }
+  if (merged.size === 0 && running === 0 && failed === 0) return null;
   return resolve(
     msg`Since you last read: ${{ merged: merged.size }} merged · ${{ running }} running · ${{ failed }} failed`,
   );

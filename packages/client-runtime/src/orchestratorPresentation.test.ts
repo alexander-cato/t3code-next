@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { DateTime } from "effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -165,11 +165,9 @@ it("counts recently merged pull requests once and includes settled work in the c
   };
   const threads = [{ ...host, pullRequests: [merged] }, worker];
   expect(
-    orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mFallback),
+    orchestratorCatchUpLabel(host, threads, new Map(), "2026-12-08T14:00:00.000Z", mSource),
   ).toBe("Since you last read: 1 merged · 0 running · 0 failed");
-  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mFallback)).toBe(
-    "Since you last read: 0 merged · 0 running · 0 failed",
-  );
+  expect(orchestratorCatchUpLabel(host, threads, new Map(), at, mSource)).toBeNull();
 });
 
 it("keeps review and running CI out of the Hub's user attention list", () => {
@@ -265,7 +263,7 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
       true,
     )["needs-you"],
   ).toEqual([approval]);
-  expect(orchestratorChatStatusLabel(orchestratorChatStatus(ci), mFallback)).toBe(
+  expect(orchestratorChatStatusLabel(orchestratorChatStatus(ci), mSource)).toBe(
     "CI · 2 checks pending",
   );
   expect(orchestratorChatStatus(review).phase).toBe("review");
@@ -278,7 +276,7 @@ it("keeps review and running CI out of the Hub's user attention list", () => {
     orchestratorProjectActivityLabel(
       orchestratorHubChats({ ...standing, chats: { ...standing.chats, idle: rows } }, parent, true)
         .working,
-      mFallback,
+      mSource,
     );
   expect(label([running, ci, review, approval])).toBe("1 chat working · CI · 2 checks pending");
   expect(label([ci, review])).toBe("CI · 2 checks pending");
@@ -361,7 +359,8 @@ it("previews the first question from the side chat that asked it", () => {
       ),
     quietVisibleTurnItemsAtom: () => Atom.make([]),
   });
-  expect(AtomRegistry.make().get(reason(parent))).toMatchObject([
+  const inlineDecisionIds = new Set([RuntimeRequestId.make("When should we release?")]);
+  expect(AtomRegistry.make().get(reason({ ...parent, inlineDecisionIds }))).toMatchObject([
     {
       source: { id: child.id },
       status: { phase: "question" },
@@ -404,6 +403,21 @@ it("counts open decisions in the Hub while request details are incomplete", () =
         dismissible: true,
         decisionCard: { recommended: "Wait" },
       },
+      {
+        requestId: RuntimeRequestId.make("reviewer"),
+        createdAt: "2026-12-08T14:30:00.000Z",
+        questions: [
+          {
+            id: "reviewer",
+            header: "Review",
+            question: "Who should review?",
+            options: [],
+            multiSelect: false,
+          },
+        ],
+        responseCapability: "live" as const,
+        dismissible: false,
+      },
     ],
   });
   const rows = createOrchestratorRequestRowsAtom({
@@ -417,10 +431,14 @@ it("counts open decisions in the Hub while request details are incomplete", () =
     {
       status: { phase: "question" },
       detail: "Wait for the release check?",
-      requestCount: 3,
+      requestCount: 4,
       timelineItemId: null,
       userOnly: false,
     },
+  ]);
+  const popoverHost = { ...host, pendingDecisionCount: 0, inlineDecisionIds: new Set([requestId]) };
+  expect(AtomRegistry.make().get(rows(popoverHost))).toMatchObject([
+    { detail: "Who should review?", requestCount: 1 },
   ]);
 });
 
@@ -613,8 +631,8 @@ it("presents a task chip with its project’s stage name and omits a repeated st
     },
   };
   const stage = taskChipStage(thread, settings);
-  expect(taskChipStageLabel(stage, "Working", mFallback)).toBe("Quality check");
-  expect(taskChipStageLabel(stage, "Quality check", mFallback)).toBeNull();
+  expect(taskChipStageLabel(stage, "Working", mSource)).toBe("Quality check");
+  expect(taskChipStageLabel(stage, "Quality check", mSource)).toBeNull();
   expect(stage && taskChipStageColor(stage)).toBe("testing");
 });
 
@@ -672,7 +690,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
 
   expect(orchestratorAgentState(agent("awaiting-merge", false), awaitingMerge)).toBe("working");
   expect(isChatRunning(awaitingMerge)).toBe(false);
-  expect(orchestratorCatchUpLabel(done, [running, awaitingMerge], new Map(), at, mFallback)).toBe(
+  expect(orchestratorCatchUpLabel(done, [running, awaitingMerge], new Map(), at, mSource)).toBe(
     "Since you last read: 0 merged · 1 running · 0 failed",
   );
   // Neither child thread is listed, so its parent stands for the run.
@@ -800,7 +818,7 @@ it("tells running work from waits and the user's turn on a project row", () => {
     );
   const wakeAt = local(1, 12);
   const label = (wait: ProjectWait, count = 1) =>
-    projectWaitingLabel({ kind: "waiting", count, wait }, mFallback);
+    projectWaitingLabel({ kind: "waiting", count, wait }, mSource);
   expect(label(3)).toBe("Waiting on #3");
   expect(label("ci")).toBe("Waiting on CI");
   expect(label("other", 2)).toBe("2 waiting");
@@ -1011,8 +1029,8 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
   const relayed = shell("orchestrator:own", {}, true);
   expect(row([], relayed).row).toEqual({ kind: "needs-you", count: 1 });
   expect(orchestratorNeedsYouRequestCount([shell("mixed", mixed), relayed])).toBe(3);
-  expect(orchestratorNeedsYouCount(2, mFallback, 1)).toBe("2 requests need you");
-  expect(orchestratorNeedsYouCount(2, mFallback, 2)).toBe("2 chats need you");
+  expect(orchestratorNeedsYouCount(2, mSource, 1)).toBe("2 requests need you");
+  expect(orchestratorNeedsYouCount(2, mSource, 2)).toBe("2 chats need you");
 
   // A later day's wake names its full day and time for a tooltip and screen readers, and its
   // time where the row has room.
@@ -1031,16 +1049,16 @@ it("sums up the Hub on a project row: snoozes, stopped agents and request counts
       new Intl.DateTimeFormat(undefined, options).format(
         DateTime.toDate(DateTime.makeUnsafe(later)),
       );
-    expect(projectWaitingExactLabel(status, mFallback)).toBe(
+    expect(projectWaitingExactLabel(status, mSource)).toBe(
       `Wakes ${format({ dateStyle: "full", timeStyle: "short" })}`,
     );
-    expect(projectWaitingLabel(status, mFallback, "dated")).toBe(
+    expect(projectWaitingLabel(status, mSource, "dated")).toBe(
       `Wakes ${format({ month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`,
     );
     expect(
       projectWaitingExactLabel(
         { kind: "waiting", count: 1, wait: { wakeAt: local(1, 12) } },
-        mFallback,
+        mSource,
       ),
     ).toBeNull();
   } finally {
@@ -1183,7 +1201,7 @@ it("shows the actual task stage alongside delivery evidence and the outstanding 
     },
     reason: "install",
   } as const;
-  expect(projectTaskDetails(item, mFallback)).toEqual([
+  expect(projectTaskDetails(item, mSource)).toEqual([
     "Testing",
     "Implemented",
     "Goal: Confirmed on Phone",
@@ -1196,13 +1214,10 @@ it("shows the actual task stage alongside delivery evidence and the outstanding 
     title: item.title,
     updatedAt: item.updatedAt,
   };
-  expect(projectTaskDetails({ ...plain, state: "complete", stage: "done" }, mFallback)).toEqual([]);
+  expect(projectTaskDetails({ ...plain, state: "complete", stage: "done" }, mSource)).toEqual([]);
   expect(
-    projectTaskDetails(
-      { ...plain, state: "complete", stage: "done", delivery: "merged" },
-      mFallback,
-    ),
+    projectTaskDetails({ ...plain, state: "complete", stage: "done", delivery: "merged" }, mSource),
   ).toEqual(["Merged"]);
-  expect(projectTaskStateLabel("archived", mFallback)).toBe("Archived");
-  expect(projectTaskStateLabel("stopped", mFallback)).toBe("Stopped");
+  expect(projectTaskStateLabel("archived", mSource)).toBe("Archived");
+  expect(projectTaskStateLabel("stopped", mSource)).toBe("Stopped");
 });

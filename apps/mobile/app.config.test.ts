@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the installed Expo autolinker without Gradle.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";

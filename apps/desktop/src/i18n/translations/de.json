@@ -11,13 +11,6 @@
     " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
   ],
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    ["version"],
-    " lief auf diesem Computer korrekt. Lade sie herunter und installiere sie, um zurückzuwechseln."
-  ],
-  "518893f91e445430": [["version"], " herunterladen"],
-  "60372d4553a730fd": "Hol dir eine andere Version von der Release-Seite.",
   "c53bda742e62e95f": "Releases öffnen",
   "2a1bb6d6e945a5e9": "Details kopieren",
   "36376190a4b2e0fa": "Beenden",
@@ -154,16 +147,6 @@
   "ff004535ca69196e": "Laufenden Hintergrunddienst verwenden?",
   "8361fdfa5dbf8882": "Öffne die App als Client und verbinde dich über die Umgebungsauswahl mit dem Dienst. Der Dienst lässt deine Agenten auch nach dem Beenden der App weiterlaufen.",
   "f6aabad7adba3d46": "Als Client öffnen",
-  "b160c3bd9599c75c": [
-    ["version"],
-    " wird heruntergeladen. CCode startet neu, wenn der Download fertig ist."
-  ],
-  "a9fe68b63c76c6d2": [
-    ["version"],
-    " wird heruntergeladen (",
-    ["percent"],
-    " %). CCode startet neu, wenn der Download fertig ist."
-  ],
   "b5e01d439ba8f0c1": "Die verwaltete Richtlinie deiner Organisation hat den Start von CCode verhindert. Sende die folgenden Details an deinen IT-Administrator.",
   "a8c98ad5ead7429a": "CCode konnte nicht starten",
   "9604bba6e101067b": [
@@ -175,22 +158,6 @@
   "c85e252e021c7054": "CCode verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
   "58f579a04335a3bb": "Es wird auf das Windows-Backend ausgewichen, damit CCode sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
   "17b4102eb17e9937": "Ein anderer CCode-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem CCode-Home des Dienstes. Öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
-  "05ef1129972ca2dc": [
-    "Der CCode-Hintergrunddienst verwendet dieses CCode-Home (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    ", Version ",
-    ["version"],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem CCode-Home, und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
-  "6ad52a026506a439": [
-    "Der CCode-Hintergrunddienst verwendet dieses CCode-Home (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    "). Stoppe ihn mit `t3 service uninstall` und übergib dabei `--base-dir` mit diesem CCode-Home, und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
   "faba19e06f35f2e3": [
     "Ein anderer CCode-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses CCode-Home (PID ",
     ["pid"],
@@ -228,5 +195,55 @@
   "5fffb30273be1bd7": ["CCode ", ["version"], " wird bereits heruntergeladen."],
   "3afb627bdc53c6f1": "Eine neue Version von CCode ist bereit zur Installation.",
   "ca1a9503ec337a71": ["CCode ", ["version"], " ist bereit zur Installation."],
-  "833ca2f4b65e8f08": "CCode startet zur Installation neu. Laufende Aufgaben werden unterbrochen."
+  "833ca2f4b65e8f08": "CCode startet zur Installation neu. Laufende Aufgaben werden unterbrochen.",
+  "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
+  "0ce4afa127b42905": [
+    "Beim Wechsel wird ",
+    ["runningApp"],
+    " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."
+  ],
+  "ca6445ddae9080f7": ["Zu ", ["requestedApp"], " wechseln"],
+  "a1f25b9eb19f653d": ["Wechsel zu ", ["requestedApp"], " nicht möglich"],
+  "e596d72661bcd5cc": "Prüfe, ob die App noch installiert ist und du sie öffnen darfst.",
+  "bc6141a0927f0417": [
+    "Nach dieser Meldung wird ",
+    ["runningApp"],
+    " geschlossen. Öffne ",
+    ["requestedApp"],
+    " selbst, um fortzufahren."
+  ],
+  "6c20f0e321c37953": [["version"], " wird heruntergeladen."],
+  "c94fd55a1205c79a": [["version"], " wird heruntergeladen (", ["percent"], " %)."],
+  "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
+  "1cf3eda3c00343a1": "Falls du ein AppImage entpackt hast, ändere das Ziel deiner Verknüpfung auf die ursprüngliche AppImage-Datei oder installiere unter Ubuntu oder Debian das .deb-Paket. Bei einer Installation über einen Paketmanager nutze diesen für Updates.",
+  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
+  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
+  "9836bb67559ddebc": "Downloads öffnen",
+  "5314beed6f0699b5": "Diese Version von CCode unterstützt den Migrationsverlauf der Datenbank nicht. Verwende den Build, der zuletzt in die Datenbank geschrieben hat, oder installiere ein kompatibles Update.",
+  "6c7b288cc43cdcc9": [
+    "Ein anderer CCode-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `",
+    ["flag"],
+    "`. Öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  ],
+  "e04ea1c325c18d2a": [
+    "Der CCode-Hintergrunddienst verwendet dieses CCode-Home (PID ",
+    ["pid"],
+    ", Port ",
+    ["port"],
+    ", Version ",
+    ["version"],
+    "). Stoppe ihn mit `",
+    ["command"],
+    "` und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  ],
+  "9abd0fa4346de844": [
+    "Der CCode-Hintergrunddienst verwendet dieses CCode-Home (PID ",
+    ["pid"],
+    ", Port ",
+    ["port"],
+    "). Stoppe ihn mit `",
+    ["command"],
+    "` und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  ]
 }

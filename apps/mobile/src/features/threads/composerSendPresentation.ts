@@ -1,15 +1,17 @@
+import type { OrchestratorFollowUp } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   alternateComposerDispatchAction,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { msg, type Msg } from "gt-react-native";
+import { mSource, msg, type Msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 
 export interface ComposerSendPresentation {
   readonly label: string;
+  readonly leadAction?: OrchestratorFollowUp | null;
   readonly icon:
     | "arrow.up"
     | "tray.and.arrow.up"
@@ -32,10 +34,11 @@ export function resolveComposerSendPresentation(
     readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
+    readonly leadAction?: OrchestratorFollowUp | null;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerSendPresentation {
   if (input.editingQueuedMessage) {
     return {
@@ -57,13 +60,27 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  const choice = input.canSteer && !input.leadAction?.declinesApproval;
+  const action: ActiveTurnComposerAction = input.leadAction?.declinesApproval
+    ? "steer"
+    : input.canSteer
+      ? input.followUpBehavior
+      : "queue";
   const alternate = alternateComposerDispatchAction(action);
   return {
-    label: resolve(ACTION_LABEL[action]),
-    icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
+    ...(input.leadAction && { leadAction: input.leadAction }),
+    label:
+      action === "steer" && input.leadAction
+        ? input.leadAction.label
+        : resolve(ACTION_LABEL[action]),
+    icon:
+      action === "steer"
+        ? input.leadAction?.warning === null
+          ? "arrow.up"
+          : "arrow.turn.left.up"
+        : "list.number",
     action,
-    alternate: input.canSteer ? alternate : null,
-    offersFollowUpChoice: input.canSteer,
+    alternate: choice ? alternate : null,
+    offersFollowUpChoice: choice,
   };
 }

@@ -21,7 +21,7 @@ import {
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { sortHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
-import type { ThreadListV2Item, ThreadListV2ListItem } from "../threads/threadListV2";
+import type { ThreadListItem, ThreadListRowItem } from "../threads/threadList";
 import type { OrchestratorListItem } from "./orchestratorSectionItems";
 import { projectStatus } from "./projectStatus";
 
@@ -64,10 +64,8 @@ export function buildOrchestratorListItems(input: {
   readonly projectRefs?: ReadonlyArray<ScopedProjectRef> | null;
   readonly selectedThreadKey: string | null;
   readonly now: string;
-  readonly agentRows: (
-    items: ReadonlyArray<ThreadListV2Item>,
-  ) => ReadonlyArray<ThreadListV2ListItem>;
-}): ReadonlyArray<ThreadListV2ListItem> {
+  readonly agentRows: (items: ReadonlyArray<ThreadListItem>) => ReadonlyArray<ThreadListRowItem>;
+}): ReadonlyArray<ThreadListRowItem> {
   const { arrangement, scopes, collapsed, showsAll, expandedKeys, sourceControlWriters } =
     input.orchestrators;
   const { threads, selectedThreadKey } = input;
@@ -130,8 +128,8 @@ export function buildOrchestratorListItems(input: {
       scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey;
     const expanded = expandedKeys.includes(key);
     const row: OrchestratorListItem = {
-      type: "v2-orchestrator",
-      key: `v2-orchestrator:${key}`,
+      type: "list-orchestrator",
+      key: `list-orchestrator:${key}`,
       project,
       showsEnvironment: (titleCounts.get(project.title) ?? 0) > 1,
       threadId: orchestrator?.threadId ?? null,
@@ -154,7 +152,7 @@ export function buildOrchestratorListItems(input: {
     };
   });
 
-  const result: ThreadListV2ListItem[] = [];
+  const result: ThreadListRowItem[] = [];
   for (const project of globalProjects) {
     const { environmentId } = project;
     const global = arrangement.globalByEnvironmentId.get(environmentId);
@@ -176,8 +174,8 @@ export function buildOrchestratorListItems(input: {
       status.state === "needs-you" ? status.count : 0,
     );
     result.push({
-      type: "v2-orchestrator",
-      key: `v2-orchestrator:global:${environmentId}`,
+      type: "list-orchestrator",
+      key: `list-orchestrator:global:${environmentId}`,
       global: true,
       project,
       showsEnvironment: globalProjects.length > 1,
@@ -193,8 +191,8 @@ export function buildOrchestratorListItems(input: {
     const folded =
       shelf === "projects" ? collapsed : input.orchestrators.folded?.includes(shelf) === true;
     result.push({
-      type: "v2-orchestrators",
-      key: shelf === "projects" ? "v2-orchestrators" : `v2-orchestrators:${shelf}`,
+      type: "list-orchestrators",
+      key: shelf === "projects" ? "list-orchestrators" : `list-orchestrators:${shelf}`,
       shelf,
       collapsed: folded,
       count: rows.length,
@@ -203,7 +201,7 @@ export function buildOrchestratorListItems(input: {
     for (const { row, agents } of rows) {
       result.push(row);
       for (const item of input.agentRows(
-        agents.map((agent): ThreadListV2Item => {
+        agents.map((agent): ThreadListItem => {
           const snoozed = effectiveSnoozed(agent, { now: input.now });
           return {
             thread: agent,
@@ -217,8 +215,8 @@ export function buildOrchestratorListItems(input: {
       )) {
         // A pinned agent is also in Pinned, so its row here needs a key of its own.
         result.push(
-          item.type === "v2-thread"
-            ? { ...item, key: item.key.replace("v2-thread:", "v2-agent:"), agent: true }
+          item.type === "list-thread"
+            ? { ...item, key: item.key.replace("list-thread:", "list-agent:"), agent: true }
             : item,
         );
       }
@@ -227,7 +225,7 @@ export function buildOrchestratorListItems(input: {
   if (collapsed) return result;
   const hiddenCount = groups.length - listed.length;
   if (hiddenCount > 0 || (showsAll && quietCount > ORCHESTRATOR_ROW_LIMIT)) {
-    result.push({ type: "v2-orchestrators-more", key: "v2-orchestrators-more", hiddenCount });
+    result.push({ type: "list-orchestrators-more", key: "list-orchestrators-more", hiddenCount });
   }
   return result;
 }
@@ -236,14 +234,14 @@ const keyOf = (project: EnvironmentProject) =>
   projectStandingKey({ environmentId: project.environmentId, projectId: project.id });
 
 export function withOrchestratorItems(
-  orchestratorItems: ReadonlyArray<ThreadListV2ListItem>,
-  threadItems: ThreadListV2ListItem[],
-): ThreadListV2ListItem[] {
+  orchestratorItems: ReadonlyArray<ThreadListRowItem>,
+  threadItems: ThreadListRowItem[],
+): ThreadListRowItem[] {
   if (orchestratorItems.length === 0) return threadItems;
   return [
     ...orchestratorItems,
-    ...(threadItems[0]?.type === "v2-thread"
-      ? [{ type: "v2-threads-header", key: "v2-threads-header" } as const]
+    ...(threadItems[0]?.type === "list-thread" || threadItems[0]?.type === "list-group"
+      ? [{ type: "list-threads-header", key: "list-threads-header" } as const]
       : []),
     ...threadItems,
   ];

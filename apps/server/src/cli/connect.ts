@@ -1,8 +1,8 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentConnectReachability,
+  EnvironmentHttpApi,
   ExecutionEnvironmentDescriptor,
   formatConnectReachable,
   type RelayClientInstallProgressEvent,
@@ -18,6 +18,7 @@ import {
   parseConnectTlsOrigin,
   readConnectTlsEnrollment,
 } from "@t3tools/shared/connectTlsEnrollment";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
@@ -25,6 +26,7 @@ import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -35,7 +37,9 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -46,7 +50,7 @@ import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
-import { formatReachabilityFailure } from "../cloud/ConnectReachability.ts";
+import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
 import * as ConnectTls from "../cloud/ConnectTls.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
@@ -72,6 +76,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { printJson } from "./thread.ts";
 
 const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
@@ -341,7 +346,8 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
 });
 
 // One check probes the endpoint, the tunnel edge, and Tailscale, each with its own timeout.
-const CLOUD_CLI_REACHABILITY_TIMEOUT = Duration.seconds(30);
+// Room for the server's probes, which run one after another, after its wait for a new address.
+const CLOUD_CLI_REACHABILITY_TIMEOUT = Duration.sum(Duration.seconds(30), PUBLICATION_WAIT);
 const CLOUD_CLI_REACHABILITY_WAIT = Duration.seconds(60);
 const CLOUD_CLI_REACHABILITY_RETRY = Duration.seconds(5);
 
@@ -454,6 +460,7 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
  */
 const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_results")(
   function* (input: {
+    readonly baseDir: Option.Option<string>;
     readonly clearAuthorization: boolean;
     readonly liveResult: LiveCloudActionResult;
     readonly relayResult: Exit.Exit<RelayUnlinkResult, unknown>;
@@ -486,11 +493,11 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
-          : "Could not revoke the relay-side environment record yet.\nRun `t3 connect unlink` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account.",
+          : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account.`,
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
       yield* Console.warn(
-        "The relay-side environment record was not revoked.\nDeregister it from the T3 Connect page of your T3 account, or run `t3 connect login` and retry.",
+        `The relay-side environment record was not revoked.\nDeregister it from the T3 Connect page of your T3 account, or run \`${yield* resolveHostCliHint("connect login", input.baseDir)}\` and retry.`,
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
@@ -499,6 +506,7 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
 );
 
 export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (options: {
+  readonly baseDir: Option.Option<string>;
   readonly clearAuthorization: boolean;
 }) {
   yield* CliState.setCliDesiredCloudLink(false);
@@ -509,7 +517,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   );
   if (hostRequest !== null && HostEnrollment.isActiveHostRequestStatus(hostRequest.status)) {
     yield* HostEnrollment.cancelHostRequest(hostRequest).pipe(
-      Effect.provide(EnvironmentKeys.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      Effect.provide(EnvironmentKeys.layer),
       Effect.timeout("5 seconds"),
       Effect.ignore,
     );
@@ -523,11 +531,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
     yield* tokens.clear;
   }
 
-  yield* reportCloudDisconnectResults({
-    clearAuthorization: options.clearAuthorization,
-    liveResult,
-    relayResult,
-  });
+  yield* reportCloudDisconnectResults({ ...options, liveResult, relayResult });
 
   if (options.clearAuthorization) {
     yield* Console.log(
@@ -548,6 +552,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | EnvironmentAuth.EnvironmentAuth
     | BootService.BootService
     | SecureRandom.SecureRandom
+    | Signature.Signature
     | FileSystem.FileSystem
     | Path.Path
     | HttpClient.HttpClient
@@ -574,7 +579,6 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     CliService.layer(config),
     RelayTracing.layerHeadlessRelayClient.pipe(Layer.provide(ManagedPolicy.layer)),
   ).pipe(
-    Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
@@ -866,6 +870,85 @@ const connectForwardCommand = Command.make("forward", {
   ),
 );
 
+// A revoked link can still have a live connector.
+const hasManagedLink = Effect.fn("cli.mcp.hasManagedLink")(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  return (
+    Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) &&
+    Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)) &&
+    Option.isNone(yield* secrets.get(CLOUD_LINK_REVOKED))
+  );
+});
+
+const mcpUrlCommand = Command.make("url", {
+  ...projectLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Print the MCP URL of the running server on this machine."),
+  Command.withHandler(
+    Effect.fn("cli.mcp.url")(function* (flags) {
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+        quietLogs: true,
+        prepareDirectories: false,
+      });
+      const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath).pipe(
+        Effect.provideService(References.MinimumLogLevel, "None"),
+      );
+      if (Option.isNone(running)) {
+        return yield* new CliError.UserError({
+          cause: "server-not-running",
+          userMessage: `No running CCode server uses ${config.baseDir}. Start CCode, then retry.`,
+        });
+      }
+      const { origin, connectTunnel } = running.value;
+      const client = yield* HttpApiClient.group(EnvironmentHttpApi, {
+        group: "metadata",
+        httpClient: yield* HttpClient.HttpClient,
+        baseUrl: origin,
+      });
+      yield* client.descriptor().pipe(
+        Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
+        Effect.scoped,
+        Effect.mapError(
+          (cause) =>
+            new CliError.UserError({
+              cause,
+              userMessage: "Could not reach the running CCode server.",
+            }),
+        ),
+      );
+      const local = new URL(origin);
+      const connect =
+        connectTunnel !== undefined &&
+        isProcessAlive(connectTunnel.pid) &&
+        (yield* hasManagedLink().pipe(
+          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+        ));
+      const loopback = isLocalLoopbackHost(local.hostname);
+      if (!connect && local.protocol !== "https:" && !loopback) {
+        return yield* new CliError.UserError({
+          cause: "no-mcp-url",
+          userMessage: "MCP sign-in requires HTTPS or localhost. Turn on T3 Connect and retry.",
+        });
+      }
+      if (!connect && loopback) {
+        yield* Console.error(
+          "Only agents on this machine can reach this URL. Turn on T3 Connect for hosted agents.",
+        );
+      } else if (connect && connectTunnel.unreachable) {
+        yield* Console.error("T3 Connect is unreachable. This URL will work when it recovers.");
+      }
+      const url = connect ? `https://${connectTunnel.hostname}/mcp` : `${local.origin}/mcp`;
+      yield* flags.json ? printJson({ url, connect }) : Console.log(url);
+    }),
+  ),
+);
+
+export const mcpCommand = Command.make("mcp").pipe(
+  Command.withDescription("Connect outside agents to this environment over MCP."),
+  Command.withSubcommands([mcpUrlCommand]),
+);
+
 const connectStatusCommand = Command.make("status", {
   ...projectLocationFlags,
   json: jsonFlag,
@@ -1008,7 +1091,7 @@ const connectUnlinkCommand = Command.make("unlink", {
 }).pipe(
   Command.withDescription("Disable T3 Connect while retaining the stored authorization."),
   Command.withHandler((flags) =>
-    runCloudCommand(flags, disconnectCloud({ clearAuthorization: false })),
+    runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: false })),
   ),
 );
 
@@ -1017,7 +1100,7 @@ const connectLogoutCommand = Command.make("logout", {
 }).pipe(
   Command.withDescription("Disable T3 Connect and clear the stored CLI authorization."),
   Command.withHandler((flags) =>
-    runCloudCommand(flags, disconnectCloud({ clearAuthorization: true })),
+    runCloudCommand(flags, disconnectCloud({ baseDir: flags.baseDir, clearAuthorization: true })),
   ),
 );
 

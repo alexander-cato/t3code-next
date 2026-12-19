@@ -48,7 +48,7 @@ const shellWord = (value: string) =>
 // PowerShell reads a quoted first word as a string, not a command, unless it follows `&`.
 const commandWord = (value: string, platform: NodeJS.Platform) =>
   platform === "win32" && !plainWord.test(value)
-    ? "& '" + value.replaceAll("'", "''") + "'"
+    ? "& '" + value.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
     : shellWord(value);
 
 /** `targetArgs` are the flags the command still needs; a bound launcher needs none. */
@@ -128,6 +128,7 @@ export const requireDeviceAccess = Effect.gen(function* () {
   const current = yield* settings.getSettings.pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- tool failure is encoded to the agent; the reason replaces the settings error
         new DeviceToolUnavailableError({
           reason:
             "Agent device access could not be checked. Try again after the environment reconnects.",

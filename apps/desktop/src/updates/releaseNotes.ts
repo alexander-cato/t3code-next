@@ -139,7 +139,7 @@ function releaseNoteLines(input: string, keepBold = false): ReadonlyArray<NoteLi
       const markdown = decodeHtmlEntities(
         line
           .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-          .replace(/<[^>]*>/g, " ")
+          .replace(/<(?=[a-z!/])[^>]*>/gi, " ")
           .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
       );
       return {

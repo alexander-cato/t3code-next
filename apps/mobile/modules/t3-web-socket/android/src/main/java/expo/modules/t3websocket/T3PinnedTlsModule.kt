@@ -113,11 +113,13 @@ private class StreamedUpload(
   private val progress: (Long, Long) -> Unit
 ) : RequestBody() {
   private val size = file.length()
+
   init {
     require(file.isFile && limit > 0 && size <= limit)
   }
 
   override fun contentType(): MediaType? = null
+
   override fun contentLength() = size
 
   override fun writeTo(sink: BufferedSink) {
@@ -140,11 +142,14 @@ private class StreamedUpload(
 
 private class PinnedTrust(cert: X509Certificate) : X509TrustManager {
   private val pin = cert.encoded
+
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+
   override fun checkClientTrusted(
     chain: Array<X509Certificate>?,
     authType: String?
   ): Unit = throw CertificateException("Unexpected client trust request")
+
   override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
     val leaf = chain?.firstOrNull() ?: throw CertificateException("Missing environment certificate")
     if (!leaf.encoded.contentEquals(pin)) {
@@ -179,6 +184,7 @@ private class PinnedTransport(
 
 class T3PinnedTlsModule : Module() {
   private val transports = ConcurrentHashMap<String, PinnedTransport>()
+
   private class HttpRequest(
     val transport: PinnedTransport,
     val maxDownloadBytes: Int?,
@@ -391,18 +397,23 @@ class T3PinnedTlsModule : Module() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
               sendEvent("open", mapOf("id" to id))
             }
+
             override fun onMessage(webSocket: WebSocket, text: String) {
               sendEvent("message", mapOf("id" to id, "text" to text))
             }
+
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
               sendEvent("message", mapOf("id" to id, "data" to bytes.toByteArray()))
             }
+
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
               webSocket.close(code, reason)
             }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
               finish(id, code, reason, clean = true)
             }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
               finish(id, 1006, "", clean = false)
             }

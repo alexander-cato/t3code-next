@@ -70,7 +70,7 @@ const OrchestratorTool = Tool.make("t3_orchestrator", {
 
 const DecisionTool = Tool.make("t3_decision", {
   description:
-    "Ask for a decision in your own chat and keep working. Give a stable key, one question, short options, one recommended option, and links to the affected chats or pull requests. The user's answer arrives as a new user message. Reuse the key when retrying. Withdraw an obsolete decision by requestId. If a provider question already exists, link to it instead of asking again.",
+    "Ask for a decision in your chat and keep working. Give a stable key, one question, short options with one recommended, and links to the affected chats or pull requests. The answer arrives as a new user message. Reuse the key to retry. Withdraw an obsolete decision by requestId. Link to an existing provider question instead of asking again.",
   parameters: OrchestratorDecisionInput,
   success: OrchestratorDecisionResult,
   failure: OrchestratorMcpFailure,

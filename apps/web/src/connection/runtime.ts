@@ -1,4 +1,10 @@
-import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
+import {
+  Connection,
+  type ConnectionDriver,
+  type ConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
@@ -42,9 +48,13 @@ const layerSnapshotLoader = Layer.mergeAll(
   ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
+  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
+const layerClientState = ClientState.layer();
+
 type ConnectionLayerSource =
+  | typeof layerClientState
   | typeof Connection.layer
   | typeof layerSnapshotLoader
   | typeof Runtime.layer
@@ -52,40 +62,49 @@ type ConnectionLayerSource =
   | typeof BackgroundActivityReporter.layerObserver
   | typeof BackgroundActivityReporter.layer;
 
-const layerProvidedClientConnection = layerSnapshotLoader.pipe(
-  Layer.provideMerge(
-    Connection.layerWithOptions({
-      ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
-      pingInterval: "10 seconds",
-    }),
-  ),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      Runtime.layer,
-      layerProvidedConnectionPlatform,
-      BackgroundActivityReporter.layerObserver,
-    ),
-  ),
-);
+/** Opens the app's connections in place of the network when set. Tests run environments in process. */
+export const connectionDriverAtom = Atom.make<ConnectionDriver["Service"] | undefined>(
+  undefined,
+).pipe(Atom.keepAlive, Atom.withLabel("web-connection-driver"));
 
-const layerConnection = BackgroundActivityReporter.layer.pipe(
-  Layer.provideMerge(layerProvidedClientConnection),
-);
+const layerConnection = (driver: ConnectionDriver["Service"] | undefined) =>
+  BackgroundActivityReporter.layer.pipe(
+    Layer.provideMerge(
+      layerClientState.pipe(
+        Layer.provideMerge(layerSnapshotLoader),
+        Layer.provideMerge(
+          Connection.layerWithOptions({
+            ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+            pingInterval: "10 seconds",
+            ...(driver === undefined ? {} : { driver }),
+          }),
+        ),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Runtime.layer,
+            layerProvidedConnectionPlatform,
+            BackgroundActivityReporter.layerObserver,
+          ),
+        ),
+      ),
+    ),
+  );
 
 /**
  * A guest has no session here. Building the connection would open the page origin's environment
  * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
  * page the runtime fails to build and every atom on it keeps its empty value.
  */
-const layerForPage = Layer.unwrap(
-  Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
-      ? Effect.die(new Error("The guest page has no environment connection."))
-      : Effect.succeed(layerConnection),
-  ),
-);
+const layerForPage = (driver: ConnectionDriver["Service"] | undefined) =>
+  Layer.unwrap(
+    Effect.suspend((): Effect.Effect<ReturnType<typeof layerConnection>> =>
+      isGuestPage()
+        ? Effect.die(new Error("The guest page has no environment connection."))
+        : Effect.succeed(layerConnection(driver)),
+    ),
+  );
 
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,
   Layer.Error<ConnectionLayerSource>
-> = Atom.runtime(layerForPage);
+> = Atom.runtime((get) => layerForPage(get(connectionDriverAtom)));

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The Electron gateway owns native TLS sockets and their per-window proof.
+// oxlint-disable effecttsgo/node-builtin-import -- The Electron gateway owns native TLS sockets and their per-window proof.
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { makeConnectTlsDialer } from "@t3tools/shared/connectTlsClient";
 import { readConnectTlsEnrollments } from "@t3tools/shared/connectTlsEnrollment";

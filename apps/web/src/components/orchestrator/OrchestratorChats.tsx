@@ -9,6 +9,7 @@ import {
   type OrchestratorAgentState,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
@@ -16,14 +17,14 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, GitBranchIcon, MinusIcon, PanelRightOpenIcon, PlusIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
-import { openSideThread } from "../../lib/sideChatPane";
+import { openSideThread, openSideThreadLink } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
-import { useOrchestratorArrangement } from "../../state/orchestrators";
+import { readOrchestratorArrangement, useOrchestratorArrangement } from "../../state/orchestrators";
 import { orchestratorRequestRowsAtom } from "../../state/threads";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -199,6 +200,58 @@ export function ChatPullRequestChip({
   );
 }
 
+export function useOrchestratorChatTrigger(
+  hostRef: ScopedThreadRef,
+  threadRef: ScopedThreadRef,
+  onOpen?: () => void,
+) {
+  const router = useRouter();
+  const trigger = useSideThreadTrigger();
+  const ownChat = threadRef.threadId === hostRef.threadId;
+  return trigger(
+    (intent) => {
+      onOpen?.();
+      if (ownChat) {
+        useRightPanelStore.getState().close(hostRef);
+        return;
+      }
+      openSideThread({
+        panelRef: hostRef,
+        threadRef,
+        intent: orchestratorChatIntent(threadRef, intent),
+        navigate: (ref) =>
+          void router.navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(ref),
+          }),
+      });
+    },
+    { panel: !ownChat },
+  );
+}
+
+function isLaunchedWorker(ref: ScopedThreadRef, launched = false) {
+  const { ownerByThreadKey, ownedThreadTitleByKey } = readOrchestratorArrangement();
+  const key = threadKey(ref);
+  return ownerByThreadKey.has(key) ? ownedThreadTitleByKey.has(key) : launched;
+}
+
+export function openOrchestratorChatLink(
+  event: MouseEvent,
+  hostRef: ScopedThreadRef,
+  threadRef: ScopedThreadRef,
+  launched = false,
+) {
+  if (isLaunchedWorker(threadRef, launched)) openSideThreadLink(event, hostRef, threadRef);
+}
+
+function orchestratorChatIntent(ref: ScopedThreadRef, intent: SideThreadOpenIntent) {
+  if (isLaunchedWorker(ref)) return intent;
+  if (intent === "primary") return "main";
+  if (intent === "alternate") return "panel";
+  return intent;
+}
+
 /** Popover row inside the standing header: quick open + explicit Peek beside button. */
 export function OrchestratorChatPopoverRow({
   hostRef,
@@ -215,20 +268,18 @@ export function OrchestratorChatPopoverRow({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const router = useRouter();
-  const trigger = useSideThreadTrigger();
+  const threadRef = scopeThreadRef(hostRef.environmentId, chat.id);
   const status = orchestratorChatStatus(chat);
   const pr = chatPullRequestPill(chat, "pr" in status ? (status.pr ?? undefined) : undefined);
   const activityAt = chatActivityTimestamp(chat);
   const ownership = useOrchestratorOwnership(ownerTitle);
-  const isAgent = useOrchestratorArrangement().ownerByThreadKey.has(
-    threadKey(scopeThreadRef(hostRef.environmentId, chat.id)),
-  );
+  const isAgent = useOrchestratorArrangement().ownerByThreadKey.has(threadKey(threadRef));
 
   const peek = () => {
     onOpen?.();
     useRightPanelStore.getState().openThread(hostRef, chat.id);
   };
+  const chatTrigger = useOrchestratorChatTrigger(hostRef, threadRef, onOpen);
   const ownChat = chat.id === hostRef.threadId;
 
   if (state === "needs-you") {
@@ -265,21 +316,7 @@ export function OrchestratorChatPopoverRow({
       <button
         type="button"
         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        {...trigger((intent) => {
-          onOpen?.();
-          if (ownChat) {
-            useRightPanelStore.getState().close(hostRef);
-            return;
-          }
-          if (intent === "alternate" || intent === "panel") {
-            useRightPanelStore.getState().openThread(hostRef, chat.id);
-            return;
-          }
-          void router.navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(scopeThreadRef(hostRef.environmentId, chat.id)),
-          });
-        })}
+        {...chatTrigger}
       >
         <span className="flex min-w-0 items-center gap-2">
           <ChatStateDot state={state} chat={chat} label />
@@ -336,26 +373,13 @@ export function OpenChatButton({
   readonly chatId: ScopedThreadRef["threadId"];
   readonly children: ReactNode;
 }) {
-  const router = useRouter();
-  const trigger = useSideThreadTrigger();
+  const threadRef = scopeThreadRef(hostRef.environmentId, chatId);
+  const chatTrigger = useOrchestratorChatTrigger(hostRef, threadRef);
   return (
     <button
       type="button"
       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      {...trigger((intent) => {
-        if (chatId === hostRef.threadId) {
-          useRightPanelStore.getState().close(hostRef);
-          return;
-        }
-        if (intent === "alternate" || intent === "panel") {
-          useRightPanelStore.getState().openThread(hostRef, chatId);
-          return;
-        }
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(hostRef.environmentId, chatId)),
-        });
-      })}
+      {...chatTrigger}
     >
       {children}
     </button>
@@ -637,22 +661,15 @@ export function OrchestratorRequestDetails({
                       if (ownChat) {
                         useRightPanelStore.getState().close(hostRef);
                         if (revealThreadPopout(ref)) requestDestination = "popout";
-                      } else if (sourceIsChild) {
-                        if (
-                          openSideThread({
-                            threadRef: ref,
-                            panelRef: hostRef,
-                            intent,
-                            navigate,
-                          }) === "panel"
-                        ) {
-                          requestDestination = rightPanelHostRef(hostRef);
-                        }
-                      } else if (inEnvironment && (intent === "alternate" || intent === "panel")) {
-                        useRightPanelStore.getState().openThread(hostRef, ref.threadId);
+                      } else if (
+                        openSideThread({
+                          threadRef: ref,
+                          panelRef: hostRef,
+                          intent: sourceIsChild ? intent : orchestratorChatIntent(ref, intent),
+                          navigate,
+                        }) === "panel"
+                      ) {
                         requestDestination = rightPanelHostRef(hostRef);
-                      } else {
-                        navigate(ref);
                       }
                       if (timelineItemId !== null) {
                         jumpToRequestItem(ref, timelineItemId, requestDestination);

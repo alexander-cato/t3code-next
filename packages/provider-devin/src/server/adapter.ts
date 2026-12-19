@@ -8,16 +8,15 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
 } from "@t3tools/provider-acp/server/adapter";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
@@ -31,11 +30,10 @@ import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProv
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 
-import { DevinSettings } from "../settings.ts";
+import type { DevinSettings } from "../settings.ts";
 import { DEVIN_ACP_FLAVOR } from "./devinAcp.ts";
 
 export const DEVIN_DRIVER_KIND = ProviderDriverKind.make("devin");
-const DEFAULT_DEVIN_SETTINGS = Schema.decodeSync(DevinSettings)({});
 
 /** The permission level each Devin session mode grants, so a managed ceiling can refuse Bypass. */
 function devinRuntimeModeForSessionMode(modeId: string): RuntimeMode | undefined {
@@ -96,23 +94,23 @@ export const makeDevinAcpRuntime = Effect.fn("makeDevinAcpRuntime")(function* (
   return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });
 
-export interface DevinAdapterV2Options {
-  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+export interface DevinAdapterOptions {
+  readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
   readonly settings: DevinSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
   /** Skill names the provider snapshot listed, which a leading `$name` sends as `/name`. */
   readonly skillNames?: Effect.Effect<ReadonlySet<string>>;
-  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapter>[0]["nativeLogging"];
 }
 
-function makeDevinAcpAdapterFlavor(options: DevinAdapterV2Options): AcpAdapterV2Flavor {
+function makeDevinAcpAdapterFlavor(options: DevinAdapterOptions): AcpAdapterFlavor {
   const skillNames = options.skillNames;
   return {
     ...DEVIN_ACP_FLAVOR,
     driver: DEVIN_DRIVER_KIND,
     runtimeHarness: "Devin",
-    capabilities: AcpProviderCapabilitiesV2,
+    capabilities: AcpProviderCapabilities,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
     runtimeModeForSessionMode: devinRuntimeModeForSessionMode,
@@ -131,10 +129,8 @@ function makeDevinAcpAdapterFlavor(options: DevinAdapterV2Options): AcpAdapterV2
   };
 }
 
-const makeDevinAdapterV2 = Effect.fn("makeDevinAdapterV2")(function* (
-  options: DevinAdapterV2Options,
-) {
-  return yield* makeAcpAdapterV2({
+const makeDevinAdapter = Effect.fn("makeDevinAdapter")(function* (options: DevinAdapterOptions) {
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeDevinAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -143,7 +139,7 @@ const makeDevinAdapterV2 = Effect.fn("makeDevinAdapterV2")(function* (
   });
 });
 
-export type DevinAdapterV2DriverEnv =
+export type DevinAdapterDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -153,19 +149,16 @@ export type DevinAdapterV2DriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-export const makeDevinAdapterV2Driver = (
+export const makeDevinAdapterDriver = (
   skillNames: Effect.Effect<ReadonlySet<string>>,
-): ProviderAdapterDriver<DevinSettings, DevinAdapterV2DriverEnv> => ({
-  driverKind: DEVIN_DRIVER_KIND,
-  configSchema: DevinSettings,
-  defaultConfig: (): DevinSettings => DEFAULT_DEVIN_SETTINGS,
-  create: Effect.fn("DevinAdapterV2Driver.create")(
+): ProviderAdapterDriver<DevinSettings, DevinAdapterDriverEnv> => ({
+  create: Effect.fn("DevinAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<DevinSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
-      return yield* makeDevinAdapterV2({
+      return yield* makeDevinAdapter({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),

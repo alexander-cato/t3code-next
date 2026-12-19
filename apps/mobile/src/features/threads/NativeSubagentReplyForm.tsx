@@ -19,7 +19,6 @@ import { TextInput, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";
-import { m } from "../../i18n/messages";
 import { uuidv4 } from "../../lib/uuid";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -59,7 +58,7 @@ export function NativeSubagentReplyForm(props: {
       setDraft((current) => (current.trim() === text ? "" : current));
     } else if (!isAtomCommandInterrupted(result)) {
       setSendError(
-        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+        errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
           gt`Could not send the message to the subagent.`,
       );
     }

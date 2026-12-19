@@ -3,7 +3,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
 // Appended to these chats' own turns only, so no other chat's context grows.
 
 const availability =
-  "Keep this chat available. Answer direct questions first, including during background work or when the user steers a report. Only do genuinely quick actions inline. Dispatch anything that would occupy the chat, even a read-only investigation, review, build, lengthy verification or small edit. Return after dispatch without waiting or polling. Check concise evidence when it arrives and send specific gaps to the owner. A repeated automated report that unlocks nothing needs an empty reply unless the user also wrote.";
+  "Keep this chat available. Answer direct questions first, including during background work or when the user steers a report. Only do genuinely quick actions inline. Dispatch anything that would occupy the chat, even a read-only investigation, review, build, lengthy verification or small edit. Return after dispatch without waiting or polling. Check concise evidence when it arrives and send specific gaps to the owner. On an automated agent report, carry out authorized follow-ups silently, even when you use tools. Keep progress, handoffs, checks and retries out of chat. End with an empty reply unless the user also wrote, a requested outcome is ready or a material change affects their plans. Use the decision card for questions.";
 const resources =
   "For a heavy build, exclusive display, device or VM, have the chat doing the work reserve it with t3_resource and release its lease when done. Reuse a compatible free target. Never clean up another owner's resources.";
 export const orchestratorNote = (

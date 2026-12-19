@@ -16,7 +16,7 @@ import { webMcpDocument, type WebMcpDocument } from "@t3tools/client-runtime/pre
 
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
-import { m } from "../../i18n/messages";
+
 import { useEnvironmentPreviewTunnelOff } from "../../state/entities";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -178,7 +178,8 @@ export function BrowserTabMenu({
 
   const run = async (change: Omit<PreviewAdjustInput, "threadId" | "tabId">) => {
     const result = await adjust({ environmentId, input: { ...target, ...change } });
-    if (result._tag === "Failure") Dialog.alert(m(msg("Could not change this browser tab")));
+    if (result._tag === "Failure")
+      Dialog.alert(resolveMessage(msg("Could not change this browser tab")));
   };
 
   // The page is captured when the menu action fires, so a grant reaches only the document shown.
@@ -195,8 +196,8 @@ export function BrowserTabMenu({
     if (result._tag === "Failure")
       Dialog.alert(
         action === "grant"
-          ? m(msg("Couldn't allow page tools"))
-          : m(msg("Couldn't turn off page tools")),
+          ? resolveMessage(msg("Couldn't allow page tools"))
+          : resolveMessage(msg("Couldn't turn off page tools")),
       );
   };
 
@@ -214,7 +215,8 @@ export function BrowserTabMenu({
     }
     if (id === "close") {
       void close({ environmentId, input: target }).then((result) => {
-        if (result._tag === "Failure") Dialog.alert(m(msg("Could not close this browser tab")));
+        if (result._tag === "Failure")
+          Dialog.alert(resolveMessage(msg("Could not close this browser tab")));
       });
       return;
     }
@@ -239,7 +241,8 @@ export function BrowserTabMenu({
       if (!option) return;
       void resize({ environmentId, input: { ...target, viewport: option.setting } }).then(
         (result) => {
-          if (result._tag === "Failure") Dialog.alert(m(msg("Could not change the viewport")));
+          if (result._tag === "Failure")
+            Dialog.alert(resolveMessage(msg("Could not change the viewport")));
         },
       );
     }

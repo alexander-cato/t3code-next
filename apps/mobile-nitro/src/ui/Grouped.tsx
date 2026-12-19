@@ -1,65 +1,101 @@
-import { Children, Fragment, isValidElement, type ReactNode } from "react";
+import { Children, createContext, memo, type ReactNode, useContext } from "react";
+import { Platform } from "nitro-ui-core";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { useTheme } from "./theme.ts";
+import { rem, useTextRoles } from "./typography.ts";
 
-// Row text starts after the 18 pt inset. An icon row adds a 22 pt symbol and a 14 pt gap.
-const TEXT_SEPARATOR_INSET = 18;
-const ICON_SEPARATOR_INSET = 18 + 22 + 14;
+const SidebarListContext = createContext(false);
 
-/** Hairline lines up with the following row's text, whether or not that row has an icon. */
-function separatorInset(row: ReactNode): number {
-  if (!isValidElement(row)) return TEXT_SEPARATOR_INSET;
-  const icon = (row.props as { readonly icon?: unknown }).icon;
-  return typeof icon === "string" ? ICON_SEPARATOR_INSET : TEXT_SEPARATOR_INSET;
+const GROUPED_ROW_LAYOUT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: rem(0.75),
+  minHeight: rem(3.5),
+  paddingLeft: rem(1),
+  paddingRight: rem(1),
+  paddingTop: rem(0.75),
+  paddingBottom: rem(0.75),
+} as const;
+const TITLE_COLUMN_LAYOUT = { flex: 1, gap: 4 } as const;
+const FLEX_ONE_LAYOUT = { flex: 1 } as const;
+const DETAIL_LAYOUT = { maxWidth: "40%", flexShrink: 1 } as const;
+const SIDEBAR_PRESSABLE_STYLE = { cornerRadius: rem(1) } as const;
+
+/**
+ * Lays the grouped sections and rows inside out as a split view's sidebar list, like the RN app's
+ * and the system Settings app's: plain rows on the sidebar, the open page as a rounded highlight.
+ */
+export function SidebarList(props: { readonly children: ReactNode }) {
+  return <SidebarListContext.Provider value={true}>{props.children}</SidebarListContext.Provider>;
 }
 
-/** An inset grouped card, like the RN app's settings sections. Rows get hairlines between them. */
+/** An inset grouped card, like the RN app's ListSection: a footnote title over plain rows. */
 export function GroupedSection(props: {
   readonly title?: string;
   readonly footer?: string;
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
+  const size = useTextRoles();
+  const sidebar = useContext(SidebarListContext);
   const rows = Children.toArray(props.children);
+  if (sidebar) {
+    return (
+      <View layout={{ gap: rem(0.25) }}>
+        {props.title === undefined ? null : (
+          <Text
+            fontSize={size("footnote")}
+            fontWeight="medium"
+            color={theme.muted}
+            layout={{ paddingLeft: rem(0.5) }}
+          >
+            {props.title}
+          </Text>
+        )}
+        <View>{rows}</View>
+        {props.footer === undefined ? null : (
+          <Text
+            fontSize={size("footnote")}
+            color={theme.muted}
+            numberOfLines={0}
+            layout={{ paddingLeft: rem(0.5), paddingRight: rem(0.5) }}
+          >
+            {props.footer}
+          </Text>
+        )}
+      </View>
+    );
+  }
   return (
-    <View layout={{ gap: 8 }}>
+    <View layout={{ gap: rem(0.5) }}>
       {props.title === undefined ? null : (
         <Text
-          fontSize={15}
-          lineHeight={20}
-          color={theme.secondary}
-          numberOfLines={0}
-          layout={{ paddingLeft: 20, paddingRight: 20 }}
+          fontSize={size("footnote")}
+          fontWeight="medium"
+          color={theme.muted}
+          layout={{ paddingLeft: Platform.OS === "android" ? 16 : rem(0.5) }}
         >
           {props.title}
         </Text>
       )}
       <View
         layout={{ overflow: "hidden" }}
-        style={{ background: theme.groupedCard, cornerRadius: 24 }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: Platform.OS === "android" ? 28 : 24,
+        }}
       >
-        {rows.map((row, index) => (
-          // Children.toArray gives each row a stable key.
-          <Fragment key={isValidElement(row) ? row.key : null}>
-            {index === 0 ? null : (
-              <View
-                layout={{ height: 1, marginLeft: separatorInset(row) }}
-                style={{ background: theme.separator }}
-              />
-            )}
-            {row}
-          </Fragment>
-        ))}
+        {rows}
       </View>
       {props.footer === undefined ? null : (
         <Text
-          fontSize={14}
-          color={theme.secondary}
+          fontSize={size("footnote")}
+          color={theme.muted}
           numberOfLines={0}
-          layout={{ paddingLeft: 20, paddingRight: 20 }}
+          layout={{ paddingLeft: rem(1), paddingRight: rem(1) }}
         >
           {props.footer}
         </Text>
@@ -68,7 +104,7 @@ export function GroupedSection(props: {
   );
 }
 
-export function GroupedRow(props: {
+export const GroupedRow = memo(function GroupedRow(props: {
   readonly icon?: string;
   readonly iconColor?: ColorValue;
   readonly title: string;
@@ -84,64 +120,67 @@ export function GroupedRow(props: {
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextRoles();
+  const sidebar = useContext(SidebarListContext);
   const disabled = props.disabled === true;
   const tint = disabled ? theme.tertiary : props.tint;
-  const content = (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 14,
-        minHeight: 56,
-        paddingLeft: 18,
-        paddingRight: 18,
-        paddingTop: 10,
-        paddingBottom: 10,
-      }}
-      style={props.selected === true ? { background: theme.splitSelection } : undefined}
-    >
+  if (sidebar) return <SidebarRow {...props} />;
+  const rowStyle = props.selected === true ? { background: theme.splitSelection } : undefined;
+  const children = (
+    <>
       {props.icon === undefined ? null : (
         <Icon
           name={props.icon}
           size={22}
-          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.foreground)}
+          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
         />
       )}
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} lineHeight={22} color={tint ?? theme.foreground} numberOfLines={0}>
+      {props.subtitle === undefined ? (
+        <Text
+          fontSize={size("body")}
+          color={tint ?? theme.foreground}
+          numberOfLines={0}
+          layout={FLEX_ONE_LAYOUT}
+        >
           {props.title}
         </Text>
-        {props.subtitle === undefined ? null : (
-          <Text fontSize={14} lineHeight={19} color={theme.secondary} numberOfLines={2}>
+      ) : (
+        <View layout={TITLE_COLUMN_LAYOUT}>
+          <Text fontSize={size("body")} color={tint ?? theme.foreground} numberOfLines={0}>
+            {props.title}
+          </Text>
+          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
             {props.subtitle}
           </Text>
-        )}
-      </View>
+        </View>
+      )}
       {props.detail === undefined ? null : (
         <Text
-          fontSize={16}
-          lineHeight={22}
-          color={theme.secondary}
+          fontSize={size("footnote")}
+          color={theme.muted}
           numberOfLines={1}
           ellipsizeMode="tail"
-          textAlign="end"
-          layout={{ flexShrink: 1, maxWidth: "40%" }}
+          layout={DETAIL_LAYOUT}
         >
           {props.detail}
         </Text>
       )}
       {props.accessory}
       {props.chevron === true ? (
-        <Icon name="chevron.right" size={14} color={theme.tertiary} />
+        <Icon name="chevron.right" size={16} color={theme.chevron} />
       ) : null}
-    </View>
+    </>
   );
   return props.onPress === undefined || disabled ? (
-    content
+    <View layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
+      {children}
+    </View>
   ) : (
-    <Pressable onPress={props.onPress}>{content}</Pressable>
+    <Pressable onPress={props.onPress} layout={GROUPED_ROW_LAYOUT} style={rowStyle}>
+      {children}
+    </Pressable>
   );
-}
+});
 
 /** A large-title screen header for tab roots, which hide the native bar like the RN app. */
 export function LargeTitle(props: { readonly title: string; readonly topInset: number }) {
@@ -160,5 +199,79 @@ export function LargeTitle(props: { readonly title: string; readonly topInset: n
     >
       {props.title}
     </Text>
+  );
+}
+
+// The RN app's sidebar SettingsRow: its value trails in the footnote style, no chevron, and the
+// open page sits on the selected-thread color like a selected chat.
+function SidebarRow(props: Parameters<typeof GroupedRow>[0]) {
+  const theme = useTheme();
+  const size = useTextRoles();
+  const disabled = props.disabled === true;
+  const tint = disabled ? theme.tertiary : props.tint;
+  const selectedStyle =
+    props.selected === true
+      ? { background: theme.threadSelected, cornerRadius: rem(1) }
+      : undefined;
+  const children = (
+    <>
+      {props.icon === undefined ? null : (
+        <Icon
+          name={props.icon}
+          size={22}
+          color={disabled ? theme.tertiary : (props.iconColor ?? tint ?? theme.icon)}
+        />
+      )}
+      {props.subtitle === undefined ? (
+        <Text
+          fontSize={size("body")}
+          color={tint ?? theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={FLEX_ONE_LAYOUT}
+        >
+          {props.title}
+        </Text>
+      ) : (
+        <View layout={TITLE_COLUMN_LAYOUT}>
+          <Text
+            fontSize={size("body")}
+            color={tint ?? theme.foreground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          >
+            {props.title}
+          </Text>
+          <Text fontSize={size("footnote")} color={theme.muted} numberOfLines={2}>
+            {props.subtitle}
+          </Text>
+        </View>
+      )}
+      {props.detail === undefined ? null : (
+        <Text
+          fontSize={size("footnote")}
+          color={theme.muted}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={DETAIL_LAYOUT}
+        >
+          {props.detail}
+        </Text>
+      )}
+      {props.accessory}
+    </>
+  );
+  return props.onPress === undefined || disabled ? (
+    <View layout={GROUPED_ROW_LAYOUT} style={selectedStyle}>
+      {children}
+    </View>
+  ) : (
+    <Pressable
+      onPress={props.onPress}
+      layout={GROUPED_ROW_LAYOUT}
+      style={selectedStyle ?? SIDEBAR_PRESSABLE_STYLE}
+    >
+      {children}
+    </Pressable>
   );
 }

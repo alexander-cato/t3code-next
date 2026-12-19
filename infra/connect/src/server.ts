@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Self-hosted server embeds Node HTTP listener, static file serving, and upgrade router.
+// oxlint-disable effecttsgo/node-builtin-import -- Self-hosted server embeds Node HTTP listener, static file serving, and upgrade router.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";

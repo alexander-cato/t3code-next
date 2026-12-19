@@ -24,11 +24,11 @@ import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadShells } from "../../state/threads";
 import { savedConnectionsByIdAtom } from "../../state/use-remote-environment-registry";
-import { useThreadListV2RowAppearance } from "../threads/thread-list-v2-items";
+import { useThreadListRowAppearance } from "../threads/thread-list-items";
 import {
   selectedThreadRowColors,
-  THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-} from "../threads/thread-list-v2-row-appearance";
+  THREAD_LIST_ROW_CONTENT_CLASS_NAME,
+} from "../threads/thread-list-row-appearance";
 import type {
   OrchestratorListItem,
   OrchestratorsHeaderListItem,
@@ -59,9 +59,9 @@ export function OrchestratorSectionRow(
 ) {
   const { item, pane } = props;
   switch (item.type) {
-    case "v2-orchestrators":
+    case "list-orchestrators":
       return <OrchestratorsHeader item={item} pane={pane} />;
-    case "v2-orchestrator":
+    case "list-orchestrator":
       return (
         <OrchestratorRow
           {...props}
@@ -72,9 +72,9 @@ export function OrchestratorSectionRow(
           }
         />
       );
-    case "v2-orchestrators-more":
+    case "list-orchestrators-more":
       return <ShowMoreRow hiddenCount={item.hiddenCount} pane={pane} />;
-    case "v2-threads-header":
+    case "list-threads-header":
       return <ThreadsHeader pane={pane} />;
   }
 }
@@ -207,7 +207,7 @@ function OrchestratorRow(
     item.showsEnvironment ? (connections[environmentId]?.environmentLabel ?? null) : null,
   );
   const sidebar = props.pane === "sidebar";
-  const appearance = useThreadListV2RowAppearance(sidebar, selected);
+  const appearance = useThreadListRowAppearance(sidebar, selected);
   const mutedClassName = selected
     ? selectedThreadRowColors.mutedForegroundClassName
     : appearance.tertiaryForegroundClassName;
@@ -346,7 +346,7 @@ function OrchestratorRow(
         tasksOnly ? openTasks() : void openOrchestrator(projectRef, threadId, item.global)
       }
     >
-      {sidebar ? content : <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{content}</View>}
+      {sidebar ? content : <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{content}</View>}
     </RowPressable>
   );
   if (threadId === null && (!tasks || tasksOnly))

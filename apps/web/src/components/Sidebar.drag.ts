@@ -227,8 +227,10 @@ interface SidebarSortingInput {
   slimHeight?: number;
 }
 
+const stationaryStrategy: SortingStrategy = () => stationary;
+
 export function createSidebarSortingStrategy(input: SidebarSortingInput): SortingStrategy {
-  if (input.enabled === false) return () => stationary;
+  if (input.enabled === false) return stationaryStrategy;
   const { items, category } = input;
   const eligible = sidebarDropItemsInCategory(items, category);
   const isOtherCategory = (item: SidebarListItem) =>

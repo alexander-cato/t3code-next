@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Binary stream multiplexing requires Node Duplex streams and Buffers.
-// @effect-diagnostics globalTimers:off -- Socket timeout shims rely on standard timer handles bound to stream lifecycle.
+// oxlint-disable effecttsgo/node-builtin-import -- Binary stream multiplexing requires Node Duplex streams and Buffers.
+// oxlint-disable effecttsgo/global-timers -- Socket timeout shims rely on standard timer handles bound to stream lifecycle.
 import * as NodeStream from "node:stream";
 
 const HEADER_BYTES = 9;

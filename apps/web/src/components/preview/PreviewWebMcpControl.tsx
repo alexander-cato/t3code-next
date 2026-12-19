@@ -5,7 +5,7 @@ import type {
   PreviewSessionSnapshot,
   PreviewWebMcpAccessInput,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { BlocksIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -30,6 +30,7 @@ export function PreviewWebMcpControl({
   readonly snapshot: PreviewSessionSnapshot | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const allowed = useAtomValue(previewEnvironment.webMcpAccess.permissionAtom(environmentId));
   const access = useAtomCommand(previewEnvironment.webMcpAccess, { reportFailure: false });
   const [pendingDocumentId, setPendingDocumentId] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function PreviewWebMcpControl({
         type: "error",
         title:
           action === "grant" ? gt`Couldn't allow page tools` : gt`Couldn't turn off page tools`,
-        description: formatEnvironmentQueryError(result.cause),
+        description: formatEnvironmentQueryError(result.cause, m),
       });
     }
   };

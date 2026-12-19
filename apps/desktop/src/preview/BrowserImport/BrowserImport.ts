@@ -77,7 +77,7 @@ export class BrowserImportPolicyError extends Schema.TaggedError<BrowserImportPo
 
 class BrowserHistoryReadError extends Schema.TaggedError<BrowserHistoryReadError>()(
   "BrowserHistoryReadError",
-  {},
+  { cause: Schema.optionalKey(Schema.Defect()) },
 ) {
   override get message(): string {
     return "The selected browser history could not be read.";
@@ -258,7 +258,7 @@ export const make = Effect.gen(function* BrowserImportMake() {
     const database = yield* resolveHistoryDatabase(definition, pathContext, profile.directory);
     if (database === undefined) return yield* new BrowserHistoryReadError();
     return yield* readHistoryDatabase(definition.engine, database).pipe(
-      Effect.mapError(() => new BrowserHistoryReadError()),
+      Effect.mapError((cause) => new BrowserHistoryReadError({ cause })),
     );
   }, Effect.provide(platformServices));
 

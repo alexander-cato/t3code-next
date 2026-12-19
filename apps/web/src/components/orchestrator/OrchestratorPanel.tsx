@@ -40,7 +40,12 @@ import { canBeOrchestratorAgent } from "../threadOrchestratorMenu.logic";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { CHAT_STATE_LABELS, ChatStateDot, OrchestratorChatCard } from "./OrchestratorChats";
+import {
+  CHAT_STATE_LABELS,
+  ChatStateDot,
+  openOrchestratorChatLink,
+  OrchestratorChatCard,
+} from "./OrchestratorChats";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 import {
@@ -452,6 +457,13 @@ function SettledAgents({
                 params={buildThreadRouteParams(
                   scopeThreadRef(threadRef.environmentId, agent.threadId),
                 )}
+                onClick={(event) =>
+                  openOrchestratorChatLink(
+                    event,
+                    threadRef,
+                    scopeThreadRef(threadRef.environmentId, agent.threadId),
+                  )
+                }
                 className="block truncate rounded-sm px-1 py-1.5 text-sm hover:bg-accent/50"
                 dir="auto"
               >
