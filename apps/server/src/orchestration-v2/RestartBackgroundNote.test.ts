@@ -55,6 +55,55 @@ const turnFor = (source: OrchestrationV2Run) => ({
   status: "completed" as const,
 });
 
+it("excludes only the stopped start's note chain up to the last completed turn", () => {
+  const earlier = run(1, claudeThread, { restartCancelledBackgroundWork: lost });
+  const own = [{ kind: "monitor" as const, label: "Current monitor" }];
+  const source = run(2, claudeThread, {
+    restartContinuationOfRunId: earlier.id,
+    restartCancelledBackgroundWork: own,
+  });
+  const cut = run(3, claudeThread, {
+    restartContinuationOfRunId: source.id,
+    status: "cancelled",
+  });
+  const next = run(4, claudeThread, { status: "running" });
+  const input = {
+    run: next,
+    runs: [earlier, source, cut, next],
+    attempts: [{ id: cut.activeAttemptId!, runId: cut.id, promptDelivery: "prepared" as const }],
+    providerTurns: [turnFor(source)],
+    // Compaction completed without delivering the earlier note.
+    compactionMessageIds: () => new Set([source.userMessageId]),
+  };
+  assert.deepEqual(pendingRestartCancelledBackgroundWork(input), [...lost, ...own]);
+  const stopped = { ...input, stoppedStarts: new Set([cut.id]) };
+  assert.deepEqual(pendingRestartCancelledBackgroundWork(stopped), lost);
+  assert.deepEqual(pendingRestartCancelledBackgroundWork({ ...stopped, providerTurns: [] }), []);
+  const uncertain = {
+    ...input,
+    attempts: [{ ...input.attempts[0]!, promptDelivery: "unconfirmed" as const }],
+  };
+  assert.deepEqual(pendingRestartCancelledBackgroundWork(uncertain), lost);
+  assert.deepEqual(
+    pendingRestartCancelledBackgroundWork({
+      ...uncertain,
+      attempts: [{ ...uncertain.attempts[0]!, runId: earlier.id }],
+    }),
+    [...lost, ...own],
+  );
+  for (const status of ["running", "interrupted", "cancelled", "failed"] as const) {
+    const published = {
+      ...uncertain,
+      providerTurns: [...input.providerTurns, { ...turnFor(cut), status }],
+    };
+    assert.deepEqual(pendingRestartCancelledBackgroundWork(published), [...lost, ...own]);
+    assert.deepEqual(
+      pendingRestartCancelledBackgroundWork({ ...published, stoppedStarts: stopped.stoppedStarts }),
+      lost,
+    );
+  }
+});
+
 it("keeps the note for the provider thread that lost the work across a provider switch", () => {
   const root = run(1, claudeThread, { restartCancelledBackgroundWork: lost });
   const onCodex = run(2, codexThread);

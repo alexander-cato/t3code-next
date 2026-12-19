@@ -132,6 +132,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const editing = useQueuedRunEdit(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
+
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
@@ -223,19 +224,24 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
 
   return (
     <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24} background={theme.sheet}>
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
-        <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
+      {(workflow?.isHeld || (workflow?.queueRetry && canOperate)) && queuedRuns.length > 0 ? (
+        <View
+          key={workflow.queueRetry?.cancelledStartAttemptId ?? "held"}
+          layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}
+        >
           <Text fontSize={14} color={theme.muted}>
-            {m(msg("Queue paused"))}
+            {workflow.queueRetry
+              ? m(msg("Retrying sends queued messages without restarting the cancelled turn."))
+              : m(msg("Queue paused"))}
           </Text>
           <Button
-            label={m(msg("Resume queue"))}
+            label={workflow.queueRetry ? m(msg("Retry queue")) : m(msg("Resume queue"))}
             disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={() => {
               if (operating.current || workspaceMissing) return;
               operating.current = true;
               setResuming(true);
-              void resumeQueue(target).then((result) => {
+              void resumeQueue(target, workflow.queueRetry).then((result) => {
                 operating.current = false;
                 setResuming(false);
                 if (result._tag === "Failure") {

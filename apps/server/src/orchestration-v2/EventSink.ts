@@ -1,12 +1,15 @@
 import {
   CommandId,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
+  latestProviderTurnForAttempt,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2StoredEvent,
   ProviderThreadId,
+  providerBindingChanged,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
@@ -41,6 +44,10 @@ import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import {
+  continuationStartRetryDelayMs,
+  restartContinuationBlocked,
+} from "./RestartBackgroundNote.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -99,6 +106,24 @@ type EffectCancellation = Omit<
   "threadId"
 >;
 
+export interface AgentReportCommit {
+  readonly sources: ReadonlyMap<ThreadId, number>;
+  /** A reservation can appear without changing the source's event sequence. */
+  readonly restartSources?: ReadonlyMap<ThreadId, RunId>;
+  /** Null guards an assigned legacy row that predates assignment IDs. */
+  readonly assignments?: ReadonlyMap<ThreadId, string | null>;
+  /** Persist the whole batch's markers and charges in the lead message transaction. */
+  readonly record: Effect.Effect<void>;
+}
+
+export interface StartClaim {
+  readonly effectId: string;
+  readonly attemptCount: number;
+  readonly claimGeneration: number;
+  readonly reclaimDelivery?: "prepared" | "sending";
+  readonly workerId: string | null;
+}
+
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
@@ -151,8 +176,20 @@ export interface EventSinkV2Shape {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+    readonly wakeReleasedWork?: boolean;
+    readonly releaseCleanup?: RunId;
+    readonly extendProviderLoss?: RunId;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly verifyingAttempt?: OrchestrationV2RunAttempt;
+    readonly consumerLoss?: {
+      readonly ownsGeneration: () => boolean;
+      readonly turnId: string;
+      readonly sessionId: string;
+      readonly providerThread: OrchestrationV2ProviderThread;
+    };
+    readonly startClaim?: StartClaim;
+    readonly queueRetryEventId?: OrchestrationV2DomainEvent["id"];
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -171,6 +208,7 @@ export interface EventSinkV2Shape {
     readonly keepStoredContextUsage?: boolean;
   }) => Effect.Effect<
     {
+      readonly superseded?: boolean;
       readonly committed: boolean;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
     },
@@ -230,6 +268,8 @@ export interface EventSinkV2Shape {
     readonly threadId: ThreadId;
     readonly commandType: string;
     readonly expectedThreadSequence?: number;
+    readonly recoveredMonitorRunId?: RunId;
+    readonly report?: AgentReportCommit;
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -374,6 +414,7 @@ const layerBase: Layer.Layer<
       runOutcomes
         .record(outcomes)
         .pipe(
+          Effect.andThen(events.some(failedStart) ? effectOutbox.notifyAvailable() : Effect.void),
           Effect.andThen(eventStore.publishCommitted(events)),
           Effect.andThen(publishLiveEvents(events)),
         );
@@ -560,6 +601,30 @@ const layerBase: Layer.Layer<
       keepStoredContextUsage = false,
       preserveImportedHistoryPositions = false,
     ) => {
+      const providers = new Map<ProviderThreadId, OrchestrationV2ProviderThread>();
+      const bindingEvent = Effect.fnUntraced(function* (
+        event: Extract<OrchestrationV2DomainEvent, { type: "provider-thread.updated" }>,
+      ) {
+        const next = event.payload;
+        const previous = providers.get(next.id);
+        providers.set(next.id, next);
+        if (event.cleanup || next.appThreadId === null) return event;
+        // Bounded clients may never have seen this root. Capture the transition
+        // under the writer, including updates earlier in this same event batch.
+        const prior =
+          previous ??
+          (yield* sql<
+            Pick<
+              OrchestrationV2ProviderThread,
+              "status" | "firstRunOrdinal" | "lastRunOrdinal" | "providerSessionId"
+            >
+          >`
+          SELECT status, first_run_ordinal AS firstRunOrdinal, last_run_ordinal AS lastRunOrdinal,
+                 provider_session_id AS providerSessionId
+          FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id = ${next.id}
+        `)[0];
+        return { ...event, bindingChanged: providerBindingChanged(next, prior) };
+      });
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -575,6 +640,7 @@ const layerBase: Layer.Layer<
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
             );
+            if (event.type === "provider-thread.updated") return yield* bindingEvent(event);
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
               event.payload,
@@ -588,10 +654,59 @@ const layerBase: Layer.Layer<
       );
     };
 
+    const failedStart = (stored: OrchestrationV2StoredEvent) => {
+      const event = stored.event;
+      return event.type === "run.updated" &&
+        event.payload.status === "failed" &&
+        event.payload.restartContinuationOfRunId !== undefined &&
+        event.payload.completedAt !== null
+        ? event.payload
+        : undefined;
+    };
+
+    // Never expose a failed restart to waiters, retention or the lead before
+    // its bounded pre-prompt retry is durable in the same transaction.
+    const retryMissedStart = Effect.fnUntraced(function* (stored: OrchestrationV2StoredEvent) {
+      const run = failedStart(stored);
+      if (!run || run.completedAt === null) return;
+      const { threadId, id } = run;
+      const projection = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "providerTurns", "turnItems"],
+        {
+          turnItemTypes: ["error"],
+          turnItemRunIds: [id],
+        },
+      );
+      const delay = continuationStartRetryDelayMs(run, projection);
+      if (delay === undefined || (yield* projectionStore.hasRunInterruptRequest(threadId, id)))
+        return;
+      const processLossCount = yield* EffectOutbox.previousProcessLossCount(
+        effectOutbox,
+        run.restartContinuationOfRunId,
+      ).pipe(Effect.retry({ times: 2 }));
+      yield* effectOutbox.enqueue([
+        {
+          id: `effect:restart-continuation:${id}`,
+          commandId: CommandId.make(`command:restart-continuation-retry:${id}`),
+          threadId,
+          request: { type: "provider-runtime.continue", sourceRunId: id, processLossCount },
+          availableAt: DateTime.add(run.completedAt, { milliseconds: delay }),
+        },
+      ]);
+    });
+
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        const failures = [];
+        for (const stored of storedEvents) {
+          const run = failedStart(stored);
+          if (run && (yield* projectionStore.getRun(run.threadId, run.id))?.status !== "failed")
+            failures.push(stored);
+        }
         yield* projectionStore.applyStoredEvents(storedEvents);
+        for (const failure of failures) yield* retryMissedStart(failure);
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
@@ -716,6 +831,34 @@ const layerBase: Layer.Layer<
       return result === undefined ? [] : [result];
     }, Effect.uninterruptible);
 
+    // A queued terminal and the runtime's loss note may commit in either
+    // order. The later writer owns the wake. A failed root owns its own retry.
+    const wakeReleasedWork = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      runId: RunId,
+      releaseCleanup = false,
+    ) {
+      const ready = yield* sql`
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} AND run_id = ${runId} AND status IN ('completed', 'waiting')
+      `;
+      if (ready.length === 0) return 0;
+      yield* effectOutbox.enqueue([
+        {
+          id: `effect:restart-continuation:${runId}`,
+          commandId: CommandId.make(`command:provider-exit-continuation:${runId}`),
+          ...(releaseCleanup ? { releaseCleanup: true } : {}),
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: runId,
+            cause: "provider_exit",
+          },
+        },
+      ]);
+      return 1;
+    });
+
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<
@@ -792,9 +935,9 @@ const layerBase: Layer.Layer<
             input.events.length === 1 &&
             (yield* projectionStore.isNodeStored(event.payload))
           )
-            return { committed: [], outcomes: [] };
+            return { committed: [], outcomes: [], wakes: 0 };
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
+            return { committed: [], outcomes: [], wakes: 0 };
           }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
@@ -812,7 +955,7 @@ const layerBase: Layer.Layer<
                 ) = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
-            if (owners.length > 0) return { committed: [], outcomes: [] };
+            if (owners.length > 0) return { committed: [], outcomes: [], wakes: 0 };
           }
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -833,14 +976,56 @@ const layerBase: Layer.Layer<
           });
           const outcomes = yield* applyStoredEvents(committed);
           yield* effectOutbox.enqueue(input.effects);
-          return { committed, outcomes };
+          let wakes = 0;
+          if (input.wakeReleasedWork) {
+            for (const event of events) {
+              if (event.type === "run.background-work-cancelled")
+                wakes += yield* wakeReleasedWork(
+                  event.threadId,
+                  event.payload.runId,
+                  input.releaseCleanup === event.payload.runId,
+                );
+            }
+          }
+          if (input.extendProviderLoss !== undefined) {
+            // Only the note changes. Never reset availability, policy waits or the claim budget.
+            const runId = input.extendProviderLoss;
+            yield* sql`
+              UPDATE orchestration_v2_effect_outbox AS e
+              SET payload_json = json_set(payload_json, '$.monitorSource.note', json((
+                SELECT json_extract(r.payload_json, '$.restartCancelledBackgroundWork')
+                FROM orchestration_v2_projection_runs r
+                WHERE r.thread_id = e.thread_id AND r.run_id = ${runId}
+              )))
+              WHERE effect_id = ${`effect:restart-continuation:${runId}`} AND status = 'pending'
+                AND attempt_count = 0 AND thread_id = ${events[0]?.threadId ?? ""}
+                AND json_extract(payload_json, '$.sourceRunId') = ${runId}
+                AND json_extract(payload_json, '$.cause') = 'provider_exit'
+                AND json_type(payload_json, '$.monitorSource') = 'object'
+            `;
+          }
+          if (input.releaseCleanup !== undefined && !input.wakeReleasedWork) {
+            const id = `effect:restart-continuation:${input.releaseCleanup}`;
+            const now = DateTime.formatIso(yield* DateTime.now);
+            const discarded = yield* sql`
+              UPDATE orchestration_v2_effect_outbox SET status='cancelled',completed_at=${now},updated_at=${now},
+                last_error='The original background work is no longer pending.'
+              WHERE effect_id=${id} AND status='pending' AND json_type(payload_json,'$.cleanup')='object'
+              RETURNING effect_id
+            `;
+            if (discarded.length) return { committed, outcomes, wakes, discarded: id };
+          }
+          return { committed, outcomes, wakes };
         }).pipe(Effect.withTracerEnabled(false)),
-        ({ committed, outcomes }) =>
+        (result) =>
           Effect.gen(function* () {
-            if (input.effects.length > 0) {
+            const { committed, outcomes, wakes } = result;
+            if ("discarded" in result && typeof result.discarded === "string")
+              yield* effectOutbox.signalCancellations([result.discarded]);
+            if (input.effects.length + wakes > 0) {
               yield* effectOutbox.notifyAvailable(
-                EffectOutbox.lanesForEffects(input.effects),
-                input.effects.length,
+                wakes ? undefined : EffectOutbox.lanesForEffects(input.effects),
+                input.effects.length + wakes,
               );
             }
             yield* publishStoredEvents(committed, outcomes);
@@ -869,9 +1054,11 @@ const layerBase: Layer.Layer<
             const rows = yield* sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
+              readonly lost_work: number;
             }>`
             SELECT
               status,
+              json_array_length(payload_json, '$.restartCancelledBackgroundWork') AS lost_work,
               json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
             FROM orchestration_v2_projection_runs
             WHERE run_id = ${input.runId}
@@ -886,8 +1073,224 @@ const layerBase: Layer.Layer<
             ) {
               return {
                 committed: false as const,
+                ...(input.consumerLoss && { superseded: current !== undefined }),
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
               };
+            }
+            // History was read outside this transaction. Do not publish its
+            // verdict over a newer source attempt or a late native result.
+            const verifying = input.verifyingAttempt;
+            if (verifying) {
+              const state = yield* projectionStore.getThreadRecords(
+                input.threadId,
+                ["runs", "attempts", "providerTurns"],
+                {
+                  runIds: [verifying.runId],
+                  attemptIds: [verifying.id],
+                  providerTurnAttemptIds: [verifying.id],
+                },
+              );
+              const owner = state.runs.find((run) => run.id === verifying.runId);
+              const prior = state.attempts.find((attempt) => attempt.id === verifying.id);
+              if (
+                owner?.activeAttemptId !== verifying.id ||
+                owner.status !== "cancelled" ||
+                prior?.runId !== owner.id ||
+                prior.status !== "cancelled" ||
+                prior.promptDelivery !== "sending" ||
+                prior.providerTurnId !== null ||
+                prior.providerThreadId !== verifying.providerThreadId ||
+                prior.nativeThreadId !== verifying.nativeThreadId ||
+                prior.restartPromptDigest !== verifying.restartPromptDigest ||
+                state.providerTurns.length
+              )
+                return {
+                  committed: false as const,
+                  superseded: true as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+            }
+            const loss = input.consumerLoss;
+            if (loss) {
+              const binding = loss.providerThread;
+              const { runs, attempts, providerThreads, providerTurns } =
+                yield* projectionStore.getThreadRecords(
+                  input.threadId,
+                  ["runs", "attempts", "providerThreads", "providerTurns"],
+                  {
+                    runIds: [input.runId],
+                    attemptIds: [input.activeAttemptId],
+                    providerThreadIds: [binding.id],
+                    providerTurnAttemptIds: [input.activeAttemptId],
+                  },
+                );
+              const owner = runs.find((run) => run.id === input.runId);
+              const attempt = attempts.find((row) => row.id === input.activeAttemptId);
+              const physical = providerThreads.find((row) => row.id === binding.id);
+              const turn = latestProviderTurnForAttempt(providerTurns, input.activeAttemptId);
+              const stopped = yield* projectionStore.hasRunInterruptRequest(
+                input.threadId,
+                input.runId,
+              );
+              const superseded =
+                stopped ||
+                (owner &&
+                  (owner.providerThreadId !== binding.id ||
+                    owner.providerInstanceId !== binding.providerInstanceId)) ||
+                (attempt &&
+                  (attempt.status !== "running" ||
+                    attempt.runId !== input.runId ||
+                    attempt.providerThreadId !== binding.id ||
+                    attempt.providerInstanceId !== binding.providerInstanceId ||
+                    (attempt.launchProviderSessionId !== undefined &&
+                      attempt.launchProviderSessionId !== loss.sessionId))) ||
+                (physical &&
+                  (physical.providerSessionId !== loss.sessionId ||
+                    physical.appThreadId !== input.threadId ||
+                    physical.providerInstanceId !== binding.providerInstanceId ||
+                    physical.driver !== binding.driver ||
+                    physical.status === "closed" ||
+                    physical.status === "archived" ||
+                    physical.nativeThreadRef?.driver !== binding.nativeThreadRef?.driver ||
+                    physical.nativeThreadRef?.strength !== binding.nativeThreadRef?.strength ||
+                    physical.nativeThreadRef?.nativeId !== binding.nativeThreadRef?.nativeId ||
+                    (attempt?.nativeThreadId !== undefined &&
+                      attempt.nativeThreadId !== physical.nativeThreadRef?.nativeId))) ||
+                (turn &&
+                  (turn.id !== loss.turnId ||
+                    turn.providerThreadId !== binding.id ||
+                    turn.status !== "running" ||
+                    turn.promptDropped === true));
+              if (superseded || !loss.ownsGeneration() || !owner || !attempt || !physical || !turn)
+                return {
+                  committed: false as const,
+                  superseded: !!superseded,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              if (attempt.lostProviderSessionId === loss.sessionId)
+                return {
+                  committed: true as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                  outcomes: [],
+                  cancelledEffectIds: [],
+                  wakes: 0,
+                };
+            }
+            // The start may lose ownership between its last check and this writer.
+            const claim = input.startClaim;
+            if (claim) {
+              const row = Option.getOrUndefined(yield* effectOutbox.get(claim.effectId));
+              if (
+                !row ||
+                row.threadId !== input.threadId ||
+                row.attemptCount !== claim.attemptCount ||
+                row.request.type !== "provider-turn.start" ||
+                (row.request.claimGeneration ?? 0) !== claim.claimGeneration ||
+                row.request.runId !== input.runId ||
+                row.request.recoveryAttemptId !== input.activeAttemptId ||
+                row.request.retiredForRecovery ||
+                (claim.workerId === null
+                  ? row.status !== "cancelled" ||
+                    (yield* projectionStore.hasRunInterruptRequest(input.threadId, input.runId))
+                  : row.status !== "running" || row.leaseOwner !== claim.workerId)
+              )
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+            }
+            // Settling a cancelled start can release queued work. A decision
+            // may have arrived after the repair was claimed.
+            let events = input.events;
+            if (claim?.workerId === null) {
+              const state = yield* projectionStore.getThreadRecords(
+                input.threadId,
+                ["runs", "attempts", "providerTurns", "runtimeRequests", "turnItems"],
+                {
+                  runIds: [input.runId],
+                  attemptIds: [input.activeAttemptId],
+                  providerTurnAttemptIds: [input.activeAttemptId],
+                  runtimeRequestStatuses: ["pending", "expired", "cancelled"],
+                  turnItemRunIds: [input.runId],
+                  turnItemTypes: ["secret_request"],
+                },
+              );
+              const run = state.runs.find((candidate) => candidate.id === input.runId);
+              if (
+                !run ||
+                !EffectOutbox.matchesUnsettledAttempt(run, state.attempts[0]) ||
+                state.providerTurns.length > 0 ||
+                (input.queueRetryEventId === undefined &&
+                  (state.thread.handoff?.state === "departing" ||
+                    state.thread.handoff?.state === "departed" ||
+                    restartContinuationBlocked(state, run, yield* DateTime.now, false) ||
+                    (yield* projectionStore.getHeldQueuedRuns(input.threadId)).length > 0))
+              ) {
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              }
+              const start = yield* EffectOutbox.readCancelledRecoveryStart(sql, run);
+              if (
+                !start ||
+                start.startEffectId !== claim.effectId ||
+                start.startGeneration !== claim.claimGeneration ||
+                start.startAttemptCount !== claim.attemptCount
+              )
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              // Only advertise the verified cancellation. A pending decision still
+              // blocks settlement, even if it arrives after the button was shown.
+              if (input.queueRetryEventId !== undefined) {
+                if (
+                  !run.restartContinuationOfRunId ||
+                  run.cancelledStartAttemptId === input.activeAttemptId
+                )
+                  return {
+                    committed: false as const,
+                    storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                  };
+                events = [
+                  {
+                    type: "run.updated",
+                    id: input.queueRetryEventId,
+                    threadId: run.threadId,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: yield* DateTime.now,
+                    payload: { ...run, cancelledStartAttemptId: input.activeAttemptId },
+                  },
+                ];
+              }
+            }
+            if (claim?.reclaimDelivery) {
+              const state = yield* projectionStore.getThreadRecords(
+                input.threadId,
+                ["attempts", "providerTurns"],
+                {
+                  attemptIds: [input.activeAttemptId],
+                  providerTurnAttemptIds: [input.activeAttemptId],
+                },
+              );
+              if (
+                !state.attempts.some(
+                  (attempt) =>
+                    attempt.id === input.activeAttemptId &&
+                    attempt.runId === input.runId &&
+                    attempt.status === "running" &&
+                    attempt.providerTurnId === null &&
+                    attempt.promptDelivery === claim.reclaimDelivery,
+                ) ||
+                state.providerTurns.length ||
+                (yield* projectionStore.hasRunInterruptRequest(input.threadId, input.runId))
+              )
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
             }
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;
@@ -910,8 +1313,8 @@ const layerBase: Layer.Layer<
 
             const normalized = yield* normalizeEvents(
               input.guardPendingRequestCancellations === true
-                ? yield* guardRequestCancellations(input.events)
-                : input.events,
+                ? yield* guardRequestCancellations(events)
+                : events,
               undefined,
               input.keepStoredContextUsage,
             );
@@ -925,7 +1328,9 @@ const layerBase: Layer.Layer<
               input.cancelUnsettledEffects,
             );
             yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, outcomes, cancelledEffectIds };
+            const wakes =
+              current.lost_work > 0 ? yield* wakeReleasedWork(input.threadId, input.runId) : 0;
+            return { committed: true as const, storedEvents, outcomes, cancelledEffectIds, wakes };
           }),
           (result) =>
             Effect.gen(function* () {
@@ -933,12 +1338,12 @@ const layerBase: Layer.Layer<
               if (result.cancelledEffectIds.length > 0) {
                 yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               }
-              if (input.effects !== undefined && input.effects.length > 0) {
+              const count = (input.effects?.length ?? 0) + result.wakes;
+              if (count > 0)
                 yield* effectOutbox.notifyAvailable(
-                  EffectOutbox.lanesForEffects(input.effects),
-                  input.effects.length,
+                  result.wakes ? undefined : EffectOutbox.lanesForEffects(input.effects ?? []),
+                  count,
                 );
-              }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
         );
@@ -1147,6 +1552,45 @@ const layerBase: Layer.Layer<
             });
           }
 
+          // Worker reports race with a Stop or a restart in another thread.
+          for (const [threadId, sequence] of input.report?.sources ?? []) {
+            if ((yield* eventStore.latestSequence({ threadId })) !== sequence) {
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "The reported thread changed before the command committed.",
+              });
+            }
+          }
+
+          for (const [threadId, assignmentId] of input.report?.assignments ?? []) {
+            const current = yield* sql`
+              SELECT 1 FROM orchestrator_agents
+              WHERE thread_id = ${threadId} AND orchestrator_thread_id = ${input.threadId}
+                AND task IS NOT NULL AND json_extract(task, '$.assignmentId') IS ${assignmentId}
+            `;
+            if (!current.length)
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "The assignment changed before the report committed.",
+              });
+          }
+
+          for (const [threadId, runId] of input.report?.restartSources ?? []) {
+            const held = yield* sql`
+              SELECT 1 FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${threadId} AND effect_id = ${`effect:restart-continuation:${runId}`}
+                AND effect_type = 'provider-runtime.continue' AND status IN ('pending', 'running')
+            `;
+            if (held.length)
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "A restart continuation owns this report source.",
+              });
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1203,9 +1647,35 @@ const layerBase: Layer.Layer<
           const outcomes = yield* applyStoredEvents(storedEvents);
           const cancelledEffectIds = yield* cancelUnsettledEffects(
             input.threadId,
-            input.cancelUnsettledEffects,
+            input.cancelUnsettledEffects && {
+              ...input.cancelUnsettledEffects,
+              retireStarts: input.commandType === "provider-runtime.reconcile",
+            },
           );
           yield* effectOutbox.enqueue(input.effects);
+          // Only the reconciliation that actually cut a waiting run can certify
+          // its cancellation, including a live wake still awaiting delivery.
+          const recovered = input.recoveredMonitorRunId;
+          if (
+            recovered &&
+            input.commandType === "provider-runtime.reconcile" &&
+            normalized.some(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === recovered &&
+                event.payload.status === "cancelled",
+            )
+          ) {
+            yield* sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET payload_json = json_set(payload_json, '$.monitorSource.recoveryCancelledAt',
+                ${DateTime.toEpochMillis(input.acceptedAt)})
+              WHERE thread_id = ${input.threadId} AND effect_id = ${`effect:restart-continuation:${recovered}`}
+                AND status IN ('pending','running') AND effect_type = 'provider-runtime.continue'
+                AND json_extract(payload_json, '$.sourceRunId') = ${recovered}
+                AND json_extract(payload_json, '$.monitorSource.waiting') = 1
+            `;
+          }
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1216,6 +1686,7 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          if (input.report) yield* input.report.record;
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>

@@ -1,4 +1,5 @@
 import {
+  hasBlockingRestartRequest,
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
   type MessageId,
@@ -9,6 +10,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -21,7 +23,7 @@ import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
-type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
+type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId" | "promptDelivery">;
 
 const MAX_LABEL_LENGTH = 160;
 
@@ -41,6 +43,62 @@ function labelWithId(name: unknown, fallback: string, suffix: string): string {
   const budget = MAX_LABEL_LENGTH - suffix.length;
   if (budget < 2) return compactLabel(`${fallback}${suffix}`) ?? fallback;
   return `${compactLabel(name, budget) ?? compactLabel(fallback, budget)}${suffix}`;
+}
+
+// A Codex spawn task carries the call ID too. Only the physical child identifies its session.
+export function nativeChildResumeId(
+  item: OrchestrationV2TurnItem,
+  physical: OrchestrationV2ProviderThread | undefined,
+  awaitingId: OrchestrationV2Run["providerThreadId"] | undefined,
+  tasks: ReadonlyArray<OrchestrationV2Subagent> | undefined,
+) {
+  const child =
+    item.type === "subagent" ? tasks?.find((task) => task.id === item.subagentId) : undefined;
+  if (
+    item.type !== "subagent" ||
+    item.origin !== "provider_native" ||
+    !physical ||
+    physical.id === awaitingId ||
+    physical.id !== item.providerThreadId ||
+    physical.driver !== item.driver ||
+    physical.providerInstanceId !== item.providerInstanceId ||
+    (item.childThreadId != null && physical.appThreadId !== item.childThreadId) ||
+    physical.nativeThreadRef?.strength !== "strong" ||
+    physical.nativeThreadRef.driver !== physical.driver ||
+    ((item.driver === "codex" || item.nativeItemRef?.driver === "codex") &&
+      (awaitingId == null ||
+        !child ||
+        child.origin !== "provider_native" ||
+        child.runId !== item.runId ||
+        child.threadId !== item.threadId ||
+        child.providerThreadId !== item.providerThreadId ||
+        child.childThreadId !== item.childThreadId ||
+        child.driver !== item.driver ||
+        child.providerInstanceId !== item.providerInstanceId ||
+        child.nativeTaskRef?.strength !== "strong" ||
+        child.nativeTaskRef.driver !== item.driver ||
+        child.nativeTaskRef.nativeId !== item.nativeItemRef?.nativeId ||
+        item.nativeItemRef?.driver !== item.driver ||
+        item.nativeItemRef.strength !== "strong" ||
+        !physical.nativeThreadRef.nativeId ||
+        physical.nativeThreadRef.nativeId.includes(":") ||
+        (item.nativeItemRef.nativeId !== physical.nativeThreadRef.nativeId &&
+          !item.nativeItemRef.nativeId?.endsWith(`:${physical.nativeThreadRef.nativeId}`))))
+  )
+    return undefined;
+  return physical.nativeThreadRef.nativeId || undefined;
+}
+
+export function verifiedLossWork(item: OrchestrationV2TurnItem, resumeId: string | undefined) {
+  // A spawn call can include a composite reference. Never use it as a native address.
+  return cancelledTurnItemWork(
+    resumeId === undefined &&
+      item.type === "subagent" &&
+      (item.driver === "codex" || item.nativeItemRef?.driver === "codex")
+      ? { ...item, nativeItemRef: null }
+      : item,
+    resumeId,
+  );
 }
 
 /** resumeId overrides the item id for native resume, such as Codex's child provider-thread id. */
@@ -487,6 +545,70 @@ export function delegatedTaskResultRun(
   return executing ?? awaited.find((run) => run.status === "queued") ?? awaited[0] ?? taskRuns[0];
 }
 
+export function matchesRestartPromptBinding(
+  thread: OrchestrationV2ProviderThread | undefined,
+  attempt: OrchestrationV2RunAttempt,
+  threadId: OrchestrationV2Run["threadId"],
+): boolean {
+  return (
+    !!attempt.nativeThreadId &&
+    thread !== undefined &&
+    thread.id === attempt.providerThreadId &&
+    thread.appThreadId === threadId &&
+    thread.ownerNodeId === null &&
+    thread.status !== "closed" &&
+    thread.status !== "archived" &&
+    thread.providerInstanceId === attempt.providerInstanceId &&
+    thread.driver === "codex" &&
+    thread.nativeThreadRef?.driver === thread.driver &&
+    thread.nativeThreadRef.strength === "strong" &&
+    thread.nativeThreadRef.nativeId === attempt.nativeThreadId
+  );
+}
+
+/** Plain upgrade reservations can predate the continuation's first provider offer. */
+export function restartDeliveryAllowsWake(
+  source: OrchestrationV2Run,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "attempts" | "providerTurns" | "providerThreads"
+  >,
+  fromPreparation: boolean,
+): boolean {
+  if (source.restartContinuationOfRunId === undefined) return true;
+  const attempt = projection.attempts.find(
+    (item) => item.id === source.activeAttemptId && item.runId === source.id,
+  );
+  if (attempt?.promptDelivery === "unconfirmed") return false;
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+  // Codex can acknowledge the RPC before the turn reaches the projection. Only
+  // admit verification here. The new start still needs the exact interrupted
+  // native message, including the attempt-specific client ID and input digest.
+  if (!turn && attempt?.promptDelivery === "sending") {
+    const binding = projection.providerThreads.find((row) => row.id === source.providerThreadId);
+    return (
+      source.status === "cancelled" &&
+      attempt.status === "cancelled" &&
+      attempt.providerTurnId === null &&
+      attempt.rootNodeId === source.rootNodeId &&
+      attempt.providerThreadId === source.providerThreadId &&
+      attempt.providerInstanceId === source.providerInstanceId &&
+      !!attempt.restartPromptDigest &&
+      matchesRestartPromptBinding(binding, attempt, source.threadId)
+    );
+  }
+  if (!fromPreparation || source.restartCancelledBackgroundWork?.length) return true;
+  return (
+    attempt !== undefined &&
+    source.status === "cancelled" &&
+    attempt.providerThreadId === source.providerThreadId &&
+    attempt.providerInstanceId === source.providerInstanceId &&
+    turn?.status === "cancelled" &&
+    turn.providerThreadId === source.providerThreadId &&
+    isDeliveredProviderTurn(turn)
+  );
+}
+
 /** The provider never accepted this continuation's prompt, so starting it again repeats nothing. */
 export function continuationFailedBeforePrompt(
   run: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartContinuationOfRunId">,
@@ -526,7 +648,9 @@ export function continuationStartRetryDelayMs(
   let failedStarts = 0;
   for (
     let current: OrchestrationV2Run | undefined = run;
-    current !== undefined && continuationFailedBeforePrompt(current, projection.providerTurns);
+    failedStarts <= CONTINUATION_START_RETRY_DELAYS_MS.length &&
+    current !== undefined &&
+    continuationFailedBeforePrompt(current, projection.providerTurns);
     current = projection.runs.find(
       (candidate) => candidate.id === current?.restartContinuationOfRunId,
     )
@@ -631,10 +755,67 @@ export function latestRestartContinuation(
   return current;
 }
 
+export function restartContinuationBlockReason(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runtimeRequests" | "providerTurns" | "turnItems"
+  >,
+  source: OrchestrationV2Run,
+  now: DateTime.Utc,
+  settled: boolean,
+) {
+  const { thread } = projection;
+  if (thread.archivedAt !== null) return "archived";
+  if (thread.deletedAt !== null) return "deleted";
+  if (thread.settledOverride === "settled") return "settled";
+  if (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
+    return "snoozed";
+  const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+  if (
+    !settled &&
+    turn !== undefined &&
+    (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
+  )
+    return "provider-turn-ended";
+  const waitingRequest = hasBlockingRestartRequest(
+    projection.runtimeRequests,
+    source.rootNodeId,
+    turn?.id,
+  );
+  if (waitingRequest) return "runtime-request";
+  const waitingSecret = projection.turnItems.some(
+    (item) =>
+      item.type === "secret_request" &&
+      item.runId === source.id &&
+      (item.secretStatus === "pending" ||
+        (item.secretStatus === "cancelled" &&
+          item.completedAt !== null &&
+          source.completedAt !== null &&
+          DateTime.Equivalence(item.completedAt, source.completedAt))),
+  );
+  if (waitingSecret) return "secret-request";
+}
+
+export function restartContinuationBlocked(
+  ...args: Parameters<typeof restartContinuationBlockReason>
+) {
+  return restartContinuationBlockReason(...args) !== undefined;
+}
+
 export function isRestartContinuationSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
-  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+  providerTurns: ReadonlyArray<
+    Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "ordinal" | "status">
+  >,
+  providerExit = false,
 ): boolean {
+  // Only an adapter exit cancels the accepted turn while preserving a failed run
+  // and its diagnostic. A provider's own terminal failure must never restart it.
+  if (source.status === "failed")
+    return (
+      providerExit &&
+      latestProviderTurnForAttempt(providerTurns, source.activeAttemptId)?.status === "cancelled"
+    );
   return isRestartNoteSource(source, providerTurns)
     ? (source.restartCancelledBackgroundWork ?? []).some(isAwaitedWork)
     : source.status === "cancelled";
@@ -675,10 +856,11 @@ export function restartContinuationNote(
 function continuationNote(
   source: OrchestrationV2Run,
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
+  visited = new Set<string>(),
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
   let current = source;
   const work = [current.restartCancelledBackgroundWork ?? []];
-  const visited = new Set([current.id]);
+  visited.add(current.id);
   while (
     current.restartContinuationOfRunId !== undefined &&
     !completedRuns.has(current.id) &&
@@ -723,6 +905,7 @@ function isNoteContinuation(
 export function pendingRestartCancelledBackgroundWork(input: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly providerTurns: ReadonlyArray<ProviderTurnState>;
+  readonly stoppedStarts?: ReadonlySet<string>;
   /** Called only when an earlier run on the provider thread carries restart-note work. */
   readonly compactionMessageIds: () => ReadonlySet<string>;
   readonly run: Pick<
@@ -748,6 +931,31 @@ export function pendingRestartCancelledBackgroundWork(input: {
   );
   // Threads whose server never restarted carry no notes; skip every other lookup for them.
   if (sources.length === 0) return [];
+  // A cancelled automatic start must not put its instructions back into
+  // the next user prompt. Exclude only the chain that start would have carried.
+  const cancelled = new Set<string>();
+  let lookup: ContinuationLookup | undefined;
+  const turns = new Set(input.providerTurns.map((turn) => turn.runAttemptId));
+  const uncertain = new Map(
+    input.attempts
+      .filter((attempt) => attempt.promptDelivery === "unconfirmed")
+      .map((attempt) => [attempt.id, attempt.runId]),
+  );
+  for (const candidate of sameThread) {
+    if (!candidate.restartContinuationOfRunId || !runRanAfter(input.run, candidate)) continue;
+    // A recorded Stop still owns the carried note after a turn appears.
+    // Delivery uncertainty alone is evidence only for an unpublished start.
+    const unpublished =
+      candidate.status === "cancelled" &&
+      candidate.activeAttemptId !== null &&
+      !turns.has(candidate.activeAttemptId) &&
+      uncertain.get(candidate.activeAttemptId) === candidate.id;
+    if (!input.stoppedStarts?.has(candidate.id) && !unpublished) continue;
+    lookup ??= continuationLookup(sameThread, input.providerTurns, input.attempts);
+    const predecessor = lookup.runsById.get(candidate.restartContinuationOfRunId);
+    if (predecessor && !cancelled.has(predecessor.id))
+      continuationNote(predecessor, lookup, cancelled);
+  }
   const compactionMessageIds = input.compactionMessageIds();
   const isCompaction = (run: typeof input.run) => compactionMessageIds.has(run.userMessageId);
   if (isCompaction(input.run)) return [];
@@ -767,7 +975,6 @@ export function pendingRestartCancelledBackgroundWork(input: {
   const deliveredRunIds = new Set<string>();
   for (const attempt of input.attempts)
     if (deliveredAttemptIds.has(attempt.id)) deliveredRunIds.add(attempt.runId);
-  let lookup: ContinuationLookup | undefined;
   // runRanAfter is a total order, so a source precedes some prompted run iff it precedes the latest one.
   let latestPrompted: OrchestrationV2Run | undefined;
   for (const candidate of sameThread) {
@@ -787,7 +994,11 @@ export function pendingRestartCancelledBackgroundWork(input: {
       latestPrompted = candidate;
   }
   return sources
-    .filter((source) => latestPrompted === undefined || !runRanAfter(latestPrompted, source))
+    .filter(
+      (source) =>
+        !cancelled.has(source.id) &&
+        (latestPrompted === undefined || !runRanAfter(latestPrompted, source)),
+    )
     .reduce<ReadonlyArray<Work>>(
       (work, source) =>
         mergeRestartCancelledBackgroundWork(work, source.restartCancelledBackgroundWork ?? []),

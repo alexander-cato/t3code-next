@@ -6,6 +6,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -21,7 +22,12 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import {
+  queuedRecoveryFixture,
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+} from "./orchestrationV2TestFixtures.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
@@ -703,19 +709,23 @@ describe("derived thread state through a streamed message", () => {
     checkpoints: [checkpoint(1)],
   };
 
-  function setup() {
+  function setup(snapshot = initial) {
     const stateAtom = Atom.make(
-      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(snapshot) }),
     );
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
     const queue = details.queueWorkflowAtom(ref);
+    const stalled = details.stalledQueueRunIdAtom(ref);
     const checkpoints = details.checkpointSummariesAtom(ref);
     const registry = AtomRegistry.make();
     registry.mount(queue);
+    registry.mount(stalled);
     registry.mount(checkpoints);
-    let projection = initial;
+    let projection = snapshot;
     return {
+      projection: () => projection,
       queue: () => registry.get(queue),
+      stalled: () => registry.get(stalled),
       checkpoints: () => registry.get(checkpoints),
       apply: (event: Parameters<typeof applyOrchestrationV2ProjectionEvent>[1]) => {
         projection = applyOrchestrationV2ProjectionEvent(projection, event)!;
@@ -735,6 +745,176 @@ describe("derived thread state through a streamed message", () => {
     occurredAt: later,
     payload: message,
   });
+
+  it("offers queue-only retry for a cancelled start and follows late decisions and Stop", () => {
+    using thread = setup();
+    const attempt = RunAttemptId.make("cancelled-start");
+    const active = {
+      ...queuedRun,
+      id: runId,
+      ordinal: 1,
+      userMessageId: MessageId.make("first"),
+      status: "running",
+      activeAttemptId: attempt,
+      restartContinuationOfRunId: RunId.make("source"),
+    } as const;
+    const event = { threadId: v2ThreadId, runId, occurredAt: later };
+    thread.apply({ ...event, id: EventId.make("start"), type: "run.created", payload: active });
+    expect(thread.queue()?.queueRetry).toBeUndefined();
+    expect(thread.stalled()).toBeNull();
+    const cancelled = { ...active, cancelledStartAttemptId: attempt };
+    thread.apply({ ...event, id: EventId.make("stall"), type: "run.updated", payload: cancelled });
+    const retry = { threadId: v2ThreadId, cancelledStartAttemptId: attempt };
+    expect(thread.queue()?.queueRetry).toEqual(retry);
+    expect(thread.queue()?.isHeld).toBe(false);
+    expect(thread.stalled()).toBe(runId);
+    const request = {
+      id: RuntimeRequestId.make("approval"),
+      nodeId: NodeId.make("other"),
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "command",
+      responseCapability: { type: "not_resumable", reason: "test" },
+      createdAt: v2Now,
+    } as const;
+    for (const status of ["pending", "resolved"] as const) {
+      thread.apply({
+        ...event,
+        id: EventId.make(status),
+        type: "runtime-request.updated",
+        payload: { ...request, status, resolvedAt: status === "pending" ? null : later },
+      });
+      expect(thread.queue()?.queueRetry).toEqual(status === "pending" ? undefined : retry);
+    }
+    thread.apply({
+      ...event,
+      id: EventId.make("hold"),
+      type: "run.updated",
+      payload: { ...queuedRun, queueHeld: true },
+    });
+    expect(thread.queue()?.isHeld).toBe(true);
+    expect(thread.queue()?.queueRetry).toBeUndefined();
+    thread.apply({ ...event, id: EventId.make("unhold"), type: "run.updated", payload: queuedRun });
+    expect(thread.queue()?.queueRetry).toEqual(retry);
+    thread.apply({
+      ...event,
+      id: EventId.make("replace"),
+      type: "run.updated",
+      payload: { ...cancelled, activeAttemptId: RunAttemptId.make("replacement") },
+    });
+    expect(thread.queue()?.queueRetry).toBeUndefined();
+    thread.apply({ ...event, id: EventId.make("retry"), type: "run.updated", payload: cancelled });
+    expect(thread.queue()?.queueRetry).toEqual(retry);
+    thread.apply({
+      ...event,
+      id: EventId.make("stop"),
+      type: "turn-item.updated",
+      payload: {
+        ...assistant,
+        id: TurnItemId.make("stop"),
+        type: "run_interrupt_request",
+        message: "Stop",
+      },
+    });
+    expect(thread.queue()?.queueRetry).toBeUndefined();
+  });
+
+  it.each(["clear", "decision", "secret"] as const)(
+    "tracks a snapshot retry through overlapping blockers from a %s queue",
+    (initialBlocker) => {
+      const { settledStart, attempt } = queuedRecoveryFixture();
+      const active = settledStart.runs[0]!;
+      const retry = {
+        threadId: v2ThreadId,
+        cancelledStartAttemptId: attempt,
+        cancelledStartVersion: "v1",
+      };
+      const event = { threadId: v2ThreadId, runId: active.id, occurredAt: later };
+      const decision = (id: string, status: "pending" | "withdrawn" | "answered") => ({
+        ...event,
+        id: EventId.make(`${id}-${status}`),
+        type: "runtime-request.updated" as const,
+        payload: {
+          id: RuntimeRequestId.make(id),
+          nodeId: NodeId.make(id),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: status === "pending" ? "pending" : "resolved",
+          responseCapability: { type: "message" },
+          orchestratorDecision: true,
+          createdAt: v2Now,
+          resolvedAt: status === "pending" ? null : later,
+          ...(status === "withdrawn" && { decision: "cancel" as const }),
+          ...(status === "answered" && { answers: { decision: "Yes" } }),
+        } as const,
+      });
+      const secret = (id: string, secretStatus: "pending" | "saved") => ({
+        ...event,
+        id: EventId.make(`${id}-${secretStatus}`),
+        type: "turn-item.updated" as const,
+        payload: {
+          threadId: v2ThreadId,
+          runId: active.id,
+          nodeId: NodeId.make("root"),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: id === "first" ? 1 : 2,
+          title: "Token",
+          startedAt: v2Now,
+          updatedAt: later,
+          id: TurnItemId.make(id),
+          type: "secret_request",
+          label: "Token",
+          reason: "Connect",
+          status: secretStatus === "pending" ? "waiting" : "completed",
+          completedAt: secretStatus === "pending" ? null : later,
+          secretStatus,
+        } as const,
+      });
+
+      const snapshot =
+        initialBlocker === "clear"
+          ? settledStart
+          : applyOrchestrationV2ProjectionEvent(
+              settledStart,
+              initialBlocker === "decision"
+                ? decision("first", "pending")
+                : secret("first", "pending"),
+            )!;
+      using thread = setup(snapshot);
+      const check = (available: boolean) => {
+        expect(thread.projection().runs).toBe(snapshot.runs);
+        expect(thread.projection().messages).toBe(snapshot.messages);
+        const queue = thread.queue();
+        expect(queue?.isHeld).toBe(false);
+        expect(queue?.canSendNow).toBe(false);
+        expect(queue?.canPromoteToSteer).toBe(false);
+        expect(queue?.queueRetry).toEqual(available ? retry : undefined);
+        expect(thread.stalled()).toBe(available ? active.id : null);
+      };
+      check(initialBlocker === "clear");
+      if (initialBlocker === "decision") thread.apply(decision("first", "withdrawn"));
+      if (initialBlocker === "secret") thread.apply(secret("first", "saved"));
+      if (initialBlocker !== "clear") check(true);
+
+      thread.apply(secret("token", "pending"));
+      check(false);
+      thread.apply(decision("second", "pending"));
+      check(false);
+      thread.apply(secret("token", "saved"));
+      check(false);
+      thread.apply(decision("second", "answered"));
+      check(true);
+
+      thread.apply(decision("third", "pending"));
+      check(false);
+      thread.apply(decision("third", "withdrawn"));
+      check(true);
+    },
+  );
 
   it("keeps the queue workflow through streamed text and follows a queued message edit", () => {
     using thread = setup();

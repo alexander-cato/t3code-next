@@ -1,5 +1,6 @@
 import {
   CommandId,
+  RESTART_PROMPT_UNCONFIRMED,
   isListedThreadLineage,
   isOrchestratorThreadId,
   isGlobalOrchestratorThreadId,
@@ -45,6 +46,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -117,6 +119,7 @@ const WATCHED_EVENTS: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set(
   "thread.pull-request-link-updated",
   "run.created",
   "run.updated",
+  "run.background-work-cancelled",
   "runtime-request.updated",
 ]);
 
@@ -156,10 +159,15 @@ interface News {
   readonly recovery?: boolean;
 }
 
-const progressKey = (shell: OrchestrationV2ThreadShell, task?: OrchestratorTask) =>
+const progressKey = (
+  shell: OrchestrationV2ThreadShell,
+  task?: OrchestratorTask,
+  assignmentId?: string | null,
+) =>
   OrchestratorContext.digest(
     JSON.stringify([
       shell.id,
+      ...(assignmentId ? [assignmentId] : []),
       shell.latestUserAuthoredMessageAt &&
         DateTime.toEpochMillis(shell.latestUserAuthoredMessageAt),
       shell.stage,
@@ -187,6 +195,7 @@ const reportDigest = (
   news: News,
   text: string,
   task?: OrchestratorTask,
+  assignmentId?: string | null,
 ) =>
   OrchestratorContext.digest(
     JSON.stringify([
@@ -196,8 +205,8 @@ const reportDigest = (
       shell.lastError,
       shell.pendingRuntimeRequest?.id,
       shell.pendingDecisionCount,
-      task?.nextAction,
-      progressKey(shell, task),
+      assignmentId ?? task?.nextAction,
+      progressKey(shell, task, assignmentId),
     ]),
   );
 
@@ -209,7 +218,10 @@ function canReceiveReports(lead: OrchestrationV2ThreadShell, now: number) {
     !isFenced(lead) &&
     !isSnoozed(lead, now) &&
     !isAgentBusy(lead) &&
-    !(lead.status === "failed" && lead.lastErrorClass === "usage_limit")
+    !(
+      lead.status === "failed" &&
+      (lead.lastErrorClass === "usage_limit" || lead.lastErrorCode === RESTART_PROMPT_UNCONFIRMED)
+    )
   );
 }
 
@@ -296,6 +308,7 @@ export interface OrchestratorDependencies {
     ThreadManagement.ThreadManagementService["Service"],
     | "dispatch"
     | "getShellSnapshot"
+    | "restartContinuationPending"
     | "getThreadEventSequence"
     | "getThreadRecords"
     | "getThreadShell"
@@ -441,6 +454,16 @@ export const make = Effect.fnUntraced(function* ({
     const runId = shell.latestRunId;
     if (runId === null) return null;
     if (!isAgentBusy(shell)) {
+      // Uncertain delivery is never resent, but the lead still needs one report so it can check
+      // the worker's last turn before sending anything to it again.
+      if (shell.status === "failed" && shell.lastErrorCode === RESTART_PROMPT_UNCONFIRMED)
+        return {
+          key: `unconfirmed:${runId}:${shell.latestRunCompletedAt ? DateTime.toEpochMillis(shell.latestRunCompletedAt) : ""}`,
+          text: "stopped because delivery of its last message could not be confirmed. Check its last turn and anything it started before sending it more work.",
+          outcome: "failed",
+          resultRunId: runId,
+          dueAt: 0,
+        } satisfies News;
       const stopped = shell.latestRunStopRequested === true || shell.status === "rolled_back";
       const cutOff = shell.status === "interrupted" || shell.status === "cancelled";
       const requestedAt = shell.latestRunRequestedAt ?? null;
@@ -565,6 +588,18 @@ export const make = Effect.fnUntraced(function* ({
 
   const refusals = new Map<ThreadId, { readonly count: number; readonly retryAt: number }>();
 
+  const needsSettledRun = (row: AgentRow, news: News) =>
+    news.recovery || news.outcome === "failed" || (!row.task && news.outcome === "completed");
+
+  const resuming = (shell: OrchestrationV2ThreadShell) =>
+    shell.latestRunId === null
+      ? Effect.succeed(false)
+      : threads.restartContinuationPending({
+          id: shell.latestRunId,
+          threadId: shell.id,
+          status: shell.status,
+        });
+
   const tell = Effect.fn("OrchestratorService.tell")(function* (
     orchestrator: OrchestrationV2ThreadShell,
     reports: ReadonlyArray<{
@@ -583,7 +618,7 @@ export const make = Effect.fnUntraced(function* ({
       const digest =
         news.resultRunId === undefined || news.recovery
           ? null
-          : reportDigest(shell, news, text ?? "", row.task);
+          : reportDigest(shell, news, text ?? "", row.task, row.assignmentId);
       if (digest !== null && digest === row.reportDigest) {
         yield* store.setReported(row, news.key, digest);
         continue;
@@ -617,7 +652,12 @@ export const make = Effect.fnUntraced(function* ({
     // The shell omits held messages. An unread steer can also still be turning into a queued run.
     const sequence = yield* threads.getThreadEventSequence(orchestrator.id);
     const lead = yield* liveShell(orchestrator.id);
-    if (!lead || lead.latestRunId !== orchestrator.latestRunId || !canReceiveReports(lead, now))
+    if (
+      !lead ||
+      lead.latestRunId !== orchestrator.latestRunId ||
+      !canReceiveReports(lead, now) ||
+      (yield* resuming(lead))
+    )
       return;
     const pending = yield* threads.getThreadRecords(lead.id, ["runs", "turnItems"], {
       runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
@@ -633,6 +673,21 @@ export const make = Effect.fnUntraced(function* ({
       )
     )
       return;
+    const sources = new Map<ThreadId, number>();
+    const restartSources = new Map<ThreadId, RunId>();
+    const assignments = new Map<ThreadId, string | null>();
+    if (lead.latestRunId !== null) restartSources.set(lead.id, lead.latestRunId);
+    for (const { row, shell, news } of fresh) {
+      if (row.task) assignments.set(row.threadId, row.assignmentId ?? null);
+      if (!needsSettledRun(row, news)) continue;
+      if (shell.latestRunId !== null) restartSources.set(shell.id, shell.latestRunId);
+      sources.set(shell.id, yield* threads.getThreadEventSequence(shell.id));
+      if (
+        !Equal.equals(shell, yield* liveShell(shell.id)) ||
+        !Equal.equals(row.task, yield* store.task(shell.id))
+      )
+        return;
+    }
     const sent = yield* threads
       .dispatch(
         {
@@ -669,6 +724,23 @@ export const make = Effect.fnUntraced(function* ({
           creationSource: "server",
         },
         sequence,
+        {
+          sources,
+          restartSources,
+          assignments,
+          record: Effect.gen(function* () {
+            for (const { row, news, digest } of fresh) {
+              if (news.recovery && row.task) {
+                yield* store.saveTask(row.threadId, {
+                  ...row.task,
+                  attempts: row.task.attempts + 1,
+                  updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                });
+              }
+              yield* store.setReported(row, news.key, digest);
+            }
+          }),
+        },
       )
       .pipe(
         Effect.as(true),
@@ -676,6 +748,13 @@ export const make = Effect.fnUntraced(function* ({
           Effect.gen(function* () {
             // A person wrote while the report was being prepared. Keep the batch for the next idle event.
             if ((yield* threads.getThreadEventSequence(orchestrator.id)) !== sequence) return false;
+            for (const [threadId, expected] of sources) {
+              if ((yield* threads.getThreadEventSequence(threadId)) !== expected) return false;
+            }
+            for (const [threadId, id] of restartSources) {
+              const shell = yield* liveShell(threadId);
+              if (!shell || shell.latestRunId !== id || (yield* resuming(shell))) return false;
+            }
             refusals.set(orchestrator.id, { count: refused + 1, retryAt: now + RETRY_AFTER });
             return yield* cause;
           }),
@@ -683,18 +762,6 @@ export const make = Effect.fnUntraced(function* ({
       );
     if (!sent) return;
     refusals.delete(orchestrator.id);
-    for (const { row, news, digest } of fresh) {
-      // A later dependency check in this sweep may have recorded a merge since we built the report.
-      const task = news.recovery ? yield* store.task(row.threadId) : undefined;
-      if (task) {
-        yield* store.saveTask(row.threadId, {
-          ...task,
-          attempts: task.attempts + 1,
-          updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
-        });
-      }
-      yield* store.setReported(row, news.key, digest);
-    }
   });
 
   const resolveDependencies = Effect.fnUntraced(function* (task: OrchestratorTask, now: number) {
@@ -762,7 +829,9 @@ export const make = Effect.fnUntraced(function* ({
         if (
           task.attempts > 0 &&
           candidate.reported?.startsWith("recover:") &&
-          !candidate.reported.startsWith(`recover:${progressKey(shell, task)}:`)
+          !candidate.reported.startsWith(
+            `recover:${progressKey(shell, task, candidate.assignmentId)}:`,
+          )
         ) {
           task = { ...task, attempts: 0, updatedAt: DateTime.formatIso(DateTime.makeUnsafe(now)) };
         }
@@ -777,7 +846,7 @@ export const make = Effect.fnUntraced(function* ({
       if (row.task && !busy) {
         const task = row.task;
         const status = taskStatus(shell, task);
-        const key = progressKey(shell, task);
+        const key = progressKey(shell, task, row.assignmentId);
         const event = news?.key ?? `idle:${shell.id}`;
         if (
           shell.settledOverride === "settled" ||
@@ -808,7 +877,7 @@ export const make = Effect.fnUntraced(function* ({
             outcome: "completed",
             dueAt: news?.dueAt ?? 0,
           };
-        } else {
+        } else if (!news?.key.startsWith("unconfirmed:")) {
           // Provider recovery and PR watches already own their wakes. Passive waits run no turns.
           continue;
         }
@@ -819,7 +888,11 @@ export const make = Effect.fnUntraced(function* ({
         if (news.text === null) yield* store.setReported(row, news.key);
         else {
           watched.add(row.threadId);
-          if (now >= news.dueAt) reports.push({ row, shell, news });
+          if (now < news.dueAt) continue;
+          // The outbox already owns this wake. Keep watching because a declined
+          // continuation can settle without emitting another thread event.
+          if (needsSettledRun(row, news) && (yield* resuming(shell))) continue;
+          reports.push({ row, shell, news });
           continue;
         }
       }
@@ -1631,7 +1704,17 @@ export const make = Effect.fnUntraced(function* ({
       yield* validateDependencies(threadId, next);
       if (queued && next === null) yield* store.dequeue(threadId);
       else if (queued) yield* store.saveQueuedTask(queued.id, next);
-      else yield* store.saveTask(threadId, next);
+      else {
+        // Follow the existing assignment boundary. Clearing prior evidence starts new work,
+        // whereas a wording edit on an unfinished step keeps its charge and receipt.
+        const newAssignment =
+          next !== null &&
+          (!previous ||
+            previous.outcome !== next.outcome ||
+            previous.target !== next.target ||
+            (previous.evidence.length > 0 && next.evidence.length === 0));
+        yield* store.saveTask(threadId, next, newAssignment);
+      }
       yield* notice(threadId);
       return next;
     },

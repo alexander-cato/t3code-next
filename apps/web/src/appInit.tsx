@@ -66,7 +66,7 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
-import { environmentThreadShells, threadEnvironment } from "./state/threads";
+import { trackActiveThread, environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
@@ -250,6 +250,7 @@ function startBrowserChromeThemeSync(router: AppRouter): void {
  * route leaves the thread, or its pop-out closes.
  */
 function startThreadOverlayRetention(router: AppRouter): void {
+  const activate = trackActiveThread(appAtomRegistry);
   const retain = () => {
     const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
     const draftSession =
@@ -263,6 +264,7 @@ function startThreadOverlayRetention(router: AppRouter): void {
           ? scopeThreadRef(draftSession.environmentId, draftSession.threadId)
           : null;
     retainThreadOverlaysForThread(threadRef ? scopedThreadKey(threadRef) : null);
+    activate(threadRef);
   };
   router.subscribe("onResolved", retain);
   useThreadPopoutStore.subscribe((next, previous) => {

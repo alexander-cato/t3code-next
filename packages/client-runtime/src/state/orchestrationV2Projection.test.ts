@@ -807,6 +807,37 @@ describe("provider-thread.updated", () => {
     expect(next?.thread.activeProviderThreadId).toBe(ProviderThreadId.make("provider-thread-next"));
   });
 
+  it("keeps a newer selection through inactive roster events and accepts an explicit switch", () => {
+    const a = providerThread("previous", {
+      status: "idle",
+      pendingBackgroundTasks: [{ kind: "monitor", taskId: "old" }],
+    });
+    const b = providerThread("selected", {
+      pendingBackgroundTasks: [{ kind: "command", taskId: "current" }],
+    });
+    const selected = { ...emptyProjection.thread, activeProviderThreadId: b.id };
+    const updated = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, thread: selected, providerThreads: [a, b] },
+      {
+        id: EventId.make("event-clear"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...a, pendingBackgroundTasks: [] },
+      },
+    );
+    expect(updated?.thread).toEqual(selected);
+    expect(updated?.providerThreads.find((row) => row.id === b.id)).toEqual(b);
+    const switched = applyOrchestrationV2ProjectionEvent(updated, {
+      id: EventId.make("event-switch"),
+      type: "thread.provider-switched",
+      threadId,
+      occurredAt: now,
+      payload: { ...selected, activeProviderThreadId: a.id },
+    });
+    expect(switched?.thread.activeProviderThreadId).toBe(a.id);
+  });
+
   it("keeps the active provider thread for queued placeholders and other threads", () => {
     const queued = apply(
       providerThread("provider-thread-queued", {

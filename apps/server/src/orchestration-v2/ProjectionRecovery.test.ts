@@ -13,6 +13,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -22,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -747,7 +749,7 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
         pendingBackgroundTasks: [],
       },
     });
-    const preparedRunId = yield* createRun(prepared, "starting", {
+    yield* createRun(prepared, "starting", {
       providerThreadId: preparedProviderThreadId,
       restartContinuationOfRunId: RunId.make("run:recovery:source"),
     });
@@ -785,7 +787,7 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
       preparedState.providerSessions.map((session) => session.id),
       [preparedSessionId],
     );
-    assert.equal(restartContinuationRun(preparedState, yield* DateTime.now)?.id, preparedRunId);
+    assert.isUndefined(restartContinuationRun(preparedState, yield* DateTime.now));
     assert.deepEqual(yield* projections.getUnreadableThreadIds(), []);
     const sql = yield* SqlClient.SqlClient;
     yield* sql`
@@ -1142,126 +1144,212 @@ it.effect.each([
   }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
+const seedSettledChild = Effect.fn(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const threadId = yield* createThread("native-subagent");
+  const parentProviderThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+  const childProviderThreadId = ProviderThreadId.make(`provider-thread:${threadId}:child`);
+  const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
+  const subagentId = NodeId.make(`node:${threadId}:subagent`);
+  // An older thread on the same Codex session is recovered first and stops it.
+  const sibling = yield* createThread("a-shared-session");
+  yield* createRun(sibling, "completed");
+  for (const boundThreadId of [sibling, threadId]) {
+    yield* projections.apply({
+      id: EventId.make(`event:${boundThreadId}:session`),
+      type: "provider-session.attached",
+      threadId: boundThreadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "ready",
+        cwd: "/workspace",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+  }
+  const settledRun = yield* createRun(threadId, "completed", {
+    providerThreadId: parentProviderThreadId,
+  });
+  for (const [id, nativeId] of [
+    [parentProviderThreadId, "native-thread"],
+    [childProviderThreadId, "agent-thread"],
+  ] as const) {
+    yield* projections.apply({
+      id: EventId.make(`event:${id}`),
+      type: "provider-thread.updated",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id,
+        appThreadId: id === parentProviderThreadId ? threadId : ThreadId.make(`${threadId}:child`),
+        ownerNodeId: null,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+        nativeThreadRef: { driver, nativeId, strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: id === parentProviderThreadId ? 1 : null,
+        lastRunOrdinal: id === parentProviderThreadId ? 1 : null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+  }
+  const subagent = {
+    threadId,
+    runId: settledRun,
+    origin: "provider_native",
+    driver,
+    providerInstanceId,
+    childThreadId: null,
+    prompt: "audit src",
+    status: "running",
+    result: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+  } as const;
+  yield* projections.apply({
+    id: EventId.make(`event:${threadId}:subagent`),
+    type: "subagent.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      ...subagent,
+      id: subagentId,
+      parentNodeId: NodeId.make(`node:${threadId}:root`),
+      createdBy: "agent",
+      providerThreadId: childProviderThreadId,
+      nativeTaskRef: { driver, nativeId: "call_1:agent-thread", strength: "strong" },
+      title: null,
+      model: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make(`event:${threadId}:subagent-item`),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      ...subagent,
+      id: TurnItemId.make(`item:${threadId}:subagent`),
+      nodeId: subagentId,
+      providerThreadId: childProviderThreadId,
+      providerTurnId: null,
+      nativeItemRef: { driver, nativeId: "call_1:agent-thread", strength: "strong" },
+      parentItemId: null,
+      ordinal: 1,
+      type: "subagent",
+      title: "audit",
+      subagentId,
+    },
+  });
+
+  return { threadId, settledRun, sibling, now };
+});
+
+it.effect("keeps a late child result when restart preparation already reserved a wake", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const { threadId, settledRun, now } = yield* seedSettledChild();
+    yield* recovery.prepareForShutdown;
+    const wake = Effect.map(
+      outbox.get(`effect:restart-continuation:${settledRun}`),
+      Option.getOrThrow,
+    );
+    assert.equal((yield* wake).status, "pending");
+    const { subagents, turnItems } = yield* projections.getThreadProjection(threadId);
+    const child = subagents[0]!;
+    const item = turnItems.find((t) => t.type === "subagent")!;
+    const complete = {
+      status: "completed" as const,
+      result: "READY",
+      completedAt: now,
+      updatedAt: now,
+    };
+    yield* sink.write({
+      events: [
+        {
+          type: "subagent.updated",
+          threadId,
+          id: EventId.make("event:completed-task"),
+          occurredAt: now,
+          payload: { ...child, ...complete },
+        },
+        {
+          type: "turn-item.updated",
+          threadId,
+          id: EventId.make("event:completed-item"),
+          occurredAt: now,
+          payload: { ...item, ...complete },
+        },
+      ],
+    });
+    yield* recovery.recover;
+    yield* recovery.recover;
+    const current = yield* projections.getThreadProjection(threadId);
+    assert.deepInclude(current.subagents[0], complete);
+    assert.deepInclude(
+      current.turnItems.find((t) => t.id === item.id),
+      complete,
+    );
+    assert.lengthOf(current.runs, 1);
+    assert.isEmpty(current.runs[0]?.restartCancelledBackgroundWork ?? []);
+    assert.equal((yield* wake).status, "cancelled");
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect("wakes a settled run whose native subagent ran on its own provider thread", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
     const sql = yield* SqlClient.SqlClient;
-    const now = yield* DateTime.now;
-    const threadId = yield* createThread("native-subagent");
-    const parentProviderThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
-    const childProviderThreadId = ProviderThreadId.make(`provider-thread:${threadId}:child`);
-    const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
-    const subagentId = NodeId.make(`node:${threadId}:subagent`);
-    // An older thread on the same Codex session is recovered first and stops it.
-    const sibling = yield* createThread("a-shared-session");
-    yield* createRun(sibling, "completed");
-    for (const boundThreadId of [sibling, threadId]) {
-      yield* projections.apply({
-        id: EventId.make(`event:${boundThreadId}:session`),
-        type: "provider-session.attached",
-        threadId: boundThreadId,
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: providerSessionId,
-          driver,
-          providerInstanceId,
-          status: "ready",
-          cwd: "/workspace",
-          model: modelSelection.model,
-          capabilities: CodexProviderCapabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
-      });
-    }
-    const settledRun = yield* createRun(threadId, "completed", {
-      providerThreadId: parentProviderThreadId,
-    });
-    for (const [id, nativeId] of [
-      [parentProviderThreadId, "native-thread"],
-      [childProviderThreadId, "agent-thread"],
-    ] as const) {
-      yield* projections.apply({
-        id: EventId.make(`event:${id}`),
-        type: "provider-thread.updated",
-        threadId,
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id,
-          appThreadId:
-            id === parentProviderThreadId ? threadId : ThreadId.make(`${threadId}:child`),
-          ownerNodeId: null,
-          driver,
-          providerInstanceId,
-          providerSessionId,
-          nativeThreadRef: { driver, nativeId, strength: "strong" },
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: id === parentProviderThreadId ? 1 : null,
-          lastRunOrdinal: id === parentProviderThreadId ? 1 : null,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-    }
-    const subagent = {
-      threadId,
-      runId: settledRun,
-      origin: "provider_native",
-      driver,
-      providerInstanceId,
-      childThreadId: null,
-      prompt: "audit src",
-      status: "running",
-      result: null,
-      startedAt: now,
-      completedAt: null,
-      updatedAt: now,
-    } as const;
-    yield* projections.apply({
-      id: EventId.make(`event:${threadId}:subagent`),
-      type: "subagent.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        ...subagent,
-        id: subagentId,
-        parentNodeId: NodeId.make(`node:${threadId}:root`),
-        createdBy: "agent",
-        providerThreadId: childProviderThreadId,
-        nativeTaskRef: { driver, nativeId: "call_1:agent-thread", strength: "strong" },
-        title: null,
-        model: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make(`event:${threadId}:subagent-item`),
-      type: "turn-item.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        ...subagent,
-        id: TurnItemId.make(`item:${threadId}:subagent`),
-        nodeId: subagentId,
-        providerThreadId: childProviderThreadId,
-        providerTurnId: null,
-        nativeItemRef: { driver, nativeId: "call_1:agent-thread", strength: "strong" },
-        parentItemId: null,
-        ordinal: 1,
-        type: "subagent",
-        title: "audit",
-        subagentId,
-      },
-    });
-
+    const { threadId, settledRun, sibling } = yield* seedSettledChild();
+    // Lose the first startup after it has reconciled the older sibling.
+    const interrupted = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        ...projections,
+        getRecoveryThreadIds: () => Effect.succeed([sibling, threadId]),
+        getRuntimeRecoveryProjection: (id) =>
+          id === sibling
+            ? projections.getRuntimeRecoveryProjection(id)
+            : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id })),
+      }),
+      Effect.provide(ServerSettings.layerTest()),
+    );
+    yield* interrupted.recover.pipe(Effect.flip);
+    // Lose the next startup after both threads commit, before session cleanup.
+    const sink = yield* EventSink.EventSinkV2;
+    const beforeCleanup = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provideService(EventSink.EventSinkV2, {
+        ...sink,
+        writeWithEffects: (input) =>
+          input.events.some((event) => event.type === "provider-session.updated")
+            ? Effect.fail(new EventSink.EventSinkWriteError({ eventCount: input.events.length }))
+            : sink.writeWithEffects(input),
+      }),
+      Effect.provide(ServerSettings.layerTest()),
+    );
+    yield* beforeCleanup.recover.pipe(Effect.flip);
+    yield* recovery.reconcile("startup");
     yield* recovery.reconcile("startup");
 
     const effects = yield* sql<{ readonly effect_id: string }>`
@@ -1375,5 +1463,84 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
       { root: "cancelled", providerTurn: "cancelled" },
       "a root startup recovery cancelled left its provider turn running",
     );
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("startup fails a delegated wake cut off while sending instead of re-offering it", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = yield* createThread("wake-sending");
+    const messageId = MessageId.make(`message:${threadId}:wake`);
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    const rootNodeId = NodeId.make(`node:${threadId}:root`);
+    const attemptId = RunAttemptId.make(`attempt:${threadId}`);
+    const runId = yield* createRun(threadId, "running", {
+      userMessageId: messageId,
+      providerThreadId,
+      rootNodeId,
+      activeAttemptId: attemptId,
+    });
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:wake`),
+      type: "message.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: messageId,
+        threadId,
+        runId,
+        nodeId: null,
+        role: "user",
+        text: "Child finished",
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] },
+      },
+    });
+    // The wake was mid-offer when the server stopped; no provider turn proves it arrived.
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:attempt`),
+      type: "run-attempt.updated",
+      threadId,
+      runId,
+      nodeId: rootNodeId,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId,
+        providerInstanceId,
+        providerThreadId,
+        providerTurnId: null,
+        reason: "initial",
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+        promptDelivery: "sending",
+      },
+    });
+
+    yield* recovery.reconcile("startup");
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.equal(projection.runs[0]?.status, "failed");
+    const attempt = projection.attempts.find((row) => row.id === attemptId);
+    assert.equal(attempt?.status, "failed");
+    assert.equal(attempt?.promptDelivery, "unconfirmed");
+    const resends = yield* sql<{ readonly effect_id: string }>`
+      SELECT effect_id FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${threadId} AND effect_id LIKE 'effect:restart-resend:%'
+    `;
+    assert.deepEqual(resends, []);
   }).pipe(Effect.provide(layerRecoveryTest)),
 );

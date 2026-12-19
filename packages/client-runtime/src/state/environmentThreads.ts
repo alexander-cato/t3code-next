@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
   type RunId,
+  queueRetryCandidate,
   type ScopedThreadRef,
   type EnvironmentId as EnvironmentIdType,
   type ThreadId as ThreadIdType,
@@ -239,6 +240,7 @@ interface ThreadResumeSnapshot {
 }
 
 export interface ThreadResumeCache {
+  activate?: () => void;
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
 }
@@ -282,10 +284,27 @@ function onlyOpenStatsChanged(
   );
 }
 
+// A cache written by an older codec may have lost the claim version. Only
+// advertise Retry after a live event or snapshot establishes its authority.
+function restoreThread(projection: OrchestrationV2ThreadProjection) {
+  const restored = restoreCachedProjectionVisibility(projection);
+  const active = restored.runs.findLast(
+    (run) => run.status === "starting" || run.status === "running",
+  );
+  if (!active?.cancelledStartAttemptId && !active?.cancelledStartClaim) return restored;
+  const refreshed = {
+    ...active,
+    cancelledStartAttemptId: undefined,
+    cancelledStartClaim: undefined,
+    cancelledStartVersion: undefined,
+  };
+  return { ...restored, runs: restored.runs.map((run) => (run === active ? refreshed : run)) };
+}
+
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
-    data: Option.map(value.data, restoreCachedProjectionVisibility),
+    data: Option.map(value.data, restoreThread),
     status:
       value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
         ? value.status
@@ -364,9 +383,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     loaded,
     (snapshot) => !hasMissingPendingQuestionCard(snapshot.projection),
   );
-  const cachedThread = Option.map(cached, (snapshot) =>
-    restoreCachedProjectionVisibility(snapshot.projection),
-  );
+  const cachedThread = Option.map(cached, (snapshot) => restoreThread(snapshot.projection));
   // Seed the resume cursor from the cached snapshot so a warm cache can catch up
   // via `afterSequence` instead of re-downloading the full thread body.
   const initialSequence =
@@ -1092,6 +1109,33 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  const resubscribes = yield* Queue.unbounded<void>();
+  let supportsRetryRefresh = false;
+  let checkReplayedQueue = false;
+  let refreshPending = false;
+  // Cancellation may persist only in the outbox. Reuse this thread's stream
+  // on return, even when the same socket and route subscription stay alive.
+  const refreshQueue = () => {
+    if (
+      !supportsRetryRefresh ||
+      refreshPending ||
+      !attempt ||
+      (resumeCache && resumeCache.owner !== owner) ||
+      committed.state.status !== "live" ||
+      !Option.exists(committed.state.data, (value) => queueRetryCandidate(value) !== undefined)
+    )
+      return;
+    refreshPending = true;
+    Queue.offerUnsafe(resubscribes, undefined);
+  };
+  if (resumeCache?.owner === owner) {
+    resumeCache.activate = refreshQueue;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (resumeCache.activate === refreshQueue) delete resumeCache.activate;
+      }),
+    );
+  }
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
@@ -1154,6 +1198,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Ref.set(awaitingCompletion, true);
         }
         yield* remember(items);
+        if (completes) {
+          refreshPending = false;
+          // The first queued message may have arrived in this cursor replay.
+          // A snapshot already contains the answer, including a negative one.
+          if (checkReplayedQueue && !resyncing && !items.some((item) => item.kind === "snapshot")) {
+            refreshQueue();
+          }
+          checkReplayedQueue = false;
+        }
       }),
     );
   });
@@ -1637,8 +1690,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     yield* Effect.addFinalizer(() => historyController.value.unregister(registration));
   }
 
+  let confirmedResumes = (yield* SubscriptionRef.get(supervisor.state)).confirmedResumes ?? 0;
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {
+      const confirmed = connectionState.confirmedResumes ?? 0;
+      if (confirmed > confirmedResumes) refreshQueue();
+      confirmedResumes = confirmed;
       switch (connectionProjectionPhase(connectionState)) {
         case "synchronizing":
           return setConnecting;
@@ -1654,7 +1711,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const foregroundResubscriptions = Option.match(wakeups, {
     onNone: () => Stream.never,
     onSome: (service) =>
-      service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
+      service.changes.pipe(
+        Stream.tap((reason) =>
+          reason === "application-focused" ? Effect.sync(refreshQueue) : Effect.void,
+        ),
+        Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup),
+      ),
   });
 
   // Only the first subscription after a warm live resume keeps the retained
@@ -1671,8 +1733,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (yield* Ref.get(socketOnlyOpen)) && Option.isNone((yield* SubscriptionRef.get(state)).data)
     );
   });
-  // A stream defect parks the subscription until something resubscribes it.
-  const resubscribes = yield* Queue.unbounded<void>();
+
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
@@ -1806,7 +1867,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.gen(function* () {
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
-            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+            // A failed marker write does not advance the sequence. Replay alone
+            // cannot discover the cancellation on a foreground or warm refresh.
+            const capabilities = Option.getOrUndefined(config)?.environment?.capabilities;
+            supportsRetryRefresh = capabilities?.queueSettlementRetry === true;
+            const candidate = Option.isSome(latest.data)
+              ? queueRetryCandidate(latest.data.value)
+              : undefined;
+            const canResume =
+              Option.isSome(latest.data) &&
+              !(yield* Ref.get(forceSnapshot)) &&
+              !(
+                candidate &&
+                (supportsRetryRefresh ||
+                  candidate.cancelledStartClaim ||
+                  candidate.cancelledStartAttemptId)
+              );
+            checkReplayedQueue = canResume && supportsRetryRefresh;
             yield* Ref.set(resuming, canResume);
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
@@ -1901,6 +1978,7 @@ export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
     /** The thread's state, then each change, for as long as the stream runs. */
+    readonly activate?: (ref: ScopedThreadRef) => void;
     readonly changes: (ref: ScopedThreadRef) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
@@ -2010,6 +2088,7 @@ const make = Effect.gen(function* () {
     idleTimeToLive: 0,
   });
   return EnvironmentThreads.of({
+    activate: (ref) => activeResumes.get(ref.environmentId)?.get(threadKey(ref))?.activate?.(),
     changes: (ref) =>
       Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {

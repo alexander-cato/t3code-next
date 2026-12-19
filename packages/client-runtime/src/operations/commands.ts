@@ -24,6 +24,7 @@ import {
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
   type ProviderUserInputAnswers,
+  type RunAttemptId,
   type RunId,
   type RuntimeMode,
   type RuntimeRequestId,
@@ -311,9 +312,15 @@ export interface MergeThreadBackInput extends CommandMetadata {
   readonly runId: RunId;
 }
 
-export interface ResumeThreadQueueInput extends ThreadCommandInput {
-  readonly runId?: RunId;
-}
+export type ResumeThreadQueueInput = ThreadCommandInput &
+  (
+    | { readonly runId?: RunId; readonly cancelledStartAttemptId?: never }
+    | {
+        readonly cancelledStartAttemptId: RunAttemptId;
+        readonly cancelledStartVersion?: string;
+        readonly runId?: never;
+      }
+  );
 
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly queuedRunId: RunId;
@@ -1335,6 +1342,42 @@ export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(
 export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueue")(function* (
   input: ResumeThreadQueueInput,
 ) {
+  if (input.cancelledStartAttemptId !== undefined) {
+    const command = {
+      type: "queue.resume",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      cancelledStartAttemptId: input.cancelledStartAttemptId,
+      ...(input.cancelledStartVersion !== undefined && {
+        cancelledStartVersion: input.cancelledStartVersion,
+      }),
+    } as const;
+    return yield* resendAfterSocketLoss(
+      Effect.gen(function* () {
+        // A reconnect can land on an older host that strips the guard and resumes a held queue.
+        const session = yield* currentSession();
+        const config = yield* session.initialConfig.pipe(Effect.orElseSucceed(() => undefined));
+        const capabilities = config?.environment.capabilities;
+        if (
+          capabilities?.queueSettlementRetry !== true ||
+          (command.cancelledStartVersion !== undefined &&
+            capabilities.versionedQueueSettlementRetry !== true)
+        ) {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          return yield* new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            ...translatableMessage(msg("Could not send queued message")),
+          });
+        }
+        (yield* CommandDispatchObserver)?.(session);
+        return yield* requestInSession(
+          session,
+          ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+          command,
+        );
+      }),
+    );
+  }
   return yield* resendAfterSocketLoss(
     dispatch({
       ...(input.runId === undefined

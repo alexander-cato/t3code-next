@@ -1,5 +1,7 @@
 import {
   MessageId,
+  RunAttemptId,
+  RunId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -145,3 +147,61 @@ export const v2ShellSnapshot: OrchestrationV2ShellSnapshot = {
   threads: [v2ThreadShell],
   archivedThreads: [],
 };
+
+export function queuedRecoveryFixture() {
+  const attempt = RunAttemptId.make("cancelled-start");
+  const queued = {
+    id: RunId.make("queued"),
+    threadId: v2ThreadId,
+    ordinal: 2,
+    providerInstanceId: v2Projection.thread.providerInstanceId,
+    modelSelection: v2Projection.thread.modelSelection,
+    providerThreadId: null,
+    userMessageId: MessageId.make("next"),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "queued",
+    requestedAt: v2Now,
+    startedAt: null,
+    completedAt: null,
+    checkpointId: null,
+    contextHandoffId: null,
+  } as const;
+  const running = {
+    ...queued,
+    id: RunId.make("running"),
+    ordinal: 1,
+    userMessageId: MessageId.make("previous"),
+    startedAt: v2Now,
+    activeAttemptId: attempt,
+    status: "running",
+  } as const;
+  const cached: OrchestrationV2ThreadProjection = {
+    ...v2Projection,
+    runs: [running, queued],
+    messages: [
+      {
+        id: queued.userMessageId,
+        threadId: v2ThreadId,
+        runId: queued.id,
+        nodeId: null,
+        role: "user",
+        text: "Next",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: v2Now,
+        updatedAt: v2Now,
+      },
+    ],
+  };
+  const recovery = { ...running, restartContinuationOfRunId: RunId.make("source") };
+  const retry = { ...recovery, cancelledStartClaim: { attemptId: attempt, version: "v1" } };
+  return {
+    attempt,
+    ordinary: cached,
+    waiting: { ...cached, runs: [recovery, queued] },
+    settledStart: { ...cached, runs: [retry, queued] },
+  };
+}
