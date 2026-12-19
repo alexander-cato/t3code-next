@@ -2175,7 +2175,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           {canOperateThread && readThreadRef && targets.has(item.id) ? (
             <button
               type="button"
-              className="mb-1 inline-flex min-h-7 items-center rounded-sm px-1 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 group-hover/read-message:opacity-100"
+              className="flex min-h-7 w-fit items-center rounded-sm px-1 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 group-hover/read-message:opacity-100 pointer-coarse:opacity-100"
               onClick={() => {
                 const target = targets.get(item.id);
                 if (target === undefined) return;
