@@ -25131,5 +25131,24 @@
   "44b3b66b58975417": "Circular dependency",
   "36ca225e8ca3ab63": "Unavailable prerequisite",
   "083d400a186dcb85": ["Hide prerequisites for ", ["title"]],
-  "b43d797743cb67f1": ["Show prerequisites for ", ["title"]]
+  "b43d797743cb67f1": ["Show prerequisites for ", ["title"]],
+  "3c69a571eff00b22": "Key press",
+  "e89a5918365c0889": "Scroll",
+  "5c592e35fadf7c09": "another thread",
+  "0284d72f6b7cd251": ["Shared with “", ["title"], "”"],
+  "7ee8132ef4b6617c": "Its agent can now look at and use this window with its computer tools.",
+  "c85719ed9dcf694f": "Session not shared",
+  "f5c974a1dc870ea3": "Couldn't share the session",
+  "76aa9bdaaf0ba035": "Couldn't stop sharing",
+  "0d72b9d3b8ab49ec": [
+    "Shared with “",
+    ["title"],
+    "”. ",
+    ["expiry"],
+    ". Bring this window to the front to let the agent use it."
+  ],
+  "2f1e8bcecafd5a7c": "Share with agent",
+  "8aae058add15fcc4": "Threads on this Mac",
+  "e2e0975e22365f21": "Stop sharing with this thread",
+  "435f8795c6699230": "Copy instructions for another agent"
 }

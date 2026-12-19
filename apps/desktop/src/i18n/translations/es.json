@@ -245,5 +245,7 @@
     "). Detenlo con `",
     ["command"],
     "` y vuelve a abrir CCode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
-  ]
+  ],
+  "a47fd3d683ef960f": ["¿Compartir esta sesión con el agente de «", ["title"], "»?"],
+  "6711f8217e3a1037": "El agente de este hilo puede ver esta ventana de la app y hacer clic, escribir y usar sus menús hasta que termine la sesión."
 }

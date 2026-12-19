@@ -245,5 +245,7 @@
     "). Stoppa den med `",
     ["command"],
     "` och öppna CCode igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ]
+  ],
+  "a47fd3d683ef960f": ["Dela den här sessionen med agenten i ”", ["title"], "”?"],
+  "6711f8217e3a1037": "Agenten i den här tråden kan se appfönstret och klicka, skriva och använda dess menyer tills sessionen slutar."
 }
