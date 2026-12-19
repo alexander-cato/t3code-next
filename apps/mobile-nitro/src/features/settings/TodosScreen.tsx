@@ -296,6 +296,7 @@ function TodoEditor({ opened }: { readonly opened: EnvironmentTodo | null }) {
       confirmText: m(msg("Done")),
       initial: new Date(`${dueDate ?? today}T12:00:00`),
       minimum: new Date(0),
+      dayOnly: true,
     });
     if (picked !== undefined) setDueDate(localDayOf(picked));
   };
