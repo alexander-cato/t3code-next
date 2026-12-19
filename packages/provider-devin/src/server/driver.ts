@@ -1,9 +1,13 @@
 import * as NativeTerminalAuth from "@t3tools/provider-core/server/nativeTerminalAuth";
 import { TextGenerationError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
@@ -23,6 +27,7 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 
 import { DevinSettings } from "../settings.ts";
@@ -36,6 +41,8 @@ import {
   checkDevinProviderStatus,
   devinSkillNames,
 } from "./status.ts";
+import { devinUsageReader } from "./usage.ts";
+import { readDevinUsageLimits } from "./usageLimits.ts";
 
 const decodeDevinSettings = Schema.decodeSync(DevinSettings);
 // Devin updates through `devin update` or its installer (Homebrew, npm), not a T3 action.
@@ -65,11 +72,17 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 
 export type DevinDriverEnv =
   | DevinAdapterDriverEnv
+  | Digest.Digest
+  | HttpClient.HttpClient
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | ProviderHost.ProviderHost;
 
-export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
+export const DevinDriver: ProviderDriver<
+  DevinSettings,
+  DevinDriverEnv,
+  FileSystem.FileSystem | Path.Path
+> = {
   driverKind: DEVIN_DRIVER_KIND,
   metadata: {
     displayName: "Devin",
@@ -77,12 +90,14 @@ export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
   },
   configSchema: DevinSettings,
   defaultConfig: (): DevinSettings => decodeDevinSettings({}),
+  usage: devinUsageReader,
   create: Effect.fn("DevinDriver.create")(function* ({
     instanceId,
     displayName,
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -107,6 +122,12 @@ export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     } satisfies DevinSettings;
+    const limitsContext = yield* Effect.context<
+      Digest.Digest | FileSystem.FileSystem | HttpClient.HttpClient | Path.Path
+    >();
+    const checkUsageLimits = withUsageAccess(usageAccess, readDevinUsageLimits(processEnv)).pipe(
+      Effect.provideContext(limitsContext),
+    );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<DevinSettings>>({
       resolveMaintenance: () => Effect.succeed(MAINTENANCE),
@@ -116,10 +137,15 @@ export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
       initialSnapshot: (settings) =>
         buildInitialDevinProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider: checkDevinProviderStatus(effectiveConfig, processEnv).pipe(
+        Effect.filterOrElse(
+          (draft) => draft.auth.status !== "authenticated",
+          (draft) => Effect.map(checkUsageLimits, (usageLimits) => ({ ...draft, usageLimits })),
+        ),
         Effect.map(stampIdentity),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(SecureRandom.SecureRandom, crypto),
       ),
+      checkUsageLimits,
     }).pipe(
       Effect.mapError(
         (cause) =>

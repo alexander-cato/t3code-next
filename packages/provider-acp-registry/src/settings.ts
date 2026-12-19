@@ -1,5 +1,12 @@
-import { CustomModelSetting, TrimmedString, makeProviderSettingsSchema } from "@t3tools/contracts";
+import {
+  CustomModelSetting,
+  ProviderDriverKind,
+  type ProviderInstanceConfig,
+  TrimmedString,
+  makeProviderSettingsSchema,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const AcpRegistryDistributionPreference = Schema.Literals(["auto", "binary", "npx", "uvx"]);
@@ -68,3 +75,55 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+function launchesCommand(settings: AcpRegistrySettings, name: RegExp): boolean {
+  return settings.source === "local" && name.test(settings.commandPath.split(/[\\/]/).pop() ?? "");
+}
+
+/** Local installs launch the `copilot` binary directly with no registry id. */
+export function isCopilotAgent(settings: AcpRegistrySettings): boolean {
+  return settings.source === "registry"
+    ? settings.agentId === "github-copilot-cli"
+    : launchesCommand(settings, /^copilot(\.exe|\.cmd)?$/i);
+}
+
+/** The agents whose usage CCode reads although they run through this driver. */
+export function acpRegistryUsageAgent(
+  settings: AcpRegistrySettings,
+): "devin" | "copilot" | undefined {
+  if (isCopilotAgent(settings)) return "copilot";
+  const isDevin =
+    settings.source === "registry"
+      ? settings.agentId === "devin"
+      : launchesCommand(settings, /^devin(\.exe|\.cmd)?$/i);
+  return isDevin ? "devin" : undefined;
+}
+
+const decodeAcpRegistrySettings = Schema.decodeUnknownOption(AcpRegistrySettings);
+
+/** Whose usage an instance spends: its own driver, or the agent its ACP Registry entry runs. */
+export function usageDriverForInstance(
+  instance: Pick<ProviderInstanceConfig, "driver" | "config">,
+): ProviderDriverKind {
+  if (instance.driver !== "acpRegistry") return instance.driver;
+  const agent = decodeAcpRegistrySettings(instance.config ?? {}).pipe(
+    Option.map(acpRegistryUsageAgent),
+    Option.getOrUndefined,
+  );
+  return agent === undefined ? instance.driver : ProviderDriverKind.make(agent);
+}
+
+/** Usage access is given to an agent, so an entry that switches agents has to ask again. */
+export function withoutTransferredUsageAccess(
+  previous: ProviderInstanceConfig,
+  next: ProviderInstanceConfig,
+): ProviderInstanceConfig {
+  if (
+    previous.usageAccess === undefined ||
+    usageDriverForInstance(previous) === usageDriverForInstance(next)
+  ) {
+    return next;
+  }
+  const { usageAccess: _previousAnswer, ...rest } = next;
+  return rest;
+}

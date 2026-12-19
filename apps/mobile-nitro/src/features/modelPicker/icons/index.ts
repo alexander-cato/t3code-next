@@ -7,8 +7,12 @@ import claudeAgentLight from "./claudeAgent-light.svg";
 import claudeAgentDark from "./claudeAgent-dark.svg";
 import codexLight from "./codex-light.svg";
 import codexDark from "./codex-dark.svg";
+import copilotLight from "./copilot-light.svg";
+import copilotDark from "./copilot-dark.svg";
 import cursorLight from "./cursor-light.svg";
 import cursorDark from "./cursor-dark.svg";
+import devinLight from "./devin-light.svg";
+import devinDark from "./devin-dark.svg";
 import fxLight from "./fx-light.svg";
 import fxDark from "./fx-dark.svg";
 import grokLight from "./grok-light.svg";
@@ -29,7 +33,9 @@ export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoad
   acpRegistry: { light: acpRegistryLight, dark: acpRegistryDark },
   claudeAgent: { light: claudeAgentLight, dark: claudeAgentDark },
   codex: { light: codexLight, dark: codexDark },
+  copilot: { light: copilotLight, dark: copilotDark },
   cursor: { light: cursorLight, dark: cursorDark },
+  devin: { light: devinLight, dark: devinDark },
   fx: { light: fxLight, dark: fxDark },
   grok: { light: grokLight, dark: grokDark },
   kiro: { light: kiroLight, dark: kiroDark },

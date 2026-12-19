@@ -5,7 +5,7 @@ import {
   isProviderDriverKind,
   ProviderDriverKind,
 } from "@t3tools/contracts";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
+import { acpRegistryClient, copilotAgent } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
 import { cursorClient } from "@t3tools/provider-cursor/client";
@@ -15,6 +15,11 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+
+export {
+  usageDriverForInstance,
+  withoutTransferredUsageAccess,
+} from "@t3tools/provider-acp-registry/settings";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -48,38 +53,41 @@ export const xaiIcon: ProviderIcon = {
   ],
 };
 
-export const providerClients = makeProviderClientRegistry([
-  {
-    driverKind: ProviderDriverKind.make("codex"),
-    label: "Codex",
-    modelFamilies: ["GPT-", "GPT "],
-    acpRegistryAgentIds: ["codex-acp"],
-    settingsSchema: CodexSettings,
-  },
-  {
-    driverKind: ProviderDriverKind.make("claudeAgent"),
-    label: "Claude",
-    modelFamilies: ["Claude "],
-    acpRegistryAgentIds: ["claude-acp"],
-    settingsSchema: ClaudeSettings,
-  },
-  cursorClient,
-  fxClient,
-  openCodeClient,
-  {
-    driverKind: ProviderDriverKind.make("antigravity"),
-    label: "Antigravity",
-    modelFamilies: ["Gemini "],
-    acpRegistryAgentIds: ["antigravity-acp"],
-    settingsSchema: AntigravitySettings,
-    nativeCommandsShadowSkills: true,
-  },
-  kiroClient,
-  devinClient,
-  museClient,
-  piClient,
-  acpRegistryClient,
-]);
+export const providerClients = makeProviderClientRegistry(
+  [
+    {
+      driverKind: ProviderDriverKind.make("codex"),
+      label: "Codex",
+      modelFamilies: ["GPT-", "GPT "],
+      acpRegistryAgentIds: ["codex-acp"],
+      settingsSchema: CodexSettings,
+    },
+    {
+      driverKind: ProviderDriverKind.make("claudeAgent"),
+      label: "Claude",
+      modelFamilies: ["Claude "],
+      acpRegistryAgentIds: ["claude-acp"],
+      settingsSchema: ClaudeSettings,
+    },
+    cursorClient,
+    fxClient,
+    openCodeClient,
+    {
+      driverKind: ProviderDriverKind.make("antigravity"),
+      label: "Antigravity",
+      modelFamilies: ["Gemini "],
+      acpRegistryAgentIds: ["antigravity-acp"],
+      settingsSchema: AntigravitySettings,
+      nativeCommandsShadowSkills: true,
+    },
+    kiroClient,
+    devinClient,
+    museClient,
+    piClient,
+    acpRegistryClient,
+  ],
+  [copilotAgent],
+);
 
 export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;

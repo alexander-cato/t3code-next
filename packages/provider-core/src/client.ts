@@ -58,6 +58,8 @@ export function defineProviderClient<const Definition extends ProviderClientDefi
 
 export interface ProviderClientRegistry {
   readonly definitions: ReadonlyArray<ProviderClientDefinition>;
+  /** Agents with usage of their own that run through another driver, so they cannot be added. */
+  readonly agents: ReadonlyArray<ProviderClientDefinition>;
   readonly get: (
     driverKind: ProviderDriverKind | undefined,
   ) => ProviderClientDefinition | undefined;
@@ -65,9 +67,10 @@ export interface ProviderClientRegistry {
 
 export function makeProviderClientRegistry(
   definitions: ReadonlyArray<ProviderClientDefinition>,
+  agents: ReadonlyArray<ProviderClientDefinition> = [],
 ): ProviderClientRegistry {
   const byDriverKind = new Map<ProviderDriverKind, ProviderClientDefinition>();
-  for (const definition of definitions) {
+  for (const definition of [...definitions, ...agents]) {
     if (byDriverKind.has(definition.driverKind)) {
       throw new Error(`Provider driver '${definition.driverKind}' is defined more than once.`);
     }
@@ -75,6 +78,7 @@ export function makeProviderClientRegistry(
   }
   return {
     definitions,
+    agents,
     get: (driverKind) => (driverKind === undefined ? undefined : byDriverKind.get(driverKind)),
   };
 }

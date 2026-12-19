@@ -67,7 +67,11 @@ import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
-import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
+import { usageProviderKind } from "../usage/usageProviders";
+import {
+  usageDriverForInstance,
+  withoutTransferredUsageAccess,
+} from "@t3tools/client-runtime/provider-clients";
 import { UsageAccessReads } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
@@ -1045,9 +1049,7 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  const usageProvider = usageProviderKind(usageDriverForInstance(instance));
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 
@@ -1063,10 +1065,12 @@ export function ProviderInstanceCard({
 
   const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
     const { config: _omit, ...rest } = instance;
+    // Dropped here too: a second window's save could otherwise restore the old agent's answer.
     onUpdate(
-      nextConfig !== undefined
-        ? ({ ...rest, config: nextConfig } as ProviderInstanceConfig)
-        : (rest as ProviderInstanceConfig),
+      withoutTransferredUsageAccess(
+        instance,
+        nextConfig !== undefined ? { ...rest, config: nextConfig } : rest,
+      ),
     );
   };
 
@@ -1538,10 +1542,10 @@ export function ProviderInstanceCard({
             </div>
           }
         />
-        {readsUsage ? (
+        {usageProvider !== undefined ? (
           <SettingsRow
             title={gt`Usage access`}
-            description={<UsageAccessReads driver={instance.driver} />}
+            description={<UsageAccessReads provider={usageProvider} />}
             control={
               <Switch
                 checked={instance.usageAccess === "allowed"}
