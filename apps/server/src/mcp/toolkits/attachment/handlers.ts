@@ -81,7 +81,7 @@ const notStored = (id: string, source: ThreadId | undefined) =>
   });
 
 /** What a person is shown of a call's files. `bound` ends an approval when an upload is replaced. */
-export const describeAttachments = Effect.fn("mcp.describeAttachments")(function* (
+const describeAttachments = Effect.fn("mcp.describeAttachments")(function* (
   input: Omit<Parameters<typeof resolveRequestedAttachments>[0], "staged">,
 ) {
   if (input.requested.length === 0) return { values: [], bound: [] };

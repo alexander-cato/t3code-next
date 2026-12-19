@@ -64,7 +64,6 @@ const QUESTIONS = {
   "thread-send": "send a message to a chat with broader access",
   "thread-interrupt": "stop work in a chat with broader access",
   "thread-change": "change a chat with broader access",
-  "thread-launch": "start a chat with broader access",
   "pull-request-link": "link pull requests to a chat with broader access",
   "pull-request-unlink": "remove pull request links from a chat with broader access",
   "pull-request-unwatch": "stop a chat with broader access from watching a pull request",

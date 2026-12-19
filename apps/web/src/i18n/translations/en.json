@@ -3500,7 +3500,6 @@
   "d6c52ff73b5616fd": "Allow the agent to send a message to a chat with broader access, once?",
   "e395c32ac5a762b7": "Allow the agent to stop work in a chat with broader access, once?",
   "bf4cffa6e70ec4ac": "Allow the agent to change a chat with broader access, once?",
-  "cb032798af9ba3ff": "Allow the agent to start a chat with broader access, once?",
   "46b161034cca1729": "Allow the agent to link pull requests to a chat with broader access, once?",
   "a8210d1517d2d4f6": "Allow the agent to remove pull request links from a chat with broader access, once?",
   "bbefe337624e3abb": "Allow the agent to stop a chat with broader access from watching a pull request, once?",

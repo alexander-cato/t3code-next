@@ -385,7 +385,6 @@ const ACCESS_REQUEST_QUESTIONS: Readonly<Record<string, string>> = {
   "thread-send": msg("Allow the agent to send a message to a chat with broader access, once?"),
   "thread-interrupt": msg("Allow the agent to stop work in a chat with broader access, once?"),
   "thread-change": msg("Allow the agent to change a chat with broader access, once?"),
-  "thread-launch": msg("Allow the agent to start a chat with broader access, once?"),
   "pull-request-link": msg(
     "Allow the agent to link pull requests to a chat with broader access, once?",
   ),

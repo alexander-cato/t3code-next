@@ -3606,7 +3606,6 @@
   "d6c52ff73b5616fd": "Autoriser l’agent à envoyer un message à une discussion disposant d’un accès plus large, une fois ?",
   "e395c32ac5a762b7": "Autoriser l’agent à arrêter le travail dans une discussion disposant d’un accès plus large, une fois ?",
   "bf4cffa6e70ec4ac": "Autoriser l’agent à modifier une discussion disposant d’un accès plus large, une fois ?",
-  "cb032798af9ba3ff": "Autoriser l’agent à démarrer une discussion disposant d’un accès plus large, une fois ?",
   "46b161034cca1729": "Autoriser l’agent à associer des pull requests à une discussion disposant d’un accès plus large, une fois ?",
   "a8210d1517d2d4f6": "Autoriser l’agent à retirer des pull requests associées à une discussion disposant d’un accès plus large, une fois ?",
   "bbefe337624e3abb": "Autoriser l’agent à arrêter le suivi d’une pull request dans une discussion disposant d’un accès plus large, une fois ?",
