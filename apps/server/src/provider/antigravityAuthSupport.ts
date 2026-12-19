@@ -1,9 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect has no junction symlink, lstat, or synchronous hash helper.
-import * as NodeCrypto from "node:crypto";
-import type * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
@@ -75,6 +74,7 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "AGY_CLI_DISABLE_AUTO_UPDATE",
   "BROWSER",
   "PYTHONUNBUFFERED",
@@ -226,9 +226,13 @@ function antigravityEnvironment(
       ? { SSL_CERT_FILE: profile.caBundlePath }
       : {}),
     // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps Google sign-ins in one OS keyring
-    // entry for every profile, unless it believes it runs over SSH. Sign-in then uses `--login`.
+    // entry for every profile; 1.5.30+ also refuses `--login` while a terminal session is active.
+    // Forced file storage keeps sign-in, chat and logout in the profile; older 1.5 needs SSH_CONNECTION.
     ...(auth.authMethod === "oauth-personal"
-      ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
+      ? {
+          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        }
       : {}),
     GEMINI_HOME: profile.geminiHome,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
@@ -268,13 +272,28 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
 });
 
 /**
+ * A mise shim finds its config and installs under HOME, so a moved HOME makes it exit with
+ * "not a valid shim" before agy runs. Keep them at the user's real home; Windows mise uses LOCALAPPDATA.
+ */
+function miseDirectories(platform: NodeJS.Platform, baseEnv: NodeJS.ProcessEnv) {
+  const realHome = baseEnv.HOME;
+  if (platform === "win32" || !realHome) return {};
+  return {
+    MISE_CONFIG_DIR:
+      baseEnv.MISE_CONFIG_DIR || `${baseEnv.XDG_CONFIG_HOME || `${realHome}/.config`}/mise`,
+    MISE_DATA_DIR:
+      baseEnv.MISE_DATA_DIR || `${baseEnv.XDG_DATA_HOME || `${realHome}/.local/share`}/mise`,
+  };
+}
+
+/**
  * `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so `home` points it
- * at a private copy of the instance's token. Without `home` the CLI reads the sign-in it stores
- * itself: macOS finds the Keychain through the real HOME.
+ * at a private copy of the instance's token with file token storage forced.
  */
 export function antigravityUsageEnvironment(
+  platform: NodeJS.Platform,
   baseEnv: NodeJS.ProcessEnv,
-  home: string | undefined,
+  home: string,
   caBundlePath: string | undefined,
 ) {
   const environment: NodeJS.ProcessEnv = {};
@@ -288,9 +307,11 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    ...(home === undefined ? {} : { HOME: home, USERPROFILE: home }),
-    // The session's storage hint, so the read uses the same store: a token file where the CLI
-    // honors the hint, else the keyring entry every profile shares.
+    ...miseDirectories(platform, baseEnv),
+    HOME: home,
+    USERPROFILE: home,
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    // Keep the older storage hint for runtimes that predate AGY_CLI_FORCE_FILE_TOKEN_STORAGE.
     SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
@@ -306,689 +327,242 @@ class AntigravitySkillLinkError extends Schema.TaggedError<AntigravitySkillLinkE
   }
 }
 
-class AntigravitySkillSyncError extends Schema.TaggedError<AntigravitySkillSyncError>()(
-  "AntigravitySkillSyncError",
-  { target: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `Could not sync Antigravity user skills at ${this.target}.`;
-  }
-}
-
 const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
-  ["config", "skills.json"],
   ["config", "mcp_config.json"],
 ] as const;
 
-const SKILL_COPIES_FILE = ".t3-skill-copies.json";
-const SKILL_STAGING_DIR = ".t3-skill-staging";
-const SKILL_ROOT_KEYS = ["config/skills", "antigravity-cli/skills"] as const;
-const MAX_SKILL_SYNC_DEPTH = 16;
-const MAX_SKILL_SYNC_ENTRIES = 5_000;
-const MAX_SKILL_SYNC_BYTES = 64 * 1024 * 1024;
-const MAX_SKILL_SYNC_FILE_BYTES = 8 * 1024 * 1024;
+const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
+const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
 
+const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.readLink(filePath).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
+const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
+const ProfileSkillsConfigJson = Schema.fromJsonString(
+  Schema.Struct({
+    inherits: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
+    entries: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
+  }),
+);
+const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
+const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
+
+/**
+ * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
+ * skill folders under the long profile path evicts skills. agy also denies reads through links
+ * that leave --gemini-dir. Referencing the global paths in skills.json avoids both problems.
+ */
+const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConfig")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+  }): Effect.fn.Return<
+    "synced" | "profile-owned" | "failed",
+    never,
+    FileSystem.FileSystem | Path.Path
+  > {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const userGemini = path.join(input.userHome, ".gemini");
+    const userSkillDirectories = antigravityUserSkillDirectories(path, userGemini);
+    const userSkillsJson = path.join(userGemini, "config", "skills.json");
+    const profileSkillsJson = path.join(input.profileDirectory, "config", "skills.json");
+    const isType = (target: string, type: FileSystem.File.Type) =>
+      fs.stat(target).pipe(
+        Effect.map((info) => info.type === type),
+        Effect.orElseSucceed(() => false),
+      );
+
+    return yield* Effect.gen(function* () {
+      if (yield* isSymlink(fs, path.dirname(profileSkillsJson))) return "profile-owned" as const;
+      const entries: Array<{ readonly path: string }> = [];
+      for (const directory of userSkillDirectories) {
+        if (yield* isType(directory, "Directory")) entries.push({ path: directory });
+      }
+      const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
+      const desired =
+        entries.length === 0 && inherits.length === 0
+          ? undefined
+          : `${encodeProfileSkillsConfig({
+              ...(inherits.length > 0 ? { inherits } : {}),
+              ...(entries.length > 0 ? { entries } : {}),
+            })}\n`;
+
+      // Earlier versions linked (POSIX) or copied (Windows) ~/.gemini/config/skills.json here.
+      const linkTarget = yield* fs.readLink(profileSkillsJson).pipe(
+        Effect.map((target): string | undefined => target),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const isLegacyLink =
+        linkTarget !== undefined &&
+        path.resolve(path.dirname(profileSkillsJson), linkTarget) === path.resolve(userSkillsJson);
+      if (linkTarget !== undefined && !isLegacyLink) return "profile-owned" as const;
+      const current = isLegacyLink
+        ? undefined
+        : yield* fs.readFileString(profileSkillsJson).pipe(
+            Effect.map((text): string | undefined => text),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+          );
+      if (current !== undefined && current !== "" && current !== desired) {
+        const legacyCopy = yield* fs
+          .readFileString(path.join(input.profileDirectory, ".t3-rule-copies.json"))
+          .pipe(
+            Effect.map(
+              (text) => Option.getOrUndefined(decodeRuleCopies(text))?.["config/skills.json"],
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
+        const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
+        const hasInherits =
+          references?.inherits !== undefined &&
+          references.inherits.length === 1 &&
+          references.inherits[0]?.path === userSkillsJson;
+        const entryPaths = references?.entries?.map((entry) => entry.path);
+        // Entries must be our global roots in our order, with no extras or duplicates.
+        const hasEntries =
+          entryPaths !== undefined &&
+          entryPaths.length > 0 &&
+          entryPaths.join("\0") ===
+            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
+        // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
+        const isGenerated =
+          references !== undefined &&
+          `${encodeProfileSkillsConfig(references)}\n` === current &&
+          (references.inherits === undefined || hasInherits) &&
+          (references.entries === undefined || hasEntries) &&
+          (hasInherits || hasEntries);
+        if (!isGenerated && current !== legacyCopy) return "profile-owned" as const;
+      }
+
+      if (desired === undefined) {
+        if (isLegacyLink || current !== undefined) {
+          yield* fs
+            .remove(profileSkillsJson)
+            .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
+        }
+      } else if (isLegacyLink) {
+        // writeFileStringAtomically follows symlinks; rename directly to replace the link atomically.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const tempPath = yield* fs.makeTempFileScoped({
+              directory: path.dirname(profileSkillsJson),
+              prefix: "t3-skills-",
+            });
+            yield* fs.writeFileString(tempPath, desired);
+            yield* fs.rename(tempPath, profileSkillsJson);
+          }),
+        );
+      } else if (current !== desired) {
+        yield* writeFileStringAtomically({ filePath: profileSkillsJson, contents: desired });
+      }
+      return "synced" as const;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Antigravity user skills are not referenced from the profile.", {
+          profileSkillsJson,
+          error,
+        }).pipe(Effect.as("failed" as const)),
+      ),
+    );
+  },
+);
+
+const SKILL_COPIES_FILE = ".t3-skill-copies.json";
 const SkillCopiesJson = Schema.fromJsonString(
   Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
 );
 const decodeSkillCopies = Schema.decodeUnknownOption(SkillCopiesJson);
-const encodeSkillCopies = Schema.encodeSync(SkillCopiesJson);
 
-const skillSyncQueueByProfile = new Map<string, Promise<void>>();
-
-function withProfileSkillSyncLock(profileKey: string, task: () => Promise<void>): Promise<void> {
-  const previous = skillSyncQueueByProfile.get(profileKey) ?? Promise.resolve();
-  const current = previous.catch(() => undefined).then(task);
-  const tail = current.catch(() => undefined);
-  skillSyncQueueByProfile.set(profileKey, tail);
-  return current.finally(() => {
-    if (skillSyncQueueByProfile.get(profileKey) === tail) {
-      skillSyncQueueByProfile.delete(profileKey);
-    }
-  });
-}
-
-async function statOptional(target: string): Promise<NodeFS.Stats | undefined> {
-  try {
-    return await NodeFSP.stat(target);
-  } catch {
-    return undefined;
-  }
-}
-
-async function lstatOptional(target: string): Promise<NodeFS.Stats | undefined> {
-  try {
-    return await NodeFSP.lstat(target);
-  } catch {
-    return undefined;
-  }
-}
-
-async function realpathOptional(target: string): Promise<string | undefined> {
-  try {
-    return await NodeFSP.realpath(target);
-  } catch {
-    return undefined;
-  }
-}
-
-interface MaterializedSkillNode {
-  readonly kind: "file" | "directory";
-  readonly relativePath: string;
-  readonly sourcePath: string;
-  readonly realPath: string;
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly executable: boolean;
-}
-
-type CollectSkillResult =
-  | { readonly status: "skip" }
-  | { readonly status: "budget-exceeded"; readonly reason: string }
-  | {
-      readonly status: "ok";
-      readonly topKind: "file" | "directory";
-      readonly nodes: ReadonlyArray<MaterializedSkillNode>;
-      readonly fingerprint: string;
-      readonly bytes: number;
-    };
-
-function isSafeSkillEntryName(name: string): boolean {
-  return (
-    name.length > 0 &&
-    name !== "." &&
-    name !== ".." &&
-    !name.includes("/") &&
-    !name.includes("\\") &&
-    !name.includes("\0")
-  );
-}
-
-function isWithinSkillRoot(
-  path: Path.Path,
-  root: string,
-  candidate: string,
-  windows: boolean,
-): boolean {
-  const normalizedRoot = windows ? root.toLowerCase() : root;
-  const normalizedCandidate = windows ? candidate.toLowerCase() : candidate;
-  const relative = path.relative(normalizedRoot, normalizedCandidate);
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !relative.startsWith("../") &&
-      !relative.startsWith("..\\") &&
-      !path.isAbsolute(relative))
-  );
-}
-
-async function removeManagedSkillEntry(
-  path: Path.Path,
-  destDir: string,
-  entryName: string,
-): Promise<void> {
-  if (!isSafeSkillEntryName(entryName)) return;
-  const target = path.join(destDir, entryName);
-  if (path.dirname(target) !== destDir || target === destDir) return;
-  await NodeFSP.rm(target, { recursive: true, force: true });
-}
-
-function sanitizeRootManifest(
-  root: Readonly<Record<string, string>> | undefined,
-): Record<string, string> {
-  const clean: Record<string, string> = {};
-  if (!root) return clean;
-  for (const [key, value] of Object.entries(root)) {
-    if (isSafeSkillEntryName(key)) {
-      clean[key] = value;
-    }
-  }
-  return clean;
-}
-
-async function collectMaterializedSkillEntry(
-  path: Path.Path,
-  entryPath: string,
-  remainingBudget: { readonly entries: number; readonly bytes: number },
-  windows: boolean,
-): Promise<CollectSkillResult> {
-  const realRoot = await realpathOptional(entryPath);
-  if (realRoot === undefined) return { status: "skip" };
-  const rootStat = await statOptional(realRoot);
-  if (rootStat === undefined) return { status: "skip" };
-
-  if (!rootStat.isFile() && !rootStat.isDirectory()) {
-    return { status: "skip" };
-  }
-
-  const nodes: MaterializedSkillNode[] = [];
-  let totalBytes = 0;
-
-  if (rootStat.isFile()) {
-    if (rootStat.size > MAX_SKILL_SYNC_FILE_BYTES || rootStat.size > remainingBudget.bytes) {
-      return {
-        status: "budget-exceeded",
-        reason: `Skill file exceeds sync byte limit (${rootStat.size} bytes).`,
-      };
-    }
-    if (remainingBudget.entries < 1) {
-      return { status: "budget-exceeded", reason: "Skill sync entry limit reached." };
-    }
-    nodes.push({
-      kind: "file",
-      relativePath: "",
-      sourcePath: realRoot,
-      realPath: realRoot,
-      size: rootStat.size,
-      mtimeMs: rootStat.mtimeMs,
-      executable: (rootStat.mode & 0o111) !== 0,
-    });
-    totalBytes = rootStat.size;
-  } else {
-    if (remainingBudget.entries < 1) {
-      return { status: "budget-exceeded", reason: "Skill sync entry limit reached." };
-    }
-    nodes.push({
-      kind: "directory",
-      relativePath: "",
-      sourcePath: realRoot,
-      realPath: realRoot,
-      size: 0,
-      mtimeMs: 0,
-      executable: false,
-    });
-
-    const walkDirectory = async (
-      directory: string,
-      relativePrefix: string,
-      depth: number,
-      ancestors: ReadonlySet<string>,
-    ): Promise<{ readonly exceeded?: string }> => {
-      if (depth >= MAX_SKILL_SYNC_DEPTH) {
-        return { exceeded: `Skill directory exceeds max depth of ${MAX_SKILL_SYNC_DEPTH}.` };
-      }
-      let children: string[];
-      try {
-        children = (await NodeFSP.readdir(directory)).toSorted();
-      } catch {
-        return {};
-      }
-      for (const childName of children) {
-        if (childName === ".git" || childName === ".DS_Store") continue;
-        const childPath = path.join(directory, childName);
-        const childRealPath = await realpathOptional(childPath);
-        if (childRealPath === undefined || ancestors.has(childRealPath)) continue;
-        if (!isWithinSkillRoot(path, realRoot, childRealPath, windows)) continue;
-        const childStat = await statOptional(childRealPath);
-        if (childStat === undefined) continue;
-        if (!childStat.isFile() && !childStat.isDirectory()) continue;
-
-        if (nodes.length + 1 > remainingBudget.entries) {
-          return { exceeded: "Skill sync entry limit reached." };
-        }
-        const childRelative = relativePrefix ? `${relativePrefix}/${childName}` : childName;
-        if (childStat.isFile()) {
-          if (childStat.size > MAX_SKILL_SYNC_FILE_BYTES) {
-            return {
-              exceeded: `Skill file ${childRelative} exceeds ${MAX_SKILL_SYNC_FILE_BYTES} bytes.`,
-            };
-          }
-          if (totalBytes + childStat.size > remainingBudget.bytes) {
-            return { exceeded: "Skill sync total byte limit reached." };
-          }
-          totalBytes += childStat.size;
-          nodes.push({
-            kind: "file",
-            relativePath: childRelative,
-            sourcePath: childRealPath,
-            realPath: childRealPath,
-            size: childStat.size,
-            mtimeMs: childStat.mtimeMs,
-            executable: (childStat.mode & 0o111) !== 0,
-          });
-        } else {
-          nodes.push({
-            kind: "directory",
-            relativePath: childRelative,
-            sourcePath: childRealPath,
-            realPath: childRealPath,
-            size: 0,
-            mtimeMs: 0,
-            executable: false,
-          });
-          const nextAncestors = new Set(ancestors);
-          nextAncestors.add(childRealPath);
-          const nested = await walkDirectory(
-            childRealPath,
-            childRelative,
-            depth + 1,
-            nextAncestors,
-          );
-          if (nested.exceeded !== undefined) return nested;
-        }
-      }
-      return {};
-    };
-
-    const walked = await walkDirectory(realRoot, "", 0, new Set([realRoot]));
-    if (walked.exceeded !== undefined) {
-      return { status: "budget-exceeded", reason: walked.exceeded };
-    }
-  }
-
-  const hash = NodeCrypto.createHash("sha256");
-  const sorted = [...nodes].toSorted((left, right) =>
-    left.relativePath < right.relativePath ? -1 : left.relativePath > right.relativePath ? 1 : 0,
-  );
-  for (const node of sorted) {
-    hash.update(
-      `${node.kind}\0${node.relativePath}\0${node.realPath}\0${node.size}\0${node.mtimeMs}\0${node.executable ? "1" : "0"}\n`,
-    );
-  }
-  return {
-    status: "ok",
-    topKind: rootStat.isDirectory() ? "directory" : "file",
-    nodes,
-    fingerprint: hash.digest("hex"),
-    bytes: totalBytes,
-  };
-}
-
-async function materializeAndSwapSkillEntry(input: {
-  readonly path: Path.Path;
-  readonly stagingRoot: string;
-  readonly destDir: string;
-  readonly destEntry: string;
-  readonly nodes: ReadonlyArray<MaterializedSkillNode>;
-  readonly destExists: boolean;
-  readonly windows: boolean;
-}): Promise<void> {
-  await NodeFSP.mkdir(input.stagingRoot, {
-    recursive: true,
-    ...(input.windows ? {} : { mode: 0o700 }),
-  });
-  const runDir = await NodeFSP.mkdtemp(input.path.join(input.stagingRoot, "run-"));
-  const stagedEntry = input.path.join(runDir, "staged");
-  const backupEntry = input.path.join(runDir, "previous");
-  try {
-    for (const node of input.nodes) {
-      const targetPath = node.relativePath
-        ? input.path.join(stagedEntry, ...node.relativePath.split("/"))
-        : stagedEntry;
-      if (node.kind === "directory") {
-        await NodeFSP.mkdir(targetPath, {
-          recursive: true,
-          ...(input.windows ? {} : { mode: 0o700 }),
-        });
-      } else {
-        await NodeFSP.mkdir(input.path.dirname(targetPath), {
-          recursive: true,
-          ...(input.windows ? {} : { mode: 0o700 }),
-        });
-        await NodeFSP.copyFile(node.sourcePath, targetPath);
-        if (!input.windows) {
-          await NodeFSP.chmod(targetPath, node.executable ? 0o700 : 0o600);
-        }
-      }
-    }
-    await NodeFSP.mkdir(input.destDir, {
-      recursive: true,
-      ...(input.windows ? {} : { mode: 0o700 }),
-    });
-    let movedAside = false;
-    if (input.destExists) {
-      await NodeFSP.rename(input.destEntry, backupEntry);
-      movedAside = true;
-    }
-    try {
-      await NodeFSP.rename(stagedEntry, input.destEntry);
-    } catch (error) {
-      if (movedAside) {
-        await NodeFSP.rename(backupEntry, input.destEntry).catch(() => undefined);
-      }
-      throw error;
-    }
-  } finally {
-    await NodeFSP.rm(runDir, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-interface SkillSyncWarning {
-  readonly message: string;
-  readonly detail: Record<string, unknown>;
-}
-
-const emptySkillCopies: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
-
-async function writeSkillCopiesManifestAtomically(input: {
-  readonly profileDirectory: string;
-  readonly manifestPath: string;
-  readonly contents: string;
-  readonly windows: boolean;
-}): Promise<void> {
-  await NodeFSP.mkdir(input.profileDirectory, {
-    recursive: true,
-    ...(input.windows ? {} : { mode: 0o700 }),
-  });
-  const tempManifest = `${input.manifestPath}.tmp-${NodeCrypto.randomUUID()}`;
-  try {
-    await NodeFSP.writeFile(tempManifest, input.contents, "utf8");
-    if (!input.windows) {
-      await NodeFSP.chmod(tempManifest, 0o600);
-    }
-    await NodeFSP.rename(tempManifest, input.manifestPath);
-  } catch (error) {
-    await NodeFSP.rm(tempManifest, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function unlinkSkillDirectoryLink(destDir: string, windows: boolean): Promise<void> {
-  try {
-    await NodeFSP.unlink(destDir);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-    if (windows && (code === "EPERM" || code === "EISDIR")) {
-      // Remove only the Windows directory junction / symlink reparse point; never recurse into ~/.gemini.
-      await NodeFSP.rmdir(destDir);
-      return;
-    }
-    throw error;
-  }
-}
-
-async function syncAntigravitySkillRoot(input: {
-  readonly path: Path.Path;
-  readonly srcDir: string;
-  readonly destDir: string;
-  readonly stagingRoot: string;
-  readonly previousRoot: Readonly<Record<string, string>>;
-  readonly windows: boolean;
-  readonly warnings: Array<SkillSyncWarning>;
-  readonly onPreClaimEntry: (entryName: string) => Promise<void>;
-}): Promise<{
-  readonly rootManifest: Record<string, string>;
-  readonly hasManagedEntries: boolean;
-}> {
-  const { path, srcDir, destDir, stagingRoot, previousRoot, windows, warnings, onPreClaimEntry } =
-    input;
-  const sanitizedPrevious = sanitizeRootManifest(previousRoot);
-  const nextRoot: Record<string, string> = {};
-  let hasManagedEntries = false;
-
-  try {
-    let destStat = await lstatOptional(destDir);
-    if (destStat?.isSymbolicLink()) {
-      await unlinkSkillDirectoryLink(destDir, windows);
-      destStat = undefined;
-    } else if (destStat !== undefined && !destStat.isDirectory()) {
-      warnings.push({
-        message: "Antigravity profile skill path is not a directory.",
-        detail: { destDir },
-      });
-      return { rootManifest: nextRoot, hasManagedEntries };
-    }
-
-    let srcStat: NodeFS.Stats | undefined;
-    try {
-      srcStat = await NodeFSP.stat(srcDir);
-    } catch (error) {
-      const code =
-        typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-      if (code !== "ENOENT" && code !== "ENOTDIR") {
-        throw error;
-      }
-      srcStat = undefined;
-    }
-    if (srcStat === undefined || !srcStat.isDirectory()) {
-      if (destStat?.isDirectory()) {
-        for (const oldName of Object.keys(sanitizedPrevious)) {
-          await removeManagedSkillEntry(path, destDir, oldName);
-        }
-      }
-      return { rootManifest: nextRoot, hasManagedEntries };
-    }
-
-    const sourceEntries = (await NodeFSP.readdir(srcDir))
-      .filter((name) => name !== ".DS_Store" && name !== ".git" && isSafeSkillEntryName(name))
-      .toSorted();
-    const budget = { entries: MAX_SKILL_SYNC_ENTRIES, bytes: MAX_SKILL_SYNC_BYTES };
-    const skippedOrErrored = new Set<string>();
-
-    for (const entryName of sourceEntries) {
-      const srcEntry = path.join(srcDir, entryName);
-      const destEntry = path.join(destDir, entryName);
-      const priorFingerprint = sanitizedPrevious[entryName];
-      let claimed = priorFingerprint !== undefined;
-      try {
-        const destEntryStat = await lstatOptional(destEntry);
-        if (destEntryStat !== undefined && priorFingerprint === undefined) {
-          continue;
-        }
-
-        const collected = await collectMaterializedSkillEntry(path, srcEntry, budget, windows);
-        if (collected.status === "skip") continue;
-        if (collected.status === "budget-exceeded") {
-          warnings.push({
-            message: "Skipped syncing Antigravity user skill over limit.",
-            detail: { srcEntry, reason: collected.reason },
-          });
-          if (priorFingerprint !== undefined && destEntryStat !== undefined) {
-            nextRoot[entryName] = priorFingerprint;
-            hasManagedEntries = true;
-          }
-          skippedOrErrored.add(entryName);
-          continue;
-        }
-        budget.entries -= collected.nodes.length;
-        budget.bytes -= collected.bytes;
-
-        const kindMatches =
-          destEntryStat !== undefined &&
-          !destEntryStat.isSymbolicLink() &&
-          (collected.topKind === "directory"
-            ? destEntryStat.isDirectory()
-            : destEntryStat.isFile());
-        if (kindMatches && priorFingerprint === collected.fingerprint) {
-          nextRoot[entryName] = priorFingerprint;
-          hasManagedEntries = true;
-          continue;
-        }
-
-        if (destEntryStat === undefined && priorFingerprint === undefined) {
-          await onPreClaimEntry(entryName);
-          claimed = true;
-        }
-        await materializeAndSwapSkillEntry({
-          path,
-          stagingRoot,
-          destDir,
-          destEntry,
-          nodes: collected.nodes,
-          destExists: destEntryStat !== undefined,
-          windows,
-        });
-        nextRoot[entryName] = collected.fingerprint;
-        hasManagedEntries = true;
-      } catch (error) {
-        warnings.push({
-          message: "Could not sync Antigravity user skill into profile.",
-          detail: { srcEntry, destEntry, error },
-        });
-        if (claimed && (await lstatOptional(destEntry)) !== undefined) {
-          nextRoot[entryName] = priorFingerprint ?? "";
-          hasManagedEntries = true;
-        }
-        skippedOrErrored.add(entryName);
-      }
-    }
-
-    for (const oldName of Object.keys(sanitizedPrevious)) {
-      if (nextRoot[oldName] !== undefined || skippedOrErrored.has(oldName)) continue;
-      await removeManagedSkillEntry(path, destDir, oldName);
-    }
-  } catch (error) {
-    warnings.push({
-      message: "Antigravity user skills are not synced into the profile.",
-      detail: { srcDir, destDir, error },
-    });
-    const preservedRoot = { ...sanitizedPrevious, ...nextRoot };
-    return {
-      rootManifest: preservedRoot,
-      hasManagedEntries: hasManagedEntries || Object.keys(preservedRoot).length > 0,
-    };
-  }
-
-  return { rootManifest: nextRoot, hasManagedEntries };
-}
-
-/**
- * Antigravity's hardcoded protection boundary denies `read_file` whenever a skill symlink resolves
- * outside `<GEMINI_HOME>/config/skills/`. Materialize user skills as real copies inside the profile.
- */
-export const syncAntigravityUserSkills = Effect.fn("syncAntigravityUserSkills")(function* (input: {
-  readonly profileDirectory: string;
-  readonly userHome: string;
-  readonly platform?: NodeJS.Platform;
-}): Effect.fn.Return<void, never, Path.Path> {
+/** Earlier CCode versions copied global skills into the profile. A copy left behind would shadow the live skill. */
+const retireAntigravitySkillCopies = Effect.fn("retireAntigravitySkillCopies")(function* (
+  profileDirectory: string,
+): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const profileDirectory = path.resolve(input.profileDirectory);
-  const windows = (input.platform ?? HostProcess.Platform.defaultValue()) === "win32";
-  const userGemini = path.join(input.userHome, ".gemini");
-  const destRoots = antigravityUserSkillDirectories(path, profileDirectory);
-  const srcRoots = antigravityUserSkillDirectories(path, userGemini);
   const manifestPath = path.join(profileDirectory, SKILL_COPIES_FILE);
-  const stagingRoot = path.join(profileDirectory, SKILL_STAGING_DIR);
-  const warnings: Array<SkillSyncWarning> = [];
-
-  yield* Effect.tryPromise({
-    try: () =>
-      withProfileSkillSyncLock(profileDirectory, async () => {
-        await NodeFSP.rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined);
-        let previousManifestRaw: string | undefined;
-        let manifestReadable = false;
-        try {
-          previousManifestRaw = await NodeFSP.readFile(manifestPath, "utf8");
-          manifestReadable = true;
-        } catch (error) {
-          const code =
-            typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-          if (code !== "ENOENT") {
-            warnings.push({
-              message:
-                "Antigravity skill copy record could not be read; preserving existing profile skills.",
-              detail: { manifestPath, error },
-            });
-          }
-          previousManifestRaw = undefined;
-        }
-        const decodedManifest = decodeSkillCopies(previousManifestRaw);
-        if (manifestReadable && Option.isNone(decodedManifest)) {
-          warnings.push({
-            message:
-              "Antigravity skill copy record was invalid; preserving existing profile skills.",
-            detail: { manifestPath },
-          });
-        }
-        const parsedManifest = Option.getOrElse(decodedManifest, () => emptySkillCopies);
-        const workingManifest: Record<string, Record<string, string>> = {};
-        for (const [key, value] of Object.entries(parsedManifest)) {
-          workingManifest[key] = sanitizeRootManifest(value);
-        }
-        let lastWrittenManifestText =
-          previousManifestRaw !== undefined && Option.isSome(decodedManifest)
-            ? previousManifestRaw
-            : undefined;
-        let hasManagedEntries = false;
-
-        const flushManifest = async () => {
-          if (lastWrittenManifestText === undefined && !hasManagedEntries) return;
-          const nextManifestText = encodeSkillCopies(workingManifest);
-          if (nextManifestText === lastWrittenManifestText) return;
-          await writeSkillCopiesManifestAtomically({
-            profileDirectory,
-            manifestPath,
-            contents: nextManifestText,
-            windows,
-          });
-          lastWrittenManifestText = nextManifestText;
-        };
-
-        try {
-          for (const [index, rootKey] of SKILL_ROOT_KEYS.entries()) {
-            const result = await syncAntigravitySkillRoot({
-              path,
-              srcDir: srcRoots[index]!,
-              destDir: destRoots[index]!,
-              stagingRoot,
-              previousRoot: workingManifest[rootKey] ?? {},
-              windows,
-              warnings,
-              onPreClaimEntry: async (entryName) => {
-                workingManifest[rootKey] = {
-                  ...workingManifest[rootKey],
-                  [entryName]: "",
-                };
-                hasManagedEntries = true;
-                await flushManifest();
-              },
-            });
-            workingManifest[rootKey] = result.rootManifest;
-            if (result.hasManagedEntries) hasManagedEntries = true;
-          }
-        } finally {
-          try {
-            await flushManifest();
-          } finally {
-            await NodeFSP.rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined);
-          }
-        }
-      }),
-    catch: (cause) => new AntigravitySkillSyncError({ target: manifestPath, cause }),
+  const manifest = yield* fs.readFileString(manifestPath).pipe(Effect.option);
+  if (Option.isNone(manifest)) return;
+  const copies = Option.getOrElse(
+    decodeSkillCopies(manifest.value),
+    (): typeof SkillCopiesJson.Type => ({}),
+  );
+  yield* Effect.gen(function* () {
+    for (const directory of antigravityUserSkillDirectories(path, profileDirectory)) {
+      const key = path.relative(profileDirectory, directory).replaceAll("\\", "/");
+      if ((yield* isSymlink(fs, directory)) || (yield* isSymlink(fs, path.dirname(directory)))) {
+        continue;
+      }
+      for (const name of Object.keys(copies[key] ?? {})) {
+        if (name === "" || name === "." || name === ".." || /[\\/\0]/.test(name)) continue;
+        yield* fs.remove(path.join(directory, name), { recursive: true, force: true });
+      }
+    }
+    yield* fs.remove(path.join(profileDirectory, ".t3-skill-staging"), {
+      recursive: true,
+      force: true,
+    });
+    yield* fs.remove(manifestPath, { force: true });
   }).pipe(
     Effect.catch((error) =>
-      Effect.logWarning("Antigravity skill copy record could not be updated.", { error }),
+      Effect.logWarning("Old Antigravity skill copies could not be removed from the profile.", {
+        profileDirectory,
+        error,
+      }),
     ),
   );
-  for (const warning of warnings) {
-    yield* Effect.logWarning(warning.message, warning.detail);
-  }
 });
 
-/** Private GEMINI_HOME isolates credentials and hooks; link global rules and MCP configs from ~/.gemini, while user skills sync as local copies. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global rules, MCP servers and, as a fallback, skills from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
+  readonly linkSkillDirectories: boolean;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
-  if (input.platform === "win32") return;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const userGemini = path.join(input.userHome, ".gemini");
-  for (const [link, target, type] of antigravityUserConfigFiles.map(
-    (segments) =>
-      [
-        path.join(input.profileDirectory, ...segments),
-        path.join(userGemini, ...segments),
-        "file",
-      ] as const,
-  )) {
+  const links = antigravityUserSkillDirectories(path, input.profileDirectory);
+  const targets = antigravityUserSkillDirectories(path, userGemini);
+  const directoryType = input.platform === "win32" ? "junction" : "dir";
+  for (const [link, target, type] of [
+    [links[0], targets[0], directoryType],
+    [links[1], targets[1], directoryType],
+    [
+      path.join(input.profileDirectory, "config", "rules"),
+      path.join(userGemini, "config", "rules"),
+      directoryType,
+    ],
+    // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
+    ...(input.platform === "win32"
+      ? []
+      : antigravityUserConfigFiles.map(
+          (segments) =>
+            [
+              path.join(input.profileDirectory, ...segments),
+              path.join(userGemini, ...segments),
+              "file",
+            ] as const,
+        )),
+  ] as const) {
     yield* Effect.gen(function* () {
-      // The harness creates these folders itself, and mkdir fails on a dangling link.
-      if (!(yield* fs.exists(target))) {
-        const linked = yield* fs.readLink(link).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (linked) yield* fs.remove(link);
+      const parentDir = path.dirname(link);
+      if (parentDir !== input.profileDirectory && (yield* isSymlink(fs, parentDir))) return;
+      const retireSkillLink =
+        !input.linkSkillDirectories && (link === links[0] || link === links[1]);
+      if (retireSkillLink || !(yield* fs.exists(target))) {
+        // We create absolute links. Normalizing a custom link can collapse ".." across a symlink.
+        const previous = yield* fs.readLink(link).pipe(Effect.option);
+        if (Option.isSome(previous) && previous.value === target) yield* fs.remove(link);
         return;
       }
       const existing = yield* fs.readLink(link).pipe(
-        Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
         // An empty folder or file is the harness's placeholder from a launch without the link
         // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
@@ -1006,11 +580,8 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           ),
         ),
       );
-      if (existing === target) return;
-      if (existing !== undefined) {
-        yield* fs.remove(link);
-      }
-      yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+      if (existing !== undefined) return;
+      yield* fs.makeDirectory(parentDir, { recursive: true });
       yield* Effect.tryPromise({
         try: () => NodeFSP.symlink(target, link, type),
         catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
@@ -1027,15 +598,12 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
   }
 });
 
-const RuleCopiesJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
-const decodeRuleCopies = Schema.decodeUnknownOption(RuleCopiesJson);
-const encodeRuleCopies = Schema.encodeSync(RuleCopiesJson);
-
-/** Copies refresh each launch; the recorded copy keeps a file the profile owns or edited untouched. */
+/** Copies refresh each launch; the recorded copy keeps edited files untouched, and clears the retired skills.json record once handled. */
 const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles")(
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly clearLegacySkillsCopy: boolean;
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1046,11 +614,20 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
     const copies: Record<string, string> = {
       ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
     };
+    if (input.clearLegacySkillsCopy) delete copies["config/skills.json"];
     for (const segments of antigravityUserConfigFiles) {
       const key = segments.join("/");
       const link = path.join(input.profileDirectory, ...segments);
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
+        const parentDir = path.dirname(link);
+        if (
+          (parentDir !== input.profileDirectory && (yield* isSymlink(fs, parentDir))) ||
+          (yield* isSymlink(fs, link))
+        ) {
+          delete copies[key];
+          return;
+        }
         const current = yield* readOptional(link);
         if (current !== undefined && current !== "" && current !== copies[key]) {
           delete copies[key];
@@ -1062,7 +639,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+        yield* fs.makeDirectory(parentDir, { recursive: true });
         yield* fs.writeFileString(link, source);
         copies[key] = source;
       }).pipe(
@@ -1092,7 +669,6 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
-  readonly syncUserSkills?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -1209,12 +785,23 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  if (input.syncUserSkills !== false) {
-    yield* syncAntigravityUserSkills({ profileDirectory: geminiHome, userHome, platform });
-  }
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+  yield* retireAntigravitySkillCopies(geminiHome);
+  const skillsSync = yield* syncAntigravityUserSkillsConfig({
+    profileDirectory: geminiHome,
+    userHome,
+  });
+  yield* linkAntigravityUserConfig({
+    profileDirectory: geminiHome,
+    userHome,
+    platform,
+    linkSkillDirectories: skillsSync !== "synced",
+  });
   if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    yield* copyAntigravityUserConfigFiles({
+      profileDirectory: geminiHome,
+      userHome,
+      clearLegacySkillsCopy: skillsSync !== "failed",
+    });
   }
   return profile;
 });

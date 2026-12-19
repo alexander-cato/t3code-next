@@ -16,7 +16,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { BackgroundWorkPullRequestLink } from "../chat/BackgroundWorkDetails";
+import { BackgroundWorkPullRequestLink } from "../chat/BackgroundWorkPullRequest";
 import { restoreComposerActivityFocusOnRemoval } from "../chat/ComposerActivity";
 import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { Button } from "../ui/button";

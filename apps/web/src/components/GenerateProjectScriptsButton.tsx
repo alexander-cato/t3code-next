@@ -9,9 +9,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
-import { m } from "~/i18n/messages";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -26,6 +25,7 @@ export function GenerateProjectScriptsButton({
   projectId: ProjectId;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const generate = useAtomCommand(projectEnvironment.generateScripts, { reportFailure: false });

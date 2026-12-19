@@ -8,16 +8,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerRequest } from "effect/http";
 import * as Socket from "effect/socket/Socket";
-import * as VirtualMachineService from "./VirtualMachineService.ts";
 import * as VirtualMachineViewerProxy from "./VirtualMachineViewerProxy.ts";
-
-const { makeWebSocket } = vi.hoisted(() => ({ makeWebSocket: vi.fn() }));
-vi.mock("@effect/platform-node/NodeWS", () => ({
-  layerWebSocketConstructor: Layer.succeed(Socket.WebSocketConstructor, makeWebSocket),
-}));
 
 const fixture = () => {
   const requests: Array<{ url: string; headers: Readonly<Record<string, string>> }> = [];
+  const restarts: Array<string> = [];
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       requests.push({ url: request.url, headers: request.headers });
@@ -34,19 +29,17 @@ const fixture = () => {
     }),
   );
   const server = HttpRouter.toWebHandler(
-    VirtualMachineViewerProxy.layer.pipe(
-      Layer.provideMerge(
-        Layer.mock(VirtualMachineService.VirtualMachineService)({
-          viewerLifetime: () => Effect.never,
-          viewerUpstream: (id) =>
-            Effect.succeed(id === "issued-lease" ? "http://192.168.64.2:3211" : null),
-        }),
-      ),
-      Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, http)),
-    ),
+    VirtualMachineViewerProxy.layerWith(
+      Effect.succeed({
+        viewerLifetime: () => Effect.never,
+        viewerUpstream: (id) =>
+          Effect.succeed(id === "issued-lease" ? "http://192.168.64.2:3211" : null),
+        restartDesktop: (id) => Effect.sync(() => void restarts.push(id)),
+      }),
+    ).pipe(Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, http))),
     { disableLogger: true },
   );
-  return { ...server, requests, [Symbol.asyncDispose]: server.dispose };
+  return { ...server, requests, restarts, [Symbol.asyncDispose]: server.dispose };
 };
 
 it("rejects unknown viewer leases and routes outside the guest viewer protocol", async () => {
@@ -255,25 +248,7 @@ it("gives a media session that reopens during a restart its own deadline", async
 });
 
 it("restarts the desktop only for an issued viewer lease", async () => {
-  const restarts: Array<string> = [];
-  const http = HttpClient.make(() => Effect.die("Unexpected HTTP request"));
-  await using server = (() => {
-    const handler = HttpRouter.toWebHandler(
-      VirtualMachineViewerProxy.layer.pipe(
-        Layer.provideMerge(
-          Layer.mock(VirtualMachineService.VirtualMachineService)({
-            viewerLifetime: () => Effect.never,
-            viewerUpstream: (id) =>
-              Effect.succeed(id === "issued-lease" ? "http://192.168.64.2:3211" : null),
-            restartDesktop: (id) => Effect.sync(() => void restarts.push(id)),
-          }),
-        ),
-        Layer.provideMerge(Layer.succeed(HttpClient.HttpClient, http)),
-      ),
-      { disableLogger: true },
-    );
-    return { ...handler, [Symbol.asyncDispose]: handler.dispose };
-  })();
+  await using server = fixture();
   const restart = (lease: string) =>
     server.handler(
       new Request(`http://t3.test/api/vm-viewer/${lease}/viewer/t3-restart-desktop`, {
@@ -284,7 +259,8 @@ it("restarts the desktop only for an issued viewer lease", async () => {
   const response = await restart("issued-lease");
   expect(response.status).toBe(204);
   expect(response.headers.get("access-control-allow-origin")).toBe("null");
-  expect(restarts).toEqual(["issued-lease"]);
+  expect(server.restarts).toEqual(["issued-lease"]);
+  expect(server.requests).toEqual([]);
 });
 
 class ViewerSocket implements Socket.WebSocketLike {
@@ -329,7 +305,6 @@ it.effect.each([
     Effect.gen(function* () {
       const guest = new ViewerSocket();
       const client = new ViewerSocket();
-      makeWebSocket.mockReset().mockReturnValue(guest);
       const run = Effect.gen(function* () {
         const socket = yield* Socket.fromWebSocket(
           Effect.acquireRelease(Effect.succeed(client), (ws) => Effect.sync(() => ws.close(1011))),
@@ -340,18 +315,21 @@ it.effect.each([
           }),
         );
         Object.defineProperty(request, "upgrade", { value: Effect.succeed(socket) });
-        const handler = yield* HttpRouter.toHttpEffect(VirtualMachineViewerProxy.layer);
+        const handler = yield* HttpRouter.toHttpEffect(
+          VirtualMachineViewerProxy.layerWith(
+            Effect.succeed({
+              viewerUpstream: () => Effect.succeed("http://guest.test/"),
+              viewerLifetime: () => Effect.never,
+              restartDesktop: () => Effect.void,
+            }),
+            Layer.succeed(Socket.WebSocketConstructor, () => guest),
+          ),
+        );
         return yield* handler.pipe(
           Effect.provideService(HttpServerRequest.HttpServerRequest, request),
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make(() => Effect.die("Unexpected HTTP request")),
-          ),
-          Effect.provide(
-            Layer.mock(VirtualMachineService.VirtualMachineService)({
-              viewerUpstream: () => Effect.succeed("http://guest.test/"),
-              viewerLifetime: () => Effect.never,
-            }),
           ),
         );
       }).pipe(Effect.scoped);
@@ -382,17 +360,19 @@ it.effect("revokes an active HTTP stream and aborts the upstream request", () =>
       });
       return Effect.succeed(response);
     });
-    const handler = yield* HttpRouter.toHttpEffect(VirtualMachineViewerProxy.layer);
+    const handler = yield* HttpRouter.toHttpEffect(
+      VirtualMachineViewerProxy.layerWith(
+        Effect.succeed({
+          viewerUpstream: () => Effect.succeed("http://guest.test/"),
+          viewerLifetime: () => Deferred.await(revoked),
+          restartDesktop: () => Effect.void,
+        }),
+      ),
+    );
     const response = yield* handler.pipe(
       Effect.provideService(
         HttpServerRequest.HttpServerRequest,
         HttpServerRequest.fromWeb(new Request("http://t3.test/api/vm-viewer/lease/files/test")),
-      ),
-      Effect.provide(
-        Layer.mock(VirtualMachineService.VirtualMachineService)({
-          viewerUpstream: () => Effect.succeed("http://guest.test/"),
-          viewerLifetime: () => Deferred.await(revoked),
-        }),
       ),
       Effect.provideService(HttpClient.HttpClient, http),
     );
@@ -437,20 +417,22 @@ it.effect.each(["headers", "html"])(
           ? Effect.andThen(Deferred.succeed(reading, undefined), Effect.never)
           : Effect.succeed(response);
       });
-      const handler = yield* HttpRouter.toHttpEffect(VirtualMachineViewerProxy.layer);
-      const fiber = yield* handler.pipe(
-        Effect.provideService(
-          HttpServerRequest.HttpServerRequest,
-          HttpServerRequest.fromWeb(new Request("http://t3.test/api/vm-viewer/lease/viewer/")),
-        ),
-        Effect.provide(
-          Layer.mock(VirtualMachineService.VirtualMachineService)({
+      const handler = yield* HttpRouter.toHttpEffect(
+        VirtualMachineViewerProxy.layerWith(
+          Effect.succeed({
             viewerUpstream: () => Effect.succeed("http://guest.test/"),
             viewerLifetime: () => {
               subscribed = true;
               return Deferred.await(revoked);
             },
+            restartDesktop: () => Effect.void,
           }),
+        ),
+      );
+      const fiber = yield* handler.pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(new Request("http://t3.test/api/vm-viewer/lease/viewer/")),
         ),
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.forkScoped,

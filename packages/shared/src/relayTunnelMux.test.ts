@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests verify binary stream multiplexing with Node streams and HTTP.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests verify binary stream multiplexing with Node streams and HTTP.
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeStream from "node:stream";

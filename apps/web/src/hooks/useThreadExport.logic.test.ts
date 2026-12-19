@@ -3,9 +3,9 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { m } from "~/i18n/messages";
 import { createThreadExport } from "./useThreadExport.logic";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("environment-1"), ThreadId.make("thread-1"));
@@ -21,7 +21,7 @@ function setup(overrides: Partial<Parameters<typeof createThreadExport>[0]> = {}
   const download = vi.fn();
   const exportThread = createThreadExport({
     toasts,
-    resolve: m,
+    resolve: mSource,
     notesSupported: () => true,
     loadTranscript: async () => AsyncResult.success(transcript),
     readNotes: async () =>

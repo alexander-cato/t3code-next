@@ -729,7 +729,7 @@ const make = Effect.gen(function* () {
                 // A transcript can change after the import. A thread without runs holds only
                 // imported history, so it takes the changed messages; record the transcript
                 // only once the thread holds exactly its messages.
-                const current = yield* Effect.gen(function* () {
+                const reconcileStored = Effect.gen(function* () {
                   const { messages: stored, runs } = yield* orchestrator.getThreadRecords(
                     threadId,
                     ["messages", "runs"],
@@ -780,6 +780,7 @@ const make = Effect.gen(function* () {
                   });
                   return true;
                 });
+                const current = yield* reconcileStored;
                 if (current !== true) return current;
                 yield* persistRuntime;
                 yield* runtimes.recordImportedTranscript({ threadId, source });
@@ -887,9 +888,9 @@ const make = Effect.gen(function* () {
               ];
               // A deleted thread comes back as its transcript alone. Finish its purge, then create
               // it again in the tombstone: clients reload a thread whose replay holds a creation.
-              const committed = Option.isNone(existing)
-                ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
-                : yield* Effect.gen(function* () {
+              const commit = Option.isNone(existing)
+                ? eventSink.write({ unlessNativeThreadOwned: providerThread, events })
+                : Effect.gen(function* () {
                     yield* maintenance.purgeDeletedThread(threadId);
                     // The purge leaves a thread that a live fork still shows or that queued teardown
                     // still reads; its title marks one that ran. That teardown works by thread id,
@@ -912,6 +913,7 @@ const make = Effect.gen(function* () {
                       ),
                     });
                   });
+              const committed = yield* commit;
               if (committed === null) return false;
               if (committed.length === 0) return null;
               yield* persistRuntime;

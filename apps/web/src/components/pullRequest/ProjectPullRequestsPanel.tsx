@@ -42,7 +42,7 @@ import { toastManager } from "../ui/toast";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { PullRequestSearchInput } from "./PullRequestListFilters";
 import { STATE_TABS } from "./pullRequestListOptions";
-import { boundPullRequestFilterText } from "./pullRequestListPreferences";
+import { boundPullRequestFilterText } from "./pullRequestFilterText";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,
@@ -204,6 +204,7 @@ function ProjectPullRequestRows({
   onRefresh: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, projectId } = projectRef;
   const canCite = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const [loaded, setLoaded] = useState(() => pullRequestListHead(null, head));
@@ -229,7 +230,7 @@ function ProjectPullRequestRows({
     );
     setLoadingMore(false);
     if (AsyncResult.isFailure(result)) {
-      setPageError(formatEnvironmentQueryError(result.cause));
+      setPageError(formatEnvironmentQueryError(result.cause, m));
       return;
     }
     const page = result.value;

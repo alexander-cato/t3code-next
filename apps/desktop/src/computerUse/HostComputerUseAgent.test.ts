@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercise the local socket protocol without launching Electron.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercise the local socket protocol without launching Electron.
 import * as NodeHttp from "node:http";
 import { expect, it, vi } from "vite-plus/test";
 import { openAgentSocket } from "./HostComputerUseAgent.ts";

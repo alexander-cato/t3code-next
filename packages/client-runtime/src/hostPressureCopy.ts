@@ -1,11 +1,11 @@
 import type { HostPressureProcess } from "@t3tools/contracts";
-import { msg, mFallback, plural, part } from "gt-i18n";
+import { msg, mSource, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function hostPressureProcessName(
   process: HostPressureProcess,
   threadTitle: string | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (process.kind === "self") return "CCode";
   // Only servers that did not scan the whole machine list an agent that several threads share.
@@ -19,7 +19,7 @@ export function hostPressureProcessName(
 export function hostPressureProcessDetail(
   process: HostPressureProcess,
   name: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const count = process.processCount;
   const command = process.name;
@@ -43,7 +43,7 @@ export function hostPressureProcessDetail(
 export function hostPressureAdvice(
   process: HostPressureProcess,
   name: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (process.kind) {
     case "agent":

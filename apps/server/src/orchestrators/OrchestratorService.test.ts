@@ -26,7 +26,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -40,14 +39,10 @@ import {
   OrchestratorCommandRejectedError,
   WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import OrchestratorAgentsMigration from "../persistence/ForkMigrations/127_OrchestratorAgents.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrators from "./OrchestratorService.ts";
 import * as OrchestratorStore from "./OrchestratorStore.ts";
@@ -99,9 +94,7 @@ const insertThread = Effect.fnUntraced(function* (
 });
 
 const setup = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
   const sql = yield* SqlClient.SqlClient;
-  const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-orchestrators-" });
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>();
   const revisions = new Map<ThreadId, number>();
   const input = {
@@ -157,210 +150,209 @@ const setup = Effect.gen(function* () {
         };
       }),
   };
-  const layer = Orchestrators.layer.pipe(
-    Layer.provideMerge(OrchestratorStore.layer),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ServerConfig)({ stateDir } as ServerConfig["Service"]),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)(threads),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          ...threads,
-          streamDomainEvents: Stream.fromQueue(events),
-          getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
-          getThreadRecords: (id, _records, options) =>
-            Effect.sync(() => ({
-              ...idleThreadProjection(liveThreadShell(id)),
-              runs:
-                id === lead && input.queued && options?.runStatuses?.includes("queued")
-                  ? [{ status: "queued", queueHeld: true } as OrchestrationV2Run]
-                  : (options?.runIds ?? []).flatMap((runId) => {
-                      const shell = shells.get(id);
-                      const run =
-                        runs.get(runId) ??
-                        (shell?.activeRunId === runId
-                          ? { requestedAt: at(0), startedAt: shell.latestRunStartedAt ?? null }
-                          : undefined);
-                      return run === undefined
-                        ? []
-                        : [{ ...run, id: runId, status: shell?.status } as OrchestrationV2Run];
-                    }),
-              turnItems:
-                id === lead && input.steering && options?.turnItemStatuses?.includes("pending")
-                  ? [
-                      {
-                        type: "user_message",
-                        inputIntent: "steer",
-                        status: "pending",
-                      } as OrchestrationV2TurnItem,
-                    ]
-                  : (options?.turnItemRunIds ?? []).flatMap((runId) => {
-                      if (runId === null) return [];
-                      const types = options?.turnItemTypes;
-                      const activation = activatedAt.get(runId);
-                      const preparation = preparedAt.get(runId);
-                      const starterType =
-                        preparation === undefined ? "notification" : "user_message";
-                      const reply = replies.get(runId);
-                      const itemBase = {
-                        threadId: id,
-                        runId,
-                        nodeId: null,
-                        providerThreadId: null,
-                        providerTurnId: null,
-                        nativeItemRef: null,
-                        parentItemId: null,
-                        status: "completed",
-                        title: null,
-                      } as const;
-                      const items: OrchestrationV2TurnItem[] = [];
-                      if (activation !== undefined && (types?.includes(starterType) ?? true)) {
-                        const starter = {
-                          ...itemBase,
-                          id: TurnItemId.make(`${runId}:starter`),
-                          ordinal: 0,
-                          startedAt: activation,
-                          completedAt: activation,
-                          updatedAt: activation,
-                        };
-                        items.push(
-                          starterType === "notification"
-                            ? {
-                                ...starter,
-                                type: "notification",
-                                source: { kind: "system" },
-                                outcome: "updated",
-                                summary: "Wake the worker",
-                              }
-                            : {
-                                ...starter,
-                                type: "user_message",
-                                createdBy: "user",
-                                creationSource: "web",
-                                messageId: MessageId.make(`${runId}:user`),
-                                inputIntent: "turn_start",
-                                text: "Start work",
-                                attachments: [],
-                              },
-                        );
-                      }
-                      if (
-                        preparation !== undefined &&
-                        (types?.includes("command_execution") ?? true)
-                      ) {
-                        items.push({
-                          ...itemBase,
-                          id: TurnItemId.make(`${runId}:preparation`),
-                          ordinal: 1,
-                          type: "command_execution",
-                          input: WORKSPACE_PREPARATION_INPUT,
-                          startedAt: activation ?? null,
-                          completedAt: preparation,
-                          updatedAt: preparation,
-                        });
-                      }
-                      if (reply !== undefined && (types?.includes("assistant_message") ?? true)) {
-                        items.push({
-                          ...itemBase,
-                          id: TurnItemId.make(`${runId}:reply`),
-                          ordinal: 2,
-                          type: "assistant_message",
-                          messageId: MessageId.make(`${runId}:assistant`),
-                          text: reply,
-                          streaming: false,
-                          startedAt: at(0),
-                          completedAt: at(0),
-                          updatedAt: at(0),
-                        });
-                      }
-                      return items;
-                    }),
-            })),
-          dispatch: (command, expected) => {
-            if (command.type === "message.dispatch" && command.notification) {
-              input.beforeReport();
-              if (expected !== undefined && expected !== revisions.get(command.threadId))
-                return new OrchestratorCommandRejectedError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  cause: "thread changed",
-                });
-            }
-            return (
-              command.type !== "message.dispatch"
-                ? Effect.void
-                : refuse.ids.has(command.commandId) || refuse.next
-                  ? Effect.sync(() => {
-                      refuse.next = false;
-                      refuse.ids.add(command.commandId);
-                    }).pipe(
-                      Effect.andThen(Queue.offer(refuse.seen, command.commandId)),
-                      Effect.andThen(
-                        new OrchestratorCommandRejectedError({
-                          commandId: command.commandId,
-                          commandType: command.type,
-                          cause: "busy",
-                        }),
-                      ),
-                    )
-                  : Queue.offer(reports, command)
-            ).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
-          },
-        }),
-        Layer.mock(ThreadLaunch.ThreadLaunchService)({
-          launch: (input) =>
-            queuedLaunch.before(input).pipe(
-              Effect.andThen(
-                insertThread(input.threadId!, {
-                  projectId: input.projectId,
-                  title: input.title,
-                }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
-              ),
-              Effect.andThen(Queue.offer(started, input)),
-              Effect.as({} as ThreadLaunch.ThreadLaunchResult),
+  const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-orchestrators-" });
+  const layerStore = Layer.effect(
+    OrchestratorStore.OrchestratorStore,
+    OrchestratorStore.make(threads),
+  ).pipe(Layer.provideMerge(layerConfig));
+  const layer = Layer.effect(
+    Orchestrators.OrchestratorService,
+    Orchestrators.make({
+      threads: {
+        ...threads,
+        streamDomainEvents: Stream.fromQueue(events),
+        getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
+        getThreadRecords: (id, _records, options) =>
+          Effect.sync(() => ({
+            ...idleThreadProjection(liveThreadShell(id)),
+            runs:
+              id === lead && input.queued && options?.runStatuses?.includes("queued")
+                ? [{ status: "queued", queueHeld: true } as OrchestrationV2Run]
+                : (options?.runIds ?? []).flatMap((runId) => {
+                    const shell = shells.get(id);
+                    const run =
+                      runs.get(runId) ??
+                      (shell?.activeRunId === runId
+                        ? { requestedAt: at(0), startedAt: shell.latestRunStartedAt ?? null }
+                        : undefined);
+                    return run === undefined
+                      ? []
+                      : [{ ...run, id: runId, status: shell?.status } as OrchestrationV2Run];
+                  }),
+            turnItems:
+              id === lead && input.steering && options?.turnItemStatuses?.includes("pending")
+                ? [
+                    {
+                      type: "user_message",
+                      inputIntent: "steer",
+                      status: "pending",
+                    } as OrchestrationV2TurnItem,
+                  ]
+                : (options?.turnItemRunIds ?? []).flatMap((runId) => {
+                    if (runId === null) return [];
+                    const types = options?.turnItemTypes;
+                    const activation = activatedAt.get(runId);
+                    const preparation = preparedAt.get(runId);
+                    const starterType = preparation === undefined ? "notification" : "user_message";
+                    const reply = replies.get(runId);
+                    const itemBase = {
+                      threadId: id,
+                      runId,
+                      nodeId: null,
+                      providerThreadId: null,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      status: "completed",
+                      title: null,
+                    } as const;
+                    const items: OrchestrationV2TurnItem[] = [];
+                    if (activation !== undefined && (types?.includes(starterType) ?? true)) {
+                      const starter = {
+                        ...itemBase,
+                        id: TurnItemId.make(`${runId}:starter`),
+                        ordinal: 0,
+                        startedAt: activation,
+                        completedAt: activation,
+                        updatedAt: activation,
+                      };
+                      items.push(
+                        starterType === "notification"
+                          ? {
+                              ...starter,
+                              type: "notification",
+                              source: { kind: "system" },
+                              outcome: "updated",
+                              summary: "Wake the worker",
+                            }
+                          : {
+                              ...starter,
+                              type: "user_message",
+                              createdBy: "user",
+                              creationSource: "web",
+                              messageId: MessageId.make(`${runId}:user`),
+                              inputIntent: "turn_start",
+                              text: "Start work",
+                              attachments: [],
+                            },
+                      );
+                    }
+                    if (
+                      preparation !== undefined &&
+                      (types?.includes("command_execution") ?? true)
+                    ) {
+                      items.push({
+                        ...itemBase,
+                        id: TurnItemId.make(`${runId}:preparation`),
+                        ordinal: 1,
+                        type: "command_execution",
+                        input: WORKSPACE_PREPARATION_INPUT,
+                        startedAt: activation ?? null,
+                        completedAt: preparation,
+                        updatedAt: preparation,
+                      });
+                    }
+                    if (reply !== undefined && (types?.includes("assistant_message") ?? true)) {
+                      items.push({
+                        ...itemBase,
+                        id: TurnItemId.make(`${runId}:reply`),
+                        ordinal: 2,
+                        type: "assistant_message",
+                        messageId: MessageId.make(`${runId}:assistant`),
+                        text: reply,
+                        streaming: false,
+                        startedAt: at(0),
+                        completedAt: at(0),
+                        updatedAt: at(0),
+                      });
+                    }
+                    return items;
+                  }),
+          })),
+        dispatch: (command, expected) => {
+          if (command.type === "message.dispatch" && command.notification) {
+            input.beforeReport();
+            if (expected !== undefined && expected !== revisions.get(command.threadId))
+              return new OrchestratorCommandRejectedError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "thread changed",
+              });
+          }
+          return (
+            command.type !== "message.dispatch"
+              ? Effect.void
+              : refuse.ids.has(command.commandId) || refuse.next
+                ? Effect.sync(() => {
+                    refuse.next = false;
+                    refuse.ids.add(command.commandId);
+                  }).pipe(
+                    Effect.andThen(Queue.offer(refuse.seen, command.commandId)),
+                    Effect.andThen(
+                      new OrchestratorCommandRejectedError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause: "busy",
+                      }),
+                    ),
+                  )
+                : Queue.offer(reports, command)
+          ).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
+        },
+      },
+      launches: {
+        launch: (input) =>
+          queuedLaunch.before(input).pipe(
+            Effect.andThen(
+              insertThread(input.threadId!, {
+                projectId: input.projectId,
+                title: input.title,
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
             ),
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([
-            {
+            Effect.andThen(Queue.offer(started, input)),
+            Effect.as({} as ThreadLaunch.ThreadLaunchResult),
+          ),
+      },
+      providers: {
+        getProviders: Effect.succeed([
+          {
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: ProviderDriverKind.make("codex"),
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            version: null,
+            models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      },
+      scheduledTasks: {
+        subscribeList: () => Stream.fromQueue(scheduledTasks),
+      },
+      projects: {
+        withProjectLock: (_projectId, effect) => effect,
+        listShells: () => Effect.succeed([]),
+        getById: (id) =>
+          Effect.succeedSome({
+            id,
+            title: "Acme",
+            workspaceRoot: "/projects/acme",
+            defaultModelSelection: {
               instanceId: ProviderInstanceId.make("codex"),
-              driver: ProviderDriverKind.make("codex"),
-              status: "ready",
-              enabled: true,
-              installed: true,
-              auth: { status: "authenticated" },
-              checkedAt: "2026-01-01T00:00:00.000Z",
-              version: null,
-              models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }],
-              slashCommands: [],
-              skills: [],
+              model: "gpt-5",
             },
-          ]),
-        }),
-        ServerSettings.layerTest(),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          subscribeList: () => Stream.fromQueue(scheduledTasks),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          withProjectLock: (_projectId, effect) => effect,
-          listShells: () => Effect.succeed([]),
-          getById: (id) =>
-            Effect.succeedSome({
-              id,
-              title: "Acme",
-              workspaceRoot: "/projects/acme",
-              defaultModelSelection: {
-                instanceId: ProviderInstanceId.make("codex"),
-                model: "gpt-5",
-              },
-              scripts: [],
-              createdAt: "2026-01-01T00:00:00.000Z",
-              updatedAt: "2026-01-01T00:00:00.000Z",
-              deletedAt: null,
-            }),
-        }),
-      ),
-    ),
-  );
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            deletedAt: null,
+          }),
+      },
+    }),
+  ).pipe(Layer.provideMerge(layerStore), Layer.provide(ServerSettings.layerTest()));
   return {
     layer,
     put,
@@ -374,7 +366,6 @@ const setup = Effect.gen(function* () {
     refuse,
     started,
     queuedLaunch,
-    stateDir,
     scheduledTasks,
   };
 });
@@ -1380,8 +1371,9 @@ it.effect("lists every open agent but only the newest settled ones", () =>
 
 it.effect("an orchestrator and its agents share one folder and know their roles", () =>
   Effect.gen(function* () {
-    const { layer, put, stateDir } = yield* setup;
+    const { layer, put } = yield* setup;
     yield* Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig;
       const store = yield* OrchestratorStore.OrchestratorStore;
       put(ann, working("run:1"));
       yield* launched(ann);
@@ -1703,11 +1695,18 @@ it.effect("canceling and requeuing a launch invalidates its old place in line", 
     yield* Effect.gen(function* () {
       const store = yield* OrchestratorStore.OrchestratorStore;
       const { projectId } = liveThreadShell(lead);
+      const reviewPullRequest = {
+        host: "github.com",
+        repository: "acme/app",
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+      };
       const pending = (threadId: ThreadId) =>
         OrchestratorStore.queueableLaunch({
           commandId: CommandId.make(`launch:${threadId}`),
           threadId,
           projectId,
+          reviewPullRequest,
           title: String(threadId),
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
           runtimeMode: "full-access",
@@ -1724,6 +1723,7 @@ it.effect("canceling and requeuing a launch invalidates its old place in line", 
       yield* store.enqueue(lead, pending(ann));
       expect(yield* store.queuedAssignment(original!.id)).toBeNull();
       expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob, ann]);
+      expect((yield* store.queue)[0]?.launch.reviewPullRequest).toEqual(reviewPullRequest);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

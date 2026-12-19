@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The per-session Unix socket is not an environment HTTP listener.
+// oxlint-disable effecttsgo/node-builtin-import -- The per-session Unix socket is not an environment HTTP listener.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

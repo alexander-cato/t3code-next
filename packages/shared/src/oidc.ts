@@ -60,7 +60,7 @@ export function readOidcDiscovery(issuer: string, value: unknown) {
 
 export async function discoverOidc(issuer: string, request: typeof fetch = globalThis.fetch) {
   const controller = new AbortController();
-  // @effect-diagnostics-next-line globalTimers:off -- This Promise boundary owns a cancellable deadline through body reads on browser, Node, and Hermes.
+  // oxlint-disable-next-line effecttsgo/global-timers -- This Promise boundary owns a cancellable deadline through body reads on browser, Node, and Hermes.
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
     const response = await request(oidcDiscoveryUrl(issuer), {

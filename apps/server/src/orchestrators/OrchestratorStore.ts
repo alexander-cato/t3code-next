@@ -22,7 +22,9 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  ThreadPullRequestKey,
   ThreadToolOverrides,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -71,6 +73,9 @@ const QueuedLaunch = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
   projectId: ProjectId,
+  reviewPullRequest: Schema.optionalKey(
+    Schema.Struct({ ...ThreadPullRequestKey.fields, url: TrimmedNonEmptyString }),
+  ),
   title: Schema.String,
   generateTitle: Schema.optionalKey(Schema.Boolean),
   titleRenamed: Schema.optionalKey(Schema.Boolean),
@@ -107,6 +112,7 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
     commandId,
     threadId,
     projectId,
+    reviewPullRequest,
     title,
     generateTitle,
     titleRenamed,
@@ -135,6 +141,7 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
       commandId,
       threadId,
       projectId,
+      reviewPullRequest,
       title,
       generateTitle,
       titleRenamed,
@@ -289,11 +296,15 @@ export class OrchestratorStore extends Context.Service<
   }
 >()("t3/orchestrators/OrchestratorStore") {}
 
-const make = Effect.gen(function* () {
+export const make = Effect.fnUntraced(function* (
+  projections: Pick<
+    ProjectionStore.ProjectionStoreV2["Service"],
+    "getThreadShell" | "getShellSnapshot"
+  >,
+) {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const { stateDir } = yield* ServerConfig;
 
   const shellOf = (threadId: ThreadId) =>
@@ -820,4 +831,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(OrchestratorStore, make);
+export const layer = Layer.effect(
+  OrchestratorStore,
+  Effect.flatMap(ProjectionStore.ProjectionStoreV2, make),
+);

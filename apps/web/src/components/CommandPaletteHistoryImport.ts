@@ -1,7 +1,6 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import { getMessages, msg, plural, part } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { reportProjectFailure } from "../hooks/useProjectGroupUpdate";
 import {
   addHistoryImportTotals,
@@ -37,6 +36,7 @@ export function useAgentHistoryImport() {
   const importHistory = async (group: HistoryImportGroup) => {
     const members = importableMembers(group);
     if (members.length === 0) return;
+    const m = await getMessages();
     const failureTitle = m(msg("Could not import history"));
     const toastId = toastManager.add({
       type: "loading",
@@ -56,7 +56,7 @@ export function useAgentHistoryImport() {
             },
           });
           if (result._tag === "Success") return result.value;
-          reportProjectFailure(failureTitle, result);
+          reportProjectFailure(failureTitle, result, m);
           return null;
         },
         (progress) =>
@@ -68,7 +68,7 @@ export function useAgentHistoryImport() {
       );
       totals = addHistoryImportTotals(totals, memberTotals);
     }
-    const summary = describeHistoryImport(totals);
+    const summary = describeHistoryImport(totals, m);
     if (summary === null) {
       toastManager.close(toastId);
       return;

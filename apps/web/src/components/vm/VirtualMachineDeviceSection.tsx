@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
-import { T, useGT, useLocale, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 
 import {
   AlertDialog,
@@ -234,6 +234,7 @@ function LumeSetupGuide(props: { readonly reason: string }) {
 /** macOS VMs as a platform in device setup, beside iOS and Android. */
 export function VirtualMachineSetup({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const supported = useVirtualMachinesSupported(environmentId);
   const query = useEnvironmentQuery(supported ? vm.state({ environmentId, input: {} }) : null);
   const canConfigure = useAtomValue(vm.configure.permissionAtom(environmentId));
@@ -258,7 +259,7 @@ export function VirtualMachineSetup({ environmentId }: { readonly environmentId:
         ? {
             ...started,
             checking: false,
-            error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null,
+            error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
           }
         : current,
     );
@@ -311,7 +312,8 @@ export function VirtualMachineSetup({ environmentId }: { readonly environmentId:
             setError(null);
             void configure({ environmentId, input: { enabled: Boolean(enabled) } })
               .then((result) => {
-                if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause));
+                if (result._tag === "Failure")
+                  setError(formatEnvironmentQueryError(result.cause, m));
               })
               .finally(() => setPending(false));
           }}
@@ -338,6 +340,7 @@ export function VirtualMachineDeviceSection(props: {
   readonly discoveryError?: string | null;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { threadRef } = props;
   const { environmentId } = threadRef;
   const supported = useVirtualMachinesSupported(environmentId);
@@ -386,7 +389,7 @@ export function VirtualMachineDeviceSection(props: {
     setError(null);
     const result = await command();
     setBusy(null);
-    if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause, m));
     return result._tag === "Success";
   };
   const openMachine = (machineName: string, reuseIdentity?: string) => {
@@ -459,7 +462,7 @@ export function VirtualMachineDeviceSection(props: {
       const failure = Cause.squash(result.cause);
       if (isVirtualMachineError(failure) && failure.reusable) {
         setDraft({ ...draft, reusable: failure.reusable });
-      } else setError(formatEnvironmentQueryError(result.cause));
+      } else setError(formatEnvironmentQueryError(result.cause, m));
       return;
     }
     setAttemptedSources((current) => ({ ...current, [name]: draft }));

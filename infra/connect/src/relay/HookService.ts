@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for webhook delivery IDs and JWT signing.
-// @effect-diagnostics globalDate:off -- Webhook hold TTL and retry backoffs use wall-clock timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for webhook delivery IDs and JWT signing.
+// oxlint-disable effecttsgo/global-date -- Webhook hold TTL and retry backoffs use wall-clock timestamps.
 import { RELAY_HOOK_DELIVERY_HEADER, RELAY_HOOK_DELIVERY_TYP } from "@t3tools/shared/relayJwt";
 import * as NodeCrypto from "node:crypto";
 

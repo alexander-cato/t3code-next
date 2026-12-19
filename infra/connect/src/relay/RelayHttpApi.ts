@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for trace IDs and SHA-256 credential lookup.
-// @effect-diagnostics globalDate:off -- DPoP checks and credential responses use wall-clock timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for trace IDs and SHA-256 credential lookup.
 import {
   DEFAULT_MANAGED_TUNNEL_LIMIT,
   RelayAccessTokenType,

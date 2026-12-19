@@ -1991,4 +1991,38 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
         )}`,
     },
   ],
+  [
+    "Write\nWriting\nWrote\nCCode feedback",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing CCode feedback",
+            completed: "Wrote CCode feedback",
+            failed: "Failed to write CCode feedback",
+            declined: "Declined to write CCode feedback",
+            stopped: "Stopped writing CCode feedback",
+            other: "Writing CCode feedback",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nCCode tools",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching CCode tools",
+            completed: "Searched CCode tools",
+            failed: "Failed to search CCode tools",
+            declined: "Declined to search CCode tools",
+            stopped: "Stopped searching CCode tools",
+            other: "Searching CCode tools",
+          },
+        )}`,
+    },
+  ],
 ]);

@@ -6,10 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { fnv1a32 } from "~/lib/diffRendering";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
@@ -60,6 +59,7 @@ export function useDiffFileEditing(input: {
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const canWrite = useEnvironmentScope(input.environmentId, AuthFilesystemWriteScope);
   const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
   const [scopeKey, setScopeKey] = useState(input.scopeKey);

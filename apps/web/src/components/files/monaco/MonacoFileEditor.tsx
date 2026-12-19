@@ -111,6 +111,7 @@ const SEVERITIES: ReadonlyArray<readonly [number, ProblemSeverity]> = [
 function toProblem(marker: MonacoModule.editor.IMarker): Problem {
   const code = typeof marker.code === "object" ? marker.code.value : marker.code;
   return {
+    // oxlint-disable-next-line typescript/no-unsafe-enum-comparison -- Monaco loads lazily, so its MarkerSeverity enum has no runtime import here.
     severity: SEVERITIES.find(([value]) => value === marker.severity)?.[1] ?? "info",
     message: marker.message,
     source: marker.source ?? null,

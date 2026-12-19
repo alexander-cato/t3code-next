@@ -11,9 +11,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { m } from "../i18n/messages";
-import { uuidv4 } from "../lib/uuid";
-import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
+import { translatableDetail } from "@t3tools/client-runtime/errors";
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage-service";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
 export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
@@ -38,7 +37,7 @@ const CATALOG_ERROR_MESSAGES = {
 function catalogError(operation: keyof typeof CATALOG_ERROR_MESSAGES, cause: unknown) {
   return new ConnectionTransientError({
     reason: "remote-unavailable",
-    detail: m(CATALOG_ERROR_MESSAGES[operation]({ cause: String(cause) })),
+    ...translatableDetail(CATALOG_ERROR_MESSAGES[operation]({ cause: String(cause) })),
   });
 }
 
@@ -73,7 +72,9 @@ interface CatalogStore {
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
-export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(function* () {
+export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(function* (
+  newRecoveryId: () => string,
+) {
   const storage = yield* MobileSecureStorage.MobileSecureStorage;
   const getItem = (key: string) =>
     storage.getItem(key).pipe(Effect.mapError((cause) => catalogError("load", cause)));
@@ -117,7 +118,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
         Effect.catch((error) =>
           Effect.logWarning("Discarding corrupt mobile connection catalog", error).pipe(
             // Persist the loss before replacing the catalog, so an absent route stays ambiguous.
-            Effect.andThen(() => setItem(CONNECTION_CATALOG_RECOVERY_KEY, uuidv4())),
+            Effect.andThen(() => setItem(CONNECTION_CATALOG_RECOVERY_KEY, newRecoveryId())),
             Effect.andThen(deleteItem(CONNECTION_CATALOG_KEY)),
             Effect.andThen(loadLegacyCatalog()),
           ),

@@ -21,7 +21,7 @@ import {
   useRemoteCapableEditors,
   useRemoteOpenResolution,
 } from "./remoteOpen";
-import { EMPTY_AVAILABLE_EDITORS, serverEnvironment } from "./state/server";
+import { serverEnvironment } from "./state/server";
 import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
@@ -113,19 +113,6 @@ function buildFileContextMenuItems(input: {
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const configAtom = serverEnvironment.configValueAtom(environmentId);
-  const configAvailableEditors = useAtomValue(
-    configAtom,
-    (config) => config?.availableEditors ?? EMPTY_AVAILABLE_EDITORS,
-  );
-  const shellRevealInFileManager = useAtomValue(
-    configAtom,
-    (config) => config?.shellRevealInFileManager === true,
-  );
-  const shellRevealInFileManagerKind = useAtomValue(
-    configAtom,
-    (config) => config?.shellRevealInFileManagerKind,
-  );
-  const platformOs = useAtomValue(configAtom, (config) => config?.environment.platform.os ?? null);
   const resolve = useMessages();
 
   const remoteOpen = useRemoteOpenResolution(environmentId);
@@ -136,22 +123,24 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const isLocalExec = mode === "local-exec" && canOperateHost;
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
+  const localEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
   const availableEditors = isLocalExec
-    ? configAvailableEditors
+    ? (localEditors ?? [])
     : mode === "remote-links"
       ? remoteCapableEditors
       : [];
+  // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
+  const revealLabel = useAtomValue(configAtom, (config) =>
+    isLocalExec &&
+    config?.shellRevealInFileManager === true &&
+    config.availableEditors.includes("file-manager")
+      ? config.shellRevealInFileManagerKind === undefined
+        ? revealInFileExplorerLabelForOs(config.environment.platform.os, resolve)
+        : revealInFileExplorerLabelForKind(config.shellRevealInFileManagerKind, resolve)
+      : undefined,
+  );
   const capabilities: FileContextMenuCapabilities = {
-    // WSL can reveal in Windows Explorer despite reporting Linux; use server wording.
-    revealLabel:
-      isLocalExec &&
-      shellRevealInFileManager &&
-      configAvailableEditors.includes("file-manager") &&
-      platformOs !== null
-        ? shellRevealInFileManagerKind === undefined
-          ? revealInFileExplorerLabelForOs(platformOs, resolve)
-          : revealInFileExplorerLabelForKind(shellRevealInFileManagerKind, resolve)
-        : undefined,
+    revealLabel,
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
   };

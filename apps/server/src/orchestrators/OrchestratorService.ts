@@ -290,14 +290,38 @@ export class OrchestratorService extends Context.Service<
 const sameWakes = (a: ReadonlyMap<ThreadId, string>, b: ReadonlyMap<ThreadId, string>) =>
   a.size === b.size && [...a].every(([threadId, at]) => b.get(threadId) === at);
 
-const make = Effect.gen(function* () {
+/** The engine calls orchestrators make. */
+export interface OrchestratorDependencies {
+  readonly threads: Pick<
+    ThreadManagement.ThreadManagementService["Service"],
+    | "dispatch"
+    | "getShellSnapshot"
+    | "getThreadEventSequence"
+    | "getThreadRecords"
+    | "getThreadShell"
+    | "streamDomainEvents"
+  >;
+  readonly launches: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
+  readonly projects: Pick<
+    ProjectService.ProjectService["Service"],
+    "getById" | "listShells" | "withProjectLock"
+  >;
+  readonly providers: Pick<ProviderRegistry.ProviderRegistry["Service"], "getProviders">;
+  readonly scheduledTasks: Pick<
+    ScheduledTaskService.ScheduledTaskService["Service"],
+    "subscribeList"
+  >;
+}
+
+export const make = Effect.fnUntraced(function* ({
+  threads,
+  launches,
+  projects,
+  providers,
+  scheduledTasks,
+}: OrchestratorDependencies) {
   const store = yield* OrchestratorStore;
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const launches = yield* ThreadLaunch.ThreadLaunchService;
-  const projects = yield* ProjectService.ProjectService;
-  const providers = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wake = yield* Queue.dropping<void>(1);
   /** By chat: the soonest run of an enabled scheduled task bound to it. */
@@ -398,7 +422,7 @@ const make = Effect.gen(function* () {
   const current = yield* SubscriptionRef.make<OrchestratorList | null>(null);
   const publish = Effect.gen(function* () {
     const next = yield* readList;
-    // @effect-diagnostics-next-line globalJsonInEffect:off - compares plain wire data.
+    // oxlint-disable-next-line effecttsgo/global-json-in-effect -- compares plain wire data.
     if (JSON.stringify(next) !== JSON.stringify(yield* SubscriptionRef.get(current)))
       yield* SubscriptionRef.set(current, next);
     return next;
@@ -888,6 +912,7 @@ const make = Effect.gen(function* () {
       Effect.tapError((cause) =>
         Effect.logWarning("Orchestrators stopped following scheduled tasks", { cause }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- a long-lived watcher must come back after any failure; it runs until the service's fiber is interrupted
       Effect.retry(Schedule.spaced(SWEEP_INTERVAL)),
     ),
   );
@@ -1676,7 +1701,18 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(OrchestratorService, make);
+export const layer = Layer.effect(
+  OrchestratorService,
+  Effect.gen(function* () {
+    return yield* make({
+      threads: yield* ThreadManagement.ThreadManagementService,
+      launches: yield* ThreadLaunch.ThreadLaunchService,
+      projects: yield* ProjectService.ProjectService,
+      providers: yield* ProviderRegistry.ProviderRegistry,
+      scheduledTasks: yield* ScheduledTaskService.ScheduledTaskService,
+    });
+  }),
+);
 
 export const layerProvisionProjects = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -1705,6 +1741,7 @@ export const layerProvisionProjects = Layer.effectDiscard(
         Effect.tapError((cause) =>
           Effect.logWarning("Could not watch for new projects", { cause }),
         ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- a long-lived watcher must come back after any failure; it runs until the service's fiber is interrupted
         Effect.retry(Schedule.spaced(SWEEP_INTERVAL)),
       ),
     );

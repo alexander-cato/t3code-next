@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto for secure token and endpoint key generation.
-// @effect-diagnostics globalDate:off -- Environment link proofs, health checks, and credential TTLs track wall-clock time.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for secure token and endpoint key generation.
+// oxlint-disable effecttsgo/global-date -- Environment link proofs, health checks, and credential TTLs track wall-clock time.
 import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts";
 import {
   type RelayClientEnvironmentRecord,

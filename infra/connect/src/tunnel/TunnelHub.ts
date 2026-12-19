@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- TunnelHub bridges Node HTTP/socket/WebSocket streams across RelayTunnelMux.
-// @effect-diagnostics globalTimers:off -- Tunnel HTTP request timeouts require explicit timer cleanup.
-// @effect-diagnostics globalDate:off -- Allocation readiness timestamps record wall-clock ISO dates.
+// oxlint-disable effecttsgo/node-builtin-import -- TunnelHub bridges Node HTTP/socket/WebSocket streams across RelayTunnelMux.
+// oxlint-disable effecttsgo/global-timers -- Tunnel HTTP request timeouts require explicit timer cleanup.
+// oxlint-disable effecttsgo/global-date -- Allocation readiness timestamps record wall-clock ISO dates.
 import { RELAY_PINNED_TLS_PATH, type RelayManagedEndpointOrigin } from "@t3tools/contracts/relay";
 import { RelayTunnelMux } from "@t3tools/shared/relayTunnelMux";
 import * as NodeCrypto from "node:crypto";

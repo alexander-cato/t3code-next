@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:http2 for APNs HTTP/2 and node:crypto for JWT assertions.
-// @effect-diagnostics globalDate:off -- Push token JWT caches, activity TTLs, and notification freshness use wall-clock time.
-// @effect-diagnostics globalFetch:off -- FCM OAuth2 and message delivery use fetch against Google endpoints.
+// oxlint-disable effecttsgo/global-date -- Push token JWT caches, activity TTLs, and notification freshness use wall-clock time.
+// oxlint-disable effecttsgo/global-fetch -- FCM OAuth2 and message delivery use fetch against Google endpoints.
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
 
 type NonEmptyString = typeof TrimmedNonEmptyString.Type;

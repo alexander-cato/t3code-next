@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- CLI reads flags/prompts via Node built-ins.
-// @effect-diagnostics globalDate:off -- Invite expirations and user creation record wall-clock timestamps.
-// @effect-diagnostics globalConsole:off -- CLI subcommands write user output directly to stdout/stderr.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI reads flags/prompts via Node built-ins.
+// oxlint-disable effecttsgo/global-date -- Invite expirations and user creation record wall-clock timestamps.
+// oxlint-disable effecttsgo/global-console -- CLI subcommands write user output directly to stdout/stderr.
 import * as NodeCrypto from "node:crypto";
 import * as NodeReadlinePromises from "node:readline/promises";
 

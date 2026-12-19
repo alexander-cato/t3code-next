@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Config resolves local filesystem paths via node:path.
+// oxlint-disable effecttsgo/node-builtin-import -- Config resolves local filesystem paths via node:path.
 import { normalizeRelayIssuer } from "@t3tools/shared/relayJwt";
 import * as NodePath from "node:path";
 

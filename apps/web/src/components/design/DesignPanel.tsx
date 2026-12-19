@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   CircleIcon,
   DownloadIcon,
@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { observeResize } from "~/lib/observeResize";
 import { designEnvironment } from "~/state/designs";
 import { useThreadShell } from "~/state/entities";
@@ -59,7 +59,7 @@ function saved(result: AtomCommandResult<unknown, unknown>) {
   return result._tag === "Success";
 }
 
-function reportFailure(result: AtomCommandResult<unknown, unknown>) {
+function reportFailure(result: AtomCommandResult<unknown, unknown>, m: MessageResolver) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
   toastManager.add(
     stackedThreadToast({
@@ -89,6 +89,7 @@ function DesignLibraryView(props: {
   readonly projectId: ProjectId;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     designEnvironment.library({
       environmentId: props.environmentId,
@@ -112,7 +113,7 @@ function DesignLibraryView(props: {
       },
     });
     if (result._tag === "Success") setChosenId(result.value.id);
-    else reportFailure(result);
+    else reportFailure(result, m);
   };
 
   if (query.error !== null && query.data === null) {
@@ -183,6 +184,7 @@ function DesignEditor(props: {
   readonly canEdit: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     designEnvironment.design({
       environmentId: props.environmentId,
@@ -209,7 +211,7 @@ function DesignEditor(props: {
       environmentId: props.environmentId,
       input: { designId: design.id, layers: changes, ...extra },
     });
-    reportFailure(result);
+    reportFailure(result, m);
     return result;
   };
 
@@ -328,7 +330,7 @@ function DesignEditor(props: {
                 void remove({
                   environmentId: props.environmentId,
                   input: { designId: design.id },
-                }).then(reportFailure);
+                }).then((result) => reportFailure(result, m));
               }
             }}
           >

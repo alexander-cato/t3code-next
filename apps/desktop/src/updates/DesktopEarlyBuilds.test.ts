@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - electron-updater's provider takes a promise-based executor
+// oxlint-disable effecttsgo/global-fetch -- electron-updater's provider takes a promise-based executor
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { GenericProvider } from "electron-updater/out/providers/GenericProvider.js";

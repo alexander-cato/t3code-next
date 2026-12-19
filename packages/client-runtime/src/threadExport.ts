@@ -5,7 +5,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import JSZip from "jszip";
 
 import { type AtomCommandResult, squashAtomCommandFailure } from "./state/runtime.ts";
 
@@ -109,6 +108,7 @@ export function threadExportMarkdown(input: ThreadExportInput): string {
 export async function buildThreadExportZip(
   input: ThreadExportInput,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  const { default: JSZip } = await import("jszip");
   const zip = new JSZip();
   const json = {
     exportVersion: THREAD_EXPORT_VERSION,

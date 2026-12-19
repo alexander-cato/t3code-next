@@ -1,29 +1,29 @@
 import "~/index.css";
-import * as Cause from "effect/Cause";
 import {
-  EnvironmentId,
+  AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
   ThreadId,
   VirtualMachineError,
   type VirtualMachineState,
+  WS_METHODS,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import {
+  connectTestEnvironment,
+  liveValue,
+  pendingAnswer,
+  type RpcAnswer,
+} from "../../../test/testEnvironment";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { VirtualMachineDeviceSection, VirtualMachineSetup } from "./VirtualMachineDeviceSection";
 import { takeVirtualMachineOpen } from "./virtualMachinePanelSession";
 
-const mocks = vi.hoisted(() => ({
-  list: vi.fn(),
-  create: vi.fn(),
-  removeExternal: vi.fn(),
-  setPolicy: vi.fn(),
-  configure: vi.fn(),
-  stop: vi.fn(),
-  canConfigure: true,
-  state: undefined as VirtualMachineState | undefined,
-}));
+const threadId = ThreadId.make("vm-section-thread");
 const state: VirtualMachineState = {
   enabled: true,
   available: true,
@@ -32,72 +32,63 @@ const state: VirtualMachineState = {
   sessions: [],
   operations: [],
 };
-vi.mock("~/state/virtualMachines", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const permission = Atom.make(true);
-  const denied = Atom.make(false);
-  const command = (label: string) => ({
-    label,
-    permissionAtom: () => (label === "configure" && !mocks.canConfigure ? denied : permission),
-  });
-  return {
-    useVirtualMachinesSupported: () => true,
-    virtualMachineEnvironment: {
-      state: () => null,
-      list: command("list"),
-      configure: command("configure"),
-      create: command("create"),
-      open: command("open"),
-      stop: command("stop"),
-      remove: command("remove"),
-      removeExternal: command("removeExternal"),
-      setPolicy: command("setPolicy"),
-      dismiss: command("dismiss"),
-    },
-  };
-});
-vi.mock("~/state/query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/query")>()),
-  useEnvironmentQuery: () => ({ data: mocks.state, error: null, refresh: () => {} }),
-  formatEnvironmentQueryError: () => "VM command failed",
-}));
-vi.mock("~/state/use-atom-command", () => ({
-  useAtomCommand: (command: { label: string }) => (input: unknown) => {
-    if (command.label === "list") return mocks.list(input);
-    if (command.label === "create") return mocks.create(input);
-    if (command.label === "removeExternal") return mocks.removeExternal(input);
-    if (command.label === "setPolicy") return mocks.setPolicy(input);
-    if (command.label === "configure") return mocks.configure(input);
-    if (command.label === "stop") return mocks.stop(input);
-    return Promise.resolve({ _tag: "Success", value: {} });
-  },
-}));
 
-const threadRef = {
-  environmentId: EnvironmentId.make("vm-section-env"),
-  threadId: ThreadId.make("vm-section-thread"),
-};
-
-function setup(next: Partial<VirtualMachineState> = {}) {
+async function setup(
+  next: Partial<VirtualMachineState> = {},
+  scopes?: ReadonlyArray<AuthEnvironmentScope>,
+) {
   useRightPanelStore.setState({ byThreadKey: {} });
-  mocks.canConfigure = true;
-  mocks.state = { ...state, ...next };
-  mocks.list.mockReset().mockResolvedValue({ _tag: "Success", value: state });
-  mocks.create.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-  mocks.removeExternal.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-  mocks.setPolicy.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-  mocks.configure.mockReset().mockResolvedValue({ _tag: "Success", value: state });
-  mocks.stop.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+  const machines = liveValue<VirtualMachineState>({ ...state, ...next });
+  const current = () => Effect.sync(() => machines.get() ?? state);
+  const list = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineList>>(current);
+  const configure = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineConfigure>>(current);
+  const create = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineCreate>>(() => Effect.void);
+  const stop = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineStop>>(() => Effect.void);
+  const removeExternal = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineDeleteExternal>>(
+    () => Effect.void,
+  );
+  const setPolicy = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineSetPolicy>>(() => Effect.void);
+  const environment = await connectTestEnvironment({
+    capabilities: { virtualMachines: true },
+    ...(scopes === undefined ? {} : { scopes }),
+    answers: {
+      [WS_METHODS.subscribeVirtualMachines]: () => machines.changes,
+      [WS_METHODS.virtualMachineList]: list,
+      [WS_METHODS.virtualMachineConfigure]: configure,
+      [WS_METHODS.virtualMachineCreate]: create,
+      [WS_METHODS.virtualMachineStop]: stop,
+      [WS_METHODS.virtualMachineDeleteExternal]: removeExternal,
+      [WS_METHODS.virtualMachineSetPolicy]: setPolicy,
+    },
+  });
+  const threadRef = { environmentId: environment.environmentId, threadId };
+  return {
+    threadRef,
+    list,
+    configure,
+    create,
+    stop,
+    removeExternal,
+    setPolicy,
+    publish: (change: Partial<VirtualMachineState>) =>
+      act(() => machines.set({ ...(machines.get() ?? state), ...change })),
+    section: (
+      <AppAtomRegistryProvider>
+        <VirtualMachineDeviceSection threadRef={threadRef} />
+      </AppAtomRegistryProvider>
+    ),
+    [Symbol.asyncDispose]: () => environment[Symbol.asyncDispose](),
+  };
 }
 
 it("blocks an existing VM name before creation even when the form is submitted directly", async () => {
-  setup({ machines: [{ name: "native-tile", status: "stopped" }] });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using vm = await setup({ machines: [{ name: "native-tile", status: "stopped" }] });
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: "Create VM", exact: true }).click();
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("native-tile");
   await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeDisabled();
   await act(() => document.querySelector("form")!.requestSubmit());
-  expect(mocks.create).not.toHaveBeenCalled();
+  expect(vm.create).not.toHaveBeenCalled();
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("another-mac");
   await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeEnabled();
 });
@@ -134,8 +125,8 @@ async function chooseSource(mode: "template" | "clone", name: string) {
 }
 
 it("limits template selection to explicit designations and sends the selected identity", async () => {
-  setup({ inventory: [base, ordinary] });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using vm = await setup({ inventory: [base, ordinary] });
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: "Create VM", exact: true }).click();
   await page.getByText("Create from template", { exact: true }).click();
   await page.getByRole("combobox", { name: "Template" }).click();
@@ -143,16 +134,15 @@ it("limits template selection to explicit designations and sends the selected id
   await page.getByRole("option", { name: base.name }).click();
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
   await page.getByRole("button", { name: "Create VM", exact: true }).click();
-  expect(mocks.create).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: {
+  await vi.waitFor(() =>
+    expect(vm.create).toHaveBeenCalledWith({
       name: "tile-27-3",
-      threadId: threadRef.threadId,
+      threadId: threadId,
       cpu: 4,
       memoryGb: 8,
       source: { name: base.name, identity: base.identity, kind: "template" },
-    },
-  });
+    }),
+  );
 });
 
 it.each(["Reuse VM", "Create clean copy"])(
@@ -163,7 +153,7 @@ it.each(["Reuse VM", "Create clean copy"])(
       identity: ordinary.identity,
       reuseIdentity: "c".repeat(64),
     };
-    setup({
+    await using vm = await setup({
       hostName: "Test Mac",
       inventory: [
         base,
@@ -178,58 +168,55 @@ it.each(["Reuse VM", "Create clean copy"])(
       machines: [{ name: ordinary.name, status: "stopped" }],
       policies: [{ ...reusable, policy: "temporary", cleanupAfter: 2_000_000_000_000 }],
     });
-    mocks.create.mockResolvedValueOnce({
-      _tag: "Failure",
-      cause: Cause.fail(
+    vm.create.mockReturnValueOnce(
+      Effect.fail(
         new VirtualMachineError({ operation: "create", reason: "reuse-available", reusable }),
       ),
-    });
-    await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+    );
+    await using screen = await render(vm.section);
     await screen.getByRole("button", { name: "Create VM", exact: true }).click();
     await chooseSource("template", base.name);
     await page.getByRole("textbox", { name: "Virtual machine name" }).fill("isolation");
     await page.getByRole("button", { name: "Create VM", exact: true }).click();
     await expect.element(page.getByRole("button", { name: "Reuse VM" })).toBeVisible();
-    expect(takeVirtualMachineOpen(threadRef, ordinary.name)).toBeUndefined();
-    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(takeVirtualMachineOpen(vm.threadRef, ordinary.name)).toBeUndefined();
+    await vi.waitFor(() => expect(vm.create).toHaveBeenCalledTimes(1));
     await page.getByRole("button", { name: choice }).click();
     if (choice === "Reuse VM") {
-      expect(takeVirtualMachineOpen(threadRef, ordinary.name)).toEqual({
+      expect(takeVirtualMachineOpen(vm.threadRef, ordinary.name)).toEqual({
         reuseIdentity: reusable.reuseIdentity,
       });
-      expect(mocks.create).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(vm.create).toHaveBeenCalledTimes(1));
       return;
     }
-    expect(mocks.create.mock.lastCall?.[0].input).toMatchObject({
+    expect(vm.create.mock.lastCall?.[0]).toMatchObject({
       mode: "clean",
       name: "isolation",
-      threadId: threadRef.threadId,
+      threadId: threadId,
     });
   },
 );
 
 it("keeps a chosen base that starts running instead of falling back to a Tahoe download", async () => {
-  setup({ inventory: [base] });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using vm = await setup({ inventory: [base] });
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: "Create VM", exact: true }).click();
   await chooseSource("template", base.name);
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
-  mocks.state = {
-    ...mocks.state!,
+  await vm.publish({
     inventory: [{ ...base, power: "running", canCopy: false }],
-  };
-  await screen.rerender(<VirtualMachineDeviceSection threadRef={{ ...threadRef }} />);
+  });
   await expect.element(page.getByText(/selected source is unavailable/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeDisabled();
   await act(() => document.querySelector("form")!.requestSubmit());
-  expect(mocks.create).not.toHaveBeenCalled();
+  expect(vm.create).not.toHaveBeenCalled();
   await page.getByText("Fresh macOS install").click();
   await expect.element(page.getByRole("button", { name: "Create VM", exact: true })).toBeEnabled();
 });
 
 it("retries a failed clone from its own base after a later Tahoe create", async () => {
-  setup({ inventory: [ordinary] });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using vm = await setup({ inventory: [ordinary] });
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: "Create VM", exact: true }).click();
   await chooseSource("clone", ordinary.name);
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tile-27-3");
@@ -238,15 +225,12 @@ it("retries a failed clone from its own base after a later Tahoe create", async 
   await screen.getByRole("button", { name: "Create VM", exact: true }).click();
   await page.getByRole("textbox", { name: "Virtual machine name" }).fill("tahoe-later");
   await page.getByRole("button", { name: "Create VM", exact: true }).click();
-  expect(mocks.create).toHaveBeenLastCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: "tahoe-later", cpu: 4, memoryGb: 8 },
-  });
-  mocks.state = {
-    ...mocks.state!,
+  await vi.waitFor(() =>
+    expect(vm.create).toHaveBeenLastCalledWith({ name: "tahoe-later", cpu: 4, memoryGb: 8 }),
+  );
+  await vm.publish({
     operations: [{ name: "tile-27-3", status: "failed", error: "Clone failed" }],
-  };
-  await screen.rerender(<VirtualMachineDeviceSection threadRef={{ ...threadRef }} />);
+  });
   await userEvent.click(screen.getByRole("button", { name: "Retry setup", exact: true }));
   await expect
     .element(page.getByRole("combobox", { name: "Source VM" }))
@@ -254,27 +238,26 @@ it("retries a failed clone from its own base after a later Tahoe create", async 
 });
 
 it("shows one VM while creation finishes, then replaces its progress with Open", async () => {
-  setup({
+  await using vm = await setup({
     machines: [{ name: "native-tile-tests", status: "running" }],
     operations: [{ name: "native-tile-tests", status: "creating", error: null }],
   });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using screen = await render(vm.section);
   await expect.element(screen.getByText("Preparing desktop and input…")).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Open native-tile-tests", exact: true }))
     .not.toBeInTheDocument();
-  mocks.state = { ...mocks.state!, operations: [] };
-  await screen.rerender(<VirtualMachineDeviceSection threadRef={{ ...threadRef }} />);
+  await vm.publish({ operations: [] });
   await expect
     .element(screen.getByRole("button", { name: "Open native-tile-tests", exact: true }))
     .toBeVisible();
 });
 
 it("retries creation with the same name when no guest was registered", async () => {
-  setup({
+  await using vm = await setup({
     operations: [{ name: "missing-guest", status: "failed", error: "Image download failed" }],
   });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using screen = await render(vm.section);
   await userEvent.click(screen.getByRole("button", { name: "Retry setup", exact: true }));
   await expect
     .element(page.getByRole("textbox", { name: "Virtual machine name" }))
@@ -282,18 +265,18 @@ it("retries creation with the same name when no guest was registered", async () 
 });
 
 it("opens a VM from the list in its own device tab and asks that tab to start it", async () => {
-  setup({ machines: [{ name: "stopped-mac", status: "stopped" }] });
-  useRightPanelStore.getState().open(threadRef, "device");
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using vm = await setup({ machines: [{ name: "stopped-mac", status: "stopped" }] });
+  useRightPanelStore.getState().open(vm.threadRef, "device");
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: "Start stopped-mac", exact: true }).click();
   expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, vm.threadRef),
   ).toEqual({ id: "device:@vm:stopped-mac", kind: "device", virtualMachine: "stopped-mac" });
-  expect(takeVirtualMachineOpen(threadRef, "stopped-mac")).toEqual({});
+  expect(takeVirtualMachineOpen(vm.threadRef, "stopped-mac")).toEqual({});
 });
 
 it("releases only the verified temporary guest in the current thread", async () => {
-  setup({
+  await using vm = await setup({
     machines: [{ name: ordinary.name, status: "running" }],
     hostName: "Test Mac",
     inventory: [
@@ -306,91 +289,91 @@ it("releases only the verified temporary guest in the current thread", async () 
         cleanupAfter: 2_000_000_000_000,
       },
     ],
-    sessions: [{ name: ordinary.name, threadId: threadRef.threadId }],
+    sessions: [{ name: ordinary.name, threadId: threadId }],
   });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: `Actions for ${ordinary.name}` }).click();
   await expect.element(page.getByRole("menuitem", { name: "Keep VM" })).toBeEnabled();
   await page.getByRole("menuitem", { name: "Release for cleanup" }).click();
-  expect(mocks.stop).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: {
+  await vi.waitFor(() =>
+    expect(vm.stop).toHaveBeenCalledWith({
       name: ordinary.name,
-      release: { threadId: threadRef.threadId, identity: ordinary.identity },
-    },
-  });
+      release: { threadId: threadId, identity: ordinary.identity },
+    }),
+  );
 });
 
 it("suspends a running VM from its row, like stopping a simulator", async () => {
-  setup({
+  await using vm = await setup({
     machines: [
       { name: "running-mac", status: "running" },
       { name: "stopped-mac", status: "stopped" },
     ],
   });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using screen = await render(vm.section);
   await expect
     .element(screen.getByRole("button", { name: "Suspend stopped-mac", exact: true }))
     .not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Suspend running-mac", exact: true }).click();
-  expect(mocks.stop).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: "running-mac" },
-  });
+  await vi.waitFor(() => expect(vm.stop).toHaveBeenCalledWith({ name: "running-mac" }));
 });
 
 it("turns VM support on from the device list", async () => {
-  setup({ enabled: false });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using vm = await setup({ enabled: false });
+  await using screen = await render(vm.section);
   await screen.getByRole("button", { name: "Turn on", exact: true }).click();
-  expect(mocks.configure).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { enabled: true },
-  });
+  await vi.waitFor(() => expect(vm.configure).toHaveBeenCalledWith({ enabled: true }));
 });
 
 it("discovers saved VM support during setup and retries a failed initial probe", async () => {
-  setup({ available: false, unavailableReason: null });
-  mocks.canConfigure = false;
-  let failDiscovery!: (result: { _tag: "Failure"; cause: object }) => void;
-  const discovery = new Promise<{ _tag: "Failure"; cause: object }>((resolve) => {
-    failDiscovery = resolve;
-  });
-  mocks.list.mockReturnValueOnce(discovery);
+  await using vm = await setup({ available: false, unavailableReason: null }, [
+    AuthOrchestrationReadScope,
+  ]);
+  const discovery = pendingAnswer<VirtualMachineState, VirtualMachineError>();
+  vm.list.mockReturnValueOnce(discovery.answer);
   await using screen = await render(
-    <VirtualMachineSetup environmentId={threadRef.environmentId} />,
+    <AppAtomRegistryProvider>
+      <VirtualMachineSetup environmentId={vm.threadRef.environmentId} />
+    </AppAtomRegistryProvider>,
   );
-  await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(vm.list).toHaveBeenCalledTimes(1));
   await expect.element(screen.getByText("Checking Lume and Cua…")).toBeVisible();
   await expect.element(screen.getByText("Lume is not available yet.")).not.toBeInTheDocument();
   await expect
     .element(screen.getByRole("switch", { name: "Use macOS virtual machines" }))
     .toBeDisabled();
-  await act(async () => {
-    failDiscovery({ _tag: "Failure", cause: {} });
-    await discovery;
-  });
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("VM command failed");
-  mocks.list.mockImplementationOnce(() => {
-    mocks.state = state;
-    return Promise.resolve({ _tag: "Success", value: state });
-  });
+  await act(() =>
+    discovery.settle(
+      Effect.fail(new VirtualMachineError({ operation: "list", reason: "unavailable" })),
+    ),
+  );
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent(
+      "Virtual machines require an Apple silicon Mac with Lume and Cua installed.",
+    );
+  vm.list.mockImplementationOnce(() =>
+    Effect.promise(async () => {
+      await vm.publish({ available: true });
+      return state;
+    }),
+  );
   await screen.getByRole("button", { name: "Retry VM discovery" }).click();
   await expect
     .element(screen.getByText("Lume and Cua are available.", { exact: false }))
     .toBeVisible();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
-  expect(mocks.list).toHaveBeenCalledTimes(2);
-  expect(mocks.configure).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(vm.list).toHaveBeenCalledTimes(2));
+  expect(vm.configure).not.toHaveBeenCalled();
 });
 
 it("names the host and original Lume target before sending a permanent deletion", async () => {
-  setup({
+  await using vm = await setup({
     hostName: "fixture-mac",
     external: [{ name: ordinary.name, status: "stopped" }],
     inventory: [ordinary],
   });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using screen = await render(vm.section);
   await expect.element(screen.getByText(/Origin unknown/)).toBeVisible();
   await screen.getByRole("button", { name: `Actions for ${ordinary.name}` }).click();
   await page.getByRole("menuitem", { name: "Delete from Lume" }).click();
@@ -398,31 +381,36 @@ it("names the host and original Lume target before sending a permanent deletion"
   await expect.element(confirmation).toBeVisible();
   expect(confirmation.element().textContent).toContain("fixture-mac");
   expect(confirmation.element().textContent).toContain(ordinary.name);
-  expect(mocks.removeExternal).not.toHaveBeenCalled();
+  expect(vm.removeExternal).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "Permanently delete VM" }).click();
-  expect(mocks.removeExternal).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: ordinary.name, identity: ordinary.identity },
-  });
+  await vi.waitFor(() =>
+    expect(vm.removeExternal).toHaveBeenCalledWith({
+      name: ordinary.name,
+      identity: ordinary.identity,
+    }),
+  );
 });
 
 it("cancels a saved cleanup even when the inventory target is ambiguous", async () => {
-  setup({
+  await using vm = await setup({
     hostName: "fixture-mac",
     external: [{ name: ordinary.name, status: "ambiguous" }],
     policies: [
       { name: ordinary.name, identity: ordinary.identity, policy: "temporary", cleanupAfter: 1 },
     ],
   });
-  await using screen = await render(<VirtualMachineDeviceSection threadRef={threadRef} />);
+  await using screen = await render(vm.section);
   await expect.element(screen.getByText(/Name matches multiple VMs/)).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: `Open ${ordinary.name} in CCode` }))
     .toBeDisabled();
   await screen.getByRole("button", { name: "Keep VM" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Keep VM" }).click();
-  expect(mocks.setPolicy).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: ordinary.name, identity: ordinary.identity, policy: "keep" },
-  });
+  await vi.waitFor(() =>
+    expect(vm.setPolicy).toHaveBeenCalledWith({
+      name: ordinary.name,
+      identity: ordinary.identity,
+      policy: "keep",
+    }),
+  );
 });

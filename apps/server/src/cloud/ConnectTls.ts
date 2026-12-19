@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node TLS requires a native duplex byte stream.
+// oxlint-disable effecttsgo/node-builtin-import -- Node TLS requires a native duplex byte stream.
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { RELAY_PINNED_TLS_PATH } from "@t3tools/contracts/relay";
 import {

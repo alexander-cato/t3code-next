@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Integration tests spin up real HTTP, WebSocket, and SQLite servers.
-// @effect-diagnostics globalFetch:off -- Integration suite exercises real HTTP endpoints via fetch.
+// oxlint-disable effecttsgo/node-builtin-import -- Integration tests spin up real HTTP, WebSocket, and SQLite servers.
+// oxlint-disable effecttsgo/global-fetch -- Integration suite exercises real HTTP endpoints via fetch.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {

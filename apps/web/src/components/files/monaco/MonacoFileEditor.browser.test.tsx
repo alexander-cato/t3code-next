@@ -1,38 +1,22 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ProjectWriteFileError, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { Suspense } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../../test/render";
+import { connectTestEnvironment, type RpcAnswer } from "../../../../test/testEnvironment";
 
 const UTIL_SOURCE = "export function helper(): number {\n  return 1;\n}\n";
 
-// Imported files come from the workspace RPCs, which have no server here; hand back the model.
-vi.mock(import("./relatedModels"), async () => {
-  const { acquireWorkspaceModel } = await import("./monacoModels");
-  return {
-    loadRelatedModels: async (monaco, target, specifiers) =>
-      specifiers.includes("./util")
-        ? [acquireWorkspaceModel(monaco, { ...target, relativePath: "util.ts" }, UTIL_SOURCE)]
-        : [],
-  };
-});
-
-vi.mock(import("../fileSaveSessions"), async (importOriginal) => {
-  const original = await importOriginal();
-  return { ...original, flushFileSaveSession: vi.fn(original.flushFileSaveSession) };
-});
-
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { flushFileSaveSession } from "../fileSaveSessions";
 import { getProjectFileContents } from "../projectFilesQueryState";
 import { useJsDebuggerStore } from "./jsDebuggerStore";
 import { loadMonaco } from "./loadMonaco";
 import MonacoFileEditor from "./MonacoFileEditor";
 
-const environmentId = EnvironmentId.make("monaco-editor-test");
-const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 const MAIN_SOURCE = 'import { helper } from "./util";\nconst value: string = helper();\n';
 
 // Vite transforms Monaco and its 9 MB TypeScript worker on first use, which can outlast a test on
@@ -48,28 +32,64 @@ await warmWorker.getSemanticDiagnostics(warmModel.uri.toString());
 warmModel.dispose();
 
 async function renderEditor(cwd: string) {
+  await using stack = new AsyncDisposableStack();
+  const files: Record<string, string> = { "main.ts": MAIN_SOURCE, "util.ts": UTIL_SOURCE };
+  const writeFile = vi.fn<RpcAnswer<typeof WS_METHODS.projectsWriteFile>>(
+    ({ relativePath, contents }) =>
+      Effect.sync(() => {
+        files[relativePath] = contents;
+        return { relativePath };
+      }),
+  );
+  const { environmentId } = stack.use(
+    await connectTestEnvironment({
+      answers: {
+        [WS_METHODS.projectsListEntries]: () =>
+          Effect.succeed({
+            entries: Object.keys(files).map((path) => ({ path, kind: "file" as const })),
+            truncated: false,
+          }),
+        [WS_METHODS.projectsReadFile]: ({ relativePath }) =>
+          Effect.sync(() => {
+            const contents = files[relativePath] ?? "";
+            return {
+              relativePath,
+              contents,
+              byteLength: new TextEncoder().encode(contents).byteLength,
+              truncated: false,
+            };
+          }),
+        [WS_METHODS.projectsWriteFile]: writeFile,
+      },
+    }),
+  );
+  const threadRef = { environmentId, threadId: ThreadId.make("thread") };
   const openFile = vi.fn();
   useRightPanelStore.setState({ openFile });
-  const screen = await render(
-    <div className="flex h-120 w-200 flex-col">
-      <Suspense fallback={<p>loading</p>}>
-        <MonacoFileEditor
-          environmentId={environmentId}
-          cwd={cwd}
-          relativePath="main.ts"
-          threadRef={threadRef}
-          contents={MAIN_SOURCE}
-          readOnly={false}
-          canDebug
-          resolvedTheme="light"
-          wordWrap={false}
-          revealLine={null}
-          revealRequestId={0}
-          onPendingChange={() => {}}
-          onFocusChange={() => {}}
-        />
-      </Suspense>
-    </div>,
+  const screen = stack.use(
+    await render(
+      <div className="flex h-120 w-200 flex-col">
+        <AppAtomRegistryProvider>
+          <Suspense fallback={<p>loading</p>}>
+            <MonacoFileEditor
+              environmentId={environmentId}
+              cwd={cwd}
+              relativePath="main.ts"
+              threadRef={threadRef}
+              contents={MAIN_SOURCE}
+              readOnly={false}
+              canDebug
+              resolvedTheme="light"
+              wordWrap={false}
+              revealLine={null}
+              revealRequestId={0}
+              onPendingChange={() => {}}
+              onFocusChange={() => {}}
+            />
+          </Suspense>
+        </AppAtomRegistryProvider>
+      </div>,
+    ),
   );
   const monaco = await loadMonaco("en");
   const editor = await vi.waitFor(
@@ -82,13 +102,22 @@ async function renderEditor(cwd: string) {
     },
     { timeout: 10_000 },
   );
-  return { screen, monaco, editor, openFile };
+  const mounted = stack.move();
+  return {
+    screen,
+    monaco,
+    editor,
+    openFile,
+    writeFile,
+    threadRef,
+    [Symbol.asyncDispose]: () => mounted.disposeAsync(),
+  };
 }
 
 describe("MonacoFileEditor", () => {
   it("reports cross-file type errors and lists them as problems", async () => {
-    const { screen, editor } = await renderEditor("/workspace/problems");
-    await using _ = screen;
+    await using mounted = await renderEditor("/workspace/problems");
+    const { screen, editor } = mounted;
     const status = screen.getByRole("button", { name: /1 error, 0 warnings/ });
     await expect.element(status, { timeout: 10_000 }).toBeVisible();
 
@@ -101,8 +130,8 @@ describe("MonacoFileEditor", () => {
 
   it("opens another file's definition in T3 Code and renames across files", async () => {
     const cwd = "/workspace/navigation";
-    const { screen, monaco, editor, openFile } = await renderEditor(cwd);
-    await using _ = screen;
+    await using mounted = await renderEditor(cwd);
+    const { screen, monaco, editor, openFile, writeFile, threadRef } = mounted;
     await expect
       .element(screen.getByRole("button", { name: /1 error/ }), { timeout: 10_000 })
       .toBeVisible();
@@ -135,27 +164,36 @@ describe("MonacoFileEditor", () => {
       [{ range: new monaco.Range(1, 17, 1, 23), text: "assist" }],
       () => null,
     );
+    const { environmentId } = threadRef;
     expect(getProjectFileContents(environmentId, cwd, "util.ts")).toContain("function assist()");
-    expect(getProjectFileContents(environmentId, cwd, "main.ts")).toBeUndefined();
+    await vi.waitFor(() =>
+      expect(writeFile.mock.calls).toEqual([
+        [{ cwd, relativePath: "util.ts", contents: UTIL_SOURCE.replace("helper", "assist") }],
+      ]),
+    );
   });
 
   it("saves typed edits, writes now on Mod+S, and toggles breakpoints", async () => {
     const cwd = "/workspace/editing";
-    const { screen, editor } = await renderEditor(cwd);
-    await using _ = screen;
+    await using mounted = await renderEditor(cwd);
+    const { screen, editor, writeFile, threadRef } = mounted;
     editor.focus();
     editor.setPosition({ lineNumber: 3, column: 1 });
-    await userEvent.keyboard("// typed");
-    await vi.waitFor(() =>
-      expect(getProjectFileContents(environmentId, cwd, "main.ts")).toContain("// typed"),
+    writeFile.mockImplementation(() =>
+      Effect.fail(
+        new ProjectWriteFileError({ cwd, relativePath: "main.ts", failure: "operation_failed" }),
+      ),
     );
-
+    await userEvent.keyboard("// typed");
+    const edited = { cwd, relativePath: "main.ts", contents: `${MAIN_SOURCE}// typed` };
+    // Autosave tries the newest draft once. After it fails, only Mod+S writes it again.
+    await vi.waitFor(() => expect(writeFile).toHaveBeenLastCalledWith(edited));
+    expect(getProjectFileContents(threadRef.environmentId, cwd, "main.ts")).toBe(edited.contents);
+    const attempts = writeFile.mock.calls.length;
+    writeFile.mockImplementation(({ relativePath }) => Effect.succeed({ relativePath }));
     await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
-    expect(flushFileSaveSession).toHaveBeenCalledWith({
-      environmentId,
-      cwd,
-      relativePath: "main.ts",
-    });
+    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledTimes(attempts + 1));
+    expect(writeFile).toHaveBeenLastCalledWith(edited);
 
     editor.setPosition({ lineNumber: 2, column: 1 });
     await editor.getAction("t3.debug.toggleBreakpoint")!.run();

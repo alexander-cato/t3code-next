@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { CircleAlert, Power, X } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -67,6 +67,7 @@ export function VirtualMachineDeviceView({
   readonly onScreen?: (screen: VirtualMachineScreenSize) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, threadId } = threadRef;
   const surfaceId = placement.kind === "tab" ? placement.surfaceId : null;
   const supported = useVirtualMachinesSupported(environmentId);
@@ -86,7 +87,7 @@ export function VirtualMachineDeviceView({
         toastManager.add({
           type: "error",
           title: gt`Could not confirm ${{ name }} disconnected`,
-          description: gt`The view is closed, but VM control may still be connected on the server. ${{ error: formatEnvironmentQueryError(result.cause) }}`,
+          description: gt`The view is closed, but VM control may still be connected on the server. ${{ error: formatEnvironmentQueryError(result.cause, m) }}`,
         });
     });
   const [viewer, setViewer] = useState<HeldViewer | null>(null);
@@ -180,7 +181,7 @@ export function VirtualMachineDeviceView({
         return false;
       }
       if (result._tag === "Failure") {
-        setError(formatEnvironmentQueryError(result.cause));
+        setError(formatEnvironmentQueryError(result.cause, m));
         return false;
       }
       if (result.value.expiresInMs <= 0) {
@@ -195,7 +196,7 @@ export function VirtualMachineDeviceView({
       if (state?.operations.some((entry) => entry.name === name && entry.status === "failed")) {
         const dismissed = await dismiss({ environmentId, input: { name } });
         if (mounted.current && request === generation.current && dismissed._tag === "Failure")
-          setError(formatEnvironmentQueryError(dismissed.cause));
+          setError(formatEnvironmentQueryError(dismissed.cause, m));
       }
       return true;
     };
@@ -272,7 +273,7 @@ export function VirtualMachineDeviceView({
   const refresh = useEffectEvent(() => {
     void list({ environmentId, input: {} }).then((result) => {
       if (!mounted.current) return;
-      if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause));
+      if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause, m));
       else
         setMissingFromInventory(
           !result.value.machines.some((entry) => entry.name === name) &&
@@ -321,7 +322,7 @@ export function VirtualMachineDeviceView({
     const result = await stop({ environmentId, input: { name } });
     if (!mounted.current) return;
     setBusy(false);
-    if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Failure") setError(formatEnvironmentQueryError(result.cause, m));
     else {
       useRightPanelStore.getState().releaseVirtualMachineTabs(environmentId, name);
       closeFloating();
@@ -354,7 +355,7 @@ export function VirtualMachineDeviceView({
       toastManager.add({
         type: "error",
         title: gt`Could not save screenshot`,
-        description: formatEnvironmentQueryError(result.cause),
+        description: formatEnvironmentQueryError(result.cause, m),
       });
       return;
     }

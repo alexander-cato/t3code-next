@@ -100,9 +100,10 @@ can still use it.
 
 ## Per project
 
-Use the project picker in **Settings → MCP servers** to add, edit or migrate servers for one project.
-You can also ask an agent to switch an inherited server on or off there. In the file,
-`projectSettingsOverrides`, keyed by project id, changes these for one project:
+Use the project picker in **Settings → MCP servers** to add, edit or migrate servers for one project,
+or to sign in to, sign out of or remove the ones it adds. You can also ask an agent to switch an inherited
+server on or off there. In the file, `projectSettingsOverrides`, keyed by project id, changes these for
+one project:
 
 ```json
 {

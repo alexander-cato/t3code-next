@@ -1,9 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
 
-import { m } from "../../i18n/messages";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { readThreadShell } from "../../state/entities";
@@ -21,6 +20,7 @@ export function useSideChatToggleShortcut(input: {
   readonly disabledReason: string | null;
   readonly start: () => void;
 }) {
+  const m = useMessages();
   const toggle = useEffectEvent((event: KeyboardEvent): boolean => {
     const { threadRef } = input;
     if (threadRef === null) return false;

@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests the gateway against a real local TLS listener.
-// @effect-diagnostics globalFetch:off -- Drives the native gateway from a standard HTTP client.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests the gateway against a real local TLS listener.
+// oxlint-disable effecttsgo/global-fetch -- Drives the native gateway from a standard HTTP client.
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";

@@ -9,11 +9,10 @@ import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import { fetch as expoFetch } from "expo/fetch";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { Alert } from "react-native";
 
-import { m } from "../../i18n/messages";
 import { resolveOidcClientConfig } from "./publicConfig";
 
 const TOKENS_STORAGE_KEY = "t3code.cloud.oidc-session";
@@ -96,6 +95,7 @@ export async function startOidcSignIn(options?: { readonly switchAccount?: boole
     await current.completeSignIn(result.url, pending);
     forceLogin = false;
   } catch (cause) {
+    const m = await getMessages();
     Alert.alert(
       m(msg("Could not sign in to T3 Connect")),
       thrownErrorMessage(cause, m) ?? m(msg("Try again.")),

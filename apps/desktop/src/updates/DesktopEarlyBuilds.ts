@@ -5,7 +5,7 @@
  *
  * @module DesktopEarlyBuilds
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off - NodeHttpServer.make takes `NodeHttp.createServer`
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.make takes `NodeHttp.createServer`
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";

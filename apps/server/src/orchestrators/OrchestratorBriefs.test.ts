@@ -10,13 +10,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as Briefs from "./OrchestratorBriefs.ts";
-import { OrchestratorStore } from "./OrchestratorStore.ts";
 
 const projectId = ProjectId.make("project:acme");
 const chat = ThreadId.make("thread:login");
@@ -41,49 +37,46 @@ it.effect(
         Effect.succeed("Login is fixed [C1].");
 
       const layer = () =>
-        Briefs.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(OrchestratorStore)({
-                orchestrators: Effect.succeed([]),
-                listedAgents: Effect.succeed([]),
-                directory: () => directory,
-                globalDirectory: directory,
-                projectChats: (_, settled) => Effect.sync(() => (settled ? chats : [])),
-              }),
-              Layer.mock(ThreadManagement.ThreadManagementService)({
-                getThreadShell: (id) =>
-                  Effect.sync(() => ({
-                    ...liveThreadShell(id, { activeRunId: null }),
-                    title: "Fix login",
-                    status: "completed",
-                    settledOverride: "settled",
-                    latestRunId: RunId.make(run),
-                    updatedAt: DateTime.makeUnsafe(0),
-                  })),
-                getThreadRecords: (id) => Effect.succeed(idleThreadProjection(liveThreadShell(id))),
-              }),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: (id) =>
-                  Effect.succeedSome({
-                    id,
-                    title: "Acme",
-                    workspaceRoot: "/projects/acme",
-                    defaultModelSelection: null,
-                    scripts: [],
-                    createdAt: "2026-01-01T00:00:00.000Z",
-                    updatedAt: "2026-01-01T00:00:00.000Z",
-                    deletedAt: null,
-                  }),
-              }),
-              ServerSettings.layerTest(),
-              Layer.mock(TextGeneration.TextGeneration)({
-                generateBrief: ({ prompt }) =>
-                  Queue.offer(prompts, prompt).pipe(Effect.andThen(Effect.suspend(() => reply))),
-              }),
-            ),
-          ),
-        );
+        Layer.effect(
+          Briefs.OrchestratorBriefs,
+          Briefs.make({
+            store: {
+              orchestrators: Effect.succeed([]),
+              listedAgents: Effect.succeed([]),
+              directory: () => directory,
+              projectChats: (_, settled) => Effect.sync(() => (settled ? chats : [])),
+            },
+            threads: {
+              getThreadShell: (id) =>
+                Effect.sync(() => ({
+                  ...liveThreadShell(id, { activeRunId: null }),
+                  title: "Fix login",
+                  status: "completed",
+                  settledOverride: "settled",
+                  latestRunId: RunId.make(run),
+                  updatedAt: DateTime.makeUnsafe(0),
+                })),
+              getThreadRecords: (id) => Effect.succeed(idleThreadProjection(liveThreadShell(id))),
+            },
+            projects: {
+              getById: (id) =>
+                Effect.succeedSome({
+                  id,
+                  title: "Acme",
+                  workspaceRoot: "/projects/acme",
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  deletedAt: null,
+                }),
+            },
+            textGeneration: {
+              generateBrief: ({ prompt }) =>
+                Queue.offer(prompts, prompt).pipe(Effect.andThen(Effect.suspend(() => reply))),
+            },
+          }),
+        ).pipe(Layer.provide(ServerSettings.layerTest()));
       const next = (
         accept: (brief: { readonly status: string; readonly text: string | null }) => boolean,
       ) =>

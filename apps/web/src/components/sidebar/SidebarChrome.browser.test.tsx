@@ -6,30 +6,26 @@ import {
   Link,
   RouterProvider,
 } from "@tanstack/react-router";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { ProjectId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { expect, it } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { makeThreadFixture } from "../../test-fixtures";
-import { useQuietThreadShells } from "../../state/entities";
+import { connectTestEnvironment, threadShell } from "../../../test/testEnvironment";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarChromeFooter, SidebarDestinationRail, useLastThreadsHref } from "./SidebarChrome";
 
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  usePullRequestsSupported: () => true,
-  useIssuesSupported: () => true,
-}));
-vi.mock("../../state/entities", { spy: true });
-
 it("keeps every destination in the rail and selects the open one", async () => {
-  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  await using _environment = await connectTestEnvironment({ capabilities: { issues: true } });
   await using screen = await render(
-    <SidebarProvider>
-      <SidebarDestinationRail />
-      <SidebarChromeFooter />
-    </SidebarProvider>,
+    <AppAtomRegistryProvider>
+      <SidebarProvider>
+        <SidebarDestinationRail />
+        <SidebarChromeFooter />
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
   );
   const labels = () =>
     screen
@@ -62,24 +58,31 @@ it("keeps every destination in the rail and selects the open one", async () => {
 });
 
 it("shows the live attention count badge on Inbox when threads need the user", async () => {
-  vi.mocked(useQuietThreadShells).mockReturnValue([
-    makeThreadFixture({
-      environmentId: EnvironmentId.make("local"),
-      projectId: ProjectId.make("app"),
-      id: ThreadId.make("waiting-1"),
-      hasPendingApprovals: true,
-    }),
-    makeThreadFixture({
-      environmentId: EnvironmentId.make("local"),
-      projectId: ProjectId.make("app"),
-      id: ThreadId.make("waiting-2"),
-      hasPendingUserInput: true,
-    }),
-  ]);
+  const projectId = ProjectId.make("app");
+  const waiting = (id: string, kind: "command" | "user_input") =>
+    threadShell({
+      id: ThreadId.make(id),
+      projectId,
+      status: "waiting",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make(`request-${id}`),
+        kind,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      },
+    });
+  await using _environment = await connectTestEnvironment({
+    threads: [
+      waiting("waiting-1", "command"),
+      waiting("waiting-2", "user_input"),
+      threadShell({ id: ThreadId.make("idle"), projectId }),
+    ],
+  });
   await using screen = await render(
-    <SidebarProvider>
-      <SidebarDestinationRail />
-    </SidebarProvider>,
+    <AppAtomRegistryProvider>
+      <SidebarProvider>
+        <SidebarDestinationRail />
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
   );
   await expect.element(screen.getByTestId("sidebar-rail-inbox-badge")).toHaveTextContent("2");
 });
@@ -113,13 +116,19 @@ function testThreadRail(path: string) {
     disableGlobalCatchBoundary: true,
   });
 
-  return { router, ui: <RouterProvider router={router} /> };
+  return {
+    router,
+    ui: (
+      <AppAtomRegistryProvider>
+        <RouterProvider router={router} />
+      </AppAtomRegistryProvider>
+    ),
+  };
 }
 
 it.each(["/remote/thread", "/draft/draft", "/linked/via/remote/agent%3Athread"])(
   "returns to %s after visiting Inbox",
   async (path) => {
-    vi.mocked(useQuietThreadShells).mockReturnValue([]);
     const { router, ui } = testThreadRail(path);
 
     await using screen = await render(ui, { router: false });
@@ -133,7 +142,6 @@ it.each(["/remote/thread", "/draft/draft", "/linked/via/remote/agent%3Athread"])
 );
 
 it("returns to the linked chat after opening Workflows and visiting Inbox", async () => {
-  vi.mocked(useQuietThreadShells).mockReturnValue([]);
   const path = "/linked/via/remote/agent%3Athread";
   const { router, ui } = testThreadRail(path);
   await using screen = await render(ui, { router: false });

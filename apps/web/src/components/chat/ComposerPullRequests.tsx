@@ -6,7 +6,7 @@ import type { ScopedThreadRef, ThreadPullRequestLink } from "@t3tools/contracts"
 import { useGT } from "gt-react";
 
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { BackgroundWorkPullRequestLink } from "./BackgroundWorkDetails";
+import { BackgroundWorkPullRequestLink } from "./BackgroundWorkPullRequest";
 import {
   restoreComposerActivityFocusOnRemoval,
   type ComposerActivityItem,

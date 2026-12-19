@@ -27,7 +27,7 @@ export const ConnectorToolkit = Toolkit.make(
   visibleToThread(
     Tool.make("connector_tools", {
       description:
-        "List MCP connectors approved for your provider account. Pass a connector name to list its approved tools.",
+        "List MCP connectors approved for your provider account. Pass a connector name for its approved tools.",
       parameters: Schema.Struct({ name: Schema.optional(McpConnectorKey.fields.name) }),
       success: Schema.Struct({
         connectors: Schema.optional(Schema.Array(Schema.String)),

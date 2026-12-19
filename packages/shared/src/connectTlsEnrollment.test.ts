@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test creates files for the native enrollment reader.
+// oxlint-disable effecttsgo/node-builtin-import -- The test creates files for the native enrollment reader.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

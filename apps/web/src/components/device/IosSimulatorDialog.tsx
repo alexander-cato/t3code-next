@@ -6,7 +6,7 @@ import type {
   IosSimulatorCatalog,
   IosSimulatorInput,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { Ellipsis, Plus } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
@@ -76,6 +76,7 @@ export function IosSimulatorDialog({
   device?: DeviceSummary;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const allowed = useAtomValue(deviceEnvironment.iosSimulator.permissionAtom(environmentId));
   const command = useAtomCommand(deviceEnvironment.iosSimulator, { reportFailure: false });
   const [open, setOpen] = useState(false);
@@ -95,7 +96,7 @@ export function IosSimulatorDialog({
     const result = await command({ environmentId, input });
     setBusy(false);
     if (result._tag === "Failure") {
-      setError(formatEnvironmentQueryError(result.cause));
+      setError(formatEnvironmentQueryError(result.cause, m));
       return;
     }
     if (input.type === "catalog") setCatalog(result.value);

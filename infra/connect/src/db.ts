@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses Node built-in node:sqlite and node:fs for zero-dependency persistence.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses Node built-in node:sqlite and node:fs for zero-dependency persistence.
 import { oidcSubjectAccountId } from "@t3tools/shared/oidc";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

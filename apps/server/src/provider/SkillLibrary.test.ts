@@ -61,11 +61,18 @@ const setup = Effect.fn("setup")(function* (fileSystemService?: FileSystem.FileS
       checkedAt: "2026-01-01T00:00:00.000Z",
     }).pipe(Effect.map((provider) => ({ ...provider, driver: driverKind }))),
   );
-  const registry = Layer.mock(ProviderRegistry.ProviderRegistry)({
-    getProviders: Effect.succeed(providers),
-    refresh: (driver) => Queue.offer(refreshed, driver).pipe(Effect.as(providers)),
-    refreshInstance: (instanceId) => Queue.offer(refreshed, instanceId).pipe(Effect.as(providers)),
-  });
+  const registry = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+      ProviderRegistry.ProviderRegistry.of({
+        ...empty,
+        getProviders: Effect.succeed(providers),
+        refresh: (driver) => Queue.offer(refreshed, driver).pipe(Effect.as(providers)),
+        refreshInstance: (instanceId) =>
+          Queue.offer(refreshed, instanceId).pipe(Effect.as(providers)),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
   const settings = ServerSettingsService.layerTest({
     providerInstances: {
       [devinInstance]: {

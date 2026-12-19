@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Lockfile comparison checks parsed integrity records without depending on YAML key order.
 import * as NodeUtil from "node:util";
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -8,24 +9,39 @@ import {
 import { withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
 import { useGT } from "gt-react";
 import { MessageSquarePlusIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
+import { isEditableFocused } from "~/lib/editableFocus";
 import {
   isSelectionRectVisible,
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
-import { chatMarkdownClipboardPayload, type MarkdownClipboardPayload } from "~/markdown-clipboard";
+import {
+  chatMarkdownClipboardPayload,
+  type MarkdownClipboardPayload,
+} from "@t3tools/shared/markdownClipboard";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
 import { Textarea } from "../ui/textarea";
@@ -35,8 +51,10 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 type CitationMode = "1" | "2" | "3";
 type SelectionToolbarProps = {
   viewport: HTMLElement | null;
+  isWorking: boolean;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean;
+  getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
   /** Starts a new chat in the project whose unsent draft cites the selection. */
@@ -61,8 +79,10 @@ export function AssistantSelectionToolbar(props: SelectionToolbarProps) {
 
 function VisibleAssistantSelectionToolbar({
   viewport,
+  isWorking,
   threadRef,
   onCite,
+  getShortcutContext,
   onAskInSideChat,
   onNewChat,
   readFromHere,
@@ -73,7 +93,7 @@ function VisibleAssistantSelectionToolbar({
     interactive: boolean;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
+      "bounds" | "selection" | "anchorLeft" | "release"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -85,9 +105,11 @@ function VisibleAssistantSelectionToolbar({
   const confirmRef = useRef<HTMLButtonElement>(null);
   const clipboardPayload = useRef<MarkdownClipboardPayload | null>(null);
   const enterPressed = useRef(false);
+  const citeButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const gt = useGT();
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
@@ -155,6 +177,45 @@ function VisibleAssistantSelectionToolbar({
     };
   }, [dismiss, editedSelection]);
 
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar || event.isComposing || event.defaultPrevented) return;
+    const citeButton = citeButtonRef.current;
+    if (citeButton && !citeButton.disabled) {
+      const context = getShortcutContext?.(event.target) ?? {
+        editableFocus: isEditableFocused(event.target),
+      };
+      if (
+        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection" &&
+        // Screen readers can select reply text while focus stays in the composer.
+        (!context.editableFocus ||
+          (viewport !== null && captureAssistantTextSelection(viewport, view.getSelection())))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        citeButton.click();
+        return;
+      }
+    }
+    if (
+      backgroundThread ||
+      inputRef.current ||
+      toolbar.contains(event.target as Node) ||
+      event.key !== "Tab" ||
+      event.shiftKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    ) {
+      return;
+    }
+    const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    action.focus({ preventScroll: true });
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
@@ -166,12 +227,19 @@ function VisibleAssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      // The comment editor takes focus, so it stays clear of the text it quotes.
+      release: onCite && !editing ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
     toolbar.style.left = `${position.x}px`;
     toolbar.style.top = `${position.y}px`;
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
+  useEffect(() => {
+    if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
+  }, [isWorking]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
@@ -180,7 +248,11 @@ function VisibleAssistantSelectionToolbar({
       enterPressed.current = false;
       setSelection(null);
     };
-    const update = (pointerType: string | null, immediate: boolean) => {
+    const update = (
+      release: SelectionPoint | null,
+      pointerType: string | null,
+      immediate: boolean,
+    ) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -253,8 +325,9 @@ function VisibleAssistantSelectionToolbar({
         placement: {
           bounds: viewportRect,
           selection: rect,
-          // The message's own edge, so every selection in it shows the actions in one column.
+          // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
+          release,
         },
       };
       const show = () => {
@@ -275,33 +348,11 @@ function VisibleAssistantSelectionToolbar({
       onDismiss: clear,
     });
     actionsRef.current = actions;
-    const focusActions = (event: KeyboardEvent) => {
-      const toolbar = toolbarRef.current;
-      if (
-        event.key !== "Tab" ||
-        event.shiftKey ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.isComposing ||
-        event.defaultPrevented ||
-        !toolbar ||
-        inputRef.current ||
-        toolbar.contains(event.target as Node)
-      ) {
-        return;
-      }
-      const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
-      if (!action) return;
-      event.preventDefault();
-      event.stopPropagation();
-      action.focus({ preventScroll: true });
-    };
-    // Tab belongs to the foreground chat; a background timeline only follows its selection.
-    if (!backgroundThread) view.document.addEventListener("keydown", focusActions, true);
+    // Cite belongs to whichever visible timeline owns the selection; Tab stays foreground-only.
+    view.document.addEventListener("keydown", handleKeyDown, true);
     view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      view.document.removeEventListener("keydown", focusActions, true);
+      view.document.removeEventListener("keydown", handleKeyDown, true);
       view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
@@ -396,11 +447,27 @@ function VisibleAssistantSelectionToolbar({
       current.removeAllRanges();
     }
   };
-  const confirm = (destination: NonNullable<typeof activeMode>) => {
+  const confirm = (
+    destination: NonNullable<typeof activeMode>,
+    event?: MouseEvent<HTMLButtonElement>,
+  ) => {
     if (!destination.action || tooLong) return;
     const citation = withAssistantCitationComment(selection.citation, comment);
-    if (destination.action(citation, editing ? undefined : selection.sourceAnchor) === false)
-      return;
+    let sourceAnchor = editing ? undefined : selection.sourceAnchor;
+    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
+    if (
+      sourceAnchor &&
+      event &&
+      event.detail > 0 &&
+      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
+    ) {
+      const source = sourceAnchor.source.getBoundingClientRect();
+      sourceAnchor = {
+        ...sourceAnchor,
+        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
+      };
+    }
+    if (destination.action(citation, sourceAnchor) === false) return;
     clearNativeSelection();
     dismiss();
   };
@@ -459,10 +526,14 @@ function VisibleAssistantSelectionToolbar({
       {modes.map((destination) => (
         <Button
           key={destination.id}
+          ref={destination.id === "1" ? citeButtonRef : undefined}
           type="button"
           size="sm"
           variant="ghost"
           disabled={tooLong}
+          data-assistant-cite-action={
+            destination.id === "1" ? (tooLong ? "disabled" : "enabled") : undefined
+          }
           aria-label={
             editing
               ? undefined
@@ -473,7 +544,7 @@ function VisibleAssistantSelectionToolbar({
           aria-pressed={editing ? destination === activeMode : undefined}
           aria-keyshortcuts={editing ? `${mac ? "Meta" : "Control"}+${destination.id}` : undefined}
           data-pressed={editing && destination === activeMode ? "" : undefined}
-          onClick={() => (editing ? selectMode(destination.id) : confirm(destination))}
+          onClick={(event) => (editing ? selectMode(destination.id) : confirm(destination, event))}
         >
           <destination.icon aria-hidden="true" />
           {destination.id === "1" && tooLong ? gt`Shorten selection` : destination.label}

@@ -2,14 +2,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import {
-  Columns2Icon,
-  Maximize2Icon,
-  PanelRightIcon,
-  PanelTopIcon,
-  Rows2Icon,
-  XIcon,
-} from "lucide-react";
+import { Maximize2Icon, PanelRightIcon, PanelTopIcon, Rows2Icon, XIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -417,7 +410,7 @@ function WorkspaceDropTarget({
       openThreadInSplit(router, ref, placement === "right" ? "horizontal" : "vertical", targetKey);
   });
   const Icon =
-    placement === "tab" ? PanelTopIcon : placement === "right" ? Columns2Icon : Rows2Icon;
+    placement === "tab" ? PanelTopIcon : placement === "right" ? PanelRightIcon : Rows2Icon;
   return (
     <div
       ref={targetRef}

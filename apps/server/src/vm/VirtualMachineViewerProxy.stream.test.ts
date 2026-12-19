@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServer } from "effect/http";
 
-import * as VirtualMachineService from "./VirtualMachineService.ts";
 import * as VirtualMachineViewerProxy from "./VirtualMachineViewerProxy.ts";
 
 it.live("preserves guest media tickets and binary desktop input through the socket proxy", () =>
@@ -35,16 +34,17 @@ it.live("preserves guest media tickets and binary desktop input through the sock
     });
     const revoked = yield* Deferred.make<void>();
     const services = yield* Layer.build(
-      HttpRouter.serve(VirtualMachineViewerProxy.layer, { disableListenLog: true }).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(
-          Layer.mock(VirtualMachineService.VirtualMachineService)({
+      HttpRouter.serve(
+        VirtualMachineViewerProxy.layerWith(
+          Effect.succeed({
             viewerLifetime: () => Deferred.await(revoked),
             viewerUpstream: (id) =>
               Effect.succeed(id === "lease" ? `http://127.0.0.1:${address.port}/` : null),
+            restartDesktop: () => Effect.void,
           }),
         ),
-      ),
+        { disableListenLog: true },
+      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
     );
     const origin = HttpServer.formatAddress(
       Context.get(services, HttpServer.HttpServer).address,

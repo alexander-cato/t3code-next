@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tunnel agent connects Node WebSockets to local loopback TCP sockets.
-// @effect-diagnostics globalTimers:off -- Reconnect backoff and WebSocket ping timers follow socket lifecycle.
+// oxlint-disable effecttsgo/node-builtin-import -- Tunnel agent connects Node WebSockets to local loopback TCP sockets.
+// oxlint-disable effecttsgo/global-timers -- Reconnect backoff and WebSocket ping timers follow socket lifecycle.
 import type {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,

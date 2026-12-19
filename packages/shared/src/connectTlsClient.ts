@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node TLS requires native certificates and duplex sockets.
-// @effect-diagnostics globalTimers:off -- The handshake deadline belongs to the native socket lifecycle.
+// oxlint-disable effecttsgo/node-builtin-import -- Node TLS requires native certificates and duplex sockets.
+// oxlint-disable effecttsgo/global-timers -- The handshake deadline belongs to the native socket lifecycle.
 import type * as NodeWS from "@effect/platform-node/NodeWS";
 import { RELAY_PINNED_TLS_PATH } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";

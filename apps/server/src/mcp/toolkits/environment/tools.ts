@@ -159,7 +159,7 @@ const McpMigrationPreviewTool = Tool.make("t3_mcp_gateway_migration_preview", {
   ...mcpShared,
   dependencies: [...mcpShared.dependencies, McpServerMigration.McpServerMigration],
   description:
-    "Preview moving an existing MCP server into CCode's HTTP gateway. Set source.kind to configured for a server listed by t3_mcp_servers_read. Set source.kind to native only with the exact source from the MCP manager. Native files and sign-ins stay under the provider's control. Show the preview to the user before applying.",
+    "Preview moving an existing MCP server into CCode's HTTP gateway. source.kind: configured for a server from t3_mcp_servers_read; native only with the exact source from the MCP manager. Native files and sign-ins stay under the provider's control. Show it to the user before applying.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...McpMigrationInput.fields,
@@ -173,7 +173,7 @@ const McpMigrationApplyTool = Tool.make("t3_mcp_gateway_migration_apply", {
   ...mcpShared,
   dependencies: [...mcpShared.dependencies, McpServerMigration.McpServerMigration],
   description:
-    "Apply an MCP gateway migration after the user confirms its preview. Pass the same source, projectId and revision. If the preview asks for header values, have the user enter them in Settings → Tools. Never ask the user to paste credentials into chat.",
+    "Apply an MCP gateway migration after the user confirms its preview. Pass its source, projectId and revision. If the preview asks for header values, the user enters them in Settings → Tools. Never ask for credentials in chat.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...McpMigrationConfirmation.fields,

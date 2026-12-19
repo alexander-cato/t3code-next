@@ -5,7 +5,7 @@ import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
 
-export type ButtonTone = "primary" | "secondary" | "danger" | "text";
+export type ButtonTone = "primary" | "secondary" | "danger" | "text" | "contrast";
 
 function toneColors(theme: Theme, tone: ButtonTone) {
   switch (tone) {
@@ -17,6 +17,8 @@ function toneColors(theme: Theme, tone: ButtonTone) {
       return { background: theme.dangerBackground, foreground: theme.danger };
     case "text":
       return { background: undefined, foreground: theme.primaryText };
+    case "contrast":
+      return { background: theme.foreground, foreground: theme.screen };
   }
 }
 
@@ -39,9 +41,8 @@ export function Button(props: {
   const foreground = disabled ? theme.muted : colors.foreground;
   return (
     <Pressable
-      onPress={() => {
-        if (!disabled) props.onPress();
-      }}
+      onPress={props.onPress}
+      disabled={disabled}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -52,7 +53,10 @@ export function Button(props: {
         paddingRight: props.compact ? 20 : 24,
         alignSelf: props.fullWidth ? "stretch" : "flex-start",
       }}
-      style={background === undefined ? {} : { background, cornerRadius: 22 }}
+      style={{
+        ...(background === undefined ? {} : { background, cornerRadius: 22 }),
+        ...(disabled ? { opacity: 0.5 } : {}),
+      }}
     >
       {props.loading === true ? (
         <ActivityIndicator layout={{ width: 18, height: 18 }} />
