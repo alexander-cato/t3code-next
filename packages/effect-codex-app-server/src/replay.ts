@@ -238,6 +238,13 @@ function normalizeReplayFrame(value: unknown): unknown {
       }
       params.collaborationMode = collaborationMode;
     }
+    // Per-attempt delivery markers embed a generated id.
+    if (
+      typeof params.clientUserMessageId === "string" &&
+      params.clientUserMessageId.startsWith("t3-start:")
+    ) {
+      params.clientUserMessageId = "<t3-start>";
+    }
     normalized.params = params;
   }
 
@@ -300,17 +307,18 @@ function sameFrame(
 ): boolean {
   const expected = normalizeThreadRequest(normalizeReplayFrame(left), ignoredConfigKeys);
   const actual = normalizeThreadRequest(normalizeReplayFrame(right), ignoredConfigKeys);
-  // Older recordings predate turn triggers. Keep comparing any trigger the recorder captured.
+  // Older recordings predate turn triggers and per-attempt delivery markers.
+  // Keep comparing either field the recorder captured.
   if (
     Predicate.isObject(expected) &&
     expected.method === "turn/start" &&
     Predicate.isObject(expected.params) &&
-    !("turnTrigger" in expected.params) &&
     Predicate.isObject(actual) &&
     actual.method === "turn/start" &&
     Predicate.isObject(actual.params)
   ) {
-    delete actual.params.turnTrigger;
+    if (!("turnTrigger" in expected.params)) delete actual.params.turnTrigger;
+    if (!("clientUserMessageId" in expected.params)) delete actual.params.clientUserMessageId;
   }
   return stableStringify(expected) === stableStringify(actual);
 }
