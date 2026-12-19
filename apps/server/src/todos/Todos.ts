@@ -2,6 +2,7 @@ import {
   ProjectId,
   ThreadId,
   type Todo,
+  TodoDueDate,
   type TodoCreateInput,
   type TodoDeleteInput,
   type TodoDeleteResult,
@@ -26,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -77,11 +79,15 @@ interface TodoRow extends TodoSummaryRow {
   readonly notes: string;
 }
 
+const isDueDate = Schema.is(TodoDueDate);
+
+// A day written before calendar validation reads as no day, rather than sinking the whole list.
 const fromRow = <Row extends TodoSummaryRow>(row: Row) => ({
   ...row,
   id: TodoId.make(row.id),
   projectId: row.projectId === null ? null : ProjectId.make(row.projectId),
   threadId: row.threadId === null ? null : ThreadId.make(row.threadId),
+  dueDate: row.dueDate !== null && isDueDate(row.dueDate) ? row.dueDate : null,
 });
 
 const storageError = (operation: string, todoId?: TodoId) => (cause: unknown) =>

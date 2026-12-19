@@ -1,9 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId, TodoId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as Sqlite from "../../../persistence/Sqlite.ts";
@@ -36,7 +37,7 @@ const layer = McpToolAccess.HandlersLayer.layer(TodosHandlers.layer).pipe(
       Todos.layer.pipe(
         Layer.provide(ProjectStore.layer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(Sqlite.layerMemory),
+        Layer.provideMerge(Sqlite.layerMemory),
       ),
     ),
   ),
@@ -72,6 +73,29 @@ it.effect("an agent adds, moves, lists and deletes the user's to-dos", () =>
       doneTotal: 0,
     });
     expect((yield* call("t3_todo_delete", { id: created.id })).result).toEqual({ deleted: true });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an agent cannot overwrite or clear a to-do's chat link", () =>
+  Effect.gen(function* () {
+    const todos = yield* Todos.Todos;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:app");
+    yield* sql`
+      INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES (${projectId}, 'app', '/app', '[]', '2026-01-01', '2026-01-01')`;
+    const created = (yield* call("t3_todo_save", { title: "Ship the fix", projectId })).result as {
+      id: string;
+    };
+    const id = TodoId.make(created.id);
+    const linked = ThreadId.make("thread:linked");
+    const claim = yield* todos.startChat({ id, threadId: linked });
+    expect(claim.chat).toBe("claimed");
+    // No field of the save tool may change the link; linking is startChat's guarded claim alone.
+    yield* call("t3_todo_save", { id, threadId: ThreadId.make("thread:other") });
+    yield* call("t3_todo_save", { id, threadId: null });
+    expect((yield* todos.get({ id })).threadId).toBe(linked);
   }).pipe(Effect.provide(layer)),
 );
 

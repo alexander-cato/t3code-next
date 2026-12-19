@@ -98,6 +98,17 @@ it.effect("keeps every field when edits to one to-do overlap", () =>
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("reads an impossible due day written before validation as no day", () =>
+  Effect.gen(function* () {
+    const todos = yield* Todos.Todos;
+    const sql = yield* SqlClient.SqlClient;
+    const { id } = yield* todos.create({ title: "Dated", dueDate: "2026-12-10" });
+    yield* sql`UPDATE todos SET due_date = '2026-13-40' WHERE todo_id = ${id}`;
+    expect((yield* listed()).todos).toEqual([expect.objectContaining({ id, dueDate: null })]);
+    expect((yield* todos.get({ id })).dueDate).toBeNull();
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("counts finished to-dos past the listed ones and lists them on request", () =>
   Effect.gen(function* () {
     const todos = yield* Todos.Todos;
