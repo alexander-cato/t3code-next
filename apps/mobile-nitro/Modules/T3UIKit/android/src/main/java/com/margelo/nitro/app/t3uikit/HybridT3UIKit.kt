@@ -794,6 +794,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     confirmTitle: String,
     initialIso: String,
     minimumIso: String,
+    dayOnly: Boolean,
   ): Promise<String?> =
     Promise.async {
       val initialInstant = runCatching { Instant.parse(initialIso) }.getOrNull() ?: Instant.now()
@@ -855,7 +856,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         }
       } ?: return@async null
 
-      val pickedTime = suspendCancellableCoroutine<Pair<Int, Int>?> { cont ->
+      val initialTime = initialLocal.hour to initialLocal.minute
+      val pickedTime = if (dayOnly) initialTime else suspendCancellableCoroutine<Pair<Int, Int>?> { cont ->
         mainHandler.post {
           val activity = runCatching { AndroidHost.activity }.getOrNull()
           if (activity == null || activity.supportFragmentManager.isStateSaved) {

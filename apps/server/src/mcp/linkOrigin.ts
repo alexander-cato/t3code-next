@@ -62,6 +62,19 @@ export const assertNotLinked = (caller: Pick<Caller, "scope" | "caller">, what: 
     : Effect.fail(outsideLink(origin, `it cannot ${what}.`));
 };
 
+/** Refuses work from any link, whatever its access, what is personal to this environment's user. */
+export const assertNotFromLink = (caller: Pick<Caller, "scope" | "caller">, what: string) => {
+  const origin = callerLinkOrigin(caller);
+  return origin === undefined
+    ? Effect.void
+    : Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: `This work was started from ${origin.label} through a linked environment, so it cannot ${what}.`,
+        }),
+      );
+};
+
 /** A fenced caller is held below full access by its link, not its thread, so the refusal names the link. */
 export const assertFullAccessNamingLink = (caller: Caller, message: string, what: string) => {
   const origin = fencingLinkOrigin(caller);

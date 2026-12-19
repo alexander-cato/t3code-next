@@ -90,6 +90,7 @@ import {
   PenToolIcon,
   DownloadIcon,
   InboxIcon,
+  ListTodoIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -2154,6 +2155,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <InboxIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/inbox" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-todo",
+    searchTerms: ["todo", "to-do", "task", "backlog", "kanban", "board", "card"],
+    title: gt`New to-do`,
+    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/kanban", search: { new: "todo" } });
     },
   });
 

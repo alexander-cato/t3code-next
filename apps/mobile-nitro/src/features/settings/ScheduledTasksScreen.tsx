@@ -112,7 +112,7 @@ const tasksAtom = (environmentId: EnvironmentId) =>
   serverEnvironment.scheduledTasksLive({ environmentId, input: {} });
 
 /** apps/mobile's failure alert: interrupted commands stay quiet. */
-function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>): void {
+export function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>): void {
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     void showAlert(title, String(squashAtomCommandFailure(result)));
   }
@@ -319,7 +319,7 @@ export function ScheduledTaskScreen() {
 }
 
 /** apps/mobile's FormField: a caption over an input inside a grouped card. */
-function FormField(props: {
+export function FormField(props: {
   readonly label: string;
   readonly defaultValue: string;
   readonly onChange: (value: string) => void;
@@ -346,7 +346,7 @@ function FormField(props: {
 }
 
 /** A label, its value, and a chevron; tapping opens a picker or a menu laid over it. */
-function ValueRow(props: {
+export function ValueRow(props: {
   readonly label: string;
   readonly value: string;
   readonly chevron: "down" | "right";

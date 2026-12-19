@@ -399,15 +399,15 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
-  func pickDate(title: String, confirmTitle: String, initialIso: String, minimumIso: String) throws
-    -> any Promise<String?>
-  {
+  func pickDate(
+    title: String, confirmTitle: String, initialIso: String, minimumIso: String, dayOnly: Bool
+  ) throws -> any Promise<String?> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return nil }
       return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
         let picker = DatePickerController(
           title: title, confirmTitle: confirmTitle, initial: parseIsoDate(initialIso) ?? Date(),
-          minimum: parseIsoDate(minimumIso)
+          minimum: parseIsoDate(minimumIso), dayOnly: dayOnly
         ) { date in
           continuation.resume(returning: date.map { isoFormatter.string(from: $0) })
         }
@@ -607,7 +607,7 @@ private func parseIsoDate(_ value: String) -> Date? {
   isoFormatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
 }
 
-/// An inline date and time picker with Cancel and a confirm button; reports once.
+/// An inline date picker, with the time unless `dayOnly`, and with Cancel and a confirm button; reports once.
 @MainActor
 private final class DatePickerController: UIViewController,
   UIAdaptivePresentationControllerDelegate
@@ -617,14 +617,14 @@ private final class DatePickerController: UIViewController,
   private var onFinish: ((Date?) -> Void)?
 
   init(
-    title: String, confirmTitle: String, initial: Date, minimum: Date?,
+    title: String, confirmTitle: String, initial: Date, minimum: Date?, dayOnly: Bool,
     onFinish: @escaping (Date?) -> Void
   ) {
     self.confirmTitle = confirmTitle
     self.onFinish = onFinish
     super.init(nibName: nil, bundle: nil)
     self.title = title
-    picker.datePickerMode = .dateAndTime
+    picker.datePickerMode = dayOnly ? .date : .dateAndTime
     picker.preferredDatePickerStyle = .wheels
     picker.minimumDate = minimum
     picker.date = max(initial, minimum ?? initial)
