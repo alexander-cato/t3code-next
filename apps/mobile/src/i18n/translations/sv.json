@@ -14231,7 +14231,6 @@
   "3f9f972921a304c0": "Väntar på CI",
   "5837c2b881a7ea69": "Nästa åtgärder",
   "2a19390d9a37dec4": [["option"], " (rekommenderas)"],
-  "1794190073d02474": "Annat…",
   "3c6f974e1c974ded": "Eget svar",
   "e72fde0355deef79": "Skicka svar",
   "ba4268e3d2a7a9ad": "Nytt sedan du läste senast",
@@ -14902,5 +14901,10 @@
     "Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter CCode och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”",
     ["title"],
     "”."
-  ]
+  ],
+  "76761b7ac7ebd970": "Beslut",
+  "b81daff902d87761": "Föregående fråga",
+  "cf08e690c050c0af": "Det gick inte att skicka svaret.",
+  "47707c446d5d4f6b": "Hoppa över tills vidare",
+  "da0e7cbfee22caf0": "Inga väntande frågor."
 }

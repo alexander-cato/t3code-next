@@ -15473,7 +15473,6 @@
   "3f9f972921a304c0": "Czeka na CI",
   "5837c2b881a7ea69": "Następne działania",
   "2a19390d9a37dec4": [["option"], " (zalecane)"],
-  "1794190073d02474": "Inna opcja…",
   "3c6f974e1c974ded": "Własna odpowiedź",
   "e72fde0355deef79": "Wyślij odpowiedź",
   "ba4268e3d2a7a9ad": "Nowe od ostatniego odczytu",
@@ -16203,5 +16202,10 @@
     "Przytrzymaj puste miejsce na ekranie głównym, stuknij Edytuj, a potem Dodaj widżet. Wyszukaj CCode i dodaj Custom Widget. Następnie przytrzymaj go, stuknij Edytuj widżet i wybierz „",
     ["title"],
     "”."
-  ]
+  ],
+  "76761b7ac7ebd970": "Decyzje",
+  "b81daff902d87761": "Poprzednie pytanie",
+  "cf08e690c050c0af": "Nie udało się wysłać odpowiedzi.",
+  "47707c446d5d4f6b": "Pomiń na razie",
+  "da0e7cbfee22caf0": "Brak oczekujących pytań."
 }

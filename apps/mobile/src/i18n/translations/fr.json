@@ -14409,7 +14409,6 @@
   "3f9f972921a304c0": "En attente de la CI",
   "5837c2b881a7ea69": "Prochaines actions",
   "2a19390d9a37dec4": [["option"], " (recommandé)"],
-  "1794190073d02474": "Autre…",
   "3c6f974e1c974ded": "Réponse personnalisée",
   "e72fde0355deef79": "Envoyer la réponse",
   "ba4268e3d2a7a9ad": "Nouveautés depuis votre dernière lecture",
@@ -15099,5 +15098,10 @@
     "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez CCode et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
     ["title"],
     " »."
-  ]
+  ],
+  "76761b7ac7ebd970": "Décisions",
+  "b81daff902d87761": "Question précédente",
+  "cf08e690c050c0af": "Impossible d’envoyer la réponse.",
+  "47707c446d5d4f6b": "Passer pour le moment",
+  "da0e7cbfee22caf0": "Aucune question en attente."
 }

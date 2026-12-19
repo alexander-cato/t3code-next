@@ -1,3 +1,4 @@
+import { QuestionAnswer } from "../thread/NextActions.tsx";
 import { useAtom, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -560,23 +561,38 @@ function Requests({
         const copy = orchestratorRequestRowCopy(request, m);
         const { environmentId, projectId } = source;
         return (
-          <GroupedRow
-            key={source.id}
-            title={description(copy.action, source.title)}
-            subtitle={description(project, copy.kind, copy.count, request.detail)}
-            chevron
-            onPress={() => {
-              if (status.phase === "ci-approval")
-                openThreadPullRequest(navigation, { environmentId, projectId }, status.pr.url);
-              else
-                navigation.push("Thread", {
-                  environmentId,
-                  threadId: source.id,
-                  title: source.title,
-                  subtitle: project,
-                });
-            }}
-          />
+          <View key={source.id}>
+            <GroupedRow
+              title={description(copy.action, source.title)}
+              subtitle={description(
+                project,
+                copy.kind,
+                copy.count,
+                status.phase === "question" && !request.userOnly && request.questions.length
+                  ? undefined
+                  : request.detail,
+              )}
+              chevron
+              onPress={() => {
+                if (status.phase === "ci-approval")
+                  openThreadPullRequest(navigation, { environmentId, projectId }, status.pr.url);
+                else
+                  navigation.push("Thread", {
+                    environmentId,
+                    threadId: source.id,
+                    title: source.title,
+                    subtitle: project,
+                  });
+              }}
+            />
+            {request.questions.map((prompt) => (
+              <QuestionAnswer
+                key={prompt.requestId}
+                threadRef={{ environmentId, threadId: source.id }}
+                request={prompt}
+              />
+            ))}
+          </View>
         );
       })}
     </>

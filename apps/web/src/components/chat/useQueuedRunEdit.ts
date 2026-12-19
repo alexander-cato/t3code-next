@@ -4,7 +4,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import {
-  makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -21,7 +20,6 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
-  type OrchestrationMessageContext,
   type PreviewAnnotationPayload,
   type RunId,
   type ScopedThreadRef,
@@ -63,6 +61,7 @@ import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { type EditingQueuedRun, queuedRunEdits } from "../../state/queuedRunEdits";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
@@ -88,25 +87,6 @@ import {
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
-
-interface EditingQueuedRun {
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-  readonly messageId: MessageId;
-  readonly originalText: string;
-  readonly originalModelSelection?: ModelSelection;
-  readonly followsThreadSelection: boolean;
-  readonly originalAttachments: ReadonlyArray<ChatAttachment>;
-  readonly existingAttachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: OrchestrationMessageContext | undefined;
-  readonly originalReplyContextId?: ResponseContextRecord["contextId"] | undefined;
-}
-
-// Keyed by the route thread, so an edit survives navigating away and back.
-const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
-  registry: appAtomRegistry,
-  label: "web-queued-run-edits",
-});
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;

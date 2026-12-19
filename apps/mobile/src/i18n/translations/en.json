@@ -14142,7 +14142,6 @@
   "3f9f972921a304c0": "Waiting on CI",
   "5837c2b881a7ea69": "Next actions",
   "2a19390d9a37dec4": [["option"], " (recommended)"],
-  "1794190073d02474": "Other…",
   "3c6f974e1c974ded": "Custom answer",
   "e72fde0355deef79": "Send answer",
   "ba4268e3d2a7a9ad": "New since you last read",
@@ -14813,5 +14812,10 @@
     "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for CCode and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
     ["title"],
     "”."
-  ]
+  ],
+  "76761b7ac7ebd970": "Decisions",
+  "b81daff902d87761": "Previous question",
+  "cf08e690c050c0af": "Failed to submit user input.",
+  "47707c446d5d4f6b": "Skip for now",
+  "da0e7cbfee22caf0": "No pending questions."
 }

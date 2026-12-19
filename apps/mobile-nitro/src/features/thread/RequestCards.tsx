@@ -14,7 +14,8 @@ import {
   type ApprovalDetailRow,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
+import { questionKey } from "@t3tools/client-runtime/state/question-inbox";
+import { questionInbox } from "../../state/questionInbox.ts";
 import {
   AuthSettingsWriteScope,
   type ProviderApprovalOption,
@@ -27,16 +28,7 @@ import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-r
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import {
-  dismissUserInput,
-  respondingRequestsAtom,
-  respondToApproval,
-  selectUserInputOption,
-  setUserInputCustomAnswer,
-  submitUserInput,
-  userInputDrafts,
-  userInputDraftsAtom,
-} from "../../state/threadRequests.ts";
+import { respondingRequestsAtom, respondToApproval } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -415,11 +407,12 @@ export function PendingUserInputCard(props: {
   const m = useMessages();
   const { request } = props;
   const [collapsed, setCollapsed] = useState(false);
-  const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
-  const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
-  const answers = buildPendingUserInputAnswers(request.questions, drafts);
+  const state = useAtomValue(questionInbox.answerAtom(questionKey(props.threadRef, request)));
+  const action = questionInbox.actions(props.threadRef, request, state);
+  const { drafts, answers, direct } = action;
+  const responding = state.status === "sending";
   const canRespond = request.responseCapability !== "not_resumable";
-  const disabled = !canRespond || responding;
+  const disabled = !props.canOperate || !canRespond || responding;
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -559,9 +552,7 @@ export function PendingUserInputCard(props: {
                               items={[]}
                               onSelect={NOOP_SELECT}
                               accessibilityTitle={hint ? [selection, hint].join(". ") : selection}
-                              onPress={() =>
-                                selectUserInputOption(props.threadRef, request, question, value)
-                              }
+                              onPress={() => void action.choose(question, value)}
                             />
                           )}
                         </View>
@@ -577,11 +568,11 @@ export function PendingUserInputCard(props: {
                 {question.allowCustomAnswer !== false ? (
                   <TextInput
                     multiline
+                    ref={(input) => input?.setText(draft?.customAnswer ?? "")}
+                    onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                     defaultValue={draft?.customAnswer ?? ""}
                     placeholder={m(msg("Or type a custom answer"))}
-                    onTextChanged={(change) =>
-                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
-                    }
+                    onTextChanged={(change) => action.edit(question, change.text)}
                     layout={{
                       minHeight: 48,
                       maxHeight: 140,
@@ -618,23 +609,28 @@ export function PendingUserInputCard(props: {
           />
         </View>
         <View layout={{ flex: 1 }}>
-          <Button
-            label={m(msg("Submit answers"))}
-            fullWidth
-            tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
-          />
+          {!direct || answers ? (
+            <Button
+              label={direct ? m(msg("Send answer")) : m(msg("Submit answers"))}
+              fullWidth
+              tone={answers ? "primary" : "secondary"}
+              disabled={!props.canOperate || disabled || answers === null}
+              onPress={() => void action.send()}
+            />
+          ) : null}
         </View>
         {stop}
       </View>
+      {state.status === "failed" ? (
+        <Text color={theme.danger}>{m(msg("Failed to submit user input."))}</Text>
+      ) : null}
       {request.dismissible ? (
         <Button
           label={m(msg("Dismiss without answering"))}
           tone="text"
           fullWidth
-          disabled={responding}
-          onPress={() => void dismissUserInput(props.threadRef, request)}
+          disabled={disabled}
+          onPress={() => void action.dismiss()}
         />
       ) : null}
       {props.canOperate ? null : (

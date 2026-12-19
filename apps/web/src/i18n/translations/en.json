@@ -25150,5 +25150,7 @@
   ],
   "447b0cc42de36c76": ["Update CCode to ", ["version"], " manually on this machine."],
   "41ffc2d3223040aa": "Home Screen widgets aren't supported on this platform. The next version of the CCode phone app can add this widget.",
-  "38f0177e6defb271": ["Run CCode's CLI as `t3` from any terminal in WSL (", ["distro"], ")."]
+  "38f0177e6defb271": ["Run CCode's CLI as `t3` from any terminal in WSL (", ["distro"], ")."],
+  "da0e7cbfee22caf0": "No pending questions.",
+  "76761b7ac7ebd970": "Decisions"
 }

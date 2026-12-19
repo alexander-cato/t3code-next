@@ -656,6 +656,7 @@ const REQUEST_ACTIONS = {
 type RequestStatus = Extract<OrchestratorChatStatus, { phase: keyof typeof REQUEST_ACTIONS }>;
 
 interface OrchestratorRequestRow {
+  readonly questions: PendingThreadRequests["userInputs"];
   readonly source: EnvironmentThreadShell;
   readonly status: RequestStatus;
   readonly detail: string | undefined;
@@ -748,6 +749,10 @@ export function createOrchestratorRequestRowsAtom(input: {
           : undefined;
         rows.push({
           source,
+          questions:
+            pending?.userInputs.filter(
+              (item) => item.questions.length > 0 && item.responseCapability !== "not_resumable",
+            ) ?? [],
           status: first,
           detail: userOnly
             ? conciseOrchestratorReason(privateItem?.reason)
