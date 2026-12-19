@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Crypto utilities rely on node:crypto scrypt, timingSafeEqual, and Ed25519 keys.
-// @effect-diagnostics globalDate:off -- JWT iat/exp checks, key creation timestamps, and JWKS cache TTL use wall-clock time.
-// @effect-diagnostics globalFetch:off -- Optional external OIDC issuer mode fetches remote discovery metadata.
+// oxlint-disable effecttsgo/node-builtin-import -- Crypto utilities rely on node:crypto scrypt, timingSafeEqual, and Ed25519 keys.
+// oxlint-disable effecttsgo/global-date -- JWT iat/exp checks, key creation timestamps, and JWKS cache TTL use wall-clock time.
+// oxlint-disable effecttsgo/global-fetch -- Optional external OIDC issuer mode fetches remote discovery metadata.
 import { oidcSubjectAccountId } from "@t3tools/shared/oidc";
 import { normalizeRelayIssuer } from "@t3tools/shared/relayJwt";
 import * as jose from "jose";

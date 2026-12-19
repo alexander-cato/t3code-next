@@ -1,10 +1,20 @@
+import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
-const native = vi.hoisted(() => ({
+import {
+  CONNECTION_CATALOG_KEY,
+  CONNECTION_CATALOG_RECOVERY_KEY,
+  make as makeCatalogStore,
+} from "../connection/catalog-store";
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage-service";
+import { isPinnedTlsAddress, pinnedTlsAddress } from "./pinnedTlsAddress";
+import { makePinnedTlsClient, type PinnedTlsTransport } from "./pinnedTlsClient";
+
+const { reserveBoundedRequest, ...olderNative } = {
   activate: vi.fn(async (..._args: string[]) => {}),
   reserveRequest: vi.fn((_enrollmentId: string) => 17),
   reserveBoundedRequest: vi.fn((_enrollmentId: string, _maxBytes: number) => 18),
@@ -15,45 +25,41 @@ const native = vi.hoisted(() => ({
     body: new TextEncoder().encode('{"ok":true}'),
   })),
   forget: vi.fn(),
-}));
+  addListener: () => ({ remove() {} }),
+};
+const native = { ...olderNative, reserveBoundedRequest };
 
-const store = vi.hoisted(() => {
-  const values = new Map<string, string>();
-  return {
-    read: vi.fn(async (key: string) => values.get(key) ?? null),
-    write: vi.fn(async (key: string, value: string) => {
-      values.set(key, value);
-    }),
-    remove: vi.fn(async (key: string) => {
-      values.delete(key);
-    }),
-  };
-});
-vi.mock("expo", () => ({ requireOptionalNativeModule: () => native }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "catalog-recovery-id" }));
-vi.mock("expo-secure-store", () => ({
+const values = new Map<string, string>();
+const store = {
+  read: vi.fn(async (key: string) => values.get(key) ?? null),
+  write: vi.fn(async (key: string, value: string) => {
+    values.set(key, value);
+  }),
+  remove: vi.fn(async (key: string) => {
+    values.delete(key);
+  }),
+};
+const secureStore = {
   getItemAsync: store.read,
   setItemAsync: store.write,
   deleteItemAsync: store.remove,
   AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 4,
-}));
+};
 
-import {
+/** A fresh client has no memory of the last launch, only what the device stored. */
+const launch = (transport: PinnedTlsTransport = native) =>
+  makePinnedTlsClient({
+    native: transport,
+    secureStore,
+    sha256: async (value) => NodeCrypto.createHash("sha256").update(value).digest("hex"),
+  });
+const {
   forgetPinnedTlsEnrollment,
-  pinnedTlsAddress,
   pinnedTlsFetch,
   probePinnedTlsAsset,
   savePinnedTlsEnrollment,
   transferPinnedTlsFile,
-} from "./pinnedTls";
-
-import { isPinnedTlsAddress } from "./pinnedTlsAddress";
-import {
-  CONNECTION_CATALOG_KEY,
-  CONNECTION_CATALOG_RECOVERY_KEY,
-  make as makeCatalogStore,
-} from "../connection/catalog-store";
-import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
+} = launch();
 
 const id = "a".repeat(48);
 const indexKey = "t3code.pinned-tls-index";
@@ -223,8 +229,7 @@ describe("pinned TLS preview transfers", () => {
 
   it("requires the new native method only for bounded transfers", async () => {
     store.read.mockResolvedValueOnce(JSON.stringify(identity));
-    const reserveBoundedRequest = native.reserveBoundedRequest;
-    Reflect.deleteProperty(native, "reserveBoundedRequest");
+    const { forgetPinnedTlsEnrollment, transferPinnedTlsFile } = launch(olderNative);
     native.request.mockClear();
     try {
       await expect(
@@ -234,7 +239,6 @@ describe("pinned TLS preview transfers", () => {
       expect(await transferPinnedTlsFile({ url, uri, signal })).toBe(200);
       expect(native.reserveRequest).toHaveBeenLastCalledWith(id);
     } finally {
-      Object.assign(native, { reserveBoundedRequest });
       await forgetPinnedTlsEnrollment(id);
     }
   });
@@ -342,8 +346,7 @@ describe("pinned TLS recovery at connection startup", () => {
     const pending = JSON.stringify([{ ...entry, pending: true }]);
     await store.write(indexKey, pending);
     if (state !== "marker only") await store.write(key, JSON.stringify(identity));
-    vi.resetModules();
-    const { reconcilePendingPinnedTlsEnrollments } = await import("./pinnedTls");
+    const { reconcilePendingPinnedTlsEnrollments } = launch();
     const routeOrigin = state === "unrelated route" ? "https://other.example" : origin;
     const route = new BearerConnectionTarget({
       environmentId,
@@ -393,7 +396,7 @@ describe("pinned TLS recovery at connection startup", () => {
         connectionId: `bearer:${environmentId}:${origin}`,
         label: "Protected",
       });
-      const originalCatalog = yield* makeCatalogStore();
+      const originalCatalog = yield* makeCatalogStore(() => "catalog-recovery-id");
       yield* originalCatalog.update((catalog) => ({ ...catalog, targets: [route] }));
       yield* Effect.promise(async () => {
         await store.write(CONNECTION_CATALOG_KEY, "{corrupt");
@@ -402,9 +405,8 @@ describe("pinned TLS recovery at connection startup", () => {
       });
 
       const coldStart = Effect.gen(function* () {
-        vi.resetModules();
-        const transport = yield* Effect.promise(() => import("./pinnedTls"));
-        const catalog = yield* makeCatalogStore();
+        const transport = launch();
+        const catalog = yield* makeCatalogStore(() => "catalog-recovery-id");
         const reconcile = Effect.gen(function* () {
           const snapshot = yield* catalog.readDurableTargets;
           yield* Effect.promise(() =>
@@ -455,7 +457,12 @@ describe("pinned TLS recovery at connection startup", () => {
             await store.remove(key);
         });
       }
-    }).pipe(Effect.provide(MobileSecureStorage.layer)),
+    }).pipe(
+      Effect.provideService(
+        MobileSecureStorage.MobileSecureStorage,
+        MobileSecureStorage.make(secureStore),
+      ),
+    ),
   );
 
   it("reconciles later entries and retries an identity whose deletion failed", async () => {
@@ -474,8 +481,7 @@ describe("pinned TLS recovery at connection startup", () => {
     await store.write(secondKey, JSON.stringify(identity));
     const noRoutes = async () => ({ targets: [], recoveryId: null });
     try {
-      vi.resetModules();
-      const { reconcilePendingPinnedTlsEnrollments } = await import("./pinnedTls");
+      const { reconcilePendingPinnedTlsEnrollments } = launch();
       store.remove.mockRejectedValueOnce(new Error("SecureStore deletion failed"));
       await expect(reconcilePendingPinnedTlsEnrollments(noRoutes)).rejects.toThrow(
         "Could not reconcile all pending pinned TLS enrollments.",
@@ -484,9 +490,7 @@ describe("pinned TLS recovery at connection startup", () => {
       expect(await store.read(secondKey)).toBeNull();
       expect(await store.read(indexKey)).toBe(JSON.stringify([pending[0]]));
 
-      vi.resetModules();
-      const recovered = await import("./pinnedTls");
-      await recovered.reconcilePendingPinnedTlsEnrollments(noRoutes);
+      await launch().reconcilePendingPinnedTlsEnrollments(noRoutes);
       expect(await store.read(firstKey)).toBeNull();
       expect(await store.read(indexKey)).toBe("[]");
     } finally {

@@ -1,4 +1,4 @@
-import { converter } from "culori/fn";
+import { parseThemeColor } from "@t3tools/shared/themeColors";
 import { expect, it } from "vite-plus/test";
 
 import "~/index.css";
@@ -6,8 +6,6 @@ import { render } from "../test/render";
 import { terminalThemeFromApp } from "./components/ThreadTerminalDrawer";
 import { ComposerBanner } from "./components/chat/ComposerBanner";
 import { ComposerSurface, composerMainSurfaceClassName } from "./components/chat/ComposerSurface";
-
-const toRgb = converter("rgb");
 
 it("keeps the composer context strip transparent and floating glass backed under window translucency", () => {
   const root = document.documentElement;
@@ -26,7 +24,7 @@ it("keeps the composer context strip transparent and floating glass backed under
   document.body.append(canvas);
 
   const alpha = (element: HTMLElement) =>
-    toRgb(getComputedStyle(element).backgroundColor)!.alpha ?? 1;
+    parseThemeColor(getComputedStyle(element).backgroundColor)!.alpha;
 
   try {
     root.dataset.windowTranslucency = "true";
@@ -105,7 +103,7 @@ it("uses the workspace theme for the drawer, panel, and portaled font preview un
   document.body.append(inset, modal, sheet);
 
   const alpha = (element: HTMLElement) =>
-    toRgb(getComputedStyle(element).backgroundColor)!.alpha ?? 1;
+    parseThemeColor(getComputedStyle(element).backgroundColor)!.alpha;
 
   try {
     root.dataset.windowTranslucency = "true";

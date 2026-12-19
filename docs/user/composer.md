@@ -85,14 +85,13 @@ On web and desktop, press `ArrowUp` in an empty composer to recall earlier promp
 
 ## Suggested next prompt
 
-Turn on **Settings → Chat → Suggest next prompt** to predict a follow-up after a turn on Claude, Codex, Cursor, OpenCode, or Antigravity. This is off by default. Changing it applies immediately to that environment.
+After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, the empty composer shows a predicted next message. It is on by default. Turn it off in **Settings → Threads → Suggest next prompt** (web and desktop). Changing it applies immediately to that environment, and each environment keeps its own setting.
 
-- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. Typing replaces it.
+- Press `Tab` or `Right Arrow` to accept or `Escape` to dismiss. Typing replaces it. On mobile, type a space in the empty composer to accept.
 - CCode asks a small model from the same provider account for the prediction, such as a Haiku, Mini, or Flash model. Each one is a short extra request on that account, and it sends only an excerpt of your last message and the reply. A provider with no small model, or for OpenCode none from the same provider as the thread's model, shows no suggestion.
 - It follows a message you typed, not a `/` command, and needs the thread to have a workspace. Threads run by another agent (such as delegated subagents) get none.
 - A suggestion that takes longer than about 12 seconds is dropped, and sending again cancels it.
 - Some setups show no suggestion even with a small model: Antigravity with global hooks or MCP servers, and Cursor with a custom sandbox configuration.
-- It appears on web and desktop with a mouse or trackpad, not on the mobile app or touch-only devices.
 
 ## Edit an earlier prompt
 
@@ -170,8 +169,11 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
 
+Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
+
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
 - Commands must start the message, except `/model` and `$` skills, which work on any line.
+- `/fork` opens a new thread with the conversation through the last completed agent reply.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - `/debug <problem>` asks the agent to reproduce the problem, find its cause, and verify a fix. It works with every provider.

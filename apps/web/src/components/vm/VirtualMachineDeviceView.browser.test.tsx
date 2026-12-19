@@ -1,16 +1,26 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  EnvironmentId,
+  AuthOrchestrationReadScope,
+  type AuthEnvironmentScope,
   ThreadId,
   type ScopedThreadRef,
+  VirtualMachineError,
   type VirtualMachineState,
   type VirtualMachineViewer,
+  WS_METHODS,
 } from "@t3tools/contracts";
-import { StrictMode } from "react";
+import * as Effect from "effect/Effect";
+import { type ReactNode, StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import {
+  connectTestEnvironment,
+  liveValue,
+  pendingAnswer,
+  type RpcAnswer,
+} from "../../../test/testEnvironment";
 import { toastManager } from "~/components/ui/toast";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { reopenClosedView } from "~/reopenClosedView";
@@ -19,27 +29,12 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { VirtualMachineDeviceView } from "./VirtualMachineDeviceView";
 import { requestVirtualMachineOpen } from "./virtualMachinePanelSession";
 import { VirtualMachineTabs } from "./VirtualMachineTabs";
 
-const mocks = vi.hoisted(() => ({
-  list: vi.fn(),
-  open: vi.fn(),
-  dismiss: vi.fn(),
-  stop: vi.fn(),
-  close: vi.fn(),
-  screenshot: vi.fn(),
-  allowed: true,
-  state: null as VirtualMachineState | null,
-  listeners: new Set<() => void>(),
-  connected: false,
-}));
-// The real query notifies subscribers; a re-rendered parent alone does not reach a memoized view.
-function publishState(next: Partial<VirtualMachineState>) {
-  mocks.state = { ...state, ...mocks.state, ...next };
-  for (const listener of mocks.listeners) listener();
-}
+const threadId = ThreadId.make("vm-view-thread");
 const state: VirtualMachineState = {
   enabled: true,
   available: true,
@@ -48,97 +43,63 @@ const state: VirtualMachineState = {
   sessions: [],
   operations: [],
 };
-vi.mock("~/state/virtualMachines", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const permission = Atom.make(true);
-  const denied = Atom.make(false);
-  const command = (label: string) => ({
-    label,
-    permissionAtom: () => (mocks.allowed ? permission : denied),
-  });
-  return {
-    useVirtualMachinesSupported: () => true,
-    virtualMachineEnvironment: {
-      state: () => null,
-      list: command("list"),
-      configure: command("configure"),
-      create: command("create"),
-      open: command("open"),
-      close: command("close"),
-      stop: command("stop"),
-      remove: command("remove"),
-      dismiss: command("dismiss"),
-      screenshot: command("screenshot"),
-    },
-  };
-});
-vi.mock("~/state/query", async (importOriginal) => {
-  const { useSyncExternalStore } = await import("react");
-  const subscribe = (listener: () => void) => {
-    mocks.listeners.add(listener);
-    return () => mocks.listeners.delete(listener);
-  };
-  return {
-    ...(await importOriginal<typeof import("~/state/query")>()),
-    useEnvironmentQuery: () => ({
-      data: useSyncExternalStore(subscribe, () => mocks.state),
-      error: null,
-      refresh: () => {},
-    }),
-    formatEnvironmentQueryError: () => "VM command failed",
-  };
-});
-vi.mock("~/state/session", async (importOriginal) => {
-  const Option = await import("effect/Option");
-  return {
-    ...(await importOriginal<typeof import("~/state/session")>()),
-    usePreparedConnection: () =>
-      mocks.connected ? Option.some({ httpBaseUrl: "http://vm.test" }) : Option.none(),
-  };
-});
-vi.mock("~/state/use-atom-command", () => ({
-  // Commands have a fresh identity each render, as useAtomCommand does.
-  useAtomCommand: (command: { label: string }) => (input: unknown) => {
-    if (command.label === "list") return mocks.list(input);
-    if (command.label === "open") return mocks.open(input);
-    if (command.label === "dismiss") return mocks.dismiss(input);
-    if (command.label === "stop") return mocks.stop(input);
-    if (command.label === "close") return mocks.close(input);
-    if (command.label === "screenshot") return mocks.screenshot(input);
-    return Promise.resolve({ _tag: "Success", value: {} });
-  },
-}));
+const failure = new VirtualMachineError({ operation: "open", reason: "command-failed" });
 
-function setup() {
+/** Connects a host with `next` as its VMs, or with none reported yet when null. */
+async function setup(
+  next: Partial<VirtualMachineState> | null = {},
+  scopes?: ReadonlyArray<AuthEnvironmentScope>,
+) {
   useRightPanelStore.setState({ byThreadKey: {} });
   usePreviewMiniPlayerStore.setState({ byThreadKey: {} });
-  mocks.connected = true;
-  mocks.allowed = true;
-  mocks.state = state;
-  mocks.list.mockReset().mockResolvedValue({ _tag: "Success", value: state });
-  mocks.open.mockReset();
-  mocks.stop.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-  mocks.close.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-  mocks.dismiss.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-}
-
-const viewer = (viewerPath: string, name = "selected-mac") =>
-  ({ _tag: "Success", value: { name, viewerPath, expiresInMs: 3_600_000 } }) as const;
-
-function pendingViewer() {
-  type Result =
-    | { _tag: "Success"; value: VirtualMachineViewer }
-    | { _tag: "Failure"; cause: object };
-  let resolve!: (value: Result) => void;
-  const promise = new Promise<Result>((settle) => {
-    resolve = settle;
+  const machines = liveValue<VirtualMachineState>(next === null ? null : { ...state, ...next });
+  const list = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineList>>(() => Effect.succeed(state));
+  const open = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineOpen>>(() => Effect.never);
+  const close = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineClose>>(() => Effect.void);
+  const stop = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineStop>>(() => Effect.void);
+  const dismiss = vi.fn<RpcAnswer<typeof WS_METHODS.virtualMachineDismiss>>(() => Effect.void);
+  const environment = await connectTestEnvironment({
+    capabilities: { virtualMachines: true },
+    ...(scopes === undefined ? {} : { scopes }),
+    answers: {
+      [WS_METHODS.subscribeVirtualMachines]: () => machines.changes,
+      [WS_METHODS.virtualMachineList]: list,
+      [WS_METHODS.virtualMachineOpen]: open,
+      [WS_METHODS.virtualMachineClose]: close,
+      [WS_METHODS.virtualMachineStop]: stop,
+      [WS_METHODS.virtualMachineDismiss]: dismiss,
+    },
   });
-  return { promise, resolve };
+  return {
+    threadRef: { environmentId: environment.environmentId, threadId },
+    list,
+    open,
+    close,
+    stop,
+    dismiss,
+    publish: (change: Partial<VirtualMachineState>) =>
+      act(() => machines.set({ ...(machines.get() ?? state), ...change })),
+    [Symbol.asyncDispose]: () => environment[Symbol.asyncDispose](),
+  };
 }
 
-function threadRefFor(name: string): ScopedThreadRef {
-  return { environmentId: EnvironmentId.make(`${name}-env`), threadId: ThreadId.make(name) };
+const viewer = (viewerPath: string, name = "selected-mac"): VirtualMachineViewer => ({
+  name,
+  viewerPath,
+  expiresInMs: 3_600_000,
+});
+const opens = (viewerPath: string, name?: string) => Effect.succeed(viewer(viewerPath, name));
+
+function pendingReply<A>() {
+  const { answer, settle } = pendingAnswer<A, VirtualMachineError>();
+  return {
+    answer,
+    succeed: (value: A) => act(() => settle(Effect.succeed(value))),
+    fail: () => act(() => settle(Effect.fail(failure))),
+  };
 }
+
+const connected = (ui: ReactNode) => <AppAtomRegistryProvider>{ui}</AppAtomRegistryProvider>;
 
 /** Renders the thread's active tab the way the right panel does. */
 function ActiveTab({
@@ -167,146 +128,128 @@ function ActiveTab({
 const iframe = (screen: { container: HTMLElement }) => screen.container.querySelector("iframe");
 
 it("closes the tab before server cleanup settles and reports cleanup failure", async () => {
-  setup();
-  const threadRef = threadRefFor("close");
-  mocks.state = { ...state, machines: [{ name: "selected-mac", status: "running" }] };
-  mocks.open.mockResolvedValue(viewer("/viewer"));
-  const cleanup = pendingViewer();
-  mocks.close.mockReturnValue(cleanup.promise);
+  await using vm = await setup({ machines: [{ name: "selected-mac", status: "running" }] });
+  const { threadRef } = vm;
+  vm.open.mockReturnValue(opens("/viewer"));
+  const cleanup = pendingReply<void>();
+  vm.close.mockReturnValue(cleanup.answer);
   requestVirtualMachineOpen(threadRef, "selected-mac");
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   using notify = vi.spyOn(toastManager, "add").mockReturnValue("vm-cleanup-error");
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   await screen.getByRole("button", { name: "More VM actions", exact: true }).click();
   await screen.getByRole("menuitem", { name: "Close VM view" }).click();
   await expect.element(screen.getByText("no device tab")).toBeVisible();
-  cleanup.resolve({ _tag: "Failure", cause: {} });
+  await cleanup.fail();
   await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-  expect(mocks.open).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
 });
 
 it("waits for a cold query before consuming the requested VM open", async () => {
-  setup();
-  mocks.state = null;
-  const threadRef = threadRefFor("cold-query");
-  mocks.open.mockResolvedValue(viewer("/cold-viewer"));
+  await using vm = await setup(null);
+  const { threadRef } = vm;
+  vm.open.mockReturnValue(opens("/cold-viewer"));
   requestVirtualMachineOpen(threadRef, "selected-mac", "b".repeat(64));
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await expect.element(screen.getByText("device list", { exact: true })).not.toBeInTheDocument();
-  expect(mocks.open).not.toHaveBeenCalled();
-  await act(() => publishState({ machines: [{ name: "selected-mac", status: "stopped" }] }));
+  expect(vm.open).not.toHaveBeenCalled();
+  await vm.publish({ machines: [{ name: "selected-mac", status: "stopped" }] });
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  expect(mocks.open).toHaveBeenCalledTimes(1);
-  expect(mocks.open.mock.lastCall?.[0].input.reuseIdentity).toBe("b".repeat(64));
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
+  expect(vm.open.mock.lastCall?.[0].reuseIdentity).toBe("b".repeat(64));
 });
 
 it("retires a started viewer after a later stopped inventory without a close marker", async () => {
-  setup();
-  const threadRef = threadRefFor("external-suspend");
-  mocks.state = { ...state, machines: [{ name: "selected-mac", status: "stopped" }] };
-  mocks.open.mockResolvedValue(viewer("/started-viewer"));
+  await using vm = await setup({ machines: [{ name: "selected-mac", status: "stopped" }] });
+  const { threadRef } = vm;
+  vm.open.mockReturnValue(opens("/started-viewer"));
   requestVirtualMachineOpen(threadRef, "selected-mac");
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  await act(() =>
-    publishState({
-      machines: [{ name: "selected-mac", status: "running" }],
-      sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-    }),
-  );
-  await act(() => publishState({ machines: [{ name: "selected-mac", status: "stopped" }] }));
+  await vm.publish({
+    machines: [{ name: "selected-mac", status: "running" }],
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  await vm.publish({ machines: [{ name: "selected-mac", status: "stopped" }] });
   await expect.element(screen.getByText("device list", { exact: true })).toBeVisible();
   expect(iframe(screen)).toBeNull();
-  expect(mocks.open).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
 });
 
 it("returns to the device list instead of waiting when this connection cannot operate VMs", async () => {
-  setup();
-  mocks.allowed = false;
-  const threadRef = threadRefFor("readonly");
-  mocks.state = {
-    ...state,
-    machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+  await using vm = await setup(
+    {
+      machines: [{ name: "selected-mac", status: "running" }],
+      sessions: [{ name: "selected-mac", threadId }],
+    },
+    [AuthOrchestrationReadScope],
+  );
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await expect.element(screen.getByText("device list")).toBeVisible();
-  expect(mocks.open).not.toHaveBeenCalled();
+  expect(vm.open).not.toHaveBeenCalled();
 });
 
 it("restores the desktop after a tab remount", async () => {
-  setup();
-  const threadRef = threadRefFor("restore");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  const opened = pendingViewer();
-  mocks.open.mockReturnValue(opened.promise);
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  const opened = pendingReply<VirtualMachineViewer>();
+  vm.open.mockReturnValue(opened.answer);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await expect.element(screen.getByText("Connecting to desktop…", { exact: true })).toBeVisible();
-  opened.resolve(viewer("/viewer"));
+  await opened.succeed(viewer("/viewer"));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   await screen.rerender(<div>Other panel tab</div>);
-  mocks.open.mockResolvedValue(viewer("/renewed-viewer"));
-  await screen.rerender(<ActiveTab threadRef={threadRef} />);
+  vm.open.mockReturnValue(opens("/renewed-viewer"));
+  await screen.rerender(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)?.getAttribute("src")).toContain("/renewed-viewer"));
 });
 
 it("restores the desktop through StrictMode effect replay without opening it twice", async () => {
-  setup();
-  const threadRef = threadRefFor("strict");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  const opened = pendingViewer();
-  mocks.open.mockReturnValue(opened.promise);
+  const opened = pendingReply<VirtualMachineViewer>();
+  vm.open.mockReturnValue(opened.answer);
   await using screen = await render(
-    <StrictMode>
-      <ActiveTab threadRef={threadRef} />
-    </StrictMode>,
+    <StrictMode>{connected(<ActiveTab threadRef={threadRef} />)}</StrictMode>,
     // StrictMode must wrap the root to replay initial effects as the app does.
     { router: false },
   );
-  expect(mocks.open).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    opened.resolve(viewer("/strict-viewer"));
-    await opened.promise;
-  });
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
+  await opened.succeed(viewer("/strict-viewer"));
   await vi.waitFor(() => expect(iframe(screen)?.getAttribute("src")).toContain("/strict-viewer"));
-  expect(mocks.open).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
 });
 
 it("keeps the VM tab after a StrictMode restore failure and lets the user reconnect", async () => {
-  setup();
-  const threadRef = threadRefFor("recovery");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  mocks.open.mockResolvedValue({ _tag: "Failure", cause: {} });
+  vm.open.mockReturnValue(Effect.fail(failure));
   await using screen = await render(
-    <StrictMode>
-      <ActiveTab threadRef={threadRef} />
-    </StrictMode>,
+    <StrictMode>{connected(<ActiveTab threadRef={threadRef} />)}</StrictMode>,
     // StrictMode must wrap the root to replay initial effects as the app does.
     { router: false },
   );
   await expect
     .element(screen.getByRole("button", { name: "Retry connection", exact: true }))
     .toBeVisible();
-  mocks.open.mockResolvedValue(viewer("/reconnected-viewer"));
+  vm.open.mockReturnValue(opens("/reconnected-viewer"));
   await userEvent.click(screen.getByRole("button", { name: "Retry connection", exact: true }));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
@@ -318,56 +261,48 @@ it.each([
 ])(
   "opens a %s guest left by a failed creation, then clears the failure",
   async (status, message) => {
-    setup();
-    const threadRef = threadRefFor(`failed-creation-${status}`);
-    mocks.state = {
-      ...state,
+    await using vm = await setup({
       machines: [{ name: "registered-guest", status }],
       operations: [{ name: "registered-guest", status: "failed", error: "macOS VM limit reached" }],
-    };
-    const opened = pendingViewer();
-    mocks.open.mockReturnValue(opened.promise);
+    });
+    const { threadRef } = vm;
+    const opened = pendingReply<VirtualMachineViewer>();
+    vm.open.mockReturnValue(opened.answer);
     requestVirtualMachineOpen(threadRef, "registered-guest");
     useRightPanelStore.getState().openVirtualMachine(threadRef, "registered-guest");
-    await using screen = await render(<ActiveTab threadRef={threadRef} />);
+    await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
     await expect.element(screen.getByText(message, { exact: true })).toBeVisible();
-    expect(mocks.dismiss).not.toHaveBeenCalled();
-    opened.resolve(viewer("/viewer", "registered-guest"));
+    expect(vm.dismiss).not.toHaveBeenCalled();
+    await opened.succeed(viewer("/viewer", "registered-guest"));
     await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-    expect(mocks.dismiss).toHaveBeenCalledWith({
-      environmentId: threadRef.environmentId,
-      input: { name: "registered-guest" },
-    });
+    await vi.waitFor(() => expect(vm.dismiss).toHaveBeenCalledWith({ name: "registered-guest" }));
   },
 );
 
 it("renews a lease before it expires, on the client clock, and keeps renewing while hidden", async () => {
-  setup();
-  const threadRef = threadRefFor("expiry");
-  mocks.state = { ...state, sessions: [{ name: "selected-mac", threadId: threadRef.threadId }] };
+  await using vm = await setup({ sessions: [{ name: "selected-mac", threadId }] });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  const opened = pendingViewer();
-  mocks.open.mockReturnValue(opened.promise);
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  const opened = pendingReply<VirtualMachineViewer>();
+  vm.open.mockReturnValue(opened.answer);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   using _timers = fakeTimers();
   // A client clock far behind the server's must not matter.
   vi.setSystemTime(0);
-  await act(async () => {
-    opened.resolve(viewer("/viewer"));
-    await opened.promise;
-  });
-  mocks.open.mockResolvedValue(viewer("/renewed"));
+  await opened.succeed(viewer("/viewer"));
+  expect(iframe(screen)?.getAttribute("src")).toContain("/viewer");
+  vm.open.mockReturnValue(opens("/renewed"));
   await act(() => vi.advanceTimersByTimeAsync(3_299_999));
-  expect(mocks.open).toHaveBeenCalledTimes(1);
+  expect(vm.open).toHaveBeenCalledTimes(1);
   await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(mocks.open).toHaveBeenCalledTimes(2);
-  expect(mocks.open.mock.calls.map(([request]) => request.input.renew)).toEqual([true, true]);
+  expect(vm.open).toHaveBeenCalledTimes(2);
+  expect(vm.open.mock.calls.map(([request]) => request.renew)).toEqual([true, true]);
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed");
-  await screen.rerender(<ActiveTab threadRef={threadRef} visible={false} />);
+  await screen.rerender(connected(<ActiveTab threadRef={threadRef} visible={false} />));
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed");
-  mocks.open.mockResolvedValue(viewer("/renewed-hidden"));
+  vm.open.mockReturnValue(opens("/renewed-hidden"));
   await act(() => vi.advanceTimersByTimeAsync(3_300_000));
-  expect(mocks.open).toHaveBeenCalledTimes(3);
+  expect(vm.open).toHaveBeenCalledTimes(3);
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed-hidden");
 });
 
@@ -390,21 +325,17 @@ function PanelTabs({ threadRef }: { threadRef: ScopedThreadRef }) {
 }
 
 it("keeps each VM tab's desktop connected across tab switches and tab moves", async () => {
-  setup();
-  const threadRef = threadRefFor("tab-switch");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [
       { name: "selected-mac", status: "running" },
       { name: "other-mac", status: "running" },
     ],
-  };
-  mocks.open.mockImplementation(({ input }: { input: { name: string } }) =>
-    Promise.resolve(viewer(`/viewer-${input.name}`, input.name)),
-  );
+  });
+  const { threadRef } = vm;
+  vm.open.mockImplementation(({ name }) => opens(`/viewer-${name}`, name));
   const panels = useRightPanelStore.getState();
   panels.openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<PanelTabs threadRef={threadRef} />);
+  await using screen = await render(connected(<PanelTabs threadRef={threadRef} />));
   const desktop = (name: string) =>
     screen.container.querySelector<HTMLIFrameElement>(`iframe[src*="/viewer-${name}"]`);
   await vi.waitFor(() => expect(desktop("selected-mac")).not.toBeNull());
@@ -426,46 +357,34 @@ it("keeps each VM tab's desktop connected across tab switches and tab moves", as
   expect(desktop("other-mac")!.checkVisibility()).toBe(false);
   expect(desktop("selected-mac")!.contentWindow).toBe(selectedWindow);
   expect(desktop("other-mac")!.contentWindow).toBe(otherWindow);
-  expect(mocks.open).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(2));
 });
 
 it("does not reopen automatically after a requested open fails and publishes its session", async () => {
-  setup();
-  const threadRef = threadRefFor("single-open");
-  mocks.state = { ...state, machines: [{ name: "selected-mac", status: "running" }] };
-  const opened = pendingViewer();
-  mocks.open.mockReturnValueOnce(opened.promise);
-  mocks.open.mockResolvedValue({ _tag: "Failure", cause: {} });
+  await using vm = await setup({ machines: [{ name: "selected-mac", status: "running" }] });
+  const { threadRef } = vm;
+  const opened = pendingReply<VirtualMachineViewer>();
+  vm.open.mockReturnValueOnce(opened.answer);
+  vm.open.mockReturnValue(Effect.fail(failure));
   requestVirtualMachineOpen(threadRef, "selected-mac");
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
-  await act(() =>
-    publishState({
-      sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-    }),
-  );
-  await act(async () => {
-    opened.resolve({ _tag: "Failure", cause: {} });
-    await opened.promise;
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
+  await vm.publish({
+    sessions: [{ name: "selected-mac", threadId }],
   });
-  expect(mocks.open).toHaveBeenCalledTimes(1);
+  await opened.fail();
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
   await screen.getByRole("button", { name: "Suspend selected-mac", exact: true }).click();
-  expect(mocks.stop).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: "selected-mac" },
-  });
+  await vi.waitFor(() => expect(vm.stop).toHaveBeenCalledWith({ name: "selected-mac" }));
   await expect.element(screen.getByText("device list")).toBeVisible();
 });
 
 it("keeps a failed viewer reconnect in the same bounded recovery attempt", async () => {
-  setup();
-  const threadRef = threadRefFor("reconnect");
-  mocks.state = { ...state, sessions: [{ name: "selected-mac", threadId: threadRef.threadId }] };
+  await using vm = await setup({ sessions: [{ name: "selected-mac", threadId }] });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  mocks.open
-    .mockResolvedValueOnce(viewer("/viewer"))
-    .mockResolvedValue({ _tag: "Failure", cause: {} });
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  vm.open.mockReturnValueOnce(opens("/viewer")).mockReturnValue(Effect.fail(failure));
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   const frame = iframe(screen);
   await screen.getByRole("button", { name: "More VM actions", exact: true }).click();
@@ -476,138 +395,117 @@ it("keeps a failed viewer reconnect in the same bounded recovery attempt", async
   for (let retry = 0; retry < 3; retry++) {
     await act(() => vi.advanceTimersByTimeAsync(2_000));
   }
-  expect(mocks.open).toHaveBeenCalledTimes(5);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(5));
   expect(iframe(screen)).toBe(frame);
   await act(() => vi.advanceTimersByTimeAsync(60_000));
-  expect(mocks.open).toHaveBeenCalledTimes(5);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(5));
   await expect
     .element(screen.getByRole("button", { name: "Retry connection", exact: true }))
     .toBeVisible();
 });
 
 it("discards an open reply that arrives after switching environments", async () => {
-  setup();
-  const threadRef = threadRefFor("stale");
-  const otherRef = { ...threadRef, environmentId: EnvironmentId.make("stale-other-env") };
-  mocks.state = { ...state, machines: [{ name: "selected-mac", status: "running" }] };
-  const opened = pendingViewer();
-  mocks.open.mockReturnValueOnce(opened.promise);
+  const machines = [{ name: "selected-mac", status: "running" }];
+  await using vm = await setup({ machines });
+  await using other = await setup({ machines });
+  const { threadRef } = vm;
+  const otherRef = other.threadRef;
+  const opened = pendingReply<VirtualMachineViewer>();
+  vm.open.mockReturnValueOnce(opened.answer);
   requestVirtualMachineOpen(threadRef, "selected-mac");
   for (const ref of [threadRef, otherRef])
     useRightPanelStore.getState().openVirtualMachine(ref, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
-  expect(mocks.open).toHaveBeenCalledTimes(1);
-  mocks.open.mockReturnValue(new Promise(() => {}));
-  await screen.rerender(<ActiveTab threadRef={otherRef} />);
-  await act(async () => {
-    opened.resolve(viewer("/wrong-environment"));
-    await opened.promise;
-  });
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
+  await screen.rerender(connected(<ActiveTab threadRef={otherRef} />));
+  await opened.succeed(viewer("/wrong-environment"));
   expect(iframe(screen)).toBeNull();
 });
 
 it("restores a running VM after server sessions are lost on restart", async () => {
-  setup();
-  const threadRef = threadRefFor("restart");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  mocks.open.mockResolvedValue(viewer("/viewer"));
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  vm.open.mockReturnValue(opens("/viewer"));
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   await screen.rerender(<div>Other tab</div>);
-  await act(() => publishState({ machines: [], sessions: [] }));
+  await vm.publish({ machines: [], sessions: [] });
   const discovered = { ...state, machines: [{ name: "selected-mac", status: "running" }] };
-  let finishDiscovery!: (result: { _tag: "Success"; value: VirtualMachineState }) => void;
-  const discovery = new Promise<{ _tag: "Success"; value: VirtualMachineState }>((resolve) => {
-    finishDiscovery = resolve;
-  });
-  mocks.list.mockReturnValue(discovery);
-  await screen.rerender(<ActiveTab threadRef={threadRef} />);
+  const discovery = pendingReply<VirtualMachineState>();
+  vm.list.mockReturnValue(discovery.answer);
+  await screen.rerender(connected(<ActiveTab threadRef={threadRef} />));
   await expect.element(screen.getByText("device list", { exact: true })).not.toBeInTheDocument();
-  expect(mocks.open).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    finishDiscovery({ _tag: "Success", value: discovered });
-    await discovery;
-  });
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
+  await discovery.succeed(discovered);
   await expect.element(screen.getByText("device list", { exact: true })).not.toBeInTheDocument();
-  await act(() => publishState(discovered));
+  await vm.publish(discovered);
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  expect(mocks.open).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(2));
   await screen.rerender(<div>Other tab</div>);
-  await act(() => publishState({ machines: [], sessions: [] }));
-  mocks.list.mockResolvedValue({ _tag: "Success", value: state });
-  await screen.rerender(<ActiveTab threadRef={threadRef} />);
+  await vm.publish({ machines: [], sessions: [] });
+  vm.list.mockReturnValue(Effect.succeed(state));
+  await screen.rerender(connected(<ActiveTab threadRef={threadRef} />));
   await expect.element(screen.getByText("device list", { exact: true })).toBeVisible();
-  expect(mocks.open).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(2));
 });
 
 it.each([false, true])(
   "does not restart a suspended VM with a retained session: %s",
   async (retainedSession) => {
-    setup();
-    const threadRef = threadRefFor(`suspended-${retainedSession}`);
-    mocks.state = {
-      ...state,
+    await using vm = await setup({
       machines: [{ name: "selected-mac", status: "stopped" }],
-      sessions: retainedSession ? [{ name: "selected-mac", threadId: threadRef.threadId }] : [],
-    };
+      sessions: retainedSession ? [{ name: "selected-mac", threadId }] : [],
+    });
+    const { threadRef } = vm;
     useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-    await using screen = await render(<ActiveTab threadRef={threadRef} />);
+    await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
     await expect.element(screen.getByText("device list")).toBeVisible();
-    expect(mocks.open).not.toHaveBeenCalled();
+    expect(vm.open).not.toHaveBeenCalled();
   },
 );
 
 it("keeps an externally closed session closed across remounts and permits an explicit reopen", async () => {
-  setup();
-  const threadRef = threadRefFor("external-close");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  mocks.open.mockResolvedValue(viewer("/viewer"));
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  vm.open.mockReturnValue(opens("/viewer"));
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  await act(() =>
-    publishState({
-      sessions: [],
-      closedSessions: [{ name: "selected-mac", threadId: threadRef.threadId, id: "close-1" }],
-    }),
-  );
+  await vm.publish({
+    sessions: [],
+    closedSessions: [{ name: "selected-mac", threadId, id: "close-1" }],
+  });
   await expect.element(screen.getByText("device list")).toBeVisible();
   // A later remount of the same VM's tab, as after a reload, stays closed.
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await screen.rerender(<ActiveTab threadRef={threadRef} />);
+  await screen.rerender(connected(<ActiveTab threadRef={threadRef} />));
   await expect.element(screen.getByText("device list")).toBeVisible();
-  expect(mocks.open).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(1));
   requestVirtualMachineOpen(threadRef, "selected-mac");
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await screen.rerender(<ActiveTab threadRef={threadRef} />);
+  await screen.rerender(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  expect(mocks.open).toHaveBeenCalledTimes(2);
-  await act(() =>
-    publishState({
-      closedSessions: [{ name: "selected-mac", threadId: threadRef.threadId, id: "close-2" }],
-    }),
-  );
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledTimes(2));
+  await vm.publish({
+    closedSessions: [{ name: "selected-mac", threadId, id: "close-2" }],
+  });
   await expect.element(screen.getByText("device list")).toBeVisible();
 });
 
 it("reopens the VM when its closed tab is restored", async () => {
-  setup();
-  const threadRef = threadRefFor("restore-tab");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "mac-one", status: "running" }],
-    closedSessions: [{ name: "mac-one", threadId: threadRef.threadId, id: "tab-close" }],
-  };
-  mocks.open.mockResolvedValue(viewer("/viewer", "mac-one"));
+    closedSessions: [{ name: "mac-one", threadId, id: "tab-close" }],
+  });
+  const { threadRef } = vm;
+  vm.open.mockReturnValue(opens("/viewer", "mac-one"));
   await reopenClosedView(
     {
       kind: "panel-tab",
@@ -621,29 +519,24 @@ it("reopens the VM when its closed tab is restored", async () => {
       },
     },
   );
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  expect(mocks.open).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: "mac-one", threadId: threadRef.threadId },
-  });
+  await vi.waitFor(() => expect(vm.open).toHaveBeenCalledWith({ name: "mac-one", threadId }));
 });
 
 it("returns the environment's VM tabs to the device list when VM support is turned off", async () => {
-  setup();
-  const threadRef = threadRefFor("disable");
-  const otherThread = { ...threadRef, threadId: ThreadId.make("disable-other") };
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
+  const otherThread = { ...threadRef, threadId: ThreadId.make("disable-other") };
   for (const ref of [threadRef, otherThread])
     useRightPanelStore.getState().openVirtualMachine(ref, "selected-mac");
-  mocks.open.mockResolvedValue(viewer("/viewer"));
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  vm.open.mockReturnValue(opens("/viewer"));
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  await act(() => publishState({ enabled: false }));
+  await vm.publish({ enabled: false });
   await expect.element(screen.getByText("device list")).toBeVisible();
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, otherThread),
@@ -651,35 +544,28 @@ it("returns the environment's VM tabs to the device list when VM support is turn
 });
 
 it("suspends the VM from the rail without opening a menu", async () => {
-  setup();
-  const threadRef = threadRefFor("rail-suspend");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
-  mocks.open.mockResolvedValue(viewer("/viewer"));
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
+  vm.open.mockReturnValue(opens("/viewer"));
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   await screen.getByRole("button", { name: "Suspend VM", exact: true }).click();
-  expect(mocks.stop).toHaveBeenCalledWith({
-    environmentId: threadRef.environmentId,
-    input: { name: "selected-mac" },
-  });
+  await vi.waitFor(() => expect(vm.stop).toHaveBeenCalledWith({ name: "selected-mac" }));
 });
 
 it("floats the VM over chat, keeping control, and closes it there when the session ends", async () => {
-  setup();
-  const threadRef = threadRefFor("float");
-  mocks.state = {
-    ...state,
+  await using vm = await setup({
     machines: [{ name: "selected-mac", status: "running" }],
-    sessions: [{ name: "selected-mac", threadId: threadRef.threadId }],
-  };
-  mocks.open.mockResolvedValue(viewer("/viewer"));
+    sessions: [{ name: "selected-mac", threadId }],
+  });
+  const { threadRef } = vm;
+  vm.open.mockReturnValue(opens("/viewer"));
   useRightPanelStore.getState().openVirtualMachine(threadRef, "selected-mac");
-  await using screen = await render(<ActiveTab threadRef={threadRef} />);
+  await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
   await screen.getByRole("button", { name: "More VM actions", exact: true }).click();
   await screen.getByRole("menuitem", { name: "Float VM over chat" }).click();
@@ -689,37 +575,36 @@ it("floats the VM over chat, keeping control, and closes it there when the sessi
   expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]?.isOpen).toBe(false);
 
   await screen.rerender(
-    <VirtualMachineDeviceView
-      threadRef={threadRef}
-      placement={{ kind: "floating" }}
-      name="selected-mac"
-      visible
-    />,
+    connected(
+      <VirtualMachineDeviceView
+        threadRef={threadRef}
+        placement={{ kind: "floating" }}
+        name="selected-mac"
+        visible
+      />,
+    ),
   );
   await vi.waitFor(() => expect(iframe(screen)).not.toBeNull());
-  await act(() =>
-    publishState({
-      sessions: [],
-      closedSessions: [{ name: "selected-mac", threadId: threadRef.threadId, id: "agent-close" }],
-    }),
-  );
+  await vm.publish({
+    sessions: [],
+    closedSessions: [{ name: "selected-mac", threadId, id: "agent-close" }],
+  });
   expect(
     usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(threadRef)],
   ).toBeUndefined();
-  expect(mocks.close).not.toHaveBeenCalled();
+  expect(vm.close).not.toHaveBeenCalled();
 });
 
 it.each(["suspension", "closing the view"])(
   "discards a pending viewer after %s",
   async (reason) => {
-    setup();
-    const threadRef = threadRefFor(`pending-${reason.replace(" ", "-")}`);
-    mocks.state = { ...state, machines: [{ name: "mac-one", status: "running" }] };
-    const opened = pendingViewer();
-    mocks.open.mockReturnValue(opened.promise);
+    await using vm = await setup({ machines: [{ name: "mac-one", status: "running" }] });
+    const { threadRef } = vm;
+    const opened = pendingReply<VirtualMachineViewer>();
+    vm.open.mockReturnValue(opened.answer);
     requestVirtualMachineOpen(threadRef, "mac-one");
     useRightPanelStore.getState().openVirtualMachine(threadRef, "mac-one");
-    await using screen = await render(<ActiveTab threadRef={threadRef} />);
+    await using screen = await render(connected(<ActiveTab threadRef={threadRef} />));
     if (reason === "suspension")
       await act(() =>
         useRightPanelStore.getState().releaseVirtualMachineTabs(threadRef.environmentId, "mac-one"),
@@ -727,10 +612,7 @@ it.each(["suspension", "closing the view"])(
     else await screen.getByRole("button", { name: "Close view", exact: true }).click();
     const expected = reason === "suspension" ? "device list" : "no device tab";
     await expect.element(screen.getByText(expected)).toBeVisible();
-    await act(async () => {
-      opened.resolve(viewer("/stale", "mac-one"));
-      await opened.promise;
-    });
+    await opened.succeed(viewer("/stale", "mac-one"));
     expect(iframe(screen)).toBeNull();
     await expect.element(screen.getByText(expected)).toBeVisible();
   },

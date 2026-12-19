@@ -6,6 +6,8 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { isWebUrl } from "../../browser/webUrl";
+
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {
   readonly id: number;
@@ -119,7 +121,7 @@ function isHttpUrl(url: string) {
   const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
     /:\d*$/.test(url.slice(0, offset)) ? "0" : "x",
   );
-  return URL.canParse(filled) && /^https?:$/.test(new URL(filled).protocol);
+  return isWebUrl(filled);
 }
 
 /** The first thing stopping a save, if any. `taken` holds the other servers' names. */
@@ -143,9 +145,7 @@ export function draftProblem(
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;
-        if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
-          return { field, reason: "invalid" };
-        }
+        if (!isWebUrl(value)) return { field, reason: "invalid" };
       }
     }
   }
@@ -201,8 +201,11 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
   };
 }
 
-/** The config to save. `previous` is the server being edited: its on/off switch carries over. */
-export function configOf(draft: McpServerDraft, previous?: McpServerConfig): McpServerConfig {
+/** The config to save. `previous` is the server being edited or imported: its switch carries over. */
+export function configOf(
+  draft: McpServerDraft,
+  previous?: Pick<McpServerConfig, "enabled"> & Partial<Pick<McpServerConfig, "transport">>,
+): McpServerConfig {
   const savedUnder = draft.name.trim();
   const variables = draft.variables.map((variable) => variableOf(savedUnder, variable));
   const transport: McpServerTransport =
@@ -222,7 +225,7 @@ export function configOf(draft: McpServerDraft, previous?: McpServerConfig): Mcp
           url: draft.url.trim(),
           headers: variables,
           ...(draft.gatewayManaged === true &&
-          previous?.transport.type === "http" &&
+          previous?.transport?.type === "http" &&
           previous.transport.gateway !== undefined
             ? { gateway: previous.transport.gateway }
             : {}),

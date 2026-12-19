@@ -37,7 +37,7 @@ const buildOidcClient = {
 
 export class DesktopOidcSessionError extends Schema.TaggedError<DesktopOidcSessionError>()(
   "DesktopOidcSessionError",
-  { detail: Schema.String },
+  { detail: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
 ) {
   override get message(): string {
     return this.detail;
@@ -80,14 +80,15 @@ export const setOidcSession = DesktopIpc.makeIpcMethod({
     const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
     const file = yield* sessionPath;
     if (value === null) {
-      yield* fileSystem
-        .remove(file, { force: true })
-        .pipe(
-          Effect.mapError(
-            () =>
-              new DesktopOidcSessionError({ detail: "Could not remove the T3 Connect session." }),
-          ),
-        );
+      yield* fileSystem.remove(file, { force: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new DesktopOidcSessionError({
+              detail: "Could not remove the T3 Connect session.",
+              cause,
+            }),
+        ),
+      );
       return;
     }
     // Tokens are never written in plain text; without OS encryption the session stays in memory.
@@ -96,21 +97,24 @@ export const setOidcSession = DesktopIpc.makeIpcMethod({
         detail: "Secure storage is unavailable, so the T3 Connect session cannot be saved.",
       });
     }
-    const encrypted = yield* safeStorage
-      .encryptString(value)
-      .pipe(
-        Effect.mapError(
-          () =>
-            new DesktopOidcSessionError({ detail: "Could not encrypt the T3 Connect session." }),
-        ),
-      );
-    yield* fileSystem
-      .writeFileString(file, Buffer.from(encrypted).toString("base64"))
-      .pipe(
-        Effect.mapError(
-          () => new DesktopOidcSessionError({ detail: "Could not save the T3 Connect session." }),
-        ),
-      );
+    const encrypted = yield* safeStorage.encryptString(value).pipe(
+      Effect.mapError(
+        (cause) =>
+          new DesktopOidcSessionError({
+            detail: "Could not encrypt the T3 Connect session.",
+            cause,
+          }),
+      ),
+    );
+    yield* fileSystem.writeFileString(file, Buffer.from(encrypted).toString("base64")).pipe(
+      Effect.mapError(
+        (cause) =>
+          new DesktopOidcSessionError({
+            detail: "Could not save the T3 Connect session.",
+            cause,
+          }),
+      ),
+    );
   }),
 });
 

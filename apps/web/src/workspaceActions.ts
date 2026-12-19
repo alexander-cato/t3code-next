@@ -10,10 +10,9 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
 import { nextNeedsYou, rankNeedsYou, type NeedsYouEntry } from "./needsYou";
 import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -95,14 +94,16 @@ export function splitWithNextThread(router: AnyRouter): void {
   const candidate =
     current === null ? null : splitCandidate(readWorkspaceLayout(), current, isOpenableThreadKey);
   if (current === null || candidate === null) {
-    toastManager.add(
-      stackedThreadToast({
-        type: "info",
-        title: m(msg("Nothing to open beside this thread")),
-        description: m(
-          msg("Open another thread first, or drag one from the sidebar to the edge of the chat."),
-        ),
-      }),
+    void getMessages().then((m) =>
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Nothing to open beside this thread")),
+          description: m(
+            msg("Open another thread first, or drag one from the sidebar to the edge of the chat."),
+          ),
+        }),
+      ),
     );
     return;
   }
@@ -137,8 +138,10 @@ export function splitRightPanelSurface(
       : entry.kind !== "main" && entry.threadKey === threadKey,
   );
   if (!panes.some((entry) => entry.pane === pane)) {
-    toastManager.add(
-      stackedThreadToast({ type: "info", title: m(msg("Close a split pane to make room.")) }),
+    void getMessages().then((m) =>
+      toastManager.add(
+        stackedThreadToast({ type: "info", title: m(msg("Close a split pane to make room.")) }),
+      ),
     );
     return;
   }
@@ -213,12 +216,14 @@ export function openNeedsYouEntry(router: AnyRouter, entry: NeedsYouEntry): void
 export function jumpToNextNeedsYou(router: AnyRouter): void {
   const target = nextNeedsYou(readNeedsYouQueue(), routeThreadKey(router));
   if (target === null) {
-    toastManager.add({
-      id: "needs-you-empty",
-      type: "info",
-      title: m(msg("Nothing else needs you right now")),
-      timeout: 2000,
-    });
+    void getMessages().then((m) =>
+      toastManager.add({
+        id: "needs-you-empty",
+        type: "info",
+        title: m(msg("Nothing else needs you right now")),
+        timeout: 2000,
+      }),
+    );
     return;
   }
   openNeedsYouEntry(router, target);

@@ -8,11 +8,9 @@ import {
   type OidcSessionPlatform,
 } from "@t3tools/client-runtime/relay";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
 import { resolveOidcClientConfig } from "./publicConfig";
 
 const TOKENS_STORAGE_KEY = "t3code:oidc-session:v1";
@@ -107,7 +105,12 @@ export function useOidcSnapshot() {
   );
 }
 
-function reportSignInFailure(cause: unknown) {
+async function reportSignInFailure(cause: unknown) {
+  // main.tsx loads this module before anything renders, so the toast UI loads only on a failure.
+  const [m, { toastManager }] = await Promise.all([
+    getMessages(),
+    import("../components/ui/toast"),
+  ]);
   toastManager.add({
     type: "error",
     title: m(msg("Could not sign in to T3 Connect")),
@@ -153,7 +156,7 @@ export async function completeCapturedOidcCallback(): Promise<void> {
     await current.completeSignIn(callback.url, callback.pending);
     window.localStorage.removeItem(FORCE_LOGIN_STORAGE_KEY);
   } catch (cause) {
-    reportSignInFailure(cause);
+    void reportSignInFailure(cause);
   }
 }
 
@@ -173,7 +176,7 @@ export async function startOidcSignIn(options?: { readonly switchAccount?: boole
       window.location.assign(url);
     }
   } catch (cause) {
-    reportSignInFailure(cause);
+    void reportSignInFailure(cause);
   }
 }
 

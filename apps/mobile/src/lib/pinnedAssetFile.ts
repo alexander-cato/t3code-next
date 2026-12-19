@@ -15,11 +15,25 @@ function assetFileName(url: URL) {
   }
 }
 
+interface PreviewDownload {
+  readonly url: string;
+  readonly attachment: { readonly name: string; readonly mimeType: string };
+  readonly signal: AbortSignal;
+  readonly headers?: Record<string, string>;
+  readonly maxDownloadBytes?: number;
+}
+
+const downloadOnDevice = async (input: PreviewDownload): Promise<AssetFileLease | null> => {
+  const { downloadAttachmentForPreview } = await import("./attachmentDownload");
+  return downloadAttachmentForPreview(input);
+};
+
 export async function downloadPinnedAssetFile(
   url: URL,
   signal: AbortSignal,
   headers?: Record<string, string>,
   maxDownloadBytes?: number,
+  download = downloadOnDevice,
 ) {
   if (
     !isPinnedTlsAddress(url.href) ||
@@ -28,8 +42,7 @@ export async function downloadPinnedAssetFile(
   ) {
     throw new Error("Expected an enrolled HTTPS asset.");
   }
-  const { downloadAttachmentForPreview } = await import("./attachmentDownload");
-  return downloadAttachmentForPreview({
+  return download({
     url: url.href,
     attachment: { name: assetFileName(url), mimeType: "application/octet-stream" },
     signal,
@@ -50,6 +63,7 @@ const files = new Map<string, SharedAssetFile>();
 export async function acquireAssetFile(
   uri: string,
   signal: AbortSignal,
+  download = downloadOnDevice,
 ): Promise<AssetFileLease | null> {
   if (signal.aborted) return null;
   if (!isPinnedTlsAddress(uri)) return { uri, dispose() {} };
@@ -61,7 +75,11 @@ export async function acquireAssetFile(
   let entry = files.get(key);
   if (!entry) {
     const controller = new AbortController();
-    entry = { controller, readers: 0, promise: downloadPinnedAssetFile(url, controller.signal) };
+    entry = {
+      controller,
+      readers: 0,
+      promise: downloadPinnedAssetFile(url, controller.signal, undefined, undefined, download),
+    };
     files.set(key, entry);
   }
   entry.readers += 1;

@@ -1,24 +1,23 @@
 import { expect, it } from "@effect/vitest";
 import {
-  type DeviceServiceState,
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
   VirtualMachineError,
 } from "@t3tools/contracts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import { McpServer } from "effect/ai";
 
-import * as ServerConfig from "../../../config.ts";
+import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as VirtualMachineService from "../../../vm/VirtualMachineService.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -53,10 +52,14 @@ const appleSilicon = Layer.mergeAll(
   Layer.succeed(HostProcess.Platform, "darwin"),
   Layer.succeed(HostProcess.Architecture, "arm64"),
 );
+const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
+  prefix: "t3-mcp-vm-toolkit-test-",
+  name: "mcp-vm-toolkit",
+  settings: { enableAgentDeviceAccess: true },
+});
 // VMs are driven through the device tools and the VM-specific tools together.
-const mockVirtualMachines = Layer.mock(VirtualMachineService.VirtualMachineService);
 const layerWithVirtualMachines = (
-  vms: Layer.Layer<VirtualMachineService.VirtualMachineService>,
+  guestReplies: Partial<VirtualMachineService.VirtualMachineService["Service"]>,
   discovery?: Array<string>,
 ) =>
   Layer.mergeAll(
@@ -65,45 +68,38 @@ const layerWithVirtualMachines = (
     McpHttpServer.layerResourceToolkit,
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-    Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+    Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
     Layer.provide(appleSilicon),
-    Layer.provide(vms),
-    Layer.provideMerge(ServerSettings.layerTest({ enableAgentDeviceAccess: true })),
-    Layer.provide(
-      Layer.mock(DeviceService.DeviceService)({
-        list: Effect.sync((): DeviceServiceState => {
-          discovery?.push("list");
-          return {
-            hostStatus: discovery ? "ready" : "disabled",
-            hostStatuses: {},
-            hosts: [],
-            devices: discovery
-              ? [
-                  {
-                    hostId: "local",
-                    id: "test-phone",
-                    name: "Phone",
-                    platform: "ios",
-                    version: "18",
-                    booted: false,
-                    physical: false,
-                  },
-                ]
-              : [],
-            sessions: [],
-            onboardingCompleted: false,
-            agentAccessEnabled: true,
-            hubBasePath: "/api/device-hub",
-            revision: 0,
-          };
-        }),
-        sessionsForThread: () => Effect.succeed([]),
-        close: () => Effect.void,
-      }),
+    Layer.provideMerge(
+      Layer.effect(
+        VirtualMachineService.VirtualMachineService,
+        Effect.map(VirtualMachineService.VirtualMachineService, (real) =>
+          VirtualMachineService.VirtualMachineService.of({ ...real, ...guestReplies }),
+        ),
+      ),
     ),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-vm-toolkit-test-" })),
-    Layer.provide(NodeServices.layer),
+    Layer.provide(
+      Layer.effect(
+        DeviceService.DeviceService,
+        Effect.map(DeviceService.DeviceService, (real) =>
+          DeviceService.DeviceService.of({
+            ...real,
+            list: Effect.andThen(
+              Effect.sync(() => discovery?.push("list")),
+              real.list,
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(
+          DeviceService.layer.pipe(
+            Layer.provide(NetService.layer),
+            Layer.provide(FetchHttpClient.layer),
+          ),
+        ),
+      ),
+    ),
+    Layer.provideMerge(layerSupport),
   );
 const vmState = {
   enabled: true,
@@ -194,17 +190,15 @@ it.effect(
       }),
       Effect.provideService(McpSchema.McpServerClient, client),
       Effect.provide(
-        layerWithVirtualMachines(
-          mockVirtualMachines({
-            state: Effect.succeed(state),
-            reserve: () => Effect.succeed(true),
-            screenshot: () =>
-              Effect.succeed({
-                name: "warm",
-                screenshot: { mimeType: "image/png", data: "AQID", width: 1, height: 1 },
-              }),
-          }),
-        ),
+        layerWithVirtualMachines({
+          state: Effect.succeed(state),
+          reserve: () => Effect.succeed(true),
+          screenshot: () =>
+            Effect.succeed({
+              name: "warm",
+              screenshot: { mimeType: "image/png", data: "AQID", width: 1, height: 1 },
+            }),
+        }),
       ),
     );
   },
@@ -222,22 +216,13 @@ it.effect.each([false, true])(
       }),
       _meta: undefined,
     });
-    const layer = McpHttpServer.layerVmToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-      Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-      Layer.provide(appleSilicon),
-      Layer.provide(ServerSettings.layerTest({ enableAgentDeviceAccess: true })),
-      Layer.provide(
-        Layer.mock(VirtualMachineService.VirtualMachineService)({
-          control: () =>
-            Effect.sync(() => {
-              calls++;
-              return guest;
-            }),
+    const layer = layerWithVirtualMachines({
+      control: () =>
+        Effect.sync(() => {
+          calls++;
+          return guest;
         }),
-      ),
-    );
+    });
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const result = yield* server.callTool({
@@ -274,18 +259,7 @@ it.effect("encodes decoded guest tool schemas as public MCP JSON", () => {
         annotations: { ...tool.annotations, title: undefined },
       }),
   );
-  const layer = McpHttpServer.layerVmToolkit.pipe(
-    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-    Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-    Layer.provide(appleSilicon),
-    Layer.provide(ServerSettings.layerTest({ enableAgentDeviceAccess: true })),
-    Layer.provide(
-      Layer.mock(VirtualMachineService.VirtualMachineService)({
-        tools: () => Effect.succeed(tools),
-      }),
-    ),
-  );
+  const layer = layerWithVirtualMachines({ tools: () => Effect.succeed(tools) });
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     // Without names the reply is a short index; schemas come only for the tools asked for.
@@ -337,12 +311,10 @@ it.effect.each(["vm_control", "device_screenshot"] as const)(
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
       Effect.provideService(McpSchema.McpServerClient, client),
       Effect.provide(
-        layerWithVirtualMachines(
-          mockVirtualMachines({
-            control: () => Effect.fail(notOpen),
-            screenshot: () => Effect.fail(notOpen),
-          }),
-        ),
+        layerWithVirtualMachines({
+          control: () => Effect.fail(notOpen),
+          screenshot: () => Effect.fail(notOpen),
+        }),
       ),
     );
   },
@@ -370,7 +342,7 @@ it.effect("rejects ambiguous VM reuse before device discovery or open", () => {
   }).pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
     Effect.provideService(McpSchema.McpServerClient, client),
-    Effect.provide(layerWithVirtualMachines(mockVirtualMachines({}), calls)),
+    Effect.provide(layerWithVirtualMachines({}, calls)),
   );
 });
 
@@ -448,59 +420,57 @@ it.effect("lists, opens, and closes VMs through the device tools", () => {
     Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
     Effect.provideService(McpSchema.McpServerClient, client),
     Effect.provide(
-      layerWithVirtualMachines(
-        mockVirtualMachines({
-          state: Effect.succeed({
-            ...vmState,
-            policies: [{ name: "native-tile", identity: "b".repeat(64), policy: "temporary" }],
-          }),
-          create: (input) =>
-            Effect.gen(function* () {
-              calls.push(`create ${input.name} for ${input.threadId}`);
-              return yield* new VirtualMachineError({
-                operation: "create",
-                reason: "reuse-available",
-                reusable: {
-                  name: "native-tile",
-                  identity: "b".repeat(64),
-                  reuseIdentity: "a".repeat(64),
-                },
-              });
-            }),
-          remove: (name, options) =>
-            Effect.sync(() => void calls.push(`remove ${name} for ${options?.forThread}`)),
-          list: Effect.succeed({
-            ...vmState,
-            sessions: [
-              ...vmState.sessions,
-              { name: "native-tile", threadId: ThreadId.make("parent") },
-              { name: "native-tile", threadId: ThreadId.make("sibling") },
-            ],
-          }),
-          knownGuests: Effect.succeed({ "native-tile": guest }),
-          hostInventory: Effect.succeed(hostInventory),
-          inspect: () => Effect.succeed(guest),
-          otherSessions: () => Effect.sync(() => others),
-          open: (input) =>
-            Effect.sync(() => {
-              expect(input.reuseIdentity).toBe("a".repeat(64));
-              calls.push(`open ${input.name} ${input.threadId}`);
-              return { name: input.name, viewerPath: "/viewer", expiresInMs: 60_000 };
-            }),
-          stop: (name, options) =>
-            Effect.gen(function* () {
-              const action = options?.preserve ? "preserve" : "stop";
-              calls.push(`${action} ${name} for ${options?.forThread}`);
-              if (options?.forThread !== undefined && others > 0)
-                return yield* new VirtualMachineError({
-                  operation: "stop",
-                  reason: "shared",
-                  otherThreads: others,
-                });
-            }),
-          close: (input) => Effect.sync(() => void calls.push(`close ${input.name}`)),
+      layerWithVirtualMachines({
+        state: Effect.succeed({
+          ...vmState,
+          policies: [{ name: "native-tile", identity: "b".repeat(64), policy: "temporary" }],
         }),
-      ),
+        create: (input) =>
+          Effect.gen(function* () {
+            calls.push(`create ${input.name} for ${input.threadId}`);
+            return yield* new VirtualMachineError({
+              operation: "create",
+              reason: "reuse-available",
+              reusable: {
+                name: "native-tile",
+                identity: "b".repeat(64),
+                reuseIdentity: "a".repeat(64),
+              },
+            });
+          }),
+        remove: (name, options) =>
+          Effect.sync(() => void calls.push(`remove ${name} for ${options?.forThread}`)),
+        list: Effect.succeed({
+          ...vmState,
+          sessions: [
+            ...vmState.sessions,
+            { name: "native-tile", threadId: ThreadId.make("parent") },
+            { name: "native-tile", threadId: ThreadId.make("sibling") },
+          ],
+        }),
+        knownGuests: Effect.succeed({ "native-tile": guest }),
+        hostInventory: Effect.succeed(hostInventory),
+        inspect: () => Effect.succeed(guest),
+        otherSessions: () => Effect.sync(() => others),
+        open: (input) =>
+          Effect.sync(() => {
+            expect(input.reuseIdentity).toBe("a".repeat(64));
+            calls.push(`open ${input.name} ${input.threadId}`);
+            return { name: input.name, viewerPath: "/viewer", expiresInMs: 60_000 };
+          }),
+        stop: (name, options) =>
+          Effect.gen(function* () {
+            const action = options?.preserve ? "preserve" : "stop";
+            calls.push(`${action} ${name} for ${options?.forThread}`);
+            if (options?.forThread !== undefined && others > 0)
+              return yield* new VirtualMachineError({
+                operation: "stop",
+                reason: "shared",
+                otherThreads: others,
+              });
+          }),
+        close: (input) => Effect.sync(() => void calls.push(`close ${input.name}`)),
+      }),
     ),
   );
 });
@@ -551,39 +521,37 @@ it.effect.each([
     Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
     Effect.provideService(McpSchema.McpServerClient, client),
     Effect.provide(
-      layerWithVirtualMachines(
-        mockVirtualMachines({
-          state: Effect.succeed(vmState),
-          list: called.pipe(Effect.as(vmState)),
-          create: () => called,
-          remove: () => called,
-          upload: () => called,
-          exec: () => called.pipe(Effect.as({ stdout: "", stderr: "", exitCode: 0 })),
-          job: () =>
-            called.pipe(
-              Effect.as({ state: "running" as const, exitCode: null, output: "", logPath: "/l" }),
-            ),
-          download: () => called.pipe(Effect.as({ bytes: 1 })),
-          knownGuests: Effect.succeed({}),
-          hostInventory: Effect.succeed(hostInventory),
-          inspect: () => Effect.succeed(null),
-          otherSessions: () => Effect.succeed(0),
-          tools: () => called.pipe(Effect.as([])),
-          control: () => called.pipe(Effect.as(decodeGuestResult({ content: [], isError: false }))),
-          open: () =>
-            called.pipe(
-              Effect.as({ name: "native-tile", viewerPath: "/viewer", expiresInMs: 60_000 }),
-            ),
-          screenshot: () =>
-            called.pipe(
-              Effect.as({
-                name: "native-tile",
-                screenshot: { mimeType: "image/png", data: "AQID", width: 1, height: 1 },
-              }),
-            ),
-          close: () => called,
-        }),
-      ),
+      layerWithVirtualMachines({
+        state: Effect.succeed(vmState),
+        list: called.pipe(Effect.as(vmState)),
+        create: () => called,
+        remove: () => called,
+        upload: () => called,
+        exec: () => called.pipe(Effect.as({ stdout: "", stderr: "", exitCode: 0 })),
+        job: () =>
+          called.pipe(
+            Effect.as({ state: "running" as const, exitCode: null, output: "", logPath: "/l" }),
+          ),
+        download: () => called.pipe(Effect.as({ bytes: 1 })),
+        knownGuests: Effect.succeed({}),
+        hostInventory: Effect.succeed(hostInventory),
+        inspect: () => Effect.succeed(null),
+        otherSessions: () => Effect.succeed(0),
+        tools: () => called.pipe(Effect.as([])),
+        control: () => called.pipe(Effect.as(decodeGuestResult({ content: [], isError: false }))),
+        open: () =>
+          called.pipe(
+            Effect.as({ name: "native-tile", viewerPath: "/viewer", expiresInMs: 60_000 }),
+          ),
+        screenshot: () =>
+          called.pipe(
+            Effect.as({
+              name: "native-tile",
+              screenshot: { mimeType: "image/png", data: "AQID", width: 1, height: 1 },
+            }),
+          ),
+        close: () => called,
+      }),
     ),
   );
 });

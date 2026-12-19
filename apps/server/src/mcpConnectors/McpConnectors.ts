@@ -308,38 +308,38 @@ const make = Effect.gen(function* () {
       )
       .pipe(
         Effect.flatMap(({ config, token }) =>
-          Effect.tryPromise({
-            try: async (signal) => {
-              const url = config.oauth.revocationUrl;
-              if (!url || !token) return { remoteRevoked: false };
-              const revoke = async (value: string, hint: string) => {
-                const response = await connectorFetch(
-                  url,
-                  {
-                    method: "POST",
-                    body: new URLSearchParams({
-                      client_id: config.oauth.clientId,
-                      token: value,
-                      token_type_hint: hint,
-                    }),
-                  },
-                  signal,
-                );
-                void response.body?.cancel().catch(() => {});
-                return response.ok;
-              };
-              const outcomes = await Promise.allSettled([
+          Effect.gen(function* () {
+            const url = config.oauth.revocationUrl;
+            if (!url || !token) return { remoteRevoked: false };
+            const revoke = (value: string, hint: string) =>
+              Effect.tryPromise({
+                try: async (signal) => {
+                  const response = await connectorFetch(
+                    url,
+                    {
+                      method: "POST",
+                      body: new URLSearchParams({
+                        client_id: config.oauth.clientId,
+                        token: value,
+                        token_type_hint: hint,
+                      }),
+                    },
+                    signal,
+                  );
+                  void response.body?.cancel().catch(() => {});
+                  return response.ok;
+                },
+                catch: upstreamFailed,
+              }).pipe(Effect.orElseSucceed(() => false));
+            const outcomes = yield* Effect.all(
+              [
                 revoke(token.access, "access_token"),
                 ...(token.refresh ? [revoke(token.refresh, "refresh_token")] : []),
-              ]);
-              return {
-                remoteRevoked: outcomes.every(
-                  (result) => result.status === "fulfilled" && result.value,
-                ),
-              };
-            },
-            catch: upstreamFailed,
-          }).pipe(Effect.orElseSucceed(() => ({ remoteRevoked: false }))),
+              ],
+              { concurrency: 2 },
+            );
+            return { remoteRevoked: outcomes.every(Boolean) };
+          }),
         ),
       );
 
@@ -441,7 +441,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        // @effect-diagnostics-next-line abortControllerInEffect:off -- Revocation cancels requests from other fibers.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Revocation cancels requests from other fibers.
         const controller = new AbortController();
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {

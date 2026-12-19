@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   virtualMachinesAvailable: true,
   virtualMachinesPending: false,
   listVirtualMachines: vi.fn(),
+  closeStoppedDevice: vi.fn(),
 }));
 const phone = {
   hostId: "local",
@@ -138,6 +139,7 @@ vi.mock("~/rightPanelStore", () => ({
       byThreadKey: {},
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
+      closeStoppedDevice: mocks.closeStoppedDevice,
     }),
     subscribe: () => () => undefined,
   },

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs before `vp i`, so only Node built-ins exist.
+// oxlint-disable effecttsgo/node-builtin-import -- runs before `vp i`, so only Node built-ins exist.
 // t3.json scripts run in the user's login shell, which may not have Vite+ installed. Prefer the
 // worktree's pinned copy, then a global `vp`, then the catalog version through npx.
 import * as NodeChildProcess from "node:child_process";

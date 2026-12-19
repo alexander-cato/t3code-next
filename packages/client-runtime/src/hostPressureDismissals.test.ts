@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date -- Tests exercise the local calendar's DST boundary.
 import {
   CALM_HOST_PRESSURE,
   EnvironmentId,
@@ -50,6 +51,20 @@ describe("host pressure dismissals", () => {
     vi.advanceTimersByTime(1);
     expect(wake).toHaveBeenCalledTimes(1);
     expect(shownHostPressureKinds(hidden, switched, clock.getSnapshot())).toEqual(["io"]);
+  });
+
+  it("keeps Tomorrow on the next calendar day across Nuuk's spring DST gap", () => {
+    vi.stubEnv("TZ", "America/Nuuk");
+    try {
+      const overloaded = machine({ cpu: "severe", severeSince: { cpu: 1_000 } });
+      const lateFriday = new Date(2026, 2, 27, 23, 30).getTime();
+      const saturdayMorning = new Date(2026, 2, 28, 9).getTime();
+      const hidden = hideHostPressure([], [overloaded], "tomorrow", lateFriday);
+      expect(shownHostPressureKinds(hidden, overloaded, saturdayMorning - 1)).toEqual([]);
+      expect(shownHostPressureKinds(hidden, overloaded, saturdayMorning)).toEqual(["cpu"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps showing a different problem on the same machine", () => {

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalFetch:off -- This is the Chromium fetch adapter supplied to the Effect HTTP client.
 import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import type { DesktopConnectTlsRoute } from "@t3tools/contracts";

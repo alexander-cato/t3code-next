@@ -2,11 +2,10 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
-import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import { registerCommands, type CommandHandler } from "../../shortcuts/dispatcher";
 import {
@@ -52,6 +51,7 @@ export function WorkspaceNavigation({
   /** False while Settings or Usage cover the chat; nothing moves and no shortcut runs. */
   readonly active: boolean;
 }) {
+  const m = useMessages();
   const router = useRouter();
   const routeThreadRef = routeThreadKey === null ? null : parseScopedThreadKey(routeThreadKey);
   const { readMenu } = useThreadActionMenu({

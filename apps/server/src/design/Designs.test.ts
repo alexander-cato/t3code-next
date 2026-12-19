@@ -1,29 +1,33 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import * as Sqlite from "../persistence/Sqlite.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Designs from "./Designs.ts";
 
 const project = ProjectId.make("project:site");
 const other = ProjectId.make("project:other");
 
-const layer = Designs.layer.pipe(
-  Layer.provide(
-    Layer.mock(ProjectService.ProjectService)({
-      getShell: (projectId) =>
-        Effect.succeed(
-          projectId === project || projectId === other ? Option.some({} as never) : Option.none(),
-        ),
-    }),
-  ),
-  Layer.provide(NodeCrypto.layer),
-  Layer.provideMerge(Sqlite.layerMemory),
+const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const projects = yield* ProjectService.ProjectService;
+    for (const projectId of [project, other]) {
+      yield* projects.create({
+        commandId: CommandId.make(`create:${projectId}`),
+        projectId,
+        title: projectId,
+        workspaceRoot: yield* fs.makeTempDirectoryScoped({ prefix: "t3-designs-" }),
+      });
+    }
+  }),
+).pipe(
+  Layer.provideMerge(Designs.layer),
+  Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "designs" })),
 );
 
 it.effect("creates a design, merges changes into layers, and lists it in its project", () =>

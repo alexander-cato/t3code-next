@@ -24,6 +24,7 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { cn } from "../../lib/utils";
@@ -379,6 +380,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -502,6 +504,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
 
   const utilityItems = (
     <>
+      <SidebarHostPressureWarning />
       <SidebarUpdatePill placement={isMobile ? "footer" : "rail"} />
       {hiddenEntries.includes("usage") ? null : (
         <SidebarRailButton
@@ -513,7 +516,17 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
         />
       )}
       <SidebarRailButton
-        icon={<SettingsIcon />}
+        icon={
+          <>
+            <SettingsIcon />
+            {hasMcpFailures ? (
+              <span
+                aria-hidden
+                className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+              />
+            ) : null}
+          </>
+        }
         label={gt`Settings`}
         isActive={pathname === "/settings" || pathname.startsWith("/settings/")}
         tooltipSide={tooltipSide}
@@ -551,7 +564,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <div className="hidden border-t border-sidebar-border/60 has-[>[data-sidebar=footer]>:not([data-sidebar=menu]),>[data-sidebar=footer]>[data-sidebar=menu]:not(:empty)]:block">
       <SidebarFooter>
-        <SidebarHostPressureWarning />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
         <SidebarMenu className="flex-row items-center empty:hidden">

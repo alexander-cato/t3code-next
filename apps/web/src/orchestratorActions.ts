@@ -7,14 +7,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedProjectRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
 import {
   canBeOrchestratorAgent,
   type OrchestratorMenuState,
 } from "./components/threadOrchestratorMenu.logic";
 import { stackedThreadToast, toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readProject, readThreadShell } from "./state/entities";
 import {
@@ -23,11 +22,12 @@ import {
   readOrchestratorsSupported,
 } from "./state/orchestrators";
 
-function failureToast(title: string, error: unknown): void {
+async function failureToast(message: string, error: unknown): Promise<void> {
+  const m = await getMessages();
   toastManager.add(
     stackedThreadToast({
       type: "error",
-      title,
+      title: m(message),
       description:
         (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
         m(msg("An error occurred.")),
@@ -64,7 +64,7 @@ export function ensureOrchestrator(
     opening.delete(key);
     if (result._tag === "Success") return scopeThreadRef(environmentId, result.value.threadId);
     if (!isAtomCommandInterrupted(result)) {
-      failureToast(m(msg("Could not open the orchestrator")), squashAtomCommandFailure(result));
+      void failureToast(msg("Could not open the orchestrator"), squashAtomCommandFailure(result));
     }
     return null;
   });
@@ -119,10 +119,10 @@ export async function setOrchestratorAgents(
   );
   for (const { orchestratorThreadId, result } of results) {
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) continue;
-    failureToast(
+    void failureToast(
       orchestratorThreadId === null
-        ? m(msg("Could not remove from orchestrator"))
-        : m(msg("Could not add to orchestrator")),
+        ? msg("Could not remove from orchestrator")
+        : msg("Could not add to orchestrator"),
       squashAtomCommandFailure(result),
     );
     return;
@@ -141,8 +141,8 @@ export async function setOrchestratorAgentLimit(
     { label: "set orchestrator agent limit", reportFailure: false },
   );
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-    failureToast(
-      m(msg("Could not change how many agents work at once")),
+    void failureToast(
+      msg("Could not change how many agents work at once"),
       squashAtomCommandFailure(result),
     );
   }

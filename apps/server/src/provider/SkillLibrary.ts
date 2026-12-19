@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// Effect's FileSystem.copy cannot keep symlink targets as written; Node's cp can.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's FileSystem.copy cannot keep symlink targets as written; Node's cp can.
 import {
   ProviderDriverKind,
   type ProviderInstanceId,
@@ -30,7 +29,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { parseSkillFrontmatter } from "./Drivers/ClaudeSkills.ts";
+import { readSkillFrontmatter } from "./Drivers/ClaudeSkills.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { backUpCatalog } from "./skillLibraryBackup.ts";
@@ -302,7 +301,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(info) || Number(info.value.size) > MAX_SKILL_FILE_BYTES) return undefined;
     const contents = yield* fileSystem.readFileString(file).pipe(Effect.option);
     if (Option.isNone(contents)) return undefined;
-    const frontmatter = parseSkillFrontmatter(contents.value);
+    const frontmatter = yield* readSkillFrontmatter(contents.value);
     return frontmatter.kind === "parsed" ? frontmatter.description : undefined;
   });
 

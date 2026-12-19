@@ -13,6 +13,7 @@ import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthSourceControlWriteScope,
   type ContextMenuSource,
+  type EnvironmentId,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ import { GlobeIcon, PlusIcon } from "lucide-react";
 import { part, plural, useGT, useMessages } from "gt-react";
 import { type MouseEvent, type ReactNode, useState } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -61,7 +63,7 @@ const SectionState = Schema.Struct({
 const INITIAL_SECTION: typeof SectionState.Type = { collapsed: false };
 
 const ROW_CLASS_NAME =
-  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70";
 const ACTIVE_ROW_CLASS_NAME =
   "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70";
 const MORE_ROW_CLASS_NAME =
@@ -72,9 +74,12 @@ export function useSidebarOrchestrators(input: {
   readonly projectGroups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly openThreadKey: string | null;
+  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
 }) {
   const { orchestrators } = useOrchestratorArrangement();
-  const globals = useGlobalOrchestrators();
+  const globals = useGlobalOrchestrators().filter(
+    ({ ref }) => !input.excludedEnvironmentIds.has(ref.environmentId),
+  );
   const environmentIds = useOrchestratorEnvironmentIds();
   const sourceControlWriters = useEnvironmentsWithScope(
     environmentIds.map((environmentId) => ({ environmentId })),
@@ -335,6 +340,7 @@ function ActiveProjectRow({
   const gt = useGT();
   const messages = useMessages();
   const [opening, setOpening] = useState(false);
+  const [cutOffTitle, setCutOffTitle] = useState<string | null>(null);
   const { status, threadRef } = row;
   const { title } = row.project;
   const rowId = `orchestrator:${row.key}`;
@@ -358,6 +364,7 @@ function ActiveProjectRow({
     <li className="group/active-project relative list-none">
       <ThreadRow
         rowId={rowId}
+        projectDrop={row.key}
         parentId={parentId}
         threadKey={threadRef && scopedThreadKey(threadRef)}
         active={opening}
@@ -380,9 +387,26 @@ function ActiveProjectRow({
         />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <span dir="auto" className="min-w-0 truncate font-medium text-compact">
+            <SharedTooltipTrigger
+              render={
+                <span
+                  ref={(name) => {
+                    if (name === null) return;
+                    return observeResize(name, () =>
+                      setCutOffTitle(name.scrollWidth > name.clientWidth ? title : null),
+                    );
+                  }}
+                  dir="auto"
+                  className="min-w-0 truncate font-medium text-compact"
+                />
+              }
+              label={title}
+              align="start"
+              // The row's own tooltip already names the project while it waits.
+              disabled={cutOffTitle !== title || exactWait !== null}
+            >
               {title}
-            </span>
+            </SharedTooltipTrigger>
             {row.environmentLabel ? (
               <span className="min-w-0 shrink-[2] truncate text-sidebar-muted-foreground text-xs">
                 {row.environmentLabel}
@@ -436,6 +460,7 @@ function ActiveProjectRow({
 
 function ThreadRow({
   rowId,
+  projectDrop,
   parentId,
   threadKey,
   active = false,
@@ -449,6 +474,8 @@ function ThreadRow({
   children,
 }: Pick<SidebarOrchestratorsSharedProps, "openThreadKey" | "revealThreadKey" | "revealRef"> & {
   readonly rowId: string;
+  /** The project a thread dragged onto this row moves to. */
+  readonly projectDrop?: string;
   readonly parentId?: string;
   /** Null before the chat exists. */
   readonly threadKey: string | null;
@@ -471,6 +498,7 @@ function ThreadRow({
       }
       type="button"
       data-sidebar-row={rowId}
+      data-project-drop={projectDrop}
       data-sidebar-parent={parentId}
       aria-current={isOpen ? "page" : undefined}
       onClick={onOpen}

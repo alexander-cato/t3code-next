@@ -18,8 +18,8 @@ import { T, useGT } from "gt-react";
 import { BotIcon, LinkIcon, PinOffIcon, UserIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { assistantCitationNavigation } from "~/lib/assistantCitationNavigation";
-import { useThreadShell, useThreadShells } from "~/state/entities";
+import { openAssistantCitation, sideChatParentId } from "~/lib/assistantCitationNavigation";
+import { useQuietThreadShells, useThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadNotesEnvironment } from "~/state/threadNotes";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -45,7 +45,7 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
   );
   const snapshot = query.data;
   const shell = useThreadShell(threadRef);
-  const environmentThreads = useThreadShells().filter(
+  const environmentThreads = useQuietThreadShells().filter(
     (thread) =>
       thread.environmentId === threadRef.environmentId &&
       thread.deletedAt === null &&
@@ -145,7 +145,7 @@ export function ThreadNotesPanel({ threadRef }: { readonly threadRef: ScopedThre
   const openPin = (pin: ThreadMessagePin) => {
     const citation = pinCitation(threadRef, pin);
     if (citation === null) return;
-    void navigate(assistantCitationNavigation(citation, shell?.source ?? null));
+    openAssistantCitation(navigate, citation, sideChatParentId(shell));
   };
 
   const removePin = (pin: ThreadMessagePin) =>

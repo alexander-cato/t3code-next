@@ -9,7 +9,8 @@ import { normalizeNativeMarkdownUrl } from "../lib/markdownLinks";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import * as Option from "effect/Option";
 
-import { m } from "../i18n/messages";
+import { useMessages } from "gt-react-native";
+
 import { acquireAssetFile, type AssetFileLease } from "../lib/pinnedAssetFile";
 import { isPinnedTlsAddress } from "./pinnedTlsAddress";
 import { assetEnvironment } from "../state/assets";
@@ -22,6 +23,7 @@ export function useMarkdownImageSource(props: {
   readonly workspaceRoot: string | null;
   readonly captured?: boolean;
 }): MarkdownImageSourceResolver {
+  const m = useMessages();
   const { environmentId, threadId, workspaceRoot, captured } = props;
   const connection = usePreparedConnection(environmentId);
   const environment = useEnvironmentPresentation(environmentId);

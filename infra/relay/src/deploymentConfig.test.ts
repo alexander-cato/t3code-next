@@ -55,7 +55,7 @@ describe("fork relay deployment", () => {
           relayPublicOrigin: "https://connect.fork.example.test",
           ownsZones: true,
         });
-        expect(db.hyperdrive.LogicalId).toBe("RelayHyperdrive");
+        expect(db.hyperdrive.LogicalId).toBe(config.RELAY_HYPERDRIVE_ID);
         expect(db.databaseName).toBeUndefined();
         expect(stack.resources).toEqual({});
       }),

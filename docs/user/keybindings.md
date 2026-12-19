@@ -18,7 +18,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Pick model                  | `mod+shift+m`     | `mod+shift+up/down` switches providers inside the picker.                                                                                |
 | Next / previous model       | `mod+alt+down/up` | Steps through the current provider's models without a menu.                                                                              |
 | Pick host / environment     | `mod+shift+h`     | Bind **Composer: Cycle Host** to step without a menu.                                                                                    |
-| Pick effort                 | `mod+shift+e`     | Bind **Increase/Decrease Effort** to step without a menu.                                                                                |
+| Pick effort                 | `mod+shift+e`     | Use `ctrl+shift+,` to decrease effort or `ctrl+shift+.` to increase it without opening the picker. Use Control on Mac too.               |
 | Pick permissions            | `mod+shift+a`     |                                                                                                                                          |
 | Pick workspace mode         | `mod+shift+x`     | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
 | Pick Git branch             | `mod+shift+g`     |                                                                                                                                          |
@@ -84,13 +84,18 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Commands with special behavior
 
-- `thread.stop`: Interrupts the running turn (unbound by default).
+- `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+- `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+- `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
+- `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
+- `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - `thread.archive` (`mod+alt+backspace`), `thread.snooze` (`mod+alt+z`, opens snooze presets or wakes a snoozed thread), `thread.markUnread` (`mod+alt+u`): Act on the thread the keyboard is in, including a [split view](./thread-sidebar.md#split-view-and-tabs-webdesktop) pane.
 - `thread.split` (`mod+\`), `thread.toggleSideChat` (`mod+alt+s`), `thread.nextNeedsYou` (`mod+alt+y`), `workspace.nextTab` / `workspace.previousTab` (`mod+alt+]` / `mod+alt+[`, plus `Ctrl+Tab` / `Ctrl+Shift+Tab` on desktop): See [Split view and tabs](./thread-sidebar.md#split-view-and-tabs-webdesktop) and [What needs you](./thread-sidebar.md#what-needs-you).
 - `git.commitPush` (`mod+alt+p`): Commits all changes in the thread's folder with a generated message and pushes, opening thread details to show progress. On the default branch it asks first, as **Commit & push** does.
+- To switch by visit history, assign shortcuts to `thread.recent.next` and `thread.recent.previous` in **Settings → Keybindings**. With a Ctrl shortcut, hold Ctrl to see the list, press Tab to move, then release Ctrl to open the selected thread. Press Escape to cancel.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 
 ## Reserved and platform shortcuts

@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useMessages } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProjects, readThreadShell } from "~/state/entities";
 import { orchestrationEnvironment } from "~/state/orchestration";
@@ -31,13 +31,14 @@ function projectName(threadRef: ScopedThreadRef) {
 
 /** Saves a thread as a ZIP of `thread.json` (the full timeline) and `thread.md` (for reading). */
 export function useThreadExport() {
+  const resolve = useMessages();
   const loadTranscript = useAtomCommand(orchestrationEnvironment.threadTranscript, {
     reportFailure: false,
   });
   const readNotes = useAtomCommand(threadNotesEnvironment.readNotes, { reportFailure: false });
   return createThreadExport({
     toasts: toastManager,
-    resolve: m,
+    resolve,
     notesSupported: (threadRef) =>
       appAtomRegistry.get(threadNotesSupportedAtom(threadRef.environmentId)),
     loadTranscript: (threadRef) =>

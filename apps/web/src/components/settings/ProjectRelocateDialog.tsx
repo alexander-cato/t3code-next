@@ -1,5 +1,5 @@
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
+import { getMessages, T, useGT, Var } from "gt-react";
 import { useId, useState } from "react";
 
 import { reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
@@ -84,7 +84,7 @@ export function ProjectRelocateDialog({
     );
     setSaving(false);
     if (result._tag === "Failure") {
-      reportProjectFailure(gt`Could not change the project folder`, result);
+      reportProjectFailure(gt`Could not change the project folder`, result, await getMessages());
       return;
     }
     toastManager.add({

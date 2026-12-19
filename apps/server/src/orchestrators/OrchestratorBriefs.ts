@@ -62,15 +62,30 @@ export class OrchestratorBriefs extends Context.Service<
   }
 >()("t3/orchestrators/OrchestratorBriefs") {}
 
-const make = Effect.gen(function* () {
+/** What a brief reads, and the model call that writes it. */
+export interface BriefDependencies {
+  readonly store: Pick<
+    OrchestratorStore["Service"],
+    "directory" | "listedAgents" | "orchestrators" | "projectChats"
+  >;
+  readonly threads: Pick<
+    ThreadManagement.ThreadManagementService["Service"],
+    "getThreadRecords" | "getThreadShell"
+  >;
+  readonly projects: Pick<ProjectService.ProjectService["Service"], "getById">;
+  readonly textGeneration: Pick<TextGeneration.TextGeneration["Service"], "generateBrief">;
+}
+
+export const make = Effect.fnUntraced(function* ({
+  store,
+  threads,
+  projects,
+  textGeneration,
+}: BriefDependencies) {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-  const store = yield* OrchestratorStore;
-  const threads = yield* ThreadManagement.ThreadManagementService;
-  const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const textGeneration = yield* TextGeneration.TextGeneration;
 
   const { generateBrief } = textGeneration;
   if (generateBrief === undefined) return yield* Effect.die("Text generation writes briefs.");
@@ -186,7 +201,7 @@ const make = Effect.gen(function* () {
         if (remaining > 0) return Duration.millis(remaining);
         const chats = yield* readChats(projectId);
         const next = OrchestratorContext.digest(
-          // @effect-diagnostics-next-line globalJsonInEffect:off - plain strings.
+          // oxlint-disable-next-line effecttsgo/global-json-in-effect -- plain strings.
           JSON.stringify(
             chats
               .map((chat) => [
@@ -240,4 +255,14 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(OrchestratorBriefs, make);
+export const layer = Layer.effect(
+  OrchestratorBriefs,
+  Effect.gen(function* () {
+    return yield* make({
+      store: yield* OrchestratorStore,
+      threads: yield* ThreadManagement.ThreadManagementService,
+      projects: yield* ProjectService.ProjectService,
+      textGeneration: yield* TextGeneration.TextGeneration,
+    });
+  }),
+);

@@ -134,8 +134,12 @@ export const ThreadPullRequestWatch = Schema.Struct({
   readIssue: Schema.optional(PullRequestWatchReadIssue),
   /** The forge viewer on the last watch read can approve a workflow currently on hold. */
   viewerCanApproveWorkflows: Schema.optional(Schema.Literal(true)),
+  /** When a push cleared the checks answer, until the host catches up. */
+  pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
+  stoppedAt: Schema.optional(IsoDateTime),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

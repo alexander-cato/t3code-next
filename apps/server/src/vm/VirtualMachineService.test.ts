@@ -1,14 +1,14 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a background job must outlive the call that starts it.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a background job must outlive the call that starts it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  EventId,
   ThreadId,
   VirtualMachineError,
   VirtualMachineSavedPolicy,
   VIRTUAL_MACHINE_RETENTION_DAYS,
-  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -31,8 +31,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VirtualMachineService from "./VirtualMachineService.ts";
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -317,6 +318,27 @@ const fixture = Effect.fn("vm.fixture")(function* (options?: {
 
 const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+/** The real thread and project services over a database where `threadId` works in `workspace`. */
+const layerWorkspaceThread = (workspace: string) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { thread } = McpToolAccessTestkit.idleThreadProjection({
+        ...McpToolAccessTestkit.liveThreadShell(threadId),
+        worktreePath: workspace,
+      });
+      yield* projections.apply({
+        id: EventId.make(`thread:${threadId}`),
+        type: "thread.created",
+        threadId,
+        occurredAt: thread.createdAt,
+        payload: thread,
+      });
+    }),
+  ).pipe(
+    Layer.provideMerge(McpToolkitSupport.makeMcpTestBaseLayer({ name: "vm-workspace-thread" })),
+  );
 
 it.effect("requires explicit enablement and leaves unsupported hosts idle", () =>
   provide(
@@ -917,18 +939,11 @@ it.effect("uploads workspace artifacts and rejects paths or symlinks outside the
       const outside = path.join(root, "private.txt");
       yield* fs.writeFileString(outside, "outside");
       yield* fs.symlink(outside, path.join(workspace, "link.txt"));
-      // threadWorkspaceRoot reads only the shell's worktree path in this fixture.
-      const shell = { worktreePath: workspace } as OrchestrationV2ThreadShell;
-      const layer = Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: () => Effect.succeed(shell),
-        }),
-        Layer.mock(ProjectService.ProjectService)({}),
-      );
+      const context = yield* Layer.build(layerWorkspaceThread(workspace));
       for (const relativePath of ["../private.txt", outside, "link.txt"]) {
         const error = yield* vms
           .upload(threadId, { name: "native-tile", relativePath, guestPath: "/tmp/artifact" })
-          .pipe(Effect.provide(layer), Effect.flip);
+          .pipe(Effect.provide(context), Effect.flip);
         expect(error.reason).toBe("not-found");
         expect(error.message).toContain("inside this thread's workspace");
       }
@@ -939,7 +954,7 @@ it.effect("uploads workspace artifacts and rejects paths or symlinks outside the
           relativePath: "build.tar",
           guestPath: "/tmp/build.tar",
         })
-        .pipe(Effect.provide(layer));
+        .pipe(Effect.provide(context));
       expect(calls.at(-1)?.args.slice(4)).toEqual([
         "sandbox",
         "cp",
@@ -1993,17 +2008,11 @@ it.effect("downloads a guest file into the workspace and refuses targets outside
       yield* fs.symlink(path.join(outside, "secret.txt"), path.join(workspace, "link.txt"));
       // Its stat follows the link and reports a missing file, which a new file may replace.
       yield* fs.symlink(path.join(outside, "planted.txt"), path.join(workspace, "dangling.txt"));
-      const shell = { worktreePath: workspace } as OrchestrationV2ThreadShell;
-      const layer = Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: () => Effect.succeed(shell),
-        }),
-        Layer.mock(ProjectService.ProjectService)({}),
-      );
+      const context = yield* Layer.build(layerWorkspaceThread(workspace));
       const download = (relativePath: string) =>
         vms
           .download(threadId, { name: "native-tile", guestPath: "/tmp/tests.xml", relativePath })
-          .pipe(Effect.provide(layer));
+          .pipe(Effect.provide(context));
       // A parent symlink, an existing symlink, a directory, and plain traversal all leave the workspace.
       for (const relativePath of [
         "../outside/new.txt",

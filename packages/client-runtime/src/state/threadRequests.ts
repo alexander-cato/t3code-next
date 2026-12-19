@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  ModelSelection,
   ScopedThreadRef,
   ThreadId,
   OrchestrationV2ThreadProjection,
@@ -20,10 +21,11 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type ApprovalResponder = (
@@ -290,6 +292,7 @@ export function approvalTextParts(
 }
 
 export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
+export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");
 
 export interface ApprovalDetailRow {
@@ -302,7 +305,7 @@ export interface ApprovalDetailRow {
 
 export function providerApprovalRows(
   approval: ThreadPendingApproval,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly rows: ReadonlyArray<ApprovalDetailRow>; readonly missing?: string } | undefined {
   const detail = approval.approvalDetails;
   if (!detail && approval.detail && approval.detail.trim().toLowerCase() !== "ran command") {
@@ -347,7 +350,7 @@ export function approvalDetailPreview(value: string): string {
 /** What a push hooks approval names: the branch, then each hook the push would run. */
 export function pushHooksApprovalRows(
   pushHooks: ProviderApprovalPushHooks,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ApprovalDetailRow> {
   return [
     { label: resolve(msg({ context: "field label" })`Branch`), code: pushHooks.branch },
@@ -364,7 +367,7 @@ export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return override === "ask_rule"
     ? resolve(
@@ -397,6 +400,19 @@ export interface ThreadPendingUserInput {
     OrchestrationV2ThreadProjection["turnItems"][number],
     { readonly type: "user_input_request" }
   >["decisionCard"];
+}
+
+export function questionAnswerModel(
+  request: ThreadPendingUserInput,
+  saved: ModelSelection | undefined,
+  pick: ModelSelection | undefined,
+) {
+  return request.responseCapability === "message" &&
+    saved &&
+    pick &&
+    pick.instanceId !== saved.instanceId
+    ? { modelSelection: pick }
+    : {};
 }
 
 export interface PendingThreadRequests {
@@ -450,6 +466,26 @@ export function pruneResolvedUserInputDrafts<T>(
   return retained.length === Object.keys(draftsByRequestKey).length
     ? draftsByRequestKey
     : Object.fromEntries(retained);
+}
+
+/** Custom answers typed for `unansweredRequestIds`, which a Stop or expiry closed unsent. */
+export function unsentCustomAnswers(
+  draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
+  environmentId: string,
+  threadId: string,
+  unansweredRequestIds: ReadonlyArray<string>,
+): string[] {
+  return unansweredRequestIds.flatMap((requestId) =>
+    Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
+      .map((draft) => draft.customAnswer?.trim() ?? "")
+      .filter((answer) => answer.length > 0),
+  );
+}
+
+/** The composer text with unsent answers after it, each in its own paragraph. */
+export function appendUnsentAnswers(draftText: string, answers: ReadonlyArray<string>): string {
+  const text = draftText.trimEnd();
+  return [...(text ? [text] : []), ...answers].join("\n\n");
 }
 
 /**
@@ -520,7 +556,7 @@ export function makeThreadRequestsResolvedAnnouncer(
   threadId: ThreadId,
 ) {
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
-  let lastRequests: ReadonlyArray<
+  let lastRuntimeRequests: ReadonlyArray<
     Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
   > | null = null;
   return (
@@ -528,8 +564,8 @@ export function makeThreadRequestsResolvedAnnouncer(
       Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
     >,
   ) => {
-    if (runtimeRequests === lastRequests) return;
-    lastRequests = runtimeRequests;
+    if (announced !== null && runtimeRequests === lastRuntimeRequests) return;
+    lastRuntimeRequests = runtimeRequests;
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
       request.status === "pending" ? [request.id] : [],
     );
@@ -666,25 +702,25 @@ export function createQuestionHistoryProjector<
     const sameRequests = requests === previousRequests;
     if (rows === previousRows && sameRequests && previousResult) return previousResult;
     if (!sameRequests) byId = new Map(requests.map((request) => [request.id, request]));
+    // Re-project only the replaced row and pass the hint on, so streaming past an answered
+    // question does not rescan the timeline downstream.
     const replacedIndex =
       sameRequests && previousRows !== undefined && previousResult !== undefined
         ? getProjectionArrayReplacementIndex(previousRows, rows)
         : undefined;
     if (replacedIndex !== undefined) {
-      const projected = projectRow(rows[replacedIndex]!);
-      if (previousResult === previousRows) {
-        previousRows = rows;
-        previousRequests = requests;
-        previousResult =
-          projected === rows[replacedIndex]
+      const row = rows[replacedIndex]!;
+      const nextRow = projectRow(row);
+      const result =
+        nextRow === previousResult![replacedIndex]
+          ? previousResult!
+          : previousResult === previousRows && nextRow === row
             ? rows
-            : replaceProjectionArrayItem(rows, replacedIndex, projected);
-        return previousResult;
-      }
+            : replaceProjectionArrayItem(previousResult!, replacedIndex, nextRow);
       previousRows = rows;
       previousRequests = requests;
-      previousResult = replaceProjectionArrayItem(previousResult!, replacedIndex, projected);
-      return previousResult;
+      previousResult = result;
+      return result;
     }
     previousRows = rows;
     previousRequests = requests;

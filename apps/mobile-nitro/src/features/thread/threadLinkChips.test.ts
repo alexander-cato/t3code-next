@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -61,7 +61,7 @@ describe("thread link chips", () => {
       `[Old name](${legacy}) and [Local](${local})`,
       environmentId,
       titles({ task: "Local task" }),
-      mFallback,
+      mSource,
       statuses,
     );
     expect(markdown).toBe(`[Remote task · Working](${legacy}) and [Local task](${local})`);
@@ -83,7 +83,7 @@ describe("thread link chips", () => {
       text,
       environmentId,
       titles({ "job%2Fbuild": "Literal task" }),
-      mFallback,
+      mSource,
       statuses,
     );
     expect(markdown).toBe(`[Literal task](${hosted}) and [Decoded task · Working](${custom})`);

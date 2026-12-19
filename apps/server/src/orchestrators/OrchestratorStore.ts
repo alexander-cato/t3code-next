@@ -289,11 +289,15 @@ export class OrchestratorStore extends Context.Service<
   }
 >()("t3/orchestrators/OrchestratorStore") {}
 
-const make = Effect.gen(function* () {
+export const make = Effect.fnUntraced(function* (
+  projections: Pick<
+    ProjectionStore.ProjectionStoreV2["Service"],
+    "getThreadShell" | "getShellSnapshot"
+  >,
+) {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const { stateDir } = yield* ServerConfig;
 
   const shellOf = (threadId: ThreadId) =>
@@ -820,4 +824,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(OrchestratorStore, make);
+export const layer = Layer.effect(
+  OrchestratorStore,
+  Effect.flatMap(ProjectionStore.ProjectionStoreV2, make),
+);

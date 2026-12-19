@@ -305,7 +305,11 @@ export function SecretSourceInput({
             aria-label={gt`${{ label }} reference`}
             aria-invalid={rejectedReference !== null || undefined}
             aria-errormessage={rejectedReference !== null ? referenceErrorId : undefined}
-            aria-describedby={rejectedReference !== null ? referenceErrorId : undefined}
+            aria-describedby={
+              [input["aria-describedby"], rejectedReference !== null ? referenceErrorId : null]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
           />
           {environmentId !== undefined &&
           secret !== undefined &&

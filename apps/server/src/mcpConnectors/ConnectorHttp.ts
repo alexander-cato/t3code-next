@@ -27,7 +27,7 @@ export const upstreamFailed = () =>
   });
 
 export async function connectorFetch(url: string, init: RequestInit, signal: AbortSignal) {
-  // @effect-diagnostics-next-line globalFetch:off -- The MCP SSE reader cancels the native body as soon as its response arrives.
+  // oxlint-disable-next-line effecttsgo/global-fetch -- The MCP SSE reader cancels the native body as soon as its response arrives.
   return fetch(url, {
     ...init,
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),

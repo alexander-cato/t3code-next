@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - launcher integration with filesystem and fetch.
+// oxlint-disable effecttsgo/node-builtin-import -- launcher integration with filesystem and fetch.
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeFS from "node:fs";

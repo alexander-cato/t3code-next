@@ -15,10 +15,9 @@ import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import { msg, useMessages } from "gt-react-native";
+import { type M, getMessages, msg, useMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
-import { m } from "../../i18n/messages";
 import {
   composerPullRequests,
   pullRequestListPagesFamily,
@@ -97,6 +96,7 @@ async function loadNextPages(
   retry: boolean,
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const responses = await Promise.allSettled(
     continuations(registry, targets).map(async ({ target, pages, input }) => {
       const response = await executeAtomQuery(
@@ -131,10 +131,10 @@ async function loadNextPages(
       }
       registry.set(pagesAtom, next);
       if (input.cursors && Object.keys(next.nextCursors).length && sameAsSent)
-        throw new Error(m(msg("Couldn't advance the list. Try again.")));
+        throw new Error((await getMessages())(msg("Couldn't advance the list. Try again.")));
     }),
   );
-  return requestErrors(responses);
+  return requestErrors(responses, m);
 }
 
 async function refreshHeads(
@@ -142,6 +142,7 @@ async function refreshHeads(
   targets: readonly ListTarget[],
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const responses = await Promise.allSettled(
     targets.map(async (target) => {
       const shown = currentPages((atom) => registry.get(atom), target);
@@ -168,7 +169,7 @@ async function refreshHeads(
       registry.set(pagesAtom, pullRequestListHead(previous, response.value));
     }),
   );
-  return requestErrors(responses);
+  return requestErrors(responses, m);
 }
 
 // One load of each kind per list scope. The atoms are not kept alive, so leaving a scope (a
@@ -402,7 +403,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
   };
 }
 
-function requestErrors(results: readonly PromiseSettledResult<unknown>[]) {
+function requestErrors(results: readonly PromiseSettledResult<unknown>[], m: M) {
   return (
     results
       .flatMap((result) =>

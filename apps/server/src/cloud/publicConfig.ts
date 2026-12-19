@@ -16,13 +16,18 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
-declare const __T3CODE_BUILD_OIDC_ISSUER__: string | undefined;
-declare const __T3CODE_BUILD_OIDC_CLI_CLIENT_ID__: string | undefined;
+import {
+  buildTimeClerkCliOAuthClientId,
+  buildTimeClerkPublishableKey,
+  buildTimeOidcCliClientId,
+  buildTimeOidcIssuer,
+  buildTimeRelayUrl,
+  hasCloudPublicConfig,
+  readBuildTimeValue,
+} from "./hasCloudPublicConfig.ts";
+
 declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
-declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
-declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
@@ -45,30 +50,6 @@ function validateRelayUrl(value: string) {
     : Effect.succeed(relayUrl);
 }
 
-function readBuildTimeValue(value: string | undefined): string {
-  return typeof value === "undefined" ? "" : value.trim();
-}
-
-const buildTimeRelayUrl =
-  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
-const buildTimeClerkPublishableKey = readBuildTimeValue(
-  typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
-    ? undefined
-    : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
-);
-const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
-  typeof __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
-    ? undefined
-    : __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
-);
-const buildTimeOidcIssuer =
-  typeof __T3CODE_BUILD_OIDC_ISSUER__ === "undefined" ? "" : __T3CODE_BUILD_OIDC_ISSUER__;
-const buildTimeOidcCliClientId =
-  typeof __T3CODE_BUILD_OIDC_CLI_CLIENT_ID__ === "undefined"
-    ? ""
-    : __T3CODE_BUILD_OIDC_CLI_CLIENT_ID__;
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
@@ -280,13 +261,4 @@ export const cloudCliOAuthConfig = Effect.gen(function* () {
   } satisfies CloudCliOAuthConfig;
 });
 
-const oidcIssuer = (process.env.T3CODE_OIDC_ISSUER ?? buildTimeOidcIssuer).trim();
-const oidcCliClientId = (process.env.T3CODE_OIDC_CLI_CLIENT_ID ?? buildTimeOidcCliClientId).trim();
-
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (oidcIssuer || oidcCliClientId
-    ? normalizeOidcIssuer(oidcIssuer) && oidcCliClientId
-    : (process.env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-      (process.env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId)),
-);
+export { hasCloudPublicConfig };

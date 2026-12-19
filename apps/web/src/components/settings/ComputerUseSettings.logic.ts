@@ -4,9 +4,9 @@ import type {
   HostComputerUseState,
   HostComputerUseTarget,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function getHostComputerUseBridge(): HostComputerUseBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge?.hostComputerUse;
@@ -15,7 +15,7 @@ export function getHostComputerUseBridge(): HostComputerUseBridge | undefined {
 export function computerUseUnavailableMessage(
   hasBridge: boolean,
   state: HostComputerUseState | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   if (!hasBridge) {
     return typeof window !== "undefined" && window.desktopBridge
@@ -46,7 +46,7 @@ export function computerUseTargetLabel(target: HostComputerUseTarget): string {
 
 export function computerUseOperationLabel(
   operation: HostComputerUseAuditEntry["operation"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (operation) {
     case "start":
@@ -70,7 +70,7 @@ export function computerUseOperationLabel(
 
 export function computerUseOutcomeLabel(
   outcome: HostComputerUseAuditEntry["outcome"],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (outcome) {
     case "approved":

@@ -328,6 +328,13 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(MobileTelemetry, make);
 
+/** For a stage without observability, which has no dataset to forward to. */
+export const layerDisabled = Layer.succeed(MobileTelemetry, {
+  handle: Effect.fn("MobileTelemetry.handle")(() =>
+    Effect.succeed(errorResponse(404, "not_found")),
+  ),
+});
+
 /** Raw so the body is read once, capped. */
 export const layerApi = HttpApiBuilder.group(
   RelayApi,

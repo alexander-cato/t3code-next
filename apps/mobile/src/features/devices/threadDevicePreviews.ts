@@ -1,7 +1,7 @@
 import type { DeviceServiceState, ThreadId, VirtualMachineState } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const virtualMachinePreviewKey = (name: string) => JSON.stringify(["vm", name]);
 
@@ -19,7 +19,7 @@ export function threadDevicePreviews(
   threadId: ThreadId,
   virtualMachines?: VirtualMachineState | null,
   requestedVirtualMachine?: RequestedVirtualMachine,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const devices = (state?.sessions ?? [])
     .filter((session) => session.threadId === threadId)

@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses Node crypto timingSafeEqual and URL parsing for OAuth/OIDC flows.
-// @effect-diagnostics globalDate:off -- OAuth authorization codes, sessions, and tokens track wall-clock expirations.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses Node crypto timingSafeEqual and URL parsing for OAuth/OIDC flows.
+// oxlint-disable effecttsgo/global-date -- OAuth authorization codes, sessions, and tokens track wall-clock expirations.
 import * as jose from "jose";
 import * as NodeCrypto from "node:crypto";
 

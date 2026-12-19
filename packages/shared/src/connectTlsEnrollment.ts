@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Trusted enrollment opens use O_NOFOLLOW and fstat on the same descriptor.
+// oxlint-disable effecttsgo/node-builtin-import -- Trusted enrollment opens use O_NOFOLLOW and fstat on the same descriptor.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

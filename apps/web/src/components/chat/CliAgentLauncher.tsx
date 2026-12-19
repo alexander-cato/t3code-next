@@ -3,7 +3,6 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { m } from "~/i18n/messages";
 import {
   AuthOrchestrationOperateScope,
   TERMINAL_CHAT_HANDOFF_ID,
@@ -11,7 +10,7 @@ import {
   type ScopedThreadRef,
   type TerminalLaunchAgentInput,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { SquareTerminalIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { revealThreadTerminal } from "~/lib/revealThreadTerminal";
@@ -44,6 +43,7 @@ export function CliAgentLauncher({
   readonly canResume: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, threadId } = threadRef;
   const executableId = useId();
   const argsId = useId();

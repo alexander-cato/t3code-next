@@ -3,11 +3,11 @@ import {
   delegatedWorkerAttentionTitle,
   type DelegatedWorkerAttention,
 } from "@t3tools/client-runtime/state/delegated-worker-attention";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import { Fragment } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { InlineButton } from "../ui/button";
 import type { ThreadNowItem } from "./ThreadNow";
 
@@ -26,7 +26,7 @@ export function workerAttentionNowItem(
     readonly onOpen: (attention: DelegatedWorkerAttention) => void;
     readonly onStop: (attention: DelegatedWorkerAttention) => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): (ThreadNowItem & { readonly waitingLabel: string }) | null {
   const first = input.workers[0];
   if (!first) return null;

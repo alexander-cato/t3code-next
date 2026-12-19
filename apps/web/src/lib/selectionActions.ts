@@ -2,6 +2,10 @@ export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
+// Where the cursor lands inside the toolbar: on its first action, past the border and padding.
+const RELEASE_INSET = { x: 16, y: 14 };
+
+export type SelectionPoint = { x: number; y: number };
 
 type SelectionToolbarSpace = {
   bounds: SelectionRect;
@@ -15,26 +19,42 @@ export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionT
 }
 
 /**
- * Places a selection toolbar above the selection at `anchorLeft`, an edge that stays put
- * whichever way the selection was dragged and wherever its lines end. The toolbar goes below
- * the selection when there is no room above, and stays inside `bounds` and the window.
+ * Places a selection toolbar with its first action under `release`, where a mouse drag let go.
+ * Near the right edge it drops just below `release` instead, so a later action is never under the
+ * cursor. Without `release` (keyboard, touch, multi-click, scroll restore) it sits above the
+ * selection at `anchorLeft`, or below it. It stays inside `bounds` and the window.
  */
 export function resolveSelectionToolbarPosition(
   options: SelectionToolbarSpace & {
     selection: { top: number; bottom: number };
     anchorLeft: number;
+    release?: SelectionPoint | null;
     size: { width: number; height: number };
   },
 ) {
-  const { bounds, selection, anchorLeft, size, viewport } = options;
+  const { bounds, selection, anchorLeft, release, size, viewport } = options;
   const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
+  const x = Math.max(
+    minLeft,
+    Math.min(release ? release.x - RELEASE_INSET.x : anchorLeft, maxLeft),
+  );
+  if (release) {
+    const onCursor = release.y - RELEASE_INSET.y;
+    if (release.x - RELEASE_INSET.x <= maxLeft && onCursor >= minTop && onCursor <= maxTop) {
+      return { x, y: onCursor };
+    }
+    const below = release.y + SELECTION_TOOLBAR_GAP;
+    const above = release.y - SELECTION_TOOLBAR_GAP - size.height;
+    // A drag can let go over the composer or above the timeline.
+    return { x, y: Math.max(minTop, Math.min(below <= maxTop ? below : above, maxTop)) };
+  }
   const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
   const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
   return {
-    x: Math.max(minLeft, Math.min(anchorLeft, maxLeft)),
+    x,
     // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
     y: above >= minTop ? above : below <= maxTop ? below : minTop,
   };
@@ -73,7 +93,12 @@ export function observeSelectionActions({
    * interval. The action must then sit clear of the spot where a following click lands.
    */
   immediateMultiClick?: boolean;
-  onSelection: (pointerType: string | null, immediate: boolean) => void;
+  /** `release` is where a single-click mouse or pen drag let go; null for every other selection. */
+  onSelection: (
+    release: SelectionPoint | null,
+    pointerType: string | null,
+    immediate: boolean,
+  ) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
   const document = element.ownerDocument;
@@ -122,7 +147,7 @@ export function observeSelectionActions({
       timer = null;
       frame = view.requestAnimationFrame(() => {
         frame = null;
-        onSelection(pointerType, false);
+        onSelection(null, pointerType, false);
       });
     }, delay);
   };
@@ -162,7 +187,12 @@ export function observeSelectionActions({
       schedule(SELECTION_MULTI_CLICK_INTERVAL_MS);
     } else {
       restorable = true;
-      onSelection(pointerType, true);
+      // Under a finger the actions would be hidden.
+      const release =
+        event.detail >= 2 || pointerType === "touch"
+          ? null
+          : { x: event.clientX, y: event.clientY };
+      onSelection(release, pointerType, true);
     }
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -210,7 +240,7 @@ export function observeSelectionActions({
       return;
     }
     restorable = true;
-    onSelection("keyboard", true);
+    onSelection(null, "keyboard", true);
   };
   const onFocusIn = (event: FocusEvent) => {
     if (isActionTarget(event.target)) cancel();

@@ -1,42 +1,39 @@
 import { expect, it } from "@effect/vitest";
-import { MessageId, THREAD_PINS_MAX, ThreadId } from "@t3tools/contracts";
+import { EventId, MessageId, THREAD_PINS_MAX, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as Sqlite from "../persistence/Sqlite.ts";
+import { makePersistenceLayers, makeThread } from "../../testkit/PersistenceFixtures.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadNotes from "./ThreadNotes.ts";
 
 const alpha = ThreadId.make("thread:alpha");
 const beta = ThreadId.make("thread:beta");
 const gone = ThreadId.make("thread:gone");
-const titles: Record<string, string> = { [alpha]: "Release plan", [beta]: "Retro notes" };
 
-const layer = ThreadNotes.layer.pipe(
-  Layer.provide(
-    Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      findThread: (threadId) =>
-        Effect.succeed(
-          threadId in titles
-            ? ({ id: threadId, title: titles[threadId], deletedAt: null } as never)
-            : threadId === gone
-              ? ({ id: threadId, title: "Gone", deletedAt: "2026-11-29T00:00:00.000Z" } as never)
-              : null,
-        ),
-      getThreadTitles: (threadIds) =>
-        Effect.succeed(
-          Object.fromEntries(
-            threadIds.flatMap((id) => {
-              const title = titles[id];
-              return title === undefined ? [] : [[id, title]];
-            }),
-          ),
-        ),
-    }),
-  ),
-  Layer.provideMerge(Sqlite.layerMemory),
-);
+const { layerAll } = makePersistenceLayers();
+const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const events = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const threads = [
+      makeThread(alpha, now, { title: "Release plan" }),
+      makeThread(beta, now, { title: "Retro notes" }),
+      makeThread(gone, now, { title: "Gone", deletedAt: now }),
+    ];
+    yield* events.write({
+      events: threads.map((thread) => ({
+        id: EventId.make(`event:${thread.id}`),
+        type: "thread.created" as const,
+        threadId: thread.id,
+        occurredAt: now,
+        payload: thread,
+      })),
+    });
+  }),
+).pipe(Layer.provideMerge(ThreadNotes.layer), Layer.provide(layerAll));
 
 const latest = (threadId: ThreadId) =>
   Effect.gen(function* () {

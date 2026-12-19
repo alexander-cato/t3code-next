@@ -138,147 +138,160 @@ reportSize();
 })();
 `;
 
-const handler = Effect.gen(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const url = HttpServerRequest.toURL(request);
-  if (Option.isNone(url)) return HttpServerResponse.empty({ status: 400 });
-  const tail = url.value.pathname.slice(VirtualMachineService.VM_VIEWER_PREFIX.length + 1);
-  const slash = tail.indexOf("/");
-  const leaseId = tail.slice(0, slash);
-  const upstreamPath = tail.slice(slash);
-  if (
-    slash < 0 ||
-    !allowedPath.test(upstreamPath) ||
-    upstreamPath.split("/").some((part) => part === ".." || part === ".")
-  )
-    return HttpServerResponse.empty({ status: 404 });
-  const vms = yield* VirtualMachineService.VirtualMachineService;
-  const origin = yield* vms.viewerUpstream(leaseId);
-  if (origin === null)
-    return HttpServerResponse.text(
-      "This VM view expired. Reopen it from the Virtual machine panel.",
-      { status: 401 },
-    );
-  const cors = {
-    "access-control-allow-origin": "null",
-    "access-control-allow-methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
-    "access-control-allow-headers":
-      "content-type, x-cua-env-authorization, x-grpc-web, grpc-timeout, range, x-user-agent",
-    "access-control-expose-headers": "grpc-status, grpc-message, content-range, accept-ranges",
-  };
-  if (request.method === "OPTIONS") return HttpServerResponse.empty({ status: 204, headers: cors });
-  if (request.method === "GET" && upstreamPath === "/viewer/t3-status.js")
-    return HttpServerResponse.text(viewerStatusScript, {
-      headers: { ...cors, "content-type": "text/javascript", "cache-control": "no-store" },
-    });
-  if (request.method === "POST" && upstreamPath === "/viewer/t3-restart-desktop") {
-    yield* vms.restartDesktop(leaseId);
-    return HttpServerResponse.empty({ status: 204, headers: cors });
-  }
-  const upstreamUrl = new URL(upstreamPath.slice(1) + url.value.search, origin);
-  const upgrade = request.headers.upgrade?.toLowerCase() === "websocket";
-  if (upgrade) {
-    if (upstreamPath !== "/media") return HttpServerResponse.empty({ status: 404 });
-    upstreamUrl.protocol = "ws:";
-    const client = yield* request.upgrade;
-    const upstream = yield* Socket.makeWebSocket(upstreamUrl.toString(), {
-      openTimeout: "10 seconds",
-    }).pipe(Effect.provide(NodeWS.layerWebSocketConstructor));
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const toClient = yield* client.writer;
-        const toUpstream = yield* upstream.writer;
-        return yield* Effect.raceFirst(
-          Effect.raceFirst(pump(upstream, toClient), pump(client, toUpstream)),
-          vms.viewerLifetime(leaseId),
-        );
-      }),
-    ).pipe(Effect.ignoreCause);
-    return HttpServerResponse.empty();
-  }
-  const method = request.method;
-  if (
-    !HttpMethod.isHttpMethod(method) ||
-    !["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"].includes(method)
-  )
-    return HttpServerResponse.empty({ status: 405 });
-  const headers: Record<string, string> = {};
-  // Environment cookies and authorization must never reach the guest. The
-  // viewer supplies its own guest-scoped authorization in this alternate header.
-  for (const name of [
-    "content-type",
-    "x-cua-env-authorization",
-    "x-grpc-web",
-    "grpc-timeout",
-    "range",
-  ]) {
-    const value = request.headers[name];
-    if (value !== undefined) headers[name] = value;
-  }
-  const http = HttpClient.withScope(yield* HttpClient.HttpClient);
-  const httpScope = yield* Scope.fork(yield* Effect.scope);
-  const abort = Scope.close(httpScope, Exit.void);
-  const response = yield* Effect.raceFirst(
-    http
-      .execute(
-        HttpClientRequest.make(method)(upstreamUrl.toString()).pipe(
-          HttpClientRequest.setHeaders(headers),
-          request.method === "GET" || request.method === "HEAD"
-            ? (self) => self
-            : HttpClientRequest.bodyStream(request.stream, {
-                contentType: request.headers["content-type"],
-              }),
+type ViewerLeases = Pick<
+  VirtualMachineService.VirtualMachineService["Service"],
+  "viewerLifetime" | "viewerUpstream" | "restartDesktop"
+>;
+
+const makeHandler = Effect.fnUntraced(
+  function* <R>(
+    viewerLeases: Effect.Effect<ViewerLeases, never, R>,
+    webSocketConstructor: Layer.Layer<Socket.WebSocketConstructor>,
+  ) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = HttpServerRequest.toURL(request);
+    if (Option.isNone(url)) return HttpServerResponse.empty({ status: 400 });
+    const tail = url.value.pathname.slice(VirtualMachineService.VM_VIEWER_PREFIX.length + 1);
+    const slash = tail.indexOf("/");
+    const leaseId = tail.slice(0, slash);
+    const upstreamPath = tail.slice(slash);
+    if (
+      slash < 0 ||
+      !allowedPath.test(upstreamPath) ||
+      upstreamPath.split("/").some((part) => part === ".." || part === ".")
+    )
+      return HttpServerResponse.empty({ status: 404 });
+    const vms = yield* viewerLeases;
+    const origin = yield* vms.viewerUpstream(leaseId);
+    if (origin === null)
+      return HttpServerResponse.text(
+        "This VM view expired. Reopen it from the Virtual machine panel.",
+        { status: 401 },
+      );
+    const cors = {
+      "access-control-allow-origin": "null",
+      "access-control-allow-methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
+      "access-control-allow-headers":
+        "content-type, x-cua-env-authorization, x-grpc-web, grpc-timeout, range, x-user-agent",
+      "access-control-expose-headers": "grpc-status, grpc-message, content-range, accept-ranges",
+    };
+    if (request.method === "OPTIONS")
+      return HttpServerResponse.empty({ status: 204, headers: cors });
+    if (request.method === "GET" && upstreamPath === "/viewer/t3-status.js")
+      return HttpServerResponse.text(viewerStatusScript, {
+        headers: { ...cors, "content-type": "text/javascript", "cache-control": "no-store" },
+      });
+    if (request.method === "POST" && upstreamPath === "/viewer/t3-restart-desktop") {
+      yield* vms.restartDesktop(leaseId);
+      return HttpServerResponse.empty({ status: 204, headers: cors });
+    }
+    const upstreamUrl = new URL(upstreamPath.slice(1) + url.value.search, origin);
+    const upgrade = request.headers.upgrade?.toLowerCase() === "websocket";
+    if (upgrade) {
+      if (upstreamPath !== "/media") return HttpServerResponse.empty({ status: 404 });
+      upstreamUrl.protocol = "ws:";
+      const client = yield* request.upgrade;
+      const upstream = yield* Socket.makeWebSocket(upstreamUrl.toString(), {
+        openTimeout: "10 seconds",
+      }).pipe(Effect.provide(webSocketConstructor));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const toClient = yield* client.writer;
+          const toUpstream = yield* upstream.writer;
+          return yield* Effect.raceFirst(
+            Effect.raceFirst(pump(upstream, toClient), pump(client, toUpstream)),
+            vms.viewerLifetime(leaseId),
+          );
+        }),
+      ).pipe(Effect.ignoreCause);
+      return HttpServerResponse.empty();
+    }
+    const method = request.method;
+    if (
+      !HttpMethod.isHttpMethod(method) ||
+      !["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"].includes(method)
+    )
+      return HttpServerResponse.empty({ status: 405 });
+    const headers: Record<string, string> = {};
+    // Environment cookies and authorization must never reach the guest. The
+    // viewer supplies its own guest-scoped authorization in this alternate header.
+    for (const name of [
+      "content-type",
+      "x-cua-env-authorization",
+      "x-grpc-web",
+      "grpc-timeout",
+      "range",
+    ]) {
+      const value = request.headers[name];
+      if (value !== undefined) headers[name] = value;
+    }
+    const http = HttpClient.withScope(yield* HttpClient.HttpClient);
+    const httpScope = yield* Scope.fork(yield* Effect.scope);
+    const abort = Scope.close(httpScope, Exit.void);
+    const response = yield* Effect.raceFirst(
+      http
+        .execute(
+          HttpClientRequest.make(method)(upstreamUrl.toString()).pipe(
+            HttpClientRequest.setHeaders(headers),
+            request.method === "GET" || request.method === "HEAD"
+              ? (self) => self
+              : HttpClientRequest.bodyStream(request.stream, {
+                  contentType: request.headers["content-type"],
+                }),
+          ),
+        )
+        .pipe(
+          Scope.provide(httpScope),
+          Effect.onInterrupt(() => abort),
         ),
-      )
-      .pipe(
-        Scope.provide(httpScope),
-        Effect.onInterrupt(() => abort),
-      ),
-    vms.viewerLifetime(leaseId).pipe(Effect.as(null)),
-  );
-  if (response === null) return HttpServerResponse.empty({ status: 401 });
-  const responseHeaders: Record<string, string> = {
-    ...cors,
-    "cache-control": "no-store, no-transform",
-    "referrer-policy": "no-referrer",
-  };
-  for (const name of [
-    "content-type",
-    "content-range",
-    "accept-ranges",
-    "grpc-status",
-    "grpc-message",
-    "x-content-type-options",
-  ]) {
-    const value = response.headers[name];
-    if (value !== undefined) responseHeaders[name] = value;
-  }
-  // Enforce isolation ourselves: even a compromised guest cannot choose an
-  // origin-bearing sandbox policy and gain access to the environment APIs.
-  // HTTP's wildcard ancestor source does not match the custom desktop schemes.
-  responseHeaders["content-security-policy"] =
-    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors * t3code: t3code-dev: t3code-fork:; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-downloads allow-pointer-lock";
-  if (upstreamPath === "/viewer/" && response.headers["content-type"]?.includes("text/html")) {
-    const html = yield* Effect.raceFirst(
-      response.text.pipe(Effect.onInterrupt(() => abort)),
       vms.viewerLifetime(leaseId).pipe(Effect.as(null)),
     );
-    yield* abort;
-    if (html === null) return HttpServerResponse.empty({ status: 401 });
-    const bridge = '<script src="./t3-status.js"></script>';
-    return HttpServerResponse.text(
-      html.includes("</body>") ? html.replace("</body>", `${bridge}</body>`) : html + bridge,
-      { status: response.status, headers: responseHeaders },
+    if (response === null) return HttpServerResponse.empty({ status: 401 });
+    const responseHeaders: Record<string, string> = {
+      ...cors,
+      "cache-control": "no-store, no-transform",
+      "referrer-policy": "no-referrer",
+    };
+    for (const name of [
+      "content-type",
+      "content-range",
+      "accept-ranges",
+      "grpc-status",
+      "grpc-message",
+      "x-content-type-options",
+    ]) {
+      const value = response.headers[name];
+      if (value !== undefined) responseHeaders[name] = value;
+    }
+    // Enforce isolation ourselves: even a compromised guest cannot choose an
+    // origin-bearing sandbox policy and gain access to the environment APIs.
+    // HTTP's wildcard ancestor source does not match the custom desktop schemes.
+    responseHeaders["content-security-policy"] =
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors * t3code: t3code-dev: t3code-fork:; base-uri 'none'; form-action 'none'; sandbox allow-scripts allow-downloads allow-pointer-lock";
+    if (upstreamPath === "/viewer/" && response.headers["content-type"]?.includes("text/html")) {
+      const html = yield* Effect.raceFirst(
+        response.text.pipe(Effect.onInterrupt(() => abort)),
+        vms.viewerLifetime(leaseId).pipe(Effect.as(null)),
+      );
+      yield* abort;
+      if (html === null) return HttpServerResponse.empty({ status: 401 });
+      const bridge = '<script src="./t3-status.js"></script>';
+      return HttpServerResponse.text(
+        html.includes("</body>") ? html.replace("</body>", `${bridge}</body>`) : html + bridge,
+        { status: response.status, headers: responseHeaders },
+      );
+    }
+    return HttpServerResponse.stream(
+      response.stream.pipe(
+        Stream.interruptWhen(vms.viewerLifetime(leaseId)),
+        Stream.ensuring(abort),
+      ),
+      {
+        status: response.status,
+        headers: responseHeaders,
+      },
     );
-  }
-  return HttpServerResponse.stream(
-    response.stream.pipe(Stream.interruptWhen(vms.viewerLifetime(leaseId)), Stream.ensuring(abort)),
-    {
-      status: response.status,
-      headers: responseHeaders,
-    },
-  );
-}).pipe(
+  },
   Effect.orElseSucceed(() =>
     HttpServerResponse.text("The VM viewer is unavailable. Reopen the virtual machine.", {
       status: 502,
@@ -311,8 +324,14 @@ const pump = Effect.fnUntraced(
     }),
 );
 
-export const layer = HttpRouter.add(
-  "*",
-  `${VirtualMachineService.VM_VIEWER_PREFIX}/*`,
-  handler,
-).pipe(Layer.provide(HttpRouter.disableLogger));
+export const layerWith = <R>(
+  viewerLeases: Effect.Effect<ViewerLeases, never, R>,
+  webSocketConstructor = NodeWS.layerWebSocketConstructor,
+) =>
+  HttpRouter.add(
+    "*",
+    `${VirtualMachineService.VM_VIEWER_PREFIX}/*`,
+    makeHandler(viewerLeases, webSocketConstructor),
+  ).pipe(Layer.provide(HttpRouter.disableLogger));
+
+export const layer = layerWith(VirtualMachineService.VirtualMachineService);

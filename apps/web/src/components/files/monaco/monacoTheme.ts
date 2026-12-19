@@ -1,5 +1,4 @@
-import "culori/css";
-import { formatHex8, parse } from "culori/fn";
+import { themeColorToHex } from "@t3tools/shared/themeColors";
 
 import type { Monaco } from "./loadMonaco";
 
@@ -23,8 +22,7 @@ const THEME_COLORS = {
 /** Resolves a theme token to hex; custom properties may hold color-mix() or other functions. */
 function resolveColor(probe: HTMLElement, variable: string): string | null {
   probe.style.color = `var(${variable})`;
-  const color = parse(getComputedStyle(probe).color);
-  return color ? formatHex8(color) : null;
+  return themeColorToHex(getComputedStyle(probe).color);
 }
 
 /** Matches Monaco to the app theme, including user themes, under one name per appearance. */

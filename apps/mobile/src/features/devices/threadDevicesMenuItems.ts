@@ -1,7 +1,7 @@
 import type { DeviceServiceState, ThreadId, VirtualMachineState } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { threadDevicePreviews, virtualMachinePreviewKey } from "./threadDevicePreviews";
 
@@ -23,7 +23,7 @@ export function threadDevicesMenuItems(
     readonly virtualMachines: VirtualMachineState | null | undefined;
     readonly canOpenVirtualMachines: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ThreadDevicesMenuItem> {
   const previews = threadDevicePreviews(
     input.devices,

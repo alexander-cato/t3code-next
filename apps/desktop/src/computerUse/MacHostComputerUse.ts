@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bounded native subprocess output and fsync on a no-follow audit descriptor.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded native subprocess output and fsync on a no-follow audit descriptor.
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

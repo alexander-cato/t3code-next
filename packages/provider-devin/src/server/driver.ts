@@ -28,8 +28,8 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import { DevinSettings } from "../settings.ts";
 import {
   DEVIN_DRIVER_KIND,
-  type DevinAdapterV2DriverEnv,
-  makeDevinAdapterV2Driver,
+  type DevinAdapterDriverEnv,
+  makeDevinAdapterDriver,
 } from "./adapter.ts";
 import {
   buildInitialDevinProviderSnapshot,
@@ -64,7 +64,7 @@ const unsupportedTextGeneration: ProviderTextGeneration = (() => {
 })();
 
 export type DevinDriverEnv =
-  | DevinAdapterV2DriverEnv
+  | DevinAdapterDriverEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | ProviderHost.ProviderHost;
@@ -132,7 +132,7 @@ export const DevinDriver: ProviderDriver<DevinSettings, DevinDriverEnv> = {
       ),
     );
 
-    const orchestrationAdapter = yield* makeDevinAdapterV2Driver(
+    const orchestrationAdapter = yield* makeDevinAdapterDriver(
       snapshot.getSnapshot.pipe(Effect.map((current) => devinSkillNames(current.skills))),
     )
       .create({

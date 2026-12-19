@@ -1,82 +1,83 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ThreadId,
   type DeviceServiceState,
+  type ScopedThreadRef,
+  ThreadId,
+  type VirtualMachineState,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import type { ThreadPreviewState } from "../../previewStateStore";
+import { act, render } from "../../../test/render";
+import { connectTestEnvironment, liveValue } from "../../../test/testEnvironment";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { render } from "../../../test/render";
-
-const mocks = vi.hoisted(() => ({
-  pending: true,
-  enabled: false,
-  deviceStateLoaded: true,
-  onboardingCompleted: true,
-  openSetup: vi.fn(),
-}));
-
-vi.mock("~/state/virtualMachines", () => ({
-  useVirtualMachinesSupported: () => true,
-  virtualMachineEnvironment: { state: () => null },
-}));
-vi.mock("~/state/query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/query")>()),
-  useEnvironmentQuery: () =>
-    mocks.pending
-      ? { data: null, isPending: true, isSuccess: false, error: null }
-      : { data: { enabled: mocks.enabled }, isPending: false, isSuccess: true, error: null },
-}));
-vi.mock("../../state/device", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/device")>()),
-  readLoadedDeviceState: () => (mocks.deviceStateLoaded ? deviceStateForHarness() : null),
-}));
-vi.mock("./ChatOverlayHosts", () => ({
-  openDeviceSetupDialog: mocks.openSetup,
-}));
-
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { useDeviceState } from "../../state/device";
+import { useEnvironmentQuery } from "../../state/query";
+import { virtualMachineEnvironment } from "../../state/virtualMachines";
+import { DeviceSetupDialogHost } from "./ChatOverlayHosts";
 import { useRightPanelActions } from "./useRightPanelActions";
 
-const threadRef = {
-  environmentId: EnvironmentId.make("environment-a"),
-  threadId: ThreadId.make("thread-1"),
+const deviceState: DeviceServiceState = {
+  hosts: [],
+  hostStatus: "disabled",
+  hostStatuses: {},
+  devices: [],
+  sessions: [],
+  onboardingCompleted: true,
+  agentAccessEnabled: false,
+  hubBasePath: "/api/device-hub",
+  revision: 1,
 };
-function deviceStateForHarness(): DeviceServiceState {
+const machineState: VirtualMachineState = {
+  enabled: true,
+  available: true,
+  unavailableReason: null,
+  machines: [],
+  sessions: [],
+  operations: [],
+};
+
+async function setup(initialDevices: DeviceServiceState | null) {
+  const devices = liveValue(initialDevices);
+  const machines = liveValue<VirtualMachineState>(null);
+  const environment = await connectTestEnvironment({
+    capabilities: { virtualMachines: true },
+    answers: {
+      [WS_METHODS.subscribeDeviceState]: () => devices.changes,
+      [WS_METHODS.subscribeVirtualMachines]: () => machines.changes,
+    },
+  });
+  const threadRef = {
+    environmentId: environment.environmentId,
+    threadId: ThreadId.make("thread-1"),
+  };
   return {
-    hosts: [],
-    hostStatus: "disabled",
-    hostStatuses: {},
-    devices: [],
-    sessions: [],
-    onboardingCompleted: mocks.onboardingCompleted,
-    agentAccessEnabled: false,
-    hubBasePath: "/api/device-hub",
-    revision: 1,
+    threadRef,
+    devices,
+    machines,
+    harness: (
+      <AppAtomRegistryProvider>
+        <Harness threadRef={threadRef} />
+      </AppAtomRegistryProvider>
+    ),
+    [Symbol.asyncDispose]: () => environment[Symbol.asyncDispose](),
   };
 }
-const previewState = {
-  snapshot: null,
-  sessions: {},
-  suppressedTabIds: new Set<string>(),
-  closingTabIds: new Set<string>(),
-  activeTabId: null,
-  desktopOverlay: null,
-  desktopByTabId: {},
-  recentlySeenUrls: [],
-  listLoaded: false,
-  serverEpoch: null,
-  serverRevision: 0,
-} satisfies ThreadPreviewState;
 
-function Harness() {
+function Harness({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const { environmentId } = threadRef;
+  // The app's device surfaces hold these snapshots too, and the hook reads what they loaded.
+  const devices = useDeviceState(environmentId);
+  const machines = useEnvironmentQuery(
+    virtualMachineEnvironment.state({ environmentId, input: {} }),
+  );
   const { addDeviceSurfaceStable } = useRightPanelActions({
     activeThreadRef: threadRef,
     activeProject: null,
     activeRightPanelSurface: null,
-    activePreviewState: previewState,
     serverSettings: { ...DEFAULT_SERVER_SETTINGS, deviceOnboardingCompleted: true },
     pullRequestPanelTarget: null,
     threadPanelPresentation: "inline",
@@ -97,69 +98,66 @@ function Harness() {
     activeProjectCwd: null,
     onDiffPanelOpen: undefined,
   });
-  return <button onClick={addDeviceSurfaceStable}>Devices</button>;
+  return (
+    <>
+      <button onClick={addDeviceSurfaceStable}>Devices</button>
+      <output>{`devices: ${devices.loaded} machines: ${machines.isSuccess}`}</output>
+      <DeviceSetupDialogHost threadKey={scopedThreadKey(threadRef)} threadRef={threadRef} />
+    </>
+  );
 }
 
-const devicePanel = () =>
+const devicePanel = (threadRef: ScopedThreadRef) =>
   selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
 
-const expectDevicePanelOpen = () => {
-  const state = devicePanel();
+const expectDevicePanelOpen = (threadRef: ScopedThreadRef) => {
+  const state = devicePanel(threadRef);
   const active = state.surfaces.find((surface) => surface.id === state.activeSurfaceId);
   expect(state.isOpen).toBe(true);
   expect(active?.kind).toBe("device");
 };
 
 describe("addDeviceSurface before the VM snapshot", () => {
-  it("opens the device panel instead of setup", async () => {
-    mocks.pending = true;
-    mocks.enabled = false;
-    mocks.deviceStateLoaded = true;
-    mocks.onboardingCompleted = true;
-    mocks.openSetup.mockClear();
-    useRightPanelStore.getState().close(threadRef);
-    expect(devicePanel().isOpen).toBe(false);
-    await using screen = await render(<Harness />);
+  it("opens the device panel instead of setup until VMs are known to be off", async () => {
+    await using host = await setup(deviceState);
+    await using screen = await render(host.harness);
+    await expect.element(screen.getByText("devices: true machines: false")).toBeVisible();
+    expect(devicePanel(host.threadRef).isOpen).toBe(false);
 
-    await userEvent.click(page.getByRole("button", { name: "Devices" }));
+    await userEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expectDevicePanelOpen(host.threadRef);
 
-    expect(mocks.openSetup).not.toHaveBeenCalled();
-    expectDevicePanelOpen();
+    useRightPanelStore.getState().close(host.threadRef);
+    await act(() => host.machines.set(machineState));
+    await expect.element(screen.getByText("devices: true machines: true")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expectDevicePanelOpen(host.threadRef);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 
-    mocks.pending = false;
-    mocks.enabled = true;
-    await screen.rerender(<Harness />);
-    await userEvent.click(page.getByRole("button", { name: "Devices" }));
-
-    expect(mocks.openSetup).not.toHaveBeenCalled();
-    expectDevicePanelOpen();
-    useRightPanelStore.getState().close(threadRef);
+    useRightPanelStore.getState().close(host.threadRef);
+    await act(() => host.machines.set({ ...machineState, enabled: false }));
+    await userEvent.click(screen.getByRole("button", { name: "Devices" }));
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    expect(devicePanel(host.threadRef).isOpen).toBe(false);
   });
 
   it("opens the device panel while both snapshots are pending", async () => {
-    mocks.pending = true;
-    mocks.enabled = false;
-    mocks.deviceStateLoaded = false;
-    mocks.onboardingCompleted = false;
-    mocks.openSetup.mockClear();
-    useRightPanelStore.getState().close(threadRef);
-    expect(devicePanel().isOpen).toBe(false);
-    await using screen = await render(<Harness />);
+    await using host = await setup(null);
+    await using screen = await render(host.harness);
+    await expect.element(screen.getByText("devices: false machines: false")).toBeVisible();
+    expect(devicePanel(host.threadRef).isOpen).toBe(false);
 
-    await userEvent.click(page.getByRole("button", { name: "Devices" }));
+    await userEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expectDevicePanelOpen(host.threadRef);
 
-    expect(mocks.openSetup).not.toHaveBeenCalled();
-    expectDevicePanelOpen();
-
-    mocks.pending = false;
-    mocks.enabled = true;
-    mocks.deviceStateLoaded = true;
-    mocks.onboardingCompleted = true;
-    await screen.rerender(<Harness />);
-    await userEvent.click(page.getByRole("button", { name: "Devices" }));
-
-    expect(mocks.openSetup).not.toHaveBeenCalled();
-    expectDevicePanelOpen();
-    useRightPanelStore.getState().close(threadRef);
+    useRightPanelStore.getState().close(host.threadRef);
+    await act(() => {
+      host.devices.set(deviceState);
+      host.machines.set(machineState);
+    });
+    await expect.element(screen.getByText("devices: true machines: true")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expectDevicePanelOpen(host.threadRef);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 });

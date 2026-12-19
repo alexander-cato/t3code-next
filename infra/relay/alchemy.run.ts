@@ -1,4 +1,5 @@
-// @effect-diagnostics anyUnknownInErrorContext:off layerMergeAllWithDependencies:off - Alchemy provider helpers expose framework-owned any requirements.
+import * as AWS from "@alchemy.run/aws";
+// oxlint-disable effecttsgo/layer-merge-all-with-dependencies -- Alchemy provider helpers expose framework-owned any requirements.
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Axiom from "@alchemy.run/axiom";
@@ -6,10 +7,14 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Planetscale from "@alchemy.run/planetscale";
 
-import { PublishClientConfig, tokenDigest } from "./src/clientConfig.ts";
+import { PublishClientConfig } from "./src/clientConfig.ts";
+import { AnnotateDeploy } from "./src/deployAnnotation.ts";
 import * as RelayDb from "./src/db.ts";
+import { externalHyperdriveIdConfig } from "./src/dbConfig.ts";
 import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/observability.ts";
 import { isPreviewStage } from "./src/previewStages.ts";
 import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./src/previewTunnelSweep.ts";
@@ -26,7 +31,17 @@ export default Alchemy.Stack(
       Planetscale.providers(),
       PreviewTunnelSweepProvider(),
     ),
-    state: Cloudflare.state(),
+    // Secrets are sealed client-side under infra/state-key's KMS key before they reach the store.
+    // Operators who bring their own Hyperdrive have no access to that key.
+    state: Layer.unwrap(
+      Effect.map(externalHyperdriveIdConfig, (externalId) =>
+        Option.isSome(externalId)
+          ? Cloudflare.state()
+          : Cloudflare.state().pipe(
+              Layer.provide(AWS.stateEncryption({ kmsKeyId: "alias/t3code-alchemy-state" })),
+            ),
+      ),
+    ).pipe(Layer.orDie),
   },
   Effect.gen(function* () {
     const { stage } = yield* Alchemy.Stack;
@@ -46,21 +61,24 @@ export default Alchemy.Stack(
         workerName: api.workerName,
       });
     }
-    const { externalDatabase } = yield* RelayDeploymentConfig;
-    if (observability && !externalDatabase) {
-      yield* PublishClientConfig({
-        url: api.url,
-        mobileTracingUrl: observability.traces.otelTracesEndpoint,
-        mobileTracingDataset: observability.traces.name,
-        mobileTracingToken: observability.mobileIngestToken.token,
-        clientTracingUrl: observability.traces.otelTracesEndpoint,
-        clientTracingDataset: observability.traces.name,
-        clientTracingToken: observability.clientIngestToken.token,
-        tokenDigest: Output.map(
-          Output.all(observability.mobileIngestToken.token, observability.clientIngestToken.token),
-          tokenDigest,
-        ),
+    if (observability) {
+      yield* AnnotateDeploy({
+        stage,
+        versionId: api.versionId,
+        datasets: [observability.traces.name],
       });
+      const { externalDatabase } = yield* RelayDeploymentConfig;
+      if (!externalDatabase) {
+        yield* PublishClientConfig({
+          url: api.url,
+          mobileTracingUrl: observability.traces.otelTracesEndpoint,
+          mobileTracingDataset: observability.traces.name,
+          mobileTracingToken: Output.map(observability.mobileIngestToken.token, Redacted.value),
+          clientTracingUrl: observability.traces.otelTracesEndpoint,
+          clientTracingDataset: observability.traces.name,
+          clientTracingToken: Output.map(observability.clientIngestToken.token, Redacted.value),
+        });
+      }
     }
 
     return {

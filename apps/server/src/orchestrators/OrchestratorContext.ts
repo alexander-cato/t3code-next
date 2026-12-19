@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Content digests are computed synchronously.
 import * as NodeCrypto from "node:crypto";
 
 import {

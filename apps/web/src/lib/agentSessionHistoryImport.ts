@@ -1,7 +1,7 @@
 import type { AgentSessionImportResult } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export interface AgentSessionHistoryImportTotals {
   readonly importedCount: number;
@@ -73,7 +73,7 @@ export function addHistoryImportTotals(
 /** The finished import's toast; null when a failure already showed its own toast. */
 export function describeHistoryImport(
   totals: AgentSessionHistoryImportTotals,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly type: "success" | "warning";
   readonly title: string;
