@@ -1,3 +1,25 @@
+import { useEnvironmentScope } from "../../state/session";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { WorkDependencies } from "./OrchestratorWork";
+import { type ReactNode, useRef } from "react";
+import {
+  useOrchestratorArrangement,
+  useProjectStandings,
+  useStandingHost,
+} from "../../state/orchestrators";
+import { useQuietThreadShell } from "../../state/entities";
+import { ManagedChat, ChatPullRequestChip, useManagedChatActions } from "./OrchestratorChats";
+import { ChatTaskStage } from "./TaskStage";
+import { chatPullRequestPill } from "./orchestratorWorkspace.logic";
+import { setOrchestratorAgents } from "../../orchestratorActions";
+import {
+  projectWorkPage,
+  assignmentChat,
+  standingHostWork,
+  projectWorkStateLabel,
+} from "@t3tools/client-runtime/orchestrator-presentation";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { scopedProjectKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   PROJECT_TASK_STATES,
@@ -17,7 +39,7 @@ import { ChevronLeftIcon, ChevronRightIcon, ListFilterIcon, XIcon } from "lucide
 import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
+
 import { useProject } from "../../state/entities";
 import { useEnvironmentIdentities } from "../../state/environments";
 import { orchestratorEnvironment, useCanReadProjectTasks } from "../../state/orchestrators";
@@ -30,10 +52,13 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { RelativeTime } from "./OrchestratorChats";
-import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { openWork, useOrchestratorPanelStore } from "./orchestratorPanelStore";
 import { TaskEvidence, UnarchiveTaskButton, useUnarchiveTask } from "./TaskDetails";
 
 interface PanelProps {
+  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly children?: ReactNode;
+  readonly footer?: ReactNode;
   readonly projectRef: ScopedProjectRef;
   readonly onNavigate?: (() => void) | undefined;
 }
@@ -42,20 +67,33 @@ export default function ProjectTasksPanel(props: PanelProps) {
   const gt = useGT();
   const { environmentId } = props.projectRef;
   const available = useCanReadProjectTasks(environmentId);
-  const live = useEnvironmentShellStatus(environmentId) === "live";
-  if (!live || !available) {
+  const destination = useOrchestratorPanelStore(
+    (state) => props.threadRef && state.workByThreadKey[threadKey(props.threadRef)],
+  );
+  if (!available)
     return (
-      <p role="status" className="p-4 text-sm text-muted-foreground">
-        {!live
-          ? gt`Reconnect to the environment and try again.`
-          : gt`Project tasks are unavailable.`}
-      </p>
+      <p
+        role="status"
+        className="p-4 text-sm text-muted-foreground"
+      >{gt`Project tasks are unavailable.`}</p>
     );
-  }
-  return <ProjectTasks key={scopedProjectKey(props.projectRef)} {...props} />;
+  return (
+    <ProjectTasks
+      key={`${scopedProjectKey(props.projectRef)}:${destination?.revision ?? 0}`}
+      {...props}
+      initialState={destination?.filter ?? "all"}
+    />
+  );
 }
 
-function ProjectTasks({ projectRef, onNavigate }: PanelProps) {
+function ProjectTasks({
+  projectRef,
+  onNavigate,
+  threadRef,
+  children,
+  footer,
+  initialState,
+}: PanelProps & { initialState: ProjectTaskState | "all" }) {
   const gt = useGT();
   const m = useMessages();
   const project = useProject(projectRef);
@@ -65,9 +103,10 @@ function ProjectTasks({ projectRef, onNavigate }: PanelProps) {
       ? environments.find(({ environmentId }) => environmentId === projectRef.environmentId)?.label
       : undefined;
   const title = [project?.title, environment].filter(Boolean).join(" · ") || gt`Project tasks`;
+  const searchRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 180);
-  const [state, setState] = useState<ProjectTaskState | "all">("all");
+  const [state, setState] = useState(initialState);
   const filter = state === "all" ? gt`All states` : projectTaskStateLabel(state, m);
   return (
     <section aria-label={gt`Project tasks`} className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -99,6 +138,7 @@ function ProjectTasks({ projectRef, onNavigate }: PanelProps) {
         </div>
         <InputGroup>
           <InputGroupInput
+            ref={searchRef}
             type="search"
             size="sm"
             aria-label={gt`Search tasks`}
@@ -113,7 +153,10 @@ function ProjectTasks({ projectRef, onNavigate }: PanelProps) {
                 size="icon-xs"
                 variant="ghost-muted"
                 aria-label={gt`Clear search`}
-                onClick={() => setSearch("")}
+                onClick={() => {
+                  setSearch("");
+                  searchRef.current?.focus();
+                }}
               >
                 <XIcon aria-hidden />
               </Button>
@@ -123,16 +166,23 @@ function ProjectTasks({ projectRef, onNavigate }: PanelProps) {
       </div>
       <TaskResults
         key={`${state}:${query}`}
+        threadRef={threadRef}
+        footer={footer}
         projectRef={projectRef}
         onNavigate={onNavigate}
         query={query}
         state={state}
-      />
+      >
+        {children}
+      </TaskResults>
     </section>
   );
 }
 
 function TaskResults({
+  threadRef,
+  children,
+  footer,
   projectRef,
   onNavigate,
   query,
@@ -143,27 +193,71 @@ function TaskResults({
   const { environmentId, projectId } = projectRef;
   const [pages, setPages] = useState<readonly ProjectTaskCursor[]>([]);
   const cursor = pages.at(-1);
+  const live = useEnvironmentShellStatus(environmentId) === "live";
+  const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const actions = useManagedChatActions(environmentId, live);
+  const input = {
+    projectId,
+    query,
+    ...(state === "all" ? {} : { state }),
+    ...(cursor ? { cursor } : {}),
+  };
   const { data, isPending, error, refresh } = useEnvironmentQuery(
-    orchestratorEnvironment.projectTasks({
-      environmentId,
-      input: {
-        projectId,
-        query,
-        ...(state === "all" ? {} : { state }),
-        ...(cursor ? { cursor } : {}),
-      },
-    }),
+    live ? orchestratorEnvironment.projectTasks({ environmentId, input }) : null,
     m,
   );
   const unarchive = useUnarchiveTask(environmentId, onNavigate);
-  const next = data?.nextCursor;
+  const arrangement = useOrchestratorArrangement();
+  const standings = useProjectStandings();
+  const lead = arrangement.orchestrators.find(
+    (owner) => owner.environmentId === environmentId && owner.projectId === projectId,
+  );
+  const { items: rows, nextCursor: next } = projectWorkPage(
+    environmentId,
+    input,
+    data ?? null,
+    standings,
+    arrangement,
+    canWrite,
+  );
+  const hostRef =
+    threadRef?.environmentId === environmentId && threadRef.threadId === lead?.threadId
+      ? threadRef
+      : null;
+  const host = useQuietThreadShell(hostRef);
+  const { standingHost, displayed } = useStandingHost(hostRef, host);
+  const hostWork = displayed && standingHost ? standingHostWork(standingHost, canWrite) : null;
+  const ordered = rows
+    .flatMap((item): ProjectTask[] => {
+      if (!displayed || item.threadId !== hostRef?.threadId || item.state !== "needs-you")
+        return [item];
+      if (!hostWork) return [];
+      const nextState = hostWork.section === "ready" ? "ready" : hostWork.state;
+      if (state !== "all" && state !== nextState) return [];
+      const { reason: _reason, ...rest } = item;
+      return [{ ...rest, state: nextState }];
+    })
+    .toSorted((a, b) => priority[a.state] - priority[b.state]);
+  const showFamily = !query && state === "all" && !cursor && children;
+
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto p-2" key={pages.length} aria-busy={isPending}>
+        {!live ? (
+          <p
+            role="status"
+            className="p-2 text-muted-foreground text-sm"
+          >{gt`Not connected. This is the last known state.`}</p>
+        ) : null}
+        {showFamily}
         <ul className="grid grid-cols-1 divide-y divide-border/60">
-          {data?.items.map((item) => (
+          {ordered.map((item) => (
             <TaskRow
               key={item.threadId}
+              threadRef={threadRef}
+              leadRef={lead}
+              actions={actions}
+              hostRequest={item.threadId === hostRef?.threadId ? standingHost : undefined}
               item={item}
               environmentId={environmentId}
               onNavigate={onNavigate}
@@ -176,15 +270,16 @@ function TaskResults({
             <p>{error}</p>
             <Button size="xs" variant="outline" onClick={refresh}>{gt`Retry`}</Button>
           </div>
-        ) : !data ? (
+        ) : live && !data ? (
           <div className="grid justify-center p-4">
             <Spinner />
           </div>
-        ) : data.items.length === 0 ? (
+        ) : ordered.length === 0 && !showFamily ? (
           <p role="status" className="p-4 text-center text-muted-foreground text-sm">
             {query || state !== "all" || cursor || next ? gt`No results found.` : gt`No tasks yet.`}
           </p>
         ) : null}
+        {live ? footer : null}
       </div>
       {cursor || next ? (
         <div className="flex shrink-0 items-center justify-between border-t border-border/60 p-2">
@@ -215,6 +310,19 @@ function TaskResults({
   );
 }
 
+const priority: Record<ProjectTaskState, number> = {
+  "needs-you": 0,
+  blocked: 1,
+  working: 2,
+  queued: 3,
+  waiting: 4,
+  ready: 5,
+  snoozed: 6,
+  complete: 7,
+  stopped: 8,
+  archived: 9,
+};
+
 const STATE_DOT: Record<ProjectTaskState, string> = {
   working: "bg-info",
   "needs-you": "bg-warning",
@@ -229,11 +337,19 @@ const STATE_DOT: Record<ProjectTaskState, string> = {
 };
 
 function TaskRow({
+  hostRequest,
+  threadRef,
+  leadRef,
+  actions,
   item,
   environmentId,
   onNavigate,
   unarchive,
 }: {
+  readonly threadRef: ScopedThreadRef | undefined;
+  readonly actions: ReturnType<typeof useManagedChatActions>;
+  readonly hostRequest: ReturnType<typeof useQuietThreadShell> | undefined;
+  readonly leadRef: ScopedThreadRef | undefined;
   readonly item: ProjectTask;
   readonly environmentId: EnvironmentId;
   readonly onNavigate: PanelProps["onNavigate"];
@@ -242,8 +358,10 @@ function TaskRow({
   const gt = useGT();
   const m = useMessages();
   const ref = scopeThreadRef(environmentId, item.queuedLaunch ? item.ownerThreadId : item.threadId);
+  const shell = useQuietThreadShell(item.queuedLaunch || item.archived ? null : ref);
+  const chat = shell && assignmentChat(hostRequest ?? shell, item.task);
   const owner =
-    item.ownerTitle && item.ownerThreadId !== item.threadId
+    !item.userStarted && item.ownerTitle && item.ownerThreadId !== item.threadId
       ? gt`Managed by ${{ orchestrator: item.ownerTitle }}`
       : item.userStarted
         ? gt`You`
@@ -251,6 +369,71 @@ function TaskRow({
   const details = projectTaskDetails(item, m).join(" · ");
   const finished =
     item.state === "complete" || item.state === "stopped" || item.state === "archived";
+  const prerequisites =
+    !finished && !item.archived ? (
+      <WorkDependencies
+        hostRef={threadRef}
+        environmentId={environmentId}
+        threadId={item.threadId}
+        task={item.task}
+        onNavigate={onNavigate}
+      />
+    ) : null;
+  const next =
+    item.task && !finished ? (
+      <p className="wrap-anywhere text-xs">
+        <span className="me-2 text-muted-foreground">{gt({
+          context: "label before a task's next step",
+        })`Next`}</span>
+        <bdi>{item.task.nextAction}</bdi>
+      </p>
+    ) : null;
+  if (threadRef && chat && !item.archived) {
+    const state =
+      item.state === "needs-you"
+        ? "needs-you"
+        : item.state === "blocked"
+          ? "failed"
+          : item.state === "working"
+            ? "working"
+            : "idle";
+    const pr = chatPullRequestPill(chat);
+
+    return (
+      <li className="min-w-0 py-1">
+        <ManagedChat
+          actions={actions}
+          threadRef={threadRef}
+          leadRef={leadRef}
+          chat={chat}
+          state={state}
+        >
+          <div className="mt-1 grid gap-1 text-xs">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5",
+                  item.state === "needs-you" && "text-warning-foreground",
+                  item.state === "blocked" && "text-destructive-foreground",
+                )}
+              >
+                <span aria-hidden className={cn("size-1.5 rounded-full", STATE_DOT[item.state])} />
+                {projectWorkStateLabel(item, m)}
+              </span>
+              {!item.stage && !item.stageLabel && chat.stage ? <ChatTaskStage chat={chat} /> : null}
+              {pr ? <ChatPullRequestChip hostRef={threadRef} pr={pr} /> : null}
+              <span className="text-muted-foreground">
+                {[owner, details].filter(Boolean).join(" · ")}
+              </span>
+            </div>
+            {next}
+            {prerequisites}
+            {item.task ? <TaskEvidence task={item.task} /> : null}
+          </div>
+        </ManagedChat>
+      </li>
+    );
+  }
   return (
     <li className="grid min-w-0 grid-cols-1 gap-1 px-2 py-2">
       <div className="flex min-w-0 items-start justify-between gap-2">
@@ -267,8 +450,7 @@ function TaskRow({
             onClick={(event) => {
               if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
               if (item.queuedLaunch) {
-                useOrchestratorPanelStore.getState().showAllChats(ref);
-                useRightPanelStore.getState().open(ref, "hub");
+                openWork(ref, "hub", item.state);
               }
               onNavigate?.();
             }}
@@ -292,7 +474,7 @@ function TaskRow({
             aria-hidden
             className={cn("size-1.5 shrink-0 rounded-full", STATE_DOT[item.state])}
           />
-          {projectTaskStateLabel(item.state, m)}
+          {projectWorkStateLabel(item, m)}
         </span>
         {details ? <span className="border-s border-border ps-2">{details}</span> : null}
         {owner ? (
@@ -307,14 +489,26 @@ function TaskRow({
           </div>
         ) : null}
       </div>
-      {item.task && !finished ? (
-        <p className="wrap-anywhere text-xs">
-          <span className="me-2 text-muted-foreground">
-            {gt({ context: "label before a task's next step" })`Next`}
-          </span>
-          <bdi>{item.task.nextAction}</bdi>
-        </p>
+      {item.queuedLaunch && actions.canSetAgent ? (
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          aria-label={gt`Remove ${{ title: item.title }} from the queue`}
+          onClick={() =>
+            void setOrchestratorAgents([
+              {
+                ref: scopeThreadRef(environmentId, item.threadId),
+                orchestratorThreadId: null,
+                queuedOnly: true,
+              },
+            ])
+          }
+        >
+          {gt`Remove from queue`}
+        </Button>
       ) : null}
+      {next}
+      {prerequisites}
       {item.task ? <TaskEvidence task={item.task} /> : null}
     </li>
   );

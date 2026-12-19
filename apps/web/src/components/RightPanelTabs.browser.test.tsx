@@ -157,7 +157,7 @@ async function pressModT() {
 }
 
 describe("add surface launcher", () => {
-  it("offers one Agents action for the available scopes and keeps both direct shortcuts", async () => {
+  it("offers one Work action for the available scopes and keeps all direct shortcuts", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const chat = vi.fn();
     const project = vi.fn();
@@ -178,26 +178,27 @@ describe("add surface launcher", () => {
       </RightPanelTabs>
     );
     await using screen = await render(launcher(false, false));
-    const agents = screen.getByRole("button", { name: /^Agents/ });
-    await expect.element(agents).not.toBeInTheDocument();
+    const work = screen.getByRole("button", { name: /^Work\b/ });
+    await work.click();
+    expect(tasks).toHaveBeenCalledTimes(1);
     await screen.rerender(launcher(false, true));
-    await agents.click();
+    await work.click();
     expect(project).toHaveBeenCalledTimes(1);
     await screen.rerender(launcher(true, false));
-    await agents.click();
-    expect(chat).toHaveBeenCalledTimes(1);
+    await work.click();
+    expect(tasks).toHaveBeenCalledTimes(2);
     await screen.rerender(launcher(true, true));
-    await expect.element(agents).toHaveAttribute("aria-keyshortcuts", "A H");
+    await expect.element(work).toHaveAttribute("aria-keyshortcuts", "A H K");
     await userEvent.keyboard("k");
-    expect(tasks).toHaveBeenCalledTimes(1);
+    expect(tasks).toHaveBeenCalledTimes(3);
     await userEvent.keyboard("a");
-    expect(chat).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(1);
     expect(await pressModT()).toBe(true);
-    await expect.element(page.getByRole("menuitem", { name: /^Agents/ })).toBeVisible();
-    await expect.element(page.getByRole("menuitem", { name: /^Tasks/ })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^Work\b/ })).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^Tasks/ })).not.toBeInTheDocument();
     await userEvent.keyboard("h");
     expect(project).toHaveBeenCalledTimes(2);
-    expect(chat).toHaveBeenCalledTimes(2);
+    expect(chat).toHaveBeenCalledTimes(1);
   });
 
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {

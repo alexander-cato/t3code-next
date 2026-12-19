@@ -4,6 +4,7 @@ import { orchestratorInbox } from "@t3tools/client-runtime/orchestrator-presenta
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
 import {
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   type DailyRecap,
   type EnvironmentId,
@@ -136,7 +137,12 @@ function InboxWork() {
   const now = useNowIso();
   const { environments } = useEnvironments();
   const writers = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
-  const requests = orchestratorInbox(useQuietThreadShells(), now, writers);
+  const readers = useEnvironmentsWithScope(environments, AuthOrchestrationReadScope);
+  const requests = orchestratorInbox(
+    useQuietThreadShells().filter((thread) => readers.has(thread.environmentId)),
+    now,
+    writers,
+  );
   if (requests.length === 0)
     return (
       <p className="py-12 text-center text-sm text-muted-foreground">

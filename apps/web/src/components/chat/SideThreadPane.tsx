@@ -83,13 +83,13 @@ export function SubagentPaneHeader(props: {
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              aria-label={gt`Back to Agents`}
+              aria-label={gt({ context: "returns to the Work list" })`Back to Work`}
               onClick={props.onBackToSubagents}
             >
               <ArrowLeftIcon />
             </Button>
           }
-          label={gt`Back to Agents`}
+          label={gt({ context: "returns to the Work list" })`Back to Work`}
           side="bottom"
         />
       ) : null}
@@ -413,7 +413,9 @@ export default function SideThreadPane(props: {
                           : undefined
                     }
                   >
-                    {threadRelationshipStatusLabel(subagentStatus, m)}
+                    {subagentStatus === "completed"
+                      ? gt`Turn complete`
+                      : threadRelationshipStatusLabel(subagentStatus, m)}
                   </span>
                   {showSubagentElapsed && subagentTiming !== null ? (
                     <>

@@ -1,3 +1,4 @@
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -2153,6 +2154,13 @@ function ThreadDetailBody(
                       Keyboard.dismiss();
                       if (props.onOpenAgentsInspector) {
                         props.onOpenAgentsInspector();
+                        return;
+                      }
+                      if (isOrchestratorThreadId(props.selectedThread.id)) {
+                        navigation.navigate("ThreadOrchestrator", {
+                          environmentId: props.environmentId,
+                          threadId: props.selectedThread.id,
+                        });
                         return;
                       }
                       navigation.navigate("ThreadAgents", {

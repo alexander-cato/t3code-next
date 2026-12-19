@@ -406,7 +406,10 @@ export interface ThreadAgentsInspectorProps {
   readonly threadId: ThreadId;
 }
 
-export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsInspectorProps }) {
+export function ThreadAgentFamily(props: {
+  readonly inspector?: ThreadAgentsInspectorProps | undefined;
+  readonly embedded?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -523,7 +526,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
       inspectorPane.closeAndRun(() => navigation.push("Thread", threadParams));
       return;
     }
-    if (inspector === undefined) {
+    if (inspector === undefined && !props.embedded) {
       // Replace the ThreadAgents formSheet so the child thread opens on the main stack, not inside the sheet.
       navigation.replace("Thread", threadParams);
       return;
@@ -540,13 +543,58 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     projectsById,
     onOpen: open,
   };
+  const family = (
+    <>
+      {sections.length === 0 ? (
+        <Text
+          key="empty"
+          fontSize={14}
+          color={theme.muted}
+          textAlign="center"
+          layout={{ paddingTop: 24 }}
+        >
+          {m(msg("No agents yet"))}
+        </Text>
+      ) : (
+        sections.map((section) =>
+          section.kind === "workflow" ? (
+            <ThreadWorkflowGroup
+              key={section.node.row.key}
+              environmentId={threadRef.environmentId}
+              subagent={section.subagent}
+              group={section.group}
+              memberDescendants={overview.workflowMemberDescendants}
+              renderDescendants={(rows) => (
+                <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
+              )}
+              onOpen={(childThreadId: ThreadId, title: string) =>
+                open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
+              }
+            />
+          ) : (
+            <TreeCard key={section.nodes[0]!.row.key}>
+              {section.nodes.map((node, index) => (
+                <View key={node.row.key}>
+                  {index === 0 ? null : (
+                    <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+                  )}
+                  <AgentSubtree node={node} level={0} branch={null} tree={tree} />
+                </View>
+              ))}
+            </TreeCard>
+          ),
+        )
+      )}
+    </>
+  );
+  if (props.embedded) return sections.length ? family : null;
   const running = overview.liveCount;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: m(msg("Agents")),
+          text: m(msg("Work")),
           ...(running > 0
             ? {
                 subtitle: m(
@@ -557,46 +605,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         }}
       />
       <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
-          <Text
-            key="empty"
-            fontSize={14}
-            color={theme.muted}
-            textAlign="center"
-            layout={{ paddingTop: 24 }}
-          >
-            {m(msg("No agents yet"))}
-          </Text>
-        ) : (
-          sections.map((section) =>
-            section.kind === "workflow" ? (
-              <ThreadWorkflowGroup
-                key={section.node.row.key}
-                environmentId={threadRef.environmentId}
-                subagent={section.subagent}
-                group={section.group}
-                memberDescendants={overview.workflowMemberDescendants}
-                renderDescendants={(rows) => (
-                  <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                )}
-                onOpen={(childThreadId: ThreadId, title: string) =>
-                  open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
-                }
-              />
-            ) : (
-              <TreeCard key={section.nodes[0]!.row.key}>
-                {section.nodes.map((node, index) => (
-                  <View key={node.row.key}>
-                    {index === 0 ? null : (
-                      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-                    )}
-                    <AgentSubtree node={node} level={0} branch={null} tree={tree} />
-                  </View>
-                ))}
-              </TreeCard>
-            ),
-          )
-        )}
+        {family}
       </ScrollPage>
     </View>
   );
@@ -609,23 +618,16 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
   readonly queuedCount: number;
-  readonly onOpenAgents?: (() => void) | undefined;
+  readonly onOpenAgents: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
   const agents = resolveSubagentPillSegment(turn, m);
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
-      <Pressable
-        onPress={() =>
-          props.onOpenAgents !== undefined
-            ? props.onOpenAgents()
-            : navigation.push("ThreadAgents", props.threadRef)
-        }
-      >
+      <Pressable onPress={props.onOpenAgents}>
         <GlassSurface
           cornerRadius={22}
           interactive
@@ -640,7 +642,7 @@ export function ThreadStatusPills(props: {
         >
           <Icon name="person.2" size={13} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
+            {m(msg("Work"))} · {agents.label}
           </Text>
         </GlassSurface>
       </Pressable>

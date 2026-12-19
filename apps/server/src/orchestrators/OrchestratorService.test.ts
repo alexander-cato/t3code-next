@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   CommandId,
   isOrchestratorThreadId,
   isGlobalOrchestratorThreadId,
@@ -11,6 +12,9 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   ProjectId,
+  type ProjectTask,
+  type ProjectTaskState,
+  type ThreadPullRequestWatch,
   type ThreadPullRequestLink,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -33,6 +37,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  arrangeOrchestrators,
+  orchestratorWork,
+  projectStandings,
+  projectWorkPage,
+  workBranches,
+  workDependencyIndex,
+} from "../../../../packages/client-runtime/src/orchestratorPresentation.ts";
+import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 import { ServerConfig } from "../config.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
@@ -1042,6 +1055,185 @@ it.effect("a recovery report keeps a merge observed by another agent in the same
       expect((yield* service.projectTasks({ projectId, query: "" })).items).toMatchObject([
         { threadId: ann, state: "ready", reason: "review" },
       ]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("keeps Work prerequisites consistent with the project task page", () =>
+  Effect.gen(function* () {
+    const { layer, put } = yield* setup;
+    yield* Effect.gen(function* () {
+      const service = yield* Orchestrators.OrchestratorService;
+      const environmentId = EnvironmentId.make("work");
+      const projectId = liveThreadShell(lead).projectId;
+      const input = { projectId, query: "" };
+      for (const id of [lead, ann, bob]) yield* insertThread(id, { projectId });
+      for (const id of [ann, bob]) {
+        put(id, working(id));
+        yield* launched(id);
+      }
+      yield* service.updateTask(lead, ann, {
+        plan: { outcome: "merged", nextAction: "Merge after review" },
+      });
+      yield* service.updateTask(lead, bob, {
+        plan: { outcome: "verified", nextAction: "Verify after merge", dependsOn: [ann] },
+      });
+      const arrangement = arrangeOrchestrators([[environmentId, yield* service.list]]);
+      const host = arrangement.orchestrators.find((row) => row.threadId === lead)!;
+      const compare = Effect.fnUntraced(function* (
+        pullRequests: readonly ThreadPullRequestLink[],
+        state: ProjectTaskState,
+        reason: NonNullable<ProjectTask["reason"]>,
+        question = false,
+      ) {
+        const shell = {
+          ...liveThreadShell(ann),
+          ...finished("run:gate", { pullRequests, pendingDecisionCount: question ? 1 : 0 }),
+        };
+        put(ann, shell);
+        const chats = [presentThreadShell(environmentId, shell)];
+        const standing = projectStandings(chats, arrangement.ownerByThreadKey);
+        const index = workDependencyIndex(environmentId, chats, arrangement);
+        for (const canWrite of [true, false]) {
+          const page = yield* service.projectTasks(input, canWrite);
+          const root = page.items.find((row) => row.threadId === bob);
+          expect(root?.task?.dependsOn).toEqual([ann]);
+          const expected =
+            !canWrite && reason === "workflow"
+              ? { state: "waiting", reason: "approval" }
+              : { state, reason };
+          expect(page.items.find((row) => row.threadId === ann)).toMatchObject(expected);
+          const online = projectWorkPage(
+            environmentId,
+            input,
+            page,
+            standing,
+            arrangement,
+            canWrite,
+          );
+          expect(online.items.find((row) => row.threadId === ann)).toMatchObject(expected);
+          const offline = projectWorkPage(
+            environmentId,
+            input,
+            null,
+            standing,
+            arrangement,
+            canWrite,
+          );
+          expect(offline.items.find((row) => row.threadId === ann)?.state).toBe(expected.state);
+          const [parent] = orchestratorWork(host, chats, arrangement, canWrite);
+          expect(parent?.section === "ready" ? "ready" : parent?.state).toBe(expected.state);
+          const wait = { environmentId, threadId: bob, task: root?.task };
+          expect(workBranches(index, wait, [], canWrite)).toMatchObject([
+            {
+              target: { environmentId, threadId: ann },
+              state: expected.state,
+            },
+          ]);
+          if (canWrite && reason === "workflow") {
+            const revoked = projectWorkPage(
+              environmentId,
+              input,
+              page,
+              standing,
+              arrangement,
+              false,
+            );
+            expect(revoked.items.find((row) => row.threadId === ann)).toMatchObject({
+              state: "waiting",
+              reason: "approval",
+            });
+          }
+        }
+      });
+
+      const start = DateTime.formatIso(at(1));
+      const after = DateTime.formatIso(at(2));
+      const green = {
+        host: "example.com",
+        repository: "org/repo",
+        number: 7,
+        url: "https://example.com/org/repo/pull/7",
+        source: "created",
+        linkedAt: start,
+        stack: null,
+        snapshot: {
+          state: "open",
+          title: "Release",
+          headBranch: "release",
+          baseBranch: "main",
+          updatedAt: after,
+          syncedAt: after,
+          isDraft: false,
+          checksState: "passing",
+          mergeability: "mergeable",
+          reviewDecision: "approved",
+        },
+      } as const satisfies ThreadPullRequestLink;
+      const watch = {
+        startedAt: start,
+        headSha: "abcdef",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: start,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        checksPending: false,
+      } as const satisfies ThreadPullRequestWatch;
+      const hold = {
+        ...watch,
+        checksPending: true,
+        awaitingApproval: ["Deploy"],
+        viewerCanApproveWorkflows: true,
+      } as const;
+      const approval = { ...green, watch: hold };
+      const withoutViewer = { ...watch, checksPending: true, awaitingApproval: ["Deploy"] };
+      yield* compare([{ ...green, watch: withoutViewer }], "waiting", "approval");
+      yield* compare([approval], "needs-you", "workflow");
+      // A failed read retains the previous viewer permission and approval names.
+      const failed = { ...green, watch: { ...hold, readIssue: "unavailable" as const } };
+      yield* compare([failed], "waiting", "approval");
+      yield* compare([failed], "needs-you", "question", true);
+      yield* compare(
+        [{ ...green, watch: { ...hold, readIssue: "rate-limited" } }],
+        "waiting",
+        "approval",
+      );
+      const partial = { ...hold, readIssue: "incomplete" as const };
+      yield* compare(
+        [{ ...green, watch: { ...partial, approvalObserved: false } }],
+        "waiting",
+        "approval",
+      );
+      yield* compare(
+        [{ ...green, watch: { ...partial, approvalObserved: true } }],
+        "needs-you",
+        "workflow",
+      );
+      yield* compare([approval], "needs-you", "workflow");
+
+      const review = {
+        ...green,
+        snapshot: { ...green.snapshot, reviewDecision: "review-required" as const },
+      };
+      const stale = { ...watch, checksInvalidatedAt: start, checksUpdatedAt: start };
+      const stopped = { ...review, endedWatch: stale };
+      yield* compare([stopped], "blocked", "checks");
+      yield* compare([stopped], "needs-you", "question", true);
+      yield* compare([{ ...review, watch: stale }], "waiting", "checks");
+      const unsynced = {
+        ...stopped,
+        number: 8,
+        url: "https://example.com/org/repo/pull/8",
+        snapshot: null,
+      };
+      yield* compare([review, unsynced], "blocked", "checks");
+      yield* compare([unsynced, green], "blocked", "checks");
+      const verified = { ...stale, checksUpdatedAt: after, passed: true };
+      yield* compare([{ ...review, endedWatch: verified }], "ready", "review");
+      yield* compare([green], "ready", "merge");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

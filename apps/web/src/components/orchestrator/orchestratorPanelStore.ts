@@ -1,10 +1,9 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useRightPanelStore } from "../../rightPanelStore";
+import type { ProjectTaskState, ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
-import type { OrchestratorChatsFilter } from "./orchestratorWorkspace.logic";
-
-type OrchestratorPanelView = "work" | "history" | "chats" | "context";
+type OrchestratorPanelView = "work" | "history" | "context";
 
 interface ContextFileDraft {
   readonly text: string;
@@ -20,12 +19,10 @@ interface OpenContextFile {
 }
 
 interface OrchestratorPanelStoreState {
+  workByThreadKey: Record<string, { filter: ProjectTaskState | "all"; revision: number }>;
   viewByThreadKey: Record<string, OrchestratorPanelView>;
-  filterByThreadKey: Record<string, OrchestratorChatsFilter>;
   openFileByThreadKey: Record<string, OpenContextFile>;
   setView: (ref: ScopedThreadRef, view: OrchestratorPanelView) => void;
-  setFilter: (ref: ScopedThreadRef, filter: OrchestratorChatsFilter) => void;
-  showAllChats: (ref: ScopedThreadRef) => void;
   setOpenFile: (ref: ScopedThreadRef, openFile: OpenContextFile | null) => void;
   updateOpenFile: (
     ref: ScopedThreadRef,
@@ -35,25 +32,13 @@ interface OrchestratorPanelStoreState {
 }
 
 export const useOrchestratorPanelStore = create<OrchestratorPanelStoreState>()((set) => ({
+  workByThreadKey: {},
   viewByThreadKey: {},
-  filterByThreadKey: {},
   openFileByThreadKey: {},
   setView: (ref, view) =>
     set((state) => ({
       viewByThreadKey: { ...state.viewByThreadKey, [threadKey(ref)]: view },
     })),
-  setFilter: (ref, filter) =>
-    set((state) => ({
-      filterByThreadKey: { ...state.filterByThreadKey, [threadKey(ref)]: filter },
-    })),
-  showAllChats: (ref) =>
-    set((state) => {
-      const key = threadKey(ref);
-      return {
-        viewByThreadKey: { ...state.viewByThreadKey, [key]: "chats" },
-        filterByThreadKey: { ...state.filterByThreadKey, [key]: "all" },
-      };
-    }),
   setOpenFile: (ref, openFile) =>
     set((state) => {
       const key = threadKey(ref);
@@ -73,3 +58,20 @@ export const useOrchestratorPanelStore = create<OrchestratorPanelStoreState>()((
       };
     }),
 }));
+
+/** An explicit destination resets the list. Back reselects the existing slot instead. */
+export function openWork(
+  ref: ScopedThreadRef,
+  kind: "hub" | "project-tasks" | "subagents",
+  filter: ProjectTaskState | "all" = "all",
+) {
+  const key = threadKey(ref);
+  useOrchestratorPanelStore.setState((state) => ({
+    viewByThreadKey: { ...state.viewByThreadKey, [key]: "work" },
+    workByThreadKey: {
+      ...state.workByThreadKey,
+      [key]: { filter, revision: (state.workByThreadKey[key]?.revision ?? 0) + 1 },
+    },
+  }));
+  useRightPanelStore.getState().open(ref, kind);
+}

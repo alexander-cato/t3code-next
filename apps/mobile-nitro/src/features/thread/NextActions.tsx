@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { orchestratorCatchUpLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
-import { isOrchestratorThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import {
+  AuthOrchestrationReadScope,
+  isOrchestratorThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 import { useState } from "react";
@@ -70,6 +75,8 @@ function CatchUp({
   const { ownerByThreadKey } = useAtomValue(orchestrators.arrangementAtom);
   const m = useMessages();
   const theme = useTheme();
+  const read = useEnvironmentScope(shell.environmentId, AuthOrchestrationReadScope);
+  if (!read) return null;
   const label = orchestratorCatchUpLabel(shell, threads, ownerByThreadKey, previousVisit, m);
   return label ? (
     <Text color={theme.secondary} fontSize={12}>

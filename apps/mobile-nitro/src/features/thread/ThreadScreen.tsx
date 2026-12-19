@@ -1,3 +1,4 @@
+import { ThreadAgentsScreen } from "../orchestrators/OrchestratorsScreen.tsx";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -189,7 +190,6 @@ import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import { NextActions } from "./NextActions.tsx";
 import {
-  ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
   ThreadStatusPills,
   useThreadHasSubagents,
@@ -749,6 +749,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [canUseInspectorColumn, environmentId, split, threadId],
   );
 
+  const openAgents = useCallback(() => {
+    if (isOrchestratorThreadId(threadRef.threadId)) navigation.push("Orchestrators", threadRef);
+    else if (canUseInspectorColumn) toggleInspectorMode("agents");
+    else navigation.push("ThreadAgents", threadRef);
+  }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
   const threadInspectorShortcuts = useMemo(
     () =>
       canUseInspectorColumn ? (["agents", "files", "terminal", "review"] as const) : ([] as const),
@@ -757,7 +762,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useHardwareKeyboardCommand(threadInspectorShortcuts, (command) => {
     if (!canUseInspectorColumn) return false;
     if (command === "agents") {
-      toggleInspectorMode("agents");
+      openAgents();
       return true;
     }
     if (command === "files") {
@@ -802,11 +807,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const hasSubagents = useThreadHasSubagents(threadRef);
-  const openAgents = useCallback(() => {
-    if (canUseInspectorColumn) toggleInspectorMode("agents");
-    else navigation.push("ThreadAgents", threadRef);
-  }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
+  const hasSubagents = useThreadHasSubagents(inspectorPreview ? null : threadRef);
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
@@ -902,11 +903,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(hasSubagents
+    ...(hasSubagents && !isOrchestratorThreadId(threadId)
       ? [
           {
             id: "thread-agents",
-            title: m(msg("Agents")),
+            title: m(msg("Work")),
             icon: "person.2",
             onPress: openAgents,
           },
@@ -1071,7 +1072,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
           {
             key: "agents",
-            title: m(msg("Agents")),
+            title: m(msg("Work")),
             render: () => (
               <ThreadInspectorPreviewContext.Provider
                 value={canUseInspectorColumn ? openInspectorPreview : null}
@@ -1214,8 +1215,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
-    ...(inspectorPreview === undefined && tasksProjectId !== null
-      ? [{ id: "project-tasks", title: m(msg("Project tasks")), systemImage: "list.bullet" }]
+    ...(inspectorPreview === undefined &&
+    tasksProjectId !== null &&
+    !hasSubagents &&
+    !isOrchestratorThreadId(threadId)
+      ? [{ id: "project-tasks", title: m(msg("Work")), systemImage: "list.bullet" }]
       : []),
     ...(inspectorPreview === undefined &&
     isOrchestratorThreadId(threadId) &&
@@ -1223,7 +1227,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [
           {
             id: "orchestrator-hub",
-            title: m(msg("Open orchestrator hub")),
+            title: m(msg("Work")),
             systemImage: "person.2",
           },
         ]
@@ -1233,7 +1237,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : [
           {
             id: "back-to-agents",
-            title: m(msg("Agents")),
+            title: m(msg("Back to Work")),
             systemImage: "chevron.left",
           },
         ]),
@@ -1364,10 +1368,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : navigation.push("ThreadReview", { environmentId, threadId }),
     [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
   );
-  const toggleAgentsInspector = useCallback(
-    () => toggleInspectorMode("agents"),
-    [toggleInspectorMode],
-  );
   const runHandlersRef = useRef({ stop, resume });
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
@@ -1445,7 +1445,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <ThreadStatusPills
           threadRef={threadRef}
           queuedCount={runControls.queuedCount}
-          onOpenAgents={canUseInspectorColumn ? toggleAgentsInspector : undefined}
+          onOpenAgents={openAgents}
         />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
         {approval ? (
@@ -1463,7 +1463,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       backgroundTasks.length,
       canOperate,
-      canUseInspectorColumn,
       decisions,
       environmentId,
       guestShare,
@@ -1475,7 +1474,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       shell,
       sideChatsShown,
       threadRef,
-      toggleAgentsInspector,
+      openAgents,
       unreadJump,
       viewed,
     ],
@@ -1532,7 +1531,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         projectId: tasksProjectId,
                       });
                     } else if (id === "orchestrator-hub") {
-                      navigation.push("Orchestrators", threadRef);
+                      openAgents();
                     } else if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
                     } else if (id === "maximize") {
