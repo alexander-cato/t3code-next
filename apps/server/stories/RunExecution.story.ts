@@ -561,7 +561,11 @@ describe("Regressions: Run Execution", () => {
     "[#37290] fails the run and ends its running command when the provider process exits",
     () => {
       const t1 = Thread.ref("process-exit");
-      return story(
+      const noResume = Story.make({
+        name: "run-execution-process-exit",
+        continueThreadsAfterServerUpdate: false,
+      });
+      return noResume(
         Story.runningTurn(t1, "run the tests"),
         Story.emit(Provider.turnRunning(t1, 100)),
         Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
@@ -587,7 +591,11 @@ describe("Regressions: Run Execution", () => {
 
   it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
     const t1 = Thread.ref("stream-eof");
-    return story(
+    const noResume = Story.make({
+      name: "run-execution-stream-eof",
+      continueThreadsAfterServerUpdate: false,
+    });
+    return noResume(
       Story.runningTurn(t1, "work"),
       Story.emit(Provider.turnRunning(t1, 100)),
       Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),

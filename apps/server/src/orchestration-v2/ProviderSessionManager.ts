@@ -4913,6 +4913,8 @@ export const layerWithOptions = (
                 return;
               }
               // Subscribers read an interrupt as server shutdown, so keep it for that.
+              // A stream that ends or interrupts on its own is a lost runtime,
+              // not a T3 release: lost work must still be secured and recorded.
               const cause =
                 Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
                   ? exit.cause
@@ -4920,7 +4922,7 @@ export const layerWithOptions = (
                       new ProviderAdapter.ProviderAdapterEventStreamError({
                         driver: entry.runtime.driver,
                         providerSessionId: entry.runtime.providerSessionId,
-                        raisedByT3: true,
+                        raisedByT3: false,
                         cause: "Provider event stream ended unexpectedly.",
                       }),
                     );
