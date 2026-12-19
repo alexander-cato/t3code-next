@@ -986,6 +986,17 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** The start was durably cancelled but its attempt still needs settlement. */
+  cancelledStartAttemptId: Schema.optional(RunAttemptId),
+  /** Older snapshots paired this with a marker. Never treat that pair as durable. */
+  cancelledStartVersion: Schema.optional(Schema.String),
+  /** Snapshot-only proof. Older readers must drop the whole claim, never just its version. */
+  cancelledStartClaim: Schema.optional(
+    Schema.Struct({
+      attemptId: RunAttemptId,
+      version: Schema.String,
+    }),
+  ),
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -1036,6 +1047,13 @@ export function orchestrationV2RunWorkStartedAt(
 
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
+  /** A lost reply must not turn an uncertain or confirmed prompt into missed history. */
+  promptDelivery: Schema.optional(
+    Schema.Literals(["prepared", "sending", "refused", "unconfirmed", "confirmed"]),
+  ),
+  restartPromptDigest: Schema.optional(Schema.String),
+  lostProviderSessionId: Schema.optional(ProviderSessionId),
+  launchProviderSessionId: Schema.optional(ProviderSessionId),
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),
   runId: RunId,
@@ -1288,6 +1306,8 @@ export const OrchestrationV2ProviderSession = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   model: Schema.NullOr(TrimmedNonEmptyString),
   capabilities: OrchestrationV2ProviderCapabilities,
+  /** A provider stream died before its accepted turns could finish recording the loss. */
+  runtimeLost: Schema.optionalKey(Schema.Literal(true)),
   extensionStatuses: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -1384,6 +1404,9 @@ export const PullRequestMonitorProgress = Schema.Struct({
 export type PullRequestMonitorProgress = typeof PullRequestMonitorProgress.Type;
 
 const PendingBackgroundTaskFields = {
+  /** A terminal notification is already owed to the parent. Do not restart the group. */
+  outcomePending: Schema.optional(Schema.Literal(true)),
+  launchDigest: Schema.optional(Schema.String),
   command: Schema.optional(Schema.String),
   itemId: Schema.optional(TurnItemId),
   sourceThreadId: Schema.optional(ThreadId),
@@ -1602,10 +1625,14 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */
   model: Schema.optional(TrimmedNonEmptyString),
+  /** Binds an interrupted turn to its exact ordered native input without copying it. */
+  restartPromptDigest: Schema.optional(Schema.String),
   /** True when the provider dropped this turn's request before persisting it to native history. */
   promptDropped: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2ProviderTurn = typeof OrchestrationV2ProviderTurn.Type;
+
+export const RESTART_PROMPT_UNCONFIRMED = "restart_prompt_unconfirmed";
 
 export function isDeliveredProviderTurn(
   turn: Pick<OrchestrationV2ProviderTurn, "promptDropped">,
@@ -1629,7 +1656,7 @@ export function latestProviderTurnForAttempt<
 }
 
 /** A queued provider thread reserves a seat for the next run; it does not own the thread yet. */
-export function isQueuedProviderThreadPlaceholder(
+function isQueuedProviderThreadPlaceholder(
   providerThread: Pick<
     OrchestrationV2ProviderThread,
     "status" | "firstRunOrdinal" | "nativeThreadRef" | "providerSessionId"
@@ -1640,6 +1667,46 @@ export function isQueuedProviderThreadPlaceholder(
     providerThread.firstRunOrdinal === null &&
     providerThread.nativeThreadRef === null &&
     providerThread.providerSessionId === null
+  );
+}
+
+/** Updating an old process's roster is not a request to switch back to it. */
+export function providerBindingChanged(
+  next: OrchestrationV2ProviderThread,
+  previous:
+    | Pick<
+        OrchestrationV2ProviderThread,
+        "status" | "firstRunOrdinal" | "lastRunOrdinal" | "providerSessionId"
+      >
+    | undefined,
+): boolean {
+  return (
+    !previous ||
+    (next.status === "active" && previous.status !== "active") ||
+    next.firstRunOrdinal !== previous.firstRunOrdinal ||
+    next.lastRunOrdinal !== previous.lastRunOrdinal ||
+    (next.providerSessionId !== null && next.providerSessionId !== previous.providerSessionId)
+  );
+}
+
+export function selectsProviderThread(
+  thread: Pick<OrchestrationV2AppThread, "id" | "activeProviderThreadId" | "providerInstanceId">,
+  next: OrchestrationV2ProviderThread,
+  previous: OrchestrationV2ProviderThread | undefined,
+  cleanup: boolean | undefined,
+  bindingChanged?: boolean,
+  partial = false,
+): boolean {
+  if (next.appThreadId !== thread.id || isQueuedProviderThreadPlaceholder(next)) return false;
+  if (thread.activeProviderThreadId === next.id) return true;
+  if (cleanup) return false;
+  if (thread.activeProviderThreadId === null) return true;
+  if (next.providerInstanceId !== thread.providerInstanceId) return false;
+  // Legacy events lack the writer's binding decision. An unseen idle row
+  // in a bounded timeline may simply have been outside the retained window.
+  return (
+    bindingChanged ??
+    (partial && !previous ? next.status === "active" : providerBindingChanged(next, previous))
   );
 }
 
@@ -1670,6 +1737,27 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   answers: Schema.optional(ProviderUserInputAnswers),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
+
+export function hasBlockingRestartRequest(
+  requests: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+  rootNodeId: NodeId | null,
+  turnId?: OrchestrationV2ProviderTurn["id"],
+): boolean {
+  return requests.some(
+    (request) =>
+      request.kind !== "dynamic_tool_call" &&
+      request.kind !== "auth_refresh" &&
+      (request.responseCapability.type !== "message" || request.orchestratorDecision === true) &&
+      (request.status === "pending" ||
+        ((request.status === "expired" || request.status === "cancelled") &&
+          request.responseCapability.type === "not_resumable" &&
+          (turnId !== undefined
+            ? turnId === request.providerTurnId
+            : rootNodeId != null &&
+              request.nodeId === rootNodeId &&
+              request.providerTurnId === null))),
+  );
+}
 
 /** Live questions a running provider turn waits on. A message steered into that turn never reaches them. */
 export function liveQuestionRequestIds(projection: {
@@ -2733,6 +2821,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("provider-thread.updated"),
+    bindingChanged: Schema.optional(Schema.Boolean),
     payload: OrchestrationV2ProviderThread,
   }),
   Schema.Struct({
@@ -2822,6 +2911,35 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   updatedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
+
+/** Refresh candidates only. A missing turn alone never proves cancellation. */
+export function queueRetryCandidate(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns" | "messages">,
+) {
+  const active = projection.runs.findLast(
+    (run) => run.status === "starting" || run.status === "running",
+  );
+  if (
+    !active?.restartContinuationOfRunId ||
+    !active.activeAttemptId ||
+    projection.providerTurns.some((turn) => turn.runAttemptId === active.activeAttemptId) ||
+    projection.runs.some((run) => run.status === "queued" && run.queueHeld)
+  )
+    return;
+  const queued = new Set(
+    projection.runs.flatMap((run) => (run.status === "queued" ? [run.userMessageId] : [])),
+  );
+  return projection.messages.some(
+    (message) =>
+      queued.has(message.id) &&
+      message.createdBy === "user" &&
+      message.scheduledTaskId === undefined &&
+      !message.delegatedCompletion &&
+      !message.notification,
+  )
+    ? active
+    : undefined;
+}
 
 export const OrchestrationV2ThreadTranscript = Schema.Struct({
   threadId: ThreadId,
@@ -3654,6 +3772,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("provider-thread.updated"),
+    bindingChanged: Schema.optional(Schema.Boolean),
     payload: OrchestrationV2ProviderThreadJson,
   }),
   Schema.Struct({
@@ -4186,6 +4305,9 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
+    /** Settlement only. Never release a queue hold or select a queued run. */
+    cancelledStartAttemptId: Schema.optional(RunAttemptId),
+    cancelledStartVersion: Schema.optional(Schema.String),
     commandId: CommandId,
     threadId: ThreadId,
   }),

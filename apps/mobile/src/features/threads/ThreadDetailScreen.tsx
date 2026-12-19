@@ -702,6 +702,9 @@ function ThreadDetailBody(
     : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
+  const stalledQueueRunId = useAtomValue(
+    environmentThreadDetails.stalledQueueRunIdAtom(props.selectedThreadDetailRef),
+  );
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
@@ -1947,7 +1950,8 @@ function ThreadDetailBody(
     syncing: props.syncing,
     threadTitle: props.selectedThread.title,
     latestRun: props.activityRun,
-    activeWorkStartedAt: props.activeWorkStartedAt,
+    activeWorkStartedAt:
+      props.activityRun?.runId === stalledQueueRunId ? null : props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
     freeze,

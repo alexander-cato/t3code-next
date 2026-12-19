@@ -859,6 +859,7 @@ function layerTest(input: {
       Layer.provide(
         Layer.mergeAll(
           layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
+          EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
           layerCommandOutputHub,
           layerConfiguredEventSink,
           IdAllocator.layer,

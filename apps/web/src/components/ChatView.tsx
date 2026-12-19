@@ -1149,6 +1149,10 @@ export default function ChatView(props: ChatViewProps) {
     environmentThreadDetails.backgroundRunIdAtom(routeThreadDetailRef),
   );
   const backgroundReport = backgroundRunId !== null && activeActivityRun?.runId === backgroundRunId;
+  const stalledQueueRunId = useAtomValue(
+    environmentThreadDetails.stalledQueueRunIdAtom(routeThreadDetailRef),
+  );
+  const hideLiveProgress = backgroundReport || activeActivityRun?.runId === stalledQueueRunId;
   const conversationRun = backgroundReport ? null : activeActivityRun;
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
   const hasHeldQueuedRuns =
@@ -4621,7 +4625,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking && !backgroundReport}
+                  isWorking={isWorking && !hideLiveProgress}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting && !backgroundReport}
                   awaitingUser={
@@ -4636,7 +4640,7 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingRequestId={
                     activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
                   }
-                  activeTurnStartedAt={backgroundReport ? null : activeWorkStartedAt}
+                  activeTurnStartedAt={hideLiveProgress ? null : activeWorkStartedAt}
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg
                       ? messages(providerStartingRun.providerStartingLabelMsg)

@@ -1493,6 +1493,8 @@ describe("AcpAdapter", () => {
           (error as ProviderAdapter.ProviderAdapterTurnStartError).refusedBeforePrompt,
           true,
         );
+        // Setup failed before the forked prompt dispatch could run, so delivery is provably unsent.
+        assert.isTrue((error as ProviderAdapter.ProviderAdapterTurnStartError).promptNotOffered);
         assert.isAtLeast(reopenAttempts, 1);
         assert.isEmpty(acp.controller().prompts());
       }).pipe(Effect.provide(layerTest)),
