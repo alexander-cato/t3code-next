@@ -688,7 +688,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           createdAt,
           runId: item.runId,
           label: item.summary,
-          tone: "info",
+          tone: item.outcome === "failed" ? "error" : "info",
           itemType: item.type,
           structuredPayload: item,
           projectedItem: row,

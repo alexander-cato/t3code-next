@@ -27,6 +27,7 @@ export function resolveThreadQueueRowControls(input: {
   readonly isEditing?: boolean;
   /** A guest's message keeps the guest's words; the owner can cancel it, not rewrite it. */
   readonly isGuestMessage?: boolean;
+  readonly attachmentCount?: number;
   readonly text: string;
 }): ThreadQueueRowControls {
   const mutationEnabled = !input.busy;
@@ -41,13 +42,16 @@ export function resolveThreadQueueRowControls(input: {
     canSend: mutationEnabled && (input.canPromoteToSteer || input.canSendNow) && !isEditing,
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
     // Editing and sending keep the original text so quoted citations stay linked.
-    displayText: isAttachmentOnlyBootstrapPrompt(input.text)
-      ? ""
-      : assistantCitationsToPlainText(
-          composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
-          ),
-        ).trim(),
+    displayText:
+      !input.isGuestMessage &&
+      (input.attachmentCount ?? 0) > 0 &&
+      isAttachmentOnlyBootstrapPrompt(input.text)
+        ? ""
+        : assistantCitationsToPlainText(
+            composerFileLinksToPlainText(
+              replaceComposerContextReferences(input.text, (reference) => reference.label),
+            ),
+          ).trim(),
     isEditing,
   };
 }

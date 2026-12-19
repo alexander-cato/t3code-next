@@ -86,6 +86,7 @@ import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
+  messageActivityLabel,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -253,7 +254,6 @@ import {
   isExplicitThreadUnread,
   isUnreadHistoryMissing,
   isUnreadMessage,
-  messageReadTarget,
   orchestratorReadThrough,
   unreadGapBefore,
   type MessageReadTarget,
@@ -320,6 +320,7 @@ import {
   type WorkRowCopyCoordinator,
   type WorkRowCopyRequest,
   messageFoldRunId,
+  threadFeedReadTargets,
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -421,7 +422,6 @@ import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
 import { useFileChipShare } from "./useFileChipShare";
-import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useOpenThreadLink } from "./useOpenThreadLink";
 import {
   MarkdownImageAvailableWidthContext,
@@ -1808,6 +1808,7 @@ function AgentMessageFoldHeader(props: {
   readonly senderThreadId?: ThreadId;
   /** A linked environment's sender title, for when this client cannot reach it. */
   readonly senderTitle?: string;
+  readonly fallbackLabel: string;
   readonly summary: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -1818,7 +1819,7 @@ function AgentMessageFoldHeader(props: {
     selectShellTitle,
   );
   const gt = useGT();
-  const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
+  const label = senderShellTitle || props.senderTitle?.trim() || props.fallbackLabel;
   return (
     <Pressable
       accessibilityRole="button"
@@ -1828,7 +1829,7 @@ function AgentMessageFoldHeader(props: {
       }
       accessibilityState={{ expanded: props.expanded }}
       hitSlop={4}
-      className="min-h-[44px] flex-row items-center gap-1.5 px-3.5 py-2"
+      className="min-h-[44px] flex-row items-center gap-1.5 py-2"
       onPress={() => {
         void Haptics.selectionAsync();
         props.onToggle();
@@ -1838,16 +1839,16 @@ function AgentMessageFoldHeader(props: {
         name="bubble.left.and.bubble.right"
         size={14}
         weight="medium"
-        tintColorClassName="accent-user-bubble-foreground-muted"
+        tintColor={props.iconSubtleColor}
         type="monochrome"
       />
       <Text
         numberOfLines={1}
-        className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+        className="max-w-[50%] shrink-0 font-t3-medium text-sm text-foreground"
       >
         {label}
       </Text>
-      <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+      <Text numberOfLines={1} className="min-w-0 shrink text-sm text-foreground-secondary">
         {props.summary}
       </Text>
       <ThreadDisclosureChevron
@@ -1861,24 +1862,20 @@ function AgentMessageFoldHeader(props: {
 }
 
 function OpenSenderThreadButton(props: {
-  readonly environmentId: EnvironmentId;
-  readonly senderThreadId: ThreadId;
-  /** In a linked environment, shown only when this client is connected to it. */
-  readonly linked?: boolean;
+  readonly via: EnvironmentId;
+  readonly target: ScopedThreadRef;
+  readonly title?: string | undefined;
 }) {
-  const openLinkedThread = useOpenLinkedThread();
-  const linkedEnvironment = useEnvironmentPresentation(props.linked ? props.environmentId : null);
-  if (props.linked && linkedEnvironment.presentation === null) return null;
+  const openThread = useOpenThreadLink(props.via);
+  const remote = props.via !== props.target.environmentId;
+  const own = useEnvironmentPresentation(remote ? props.target.environmentId : null);
+  const linked = useLinkedEnvironments(remote ? props.via : null);
+  if (remote && own.presentation === null && !linked.has(props.target.environmentId)) return null;
   return (
     <Pressable
       accessibilityRole="link"
       className="min-h-[44px] min-w-[44px] shrink items-center justify-center"
-      onPress={() =>
-        openLinkedThread({
-          environmentId: String(props.environmentId),
-          threadId: String(props.senderThreadId),
-        })
-      }
+      onPress={() => openThread(props.target, props.title)}
     >
       <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground-secondary">
         <T>Open thread</T>
@@ -1900,7 +1897,7 @@ function ThreadHomeWidgetUnsupported() {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+/** Automation prompts are long, repeated runbooks; a summary keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
   readonly text: string;
@@ -1909,7 +1906,6 @@ function ThreadAutomationMessageRow(props: {
   readonly timestampLabel: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly bubbleColor: ColorValue;
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
   readonly iconSubtleColor: ColorValue;
@@ -1931,11 +1927,10 @@ function ThreadAutomationMessageRow(props: {
   const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   return (
-    <View className="mb-2 items-end">
+    <View className="mb-2 items-start">
       <View
-        className="min-w-0 rounded-[20px]"
+        className="min-w-0"
         style={{
-          backgroundColor: props.bubbleColor,
           maxWidth: props.bubbleMaxWidth,
           ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
         }}
@@ -1948,7 +1943,7 @@ function ThreadAutomationMessageRow(props: {
           }
           accessibilityState={{ expanded: props.expanded }}
           hitSlop={4}
-          className="min-h-[44px] flex-row items-center gap-1.5 px-3.5 py-2"
+          className="min-h-[44px] flex-row items-center gap-1.5 py-2"
           onPress={() => {
             void Haptics.selectionAsync();
             props.onToggle();
@@ -1958,16 +1953,16 @@ function ThreadAutomationMessageRow(props: {
             name="calendar.badge.clock"
             size={14}
             weight="medium"
-            tintColorClassName="accent-user-bubble-foreground-muted"
+            tintColor={props.iconSubtleColor}
             type="monochrome"
           />
           <Text
             numberOfLines={1}
-            className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+            className="max-w-[50%] shrink-0 font-t3-medium text-sm text-foreground"
           >
             <T>Automation</T>
           </Text>
-          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+          <Text numberOfLines={1} className="min-w-0 shrink text-sm text-foreground-secondary">
             {summary}
           </Text>
           <ThreadDisclosureChevron
@@ -2686,7 +2681,8 @@ function renderFeedEntry(
     const { message } = entry;
     const isUser = message.role === "user";
     const presentation = resolveUserMessagePresentation(message);
-    const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
+    const activityLabel = messageActivityLabel(presentation.attribution);
+    const styles = isUser && !activityLabel ? markdownStyles.user : markdownStyles.assistant;
     const attachments = message.attachments ?? [];
     const pendingAttachments = entry.pendingMessage?.attachments ?? [];
     const renderedText = isUser
@@ -2757,11 +2753,10 @@ function renderFeedEntry(
           timestampLabel={props.formatMessageTime(message.createdAt)}
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-          bubbleColor={userBubbleColor}
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
           contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
           iconSubtleColor={iconSubtleColor}
-          markdownStyles={markdownStyles.user}
+          markdownStyles={styles}
           reviewCommentColors={props.reviewCommentColors}
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
@@ -2773,7 +2768,7 @@ function renderFeedEntry(
     if (isUser) {
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
-      const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
+      const foldRowId = activityLabel ? `agent:${message.id}` : null;
       // A linked environment's agent sent it from a thread there.
       const senderRef =
         message.linkedSender ??
@@ -2784,11 +2779,9 @@ function renderFeedEntry(
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const pending = message.projectedItem?.item.status === "pending";
       const conversation =
-        isOrchestratorThreadId(props.threadId) &&
-        message.createdBy === "user" &&
-        !message.scheduledTaskId;
+        isOrchestratorThreadId(props.threadId) && message.createdBy === "user" && !activityLabel;
       const intentBadge =
-        props.userMessageGrouping.continuesSteer && !(conversation && pending)
+        activityLabel || (props.userMessageGrouping.continuesSteer && !(conversation && pending))
           ? null
           : resolveUserMessageIntentBadge(message.inputIntent, pending, props.m, conversation);
       const referenceIds = new Set(
@@ -2835,14 +2828,12 @@ function renderFeedEntry(
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
-          className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
-          {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
+          className={cn(
+            activityLabel ? "items-start" : "items-end",
+            props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2",
+          )}
+          {...(enterAnimated && !activityLabel ? { entering: FadeInDown.duration(220) } : {})}
         >
-          {presentation.attribution === "t3code" ? (
-            <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-              {m(msg("Sent by CCode"))}
-            </Text>
-          ) : null}
           {presentation.guestName !== undefined ? (
             <GuestMessageName name={presentation.guestName} />
           ) : null}
@@ -2895,7 +2886,11 @@ function renderFeedEntry(
             <View
               className="min-w-0 rounded-[20px]"
               style={{
-                backgroundColor: voiceOnly ? undefined : userBubbleColor,
+                backgroundColor: activityLabel
+                  ? "transparent"
+                  : voiceOnly
+                    ? undefined
+                    : userBubbleColor,
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2907,17 +2902,22 @@ function renderFeedEntry(
               }}
             >
               {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-              {foldRowId !== null ? (
+              {foldRowId !== null && activityLabel ? (
                 <AgentMessageFoldHeader
+                  fallbackLabel={m(activityLabel)}
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}
-                  summary={composerFileLinksToPlainText(
-                    replaceComposerContextReferences(renderedText, (ref) => ref.label)
-                      .split(/\r?\n/)
-                      .find((line) => line.trim().length > 0)
-                      ?.trim() ?? "",
-                  ).trim()}
+                  summary={
+                    composerFileLinksToPlainText(
+                      replaceComposerContextReferences(renderedText, (ref) => ref.label)
+                        .split(/\r?\n/)
+                        .find((line) => line.trim().length > 0)
+                        ?.trim() ?? "",
+                    ).trim() ||
+                    attachments[0]?.name ||
+                    ""
+                  }
                   expanded={foldExpanded}
                   onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
                   iconSubtleColor={iconSubtleColor}
@@ -3047,9 +3047,9 @@ function renderFeedEntry(
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
                 <OpenSenderThreadButton
-                  environmentId={senderRef.environmentId}
-                  senderThreadId={senderRef.threadId}
-                  linked={message.linkedSender !== undefined}
+                  via={props.environmentId}
+                  target={senderRef}
+                  title={message.linkedSender?.title}
                 />
               ) : null}
               {intentBadge ? (
@@ -4539,8 +4539,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
   const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
-  if (jumpReady && revealedMessageId !== jumpToMessageId) {
-    setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
+  const [openedJump, setOpenedJump] = useState<MessageId | TurnItemId | null>(null);
+  if (!jumpToMessageId && openedJump !== null) setOpenedJump(null);
+  if (jumpReady && openedJump !== jumpToMessageId) {
+    const source = props.feed.find((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId));
+    if (source) {
+      setOpenedJump(jumpToMessageId);
+      const message = source.type === "message" ? source.message : undefined;
+      const attribution = message && resolveUserMessagePresentation(message).attribution;
+      setInteractionState((current) => {
+        const expandedWorkRows = { ...current.expandedWorkRows };
+        if (message?.role === "user") {
+          if (attribution) expandedWorkRows[`agent:${message.id}`] = true;
+          expandedWorkRows[`message:${message.id}`] = true;
+        }
+        return { ...current, revealedMessageId: jumpToMessageId, expandedWorkRows };
+      });
+    }
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const explicitReadAnchor = props.readWindow?.position?.before
@@ -4558,7 +4573,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props,
     expandedTurnIds,
     expandedWorkGroups,
-    readBoundaryMessageId ?? revealedMessageId,
+    jumpReady ? jumpToMessageId : (readBoundaryMessageId ?? revealedMessageId),
   );
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(basePresentedFeed, { zen: props.toolCallVisibility === "zen" }, m),
@@ -4634,39 +4649,37 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     isExplicitThreadUnread(readWindow?.since, props.latestRun?.completedAt)
       ? props.latestRun?.runId
       : undefined;
-  const targets = new Map(
-    groupedFeed.flatMap((row) => {
-      const target =
-        row.type === "message"
-          ? messageReadTarget(row.message.projectedItem, row.createdAt)
-          : undefined;
-      return target === undefined ? [] : [[row.id, target] as const];
-    }),
+  const targets = threadFeedReadTargets(
+    groupedFeed.filter((row) => row.type !== "guest-pending" && row.type !== "pending-fold"),
+    useAtomValue(environmentThreadDetails.conversationItemsAtom(props.detailRef)),
+    props.historyControls?.gaps,
   );
   const unreadRows = groupedFeed.filter((row) => {
     const target = targets.get(row.id);
     return (
       target !== undefined &&
       readWindow !== undefined &&
-      ((unreadRunId !== undefined && row.type === "message" && row.message.runId === unreadRunId) ||
-        isUnreadMessage(target, readWindow.position, readWindow.since))
+      ((unreadRunId !== undefined && target.runId === unreadRunId) ||
+        isUnreadMessage(target.receipt, readWindow.position, readWindow.since))
     );
   });
   const unreadEntry = unreadRows[0];
-  const oldestLocal = targets.values().next().value;
+  const firstTargetRow = groupedFeed.find((row) => targets.has(row.id));
+  const oldestLocal = firstTargetRow && targets.get(firstTargetRow.id)?.start;
   const readAnchor = readWindow?.position;
   const lastUnread = unreadRows.at(-1);
+  const lastUnreadReceipt = lastUnread && targets.get(lastUnread.id)?.receipt;
   const summary = orchestratorReadThrough(
     props.threadId,
     props.latestRun,
     readAnchor,
     lastUnread?.type === "message" ? lastUnread.message : undefined,
-    lastUnread && targets.get(lastUnread.id),
+    lastUnreadReceipt,
   );
   const gapBeforeUnread = unreadGapBefore(
     props.historyControls?.gaps,
     readAnchor?.ordinal,
-    unreadEntry ? targets.get(unreadEntry.id) : undefined,
+    unreadEntry ? targets.get(unreadEntry.id)?.receipt : undefined,
   );
   const readAnchorMissing =
     readWindow !== undefined &&
@@ -4708,26 +4721,25 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (readWindow?.enabled && !settling && !props.syncing && !readAnchorMissing && !resetBlocked) {
       const earned = reader.earnedOrdinal(readWindow.resetId) ?? -Infinity;
       for (const row of unreadRows) {
-        if ((targets.get(row.id)?.ordinal ?? Infinity) <= earned) continue;
+        if ((targets.get(row.id)?.receipt.ordinal ?? Infinity) <= earned) continue;
         if (
           unreadGapBefore(
             props.historyControls?.gaps,
             Math.max(readAnchor?.ordinal ?? -Infinity, earned),
-            targets.get(row.id),
+            targets.get(row.id)?.receipt,
           )
         )
           break;
         if (!rowTopVisible(row) || (row.type === "message" && row.message.streaming)) break;
-        target = targets.get(row.id);
+        target = targets.get(row.id)?.receipt;
       }
       if (target === undefined && readAnchorId !== undefined && readCompletedAt != null) {
         const last = groupedFeed.find((row) => {
           const point = targets.get(row.id);
-          if (point === undefined || row.type !== "message") return false;
-          return point.itemId === readAnchorId && row.message.runId === readCompletionRunId;
+          return point?.receipt.itemId === readAnchorId && point.runId === readCompletionRunId;
         });
         if (last !== undefined && visible.has(last.id)) {
-          const point = targets.get(last.id);
+          const point = targets.get(last.id)?.receipt;
           if (point !== undefined) target = { ...point, completedAt: readCompletedAt };
         }
       }
@@ -4757,6 +4769,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the observer can stay still while the visible read boundary changes
     firstUnreadId,
+    lastUnreadReceipt?.itemId,
     summary?.itemId,
     readWindow?.enabled,
     readWindow?.resetId,
@@ -5593,7 +5606,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 reader.reset();
                 void markUnread({
                   environmentId: props.environmentId,
-                  input: { threadId: props.threadId, fromItemId: target.itemId },
+                  input: { threadId: props.threadId, fromItemId: target.start.itemId },
                 });
               }}
             >
@@ -5678,7 +5691,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);
-              return attribution === "automation" || attribution === "agent"
+              return messageActivityLabel(attribution) !== null
                 ? `message:${attribution}`
                 : `message:${entry.message.role}`;
             }}

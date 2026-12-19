@@ -89,7 +89,7 @@ function hostLinkVariants(linkColor: string) {
 }
 
 /** `userBubble` is apps/mobile's user message style: every text role in the bubble's foreground. */
-export type MarkdownStyleVariant = "userBubble";
+export type MarkdownStyleVariant = "userBubble" | "activity";
 
 // Keyed by theme, resolver, and typography key so mounting a row costs no serialization.
 const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, Map<string, string>>>();

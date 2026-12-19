@@ -22844,7 +22844,7 @@
   "4c2da7242c3729fc": "Message the subagent",
   "746600c1fd8ebd84": "Send to subagent",
   "fb1a4ff560505f52": "If this subagent finishes before it reads your message, Claude resumes the same subagent to answer it.",
-  "f03c276bdd8a02a9": "Sent by CCode",
+  "5c441feca0aee87f": "Sent by CCode",
   "a4528548253bb9b2": "Update this environment's CCode server to browse pull requests.",
   "b07b087f2e0e5673": "Update this environment's CCode server to browse issues.",
   "dfedebf0c1998e27": [["percent"], "% used · ", ["window"]],

@@ -6,7 +6,7 @@ import {
   ThreadContextRecord,
 } from "@t3tools/contracts";
 import {
-  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  isAttachmentOnlyBootstrapPrompt,
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -166,12 +166,7 @@ export function recallableComposerPrompt(
   }
 
   const trimmed = trimMessageText(prompt);
-  if (
-    trimmed === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ||
-    trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
-  ) {
-    return "";
-  }
+  if (trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)) return "";
   return trimmed;
 }
 
@@ -180,7 +175,7 @@ export function recallableComposerPrompt(
  * `attachmentChips` maps the context ids of attachments put back in the draft to their new chips.
  */
 export function recallComposerMessage(
-  message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+  message: Pick<ComposerPromptHistoryMessage, "text" | "context" | "attachments">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
@@ -189,7 +184,9 @@ export function recallComposerMessage(
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
-        message.text,
+        message.attachments?.length && isAttachmentOnlyBootstrapPrompt(message.text)
+          ? ""
+          : message.text,
         new Set([
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
