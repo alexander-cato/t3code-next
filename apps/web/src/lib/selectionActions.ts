@@ -263,7 +263,9 @@ export function observeSelectionActions({
   view.addEventListener("pointercancel", dismiss);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
-  document.addEventListener("keyup", onKeyUp);
+  // Capture ends the extension before an element's own keyup listener reports a selection that
+  // document.getSelection() cannot see, such as one inside the file editor.
+  document.addEventListener("keyup", onKeyUp, true);
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
@@ -292,7 +294,7 @@ export function observeSelectionActions({
       view.removeEventListener("pointercancel", dismiss);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("keyup", onKeyUp, true);
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);

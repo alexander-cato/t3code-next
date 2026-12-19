@@ -36,10 +36,10 @@ import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/Pul
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import {
   loadIssueDetailPanel,
-  loadProjectPullRequestsPanel,
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
+import { loadProjectPullRequestsPanel } from "./rightPanelTabPreload";
 import { OrchestratorPanel } from "../orchestrator/OrchestratorPanel";
 import { ThreadNotesPanel } from "./ThreadNotesPanel";
 

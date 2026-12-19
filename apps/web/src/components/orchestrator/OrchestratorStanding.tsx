@@ -42,7 +42,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import ChatMarkdown from "../ChatMarkdown";
-import { preloadProjectPullRequestsPanel } from "../chat/rightPanelSurfacePreload";
+import { preloadProjectPullRequestsPanel } from "../chat/rightPanelTabPreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
 import { Button } from "../ui/button";

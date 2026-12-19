@@ -86,7 +86,8 @@ async function setup(
 const viewer = (viewerPath: string, name = "selected-mac"): VirtualMachineViewer => ({
   name,
   viewerPath,
-  expiresInMs: 3_600_000,
+  // Ten minutes is the shortest lease with the full five-minute renewal margin.
+  expiresInMs: 600_000,
 });
 const opens = (viewerPath: string, name?: string) => Effect.succeed(viewer(viewerPath, name));
 
@@ -292,7 +293,7 @@ it("renews a lease before it expires, on the client clock, and keeps renewing wh
   await opened.succeed(viewer("/viewer"));
   expect(iframe(screen)?.getAttribute("src")).toContain("/viewer");
   vm.open.mockReturnValue(opens("/renewed"));
-  await act(() => vi.advanceTimersByTimeAsync(3_299_999));
+  await act(() => vi.advanceTimersByTimeAsync(299_999));
   expect(vm.open).toHaveBeenCalledTimes(1);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(vm.open).toHaveBeenCalledTimes(2);
@@ -301,7 +302,7 @@ it("renews a lease before it expires, on the client clock, and keeps renewing wh
   await screen.rerender(connected(<ActiveTab threadRef={threadRef} visible={false} />));
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed");
   vm.open.mockReturnValue(opens("/renewed-hidden"));
-  await act(() => vi.advanceTimersByTimeAsync(3_300_000));
+  await act(() => vi.advanceTimersByTimeAsync(300_000));
   expect(vm.open).toHaveBeenCalledTimes(3);
   expect(iframe(screen)?.getAttribute("src")).toContain("/renewed-hidden");
 });

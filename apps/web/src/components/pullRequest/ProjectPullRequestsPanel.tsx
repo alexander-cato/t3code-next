@@ -42,7 +42,7 @@ import { toastManager } from "../ui/toast";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { PullRequestSearchInput } from "./PullRequestListFilters";
 import { STATE_TABS } from "./pullRequestListOptions";
-import { boundPullRequestFilterText } from "./pullRequestListPreferences";
+import { boundPullRequestFilterText } from "./pullRequestFilterText";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
   PULL_REQUEST_ROW_NUMBER_CLASS,

@@ -8,6 +8,8 @@ import {
   PullRequestListState,
 } from "@t3tools/contracts";
 
+import { boundPullRequestFilterText, PULL_REQUEST_FILTER_TEXT_MAX } from "./pullRequestFilterText";
+
 export const PullRequestListSort = Schema.Literals([
   "ready",
   "blocked",
@@ -43,21 +45,9 @@ const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
   state: "open",
 } as const satisfies PullRequestListPreferences;
 
-const TEXT_MAX = 200;
 const LABELS_MAX = 10;
-const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
-const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const BoundedPreference = Schema.String.check(Schema.isMaxLength(PULL_REQUEST_FILTER_TEXT_MAX));
 
-export function boundPullRequestFilterText(value: string): string {
-  if (value.length <= TEXT_MAX) return value;
-  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
-  let end = 0;
-  for (const { index, segment } of filterTextGraphemes.segment(value)) {
-    if (index + segment.length > TEXT_MAX) break;
-    end = index + segment.length;
-  }
-  return value.slice(0, end);
-}
 export const PullRequestListPreferencesSchema = Schema.Struct({
   involvement: PullRequestInvolvement,
   state: PullRequestListState,

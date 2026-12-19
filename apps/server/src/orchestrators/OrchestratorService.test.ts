@@ -1695,11 +1695,18 @@ it.effect("canceling and requeuing a launch invalidates its old place in line", 
     yield* Effect.gen(function* () {
       const store = yield* OrchestratorStore.OrchestratorStore;
       const { projectId } = liveThreadShell(lead);
+      const reviewPullRequest = {
+        host: "github.com",
+        repository: "acme/app",
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+      };
       const pending = (threadId: ThreadId) =>
         OrchestratorStore.queueableLaunch({
           commandId: CommandId.make(`launch:${threadId}`),
           threadId,
           projectId,
+          reviewPullRequest,
           title: String(threadId),
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
           runtimeMode: "full-access",
@@ -1716,6 +1723,7 @@ it.effect("canceling and requeuing a launch invalidates its old place in line", 
       yield* store.enqueue(lead, pending(ann));
       expect(yield* store.queuedAssignment(original!.id)).toBeNull();
       expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob, ann]);
+      expect((yield* store.queue)[0]?.launch.reviewPullRequest).toEqual(reviewPullRequest);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

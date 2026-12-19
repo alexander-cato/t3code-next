@@ -22,7 +22,9 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  ThreadPullRequestKey,
   ThreadToolOverrides,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -71,6 +73,9 @@ const QueuedLaunch = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
   projectId: ProjectId,
+  reviewPullRequest: Schema.optionalKey(
+    Schema.Struct({ ...ThreadPullRequestKey.fields, url: TrimmedNonEmptyString }),
+  ),
   title: Schema.String,
   generateTitle: Schema.optionalKey(Schema.Boolean),
   titleRenamed: Schema.optionalKey(Schema.Boolean),
@@ -107,6 +112,7 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
     commandId,
     threadId,
     projectId,
+    reviewPullRequest,
     title,
     generateTitle,
     titleRenamed,
@@ -135,6 +141,7 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
       commandId,
       threadId,
       projectId,
+      reviewPullRequest,
       title,
       generateTitle,
       titleRenamed,
