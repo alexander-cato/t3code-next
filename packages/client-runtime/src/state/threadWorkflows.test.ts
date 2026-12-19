@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  RunId,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
 
 import {
   canForkProjectedAssistantItem,
@@ -85,6 +89,98 @@ describe("thread workflows", () => {
       }
     },
   );
+
+  it("describes the approval response and the active-turn consequence independently", () => {
+    const live = { responseCapability: "live" } as const;
+    const stale = { responseCapability: "not_resumable" } as const;
+    const feedback = { ...live, supportsFeedback: true };
+    const native = {
+      supportsActiveSteering: true,
+      activeSteeringAcceptsAttachments: false,
+      supportsInterrupt: true,
+      supportsSteeringByInterruptRestart: true,
+      supportsQueuedMessages: true,
+    };
+    const selection = { instanceId: ProviderInstanceId.make("test"), model: "model-a" };
+    const project = (turns: typeof native) =>
+      ({
+        thread: { id: "orchestrator:maple", activeProviderThreadId: "pt" },
+        runs: [{ id: "r", status: "running", providerThreadId: "pt", modelSelection: selection }],
+        providerThreads: [{ id: "pt", providerSessionId: "s" }],
+        providerSessions: [{ id: "s", status: "running", capabilities: { turns } }],
+      }) as unknown as OrchestrationV2ThreadProjection;
+    const restartOnly = { ...native, supportsActiveSteering: false };
+    const queueOnly = { ...restartOnly, supportsSteeringByInterruptRestart: false };
+    const input = {
+      projection: project(native),
+      selection,
+      redirectsApproval: true,
+      approvals: [live],
+      hasAttachments: true,
+    };
+    const one = "Sending will try to decline one live request now.";
+    const many = "Sending will try to decline all live requests now.";
+    const queue = "The message may be queued.";
+    const waits = "If the turn continues, the message waits in the queue.";
+    const restart = "Immediate delivery would interrupt and restart the current turn.";
+    const unavailable = "The current turn cannot accept this message. Sending may fail.";
+    const words = (...parts: string[]) => parts.join(" ");
+    const text = { ...input, hasAttachments: false };
+    const changed = { ...text, selection: { ...selection, model: "model-b" } };
+    expect(orchestratorFollowUp(changed)?.warning).toBe(
+      words(one, queue, "Immediate delivery may interrupt the current turn."),
+    );
+    const waiting = { ...text, projection: project(queueOnly) };
+    expect(orchestratorFollowUp(waiting)).toEqual({
+      label: "Decline and send",
+      warning: words(one, waits),
+      declinesApproval: true,
+    });
+    expect(orchestratorFollowUp({ ...waiting, approvals: [stale] })).toEqual({
+      label: "Send or queue",
+      warning: waits,
+      declinesApproval: true,
+    });
+    expect(orchestratorFollowUp({ ...waiting, approvals: [stale, live] })?.warning).toBe(
+      words(one, waits),
+    );
+    expect(orchestratorFollowUp(input)?.warning).toBe(words(one, queue, restart));
+    expect(orchestratorFollowUp(text)?.warning).toBe(words(one, queue));
+    // Slash and maintenance decisions stay server-side. Only immediate delivery has this cost.
+    expect(orchestratorFollowUp({ ...text, projection: project(restartOnly) })?.warning).toBe(
+      words(one, queue, restart),
+    );
+    const noRestart = project({ ...native, supportsSteeringByInterruptRestart: false });
+    expect(orchestratorFollowUp({ ...input, projection: noRestart })?.warning).toBe(
+      words(one, queue, unavailable),
+    );
+    const neither = project({ ...queueOnly, supportsQueuedMessages: false });
+    expect(orchestratorFollowUp({ ...text, projection: neither })?.warning).toBe(
+      words(one, unavailable),
+    );
+    expect(orchestratorFollowUp({ ...input, approvals: [live, stale, feedback] })?.warning).toBe(
+      words(many, queue, restart),
+    );
+    const first = { ...input, approvals: [feedback, live] };
+    expect(orchestratorFollowUp(first)).toEqual({
+      label: "Decline with feedback",
+      warning: "Your text declines only the first request. Attachments stay in the draft.",
+      declinesApproval: true,
+    });
+    expect(orchestratorFollowUp({ ...first, hasAttachments: false })?.warning).toBe(
+      "Your text declines only the first request. No new message is sent.",
+    );
+    expect(orchestratorFollowUp({ ...input, projection: undefined })).toBeNull();
+    expect(orchestratorFollowUp({ ...input, redirectsApproval: false })?.label).toBe(
+      "Interrupt and send",
+    );
+    const { approvals: _snapshot, ...legacy } = input;
+    expect(orchestratorFollowUp(legacy)?.warning).toBe("Sending declines the pending request.");
+    const detached = { ...input.projection, providerSessions: [] };
+    expect(orchestratorFollowUp({ ...input, projection: detached })?.warning).toBe(
+      words(one, queue, "Immediate delivery may interrupt the current turn."),
+    );
+  });
 
   it("allows a completed thread to switch providers after its session detaches", () => {
     const projection = {
