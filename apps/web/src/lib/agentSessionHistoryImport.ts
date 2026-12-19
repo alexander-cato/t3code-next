@@ -6,7 +6,7 @@ import type { MessageResolver } from "../i18n/messages";
 export interface AgentSessionHistoryImportTotals {
   readonly importedCount: number;
   readonly skippedCount: number;
-  /** Threads with agent history that could not be safely matched with their T3 turns. */
+  /** Threads with agent history that could not be safely matched with their CCode turns. */
   readonly conflictedCount: number;
   /** Sessions left when paging stopped: the server kept deferring them, or a page failed. */
   readonly remainingCount: number;

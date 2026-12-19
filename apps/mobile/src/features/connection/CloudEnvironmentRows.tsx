@@ -106,7 +106,7 @@ function CloudEnvironmentRowsContent(
       {showHeader ? (
         <View className="px-1">
           <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground-muted">
-            T3 Connect
+            CCloud
           </Text>
         </View>
       ) : null}
@@ -171,7 +171,7 @@ function CloudEnvironmentRowsContent(
       !controller.relayDiscovery.isRefreshing ? (
         <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
           <Text className="text-base font-t3-bold text-foreground">
-            {gt`Could not load ${{ product: "T3 Connect" }} environments`}
+            {gt`Could not load ${{ product: "CCloud" }} environments`}
           </Text>
           <Text className="text-sm leading-normal text-foreground-muted">
             {controller.relayDiscovery.error}

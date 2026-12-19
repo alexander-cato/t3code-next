@@ -8,7 +8,7 @@ interface ModelEntry {
   readonly model: MonacoModule.editor.ITextModel;
   readonly target: FileSaveTarget;
   refs: number;
-  /** Set while T3 Code writes the file's current contents in, so the write is not saved back. */
+  /** Set while CCode writes the file's current contents in, so the write is not saved back. */
   applyingExternal: boolean;
 }
 
@@ -62,7 +62,7 @@ export function workspaceModelTarget(resource: MonacoModule.Uri): FileSaveTarget
   return entries.get(resource.toString())?.target ?? null;
 }
 
-/** Whether the model's latest change came from T3 Code rather than from editing. */
+/** Whether the model's latest change came from CCode rather than from editing. */
 export function isApplyingExternalContents(model: MonacoModule.editor.ITextModel): boolean {
   return entries.get(model.uri.toString())?.applyingExternal === true;
 }

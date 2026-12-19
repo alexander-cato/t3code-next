@@ -45,7 +45,7 @@ import { devinUsageReader } from "./usage.ts";
 import { readDevinUsageLimits } from "./usageLimits.ts";
 
 const decodeDevinSettings = Schema.decodeSync(DevinSettings);
-// Devin updates through `devin update` or its installer (Homebrew, npm), not a T3 action.
+// Devin updates through `devin update` or its installer (Homebrew, npm), not a CCode action.
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DEVIN_DRIVER_KIND,
   packageName: null,

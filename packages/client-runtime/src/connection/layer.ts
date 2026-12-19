@@ -176,7 +176,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
               )
               .pipe(
                 Effect.catch((error) =>
-                  Effect.logWarning("Could not save a discovered T3 Connect environment.", {
+                  Effect.logWarning("Could not save a discovered CCloud environment.", {
                     environmentId,
                     error,
                   }),

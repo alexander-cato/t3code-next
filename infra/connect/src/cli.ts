@@ -53,13 +53,13 @@ function printUsage(): void {
   console.log(`Usage: t3-connect <command>
 
 Commands:
-  start                                     Start the self-hosted T3 Connect server (default)
+  start                                     Start the self-hosted CCloud server (default)
   user create --email <e> [--name <n>] [--password <p>]
   user list
   user reset-password --email <e> [--password <p>]
   user delete --email <e>
   invite create [--ttl 24h]                 Create a single-use registration invite link
-  env-snippet                               Print T3 Code client/server build env vars
+  env-snippet                               Print CCode client/server build env vars
 `);
 }
 
@@ -77,7 +77,7 @@ async function runCli(argv: ReadonlyArray<string>): Promise<void> {
     const instance = await createConnectServer(config);
     const bound = await instance.listen();
     console.log(
-      `T3 Connect server listening on http://${bound.host}:${bound.port} (public URL: ${config.publicUrl}, tunnel domain: *.${config.tunnelBaseDomain})`,
+      `CCloud server listening on http://${bound.host}:${bound.port} (public URL: ${config.publicUrl}, tunnel domain: *.${config.tunnelBaseDomain})`,
     );
 
     let shuttingDown = false;

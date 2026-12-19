@@ -299,9 +299,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       !isRelayLearnedRoute(route) ||
       learned?._tag !== "BearerConnectionProfile"
     ) {
-      return yield* directPairingError(
-        msg("Only an address T3 Connect found can be paired directly."),
-      );
+      return yield* directPairingError(msg("Only an address CCloud found can be paired directly."));
     }
     const mintCode = Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -317,7 +315,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
       );
       if (!signsInThroughConnect(active)) {
         return yield* directPairingError(
-          msg("Connect to this environment through T3 Connect before pairing directly."),
+          msg("Connect to this environment through CCloud before pairing directly."),
         );
       }
       if (!supportsDirectPairing(prepared.descriptor)) {
@@ -381,7 +379,7 @@ const pairDirectlyConnection = Effect.fn("clientRuntime.connection.onboarding.pa
     });
     const directPairing = { generation, routeId: input.routeId };
     if (!(yield* registry.register(registration, { directPairing }))) {
-      return yield* directPairingError(msg("You signed out of T3 Connect while pairing."));
+      return yield* directPairingError(msg("You signed out of CCloud while pairing."));
     }
   },
 );
