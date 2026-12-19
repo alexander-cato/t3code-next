@@ -103,6 +103,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * ones passed early, or the failed ones while a failure keeps the required ones from passing.
    */
   owedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** Provider observation time of the latest complete detail used for check ordering. */
+  checksUpdatedAt: Schema.optional(IsoDateTime),
+  /** Persistent snapshot cutoff, including after a complete answer and rewatch. */
+  checksInvalidatedAt: Schema.optional(IsoDateTime),
+  approvalObserved: Schema.optional(Schema.Boolean),
   /** Approval holds keyed by workflow run URL, or check name when no run URL is known. */
   awaitingApproval: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** The agent was told checks await approval on this head, so later ones stay quiet. */

@@ -8,14 +8,20 @@ import {
   isGlobalOrchestratorThreadId,
   type ServerSettings,
   isListedThreadLineage,
+  linkOriginIsFenced,
   isOrchestratorThreadId,
   type Orchestrator,
   type OrchestratorAgent,
+  type OrchestratorQueuedAgent,
   type OrchestratorList,
   type ProjectId,
   type ProjectTask,
+  type ProjectTasksInput,
+  type ProjectTaskPage,
+  type OrchestrationV2ShellSnapshot,
   ProjectTaskState,
   type ScheduledTask,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type TaskStage,
   type ThreadId,
@@ -32,11 +38,16 @@ import {
   type TaskStagePosition,
   taskStagePosition,
 } from "@t3tools/shared/taskStages";
-import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import {
+  hasCurrentWorkflowApproval,
+  hasUnresolvedPullRequestChecks,
+  isActivePullRequestWatch,
+  visibleThreadPullRequests,
+} from "@t3tools/shared/threadPullRequests";
 import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
-import { msg, part, plural, type M } from "gt-i18n";
+import { mSource, msg, part, plural, type M } from "gt-i18n";
 
 import { threadKey } from "./state/entities.ts";
 import { threadNeedsUser } from "./state/inboxBuckets.ts";
@@ -46,7 +57,7 @@ import type {
   ThreadStructureVisibleTurnItem,
 } from "./state/models.ts";
 import { effectiveSnoozed } from "./state/threadSettled.ts";
-import { isThreadWorking } from "./state/threadInbox.ts";
+import { asLaunchingThread, isThreadWorking } from "./state/threadInbox.ts";
 import type { PendingThreadRequests } from "./state/threadRequests.ts";
 import { childThreadUserRequest } from "./state/threadShell.ts";
 import { resolveThreadCurrentPullRequestLink, truncateEnd } from "./threadPullRequests.ts";
@@ -195,9 +206,13 @@ export function ownThreadPullRequests(
 export function orchestratorChatStatus(chat: EnvironmentThreadShell) {
   const links = ownThreadPullRequests(chat);
   const open = links.filter(
-    (link) => link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed",
+    (link) =>
+      (!link.watch?.readIssue || hasCurrentWorkflowApproval(link.watch)) &&
+      (link.watch
+        ? isActivePullRequestWatch(link)
+        : link.snapshot?.state !== "merged" && link.snapshot?.state !== "closed"),
   );
-  const workflowHolds = open.filter((link) => (link.watch?.awaitingApproval?.length ?? 0) > 0);
+  const workflowHolds = open.filter((link) => hasCurrentWorkflowApproval(link.watch));
   const approval =
     workflowHolds.find((link) => link.watch?.viewerCanApproveWorkflows === true) ??
     workflowHolds[0];
@@ -936,6 +951,7 @@ export function orchestratorSubscriptions(input: {
 }
 
 export interface ProjectStanding {
+  readonly leadRequest?: EnvironmentThreadShell;
   /**
    * Open chats by state. Settled and snoozed ones and the orchestrator's own chat are left out.
    * `working` holds chats whose agent is still engaged, parked on a pull request watch included:
@@ -1011,6 +1027,7 @@ export function projectStandings(
   const standings = new Map<
     string,
     {
+      leadRequest?: EnvironmentThreadShell;
       chats: Record<Exclude<OrchestratorAgentState, "settled">, EnvironmentThreadShell[]>;
       lastActiveAt: string | null;
     }
@@ -1019,10 +1036,24 @@ export function projectStandings(
     if (
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
-      isOrchestratorThreadId(thread.id) ||
+      isGlobalOrchestratorThreadId(thread.id) ||
       !isListedThreadLineage(thread.lineage)
     ) {
       continue;
+    }
+    if (isOrchestratorThreadId(thread.id)) {
+      if (effectiveSnoozed(thread, { now }) || thread.settledOverride === "settled") continue;
+      const status = orchestratorChatStatus(thread);
+      if (
+        !("pr" in status) &&
+        orchestratorHubBucket(status, false) !== "needs-you" &&
+        !ownThreadPullRequests(thread).some(
+          (link) =>
+            link.snapshot?.state === "open" ||
+            (link.snapshot === null && needsPullRequestVerification(link)),
+        )
+      )
+        continue;
     }
     const { environmentId } = thread;
     const owner = ownerByThreadKey.get(threadKey({ environmentId, threadId: thread.id }));
@@ -1037,6 +1068,10 @@ export function projectStandings(
         lastActiveAt: null,
       };
       standings.set(key, standing);
+    }
+    if (isOrchestratorThreadId(thread.id)) {
+      standing.leadRequest = thread;
+      continue;
     }
     const activeAt =
       thread.latestRun?.completedAt ?? thread.latestUserMessageAt ?? thread.createdAt;
@@ -1292,6 +1327,7 @@ export const ORCHESTRATOR_WORK_LABELS = {
 };
 
 export const ORCHESTRATOR_PROGRESS_LABELS = {
+  queued: STATUS_COPY.queued,
   blocked: msg("Blocked"),
   working: STATUS_COPY.working,
   waiting: STATUS_COPY.waiting,
@@ -1302,7 +1338,7 @@ export interface OrchestratorWorkItem {
   readonly projectId: ProjectId;
   readonly ownerThreadId: ThreadId;
   readonly section: (typeof ORCHESTRATOR_WORK_SECTIONS)[number];
-  readonly state: "working" | "waiting" | "needs-you" | "blocked" | "complete";
+  readonly state: "queued" | "working" | "waiting" | "needs-you" | "blocked" | "complete";
   readonly task: OrchestratorTask | null;
   readonly updatedAt: string;
 }
@@ -1383,8 +1419,15 @@ export function projectTaskDetails(item: ProjectTask, m: M): readonly string[] {
       : outcome;
     if (goal !== delivery) parts.push(m(msg`Goal: ${{ goal }}`));
   }
-  if (item.reason && !(item.reason === "turn-ended" && item.state === "complete"))
+  if (
+    (item.reason === "dependencies" || item.reason === "dependency-missing") &&
+    item.task?.dependsOn?.length
+  ) {
+    const wait = item.task.waitFor;
+    if (wait === "external" || wait === "approval") parts.push(m(TASK_REASON_COPY[wait]));
+  } else if (item.reason && !(item.reason === "turn-ended" && item.state === "complete")) {
     parts.push(m(TASK_REASON_COPY[item.reason]));
+  }
   if (item.snoozedUntil && item.state === "snoozed") {
     const at = DateTime.toDate(DateTime.makeUnsafe(item.snoozedUntil));
     parts.push(wakeFormat(isToday(at) ? "today" : "dated").format(at));
@@ -1447,6 +1490,18 @@ export function orchestratorInbox(
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
+function needsPullRequestVerification(link: ThreadPullRequestLink) {
+  if (link.watch)
+    return (
+      isActivePullRequestWatch(link) &&
+      (!!link.watch.awaitingApproval?.length || hasUnresolvedPullRequestChecks(link))
+    );
+  return (
+    (link.snapshot === null || link.snapshot.state === "open") &&
+    hasUnresolvedPullRequestChecks(link)
+  );
+}
+
 function workState(
   chat: EnvironmentThreadShell,
   task: OrchestratorTask | null,
@@ -1464,6 +1519,7 @@ function workState(
     const interrupted = ["failed", "interrupted", "cancelled"].includes(chat.source.status);
     return { section: "history", state: unfinished || interrupted ? "blocked" : "complete" };
   }
+  if (status.phase === "queued") return { section: "progress", state: "queued" };
   if (isChatRunning(chat)) return { section: "progress", state: "working" };
   if (task && deliveryFacts(task, chat).complete) return { section: "history", state: "complete" };
   if (chat.source.lastErrorClass === "usage_limit" && chat.source.status === "failed")
@@ -1483,6 +1539,9 @@ function workState(
   ) {
     return { section: "progress", state: "waiting" };
   }
+  const links = ownThreadPullRequests(chat);
+  const unresolved = links.find(needsPullRequestVerification);
+  if (unresolved) return { section: "progress", state: unresolved.watch ? "waiting" : "blocked" };
   if (
     status.phase === "review" ||
     status.phase === "merge-wait" ||
@@ -1499,7 +1558,6 @@ function workState(
   )
     return { section: "progress", state: task ? "waiting" : "blocked" };
   if (bucket === "working") return { section: "progress", state: "waiting" };
-  const links = ownThreadPullRequests(chat);
   if (links.some((pr) => pr.snapshot?.state === "open"))
     return { section: "ready", state: "waiting" };
   if (isOrchestratorThreadId(chat.id)) return null;
@@ -1513,19 +1571,18 @@ function workState(
       state: "waiting",
     };
   }
+  if (chat.source.status === "interrupted" || chat.source.status === "cancelled")
+    return { section: "history", state: "blocked" };
   if (
     links.some((pr) => pr.snapshot?.state === "merged") ||
     chat.stage === "released" ||
     chat.stage === "done"
   )
     return { section: "history", state: "complete" };
-  if (chat.latestRun?.status === "interrupted" || chat.latestRun?.status === "cancelled")
-    return { section: "progress", state: "blocked" };
-  if (chat.stage && status.phase === "complete")
+  if (chat.stage && chat.source.status === "completed")
     return { section: chat.stage === "review" ? "ready" : "progress", state: "waiting" };
-  if (owned)
-    return { section: status.phase === "complete" ? "ready" : "progress", state: "waiting" };
-  return status.phase === "complete" ? { section: "history", state: "complete" } : null;
+  if (chat.source.status === "completed") return { section: "history", state: "complete" };
+  return owned ? { section: "progress", state: "waiting" } : null;
 }
 
 /**
@@ -1535,7 +1592,23 @@ function workState(
 function isOrchestratorTurn(chat: EnvironmentThreadShell, hostThreadId: ThreadId): boolean {
   if (!isOrchestratorThreadId(chat.id)) return false;
   const status = orchestratorChatStatus(chat);
-  return chat.id === hostThreadId ? !("pr" in status) : status.phase === "agent-wait";
+  return chat.id === hostThreadId
+    ? !("pr" in status) && !ownThreadPullRequests(chat).some(needsPullRequestVerification)
+    : status.phase === "agent-wait";
+}
+
+/** Reclassify the lead after removing only requests shown at its composer. */
+export function standingHostWork(chat: EnvironmentThreadShell, canWriteSourceControl: boolean) {
+  const current = workState(chat, null, false, canWriteSourceControl);
+  if (
+    !current ||
+    (current.section !== "inbox" &&
+      !ownThreadPullRequests(chat).some(
+        (link) => link.snapshot?.state === "open" || needsPullRequestVerification(link),
+      ))
+  )
+    return null;
+  return current;
 }
 
 export function orchestratorWork(
@@ -1570,13 +1643,7 @@ export function orchestratorWork(
     if (!global && (host.projectId !== projectId || isGlobalOrchestratorThreadId(chat.id)))
       continue;
     const task = tasks.get(chat.id) ?? null;
-    const current = task?.priorDelivery
-      ? {
-          ...chat,
-          stage: assignmentStage(chat.stage, task),
-          pullRequests: taskPullRequests(chat, task),
-        }
-      : chat;
+    const current = assignmentChat(chat, task);
     const state = workState(current, task, owner !== undefined, canWriteSourceControl);
     if (!state || (state.section === "progress" && isOrchestratorTurn(chat, host.threadId)))
       continue;
@@ -1592,13 +1659,351 @@ export function orchestratorWork(
   return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export function orchestratorQueue(ref: ScopedThreadRef, arrangement: OrchestratorArrangement) {
+export function orchestratorQueue(
+  ref: ScopedThreadRef,
+  arrangement: OrchestratorArrangement,
+  work: readonly OrchestratorWorkItem[],
+) {
   const global = isGlobalOrchestratorThreadId(ref.threadId);
-  return arrangement.orchestrators.flatMap((owner) =>
+  const launches = arrangement.orchestrators.flatMap((owner) =>
     owner.environmentId === ref.environmentId && (global || owner.threadId === ref.threadId)
       ? (owner.queue ?? []).map((entry) => ({ entry, owner }))
       : [],
   );
+  if (!launches.length) return launches;
+  const live = new Set<ThreadId>();
+  for (const { chat } of work) {
+    if (chat.environmentId === ref.environmentId) live.add(chat.id);
+  }
+  return launches.filter(({ entry }) => !live.has(entry.threadId));
+}
+
+export function launchState(entry: OrchestratorQueuedAgent): "blocked" | "queued" {
+  return entry.task?.missingDependency ? "blocked" : "queued";
+}
+
+export function assignmentChat(
+  chat: EnvironmentThreadShell,
+  task: OrchestratorTask | null | undefined,
+) {
+  return task?.priorDelivery
+    ? {
+        ...chat,
+        stage: assignmentStage(chat.stage, task),
+        pullRequests: taskPullRequests(chat, task),
+        linkedPullRequest: null,
+        branchPullRequest: null,
+      }
+    : chat;
+}
+
+export interface ProjectWorkCreation extends ScopedThreadRef {
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly createdAt: string;
+  readonly phase: "unsent" | "sending";
+}
+
+/** The receipt and shell stream share a sequence. A filtered tasks page cannot prove deletion. */
+export function awaitingFirstRun(
+  creation: ProjectWorkCreation,
+  environmentId: EnvironmentId | null,
+  snapshot: Pick<OrchestrationV2ShellSnapshot, "threads" | "snapshotSequence"> | null,
+  sequence: number | undefined,
+) {
+  if (environmentId === null) return false;
+  if (creation.environmentId !== environmentId || !snapshot) return true;
+  const shell = snapshot.threads.find((thread) => thread.id === creation.threadId);
+  if (!shell) return sequence === undefined || snapshot.snapshotSequence < sequence;
+  return (
+    shell.projectId === creation.projectId &&
+    shell.archivedAt === null &&
+    shell.deletedAt === null &&
+    shell.latestRunId === null &&
+    shell.status === "idle" &&
+    !shell.latestRunStopRequested
+  );
+}
+
+interface ProjectWorkReceipt {
+  readonly row: ProjectTask;
+  readonly receivedAt: number | undefined;
+}
+
+/** Only rows overlapping this view's live outbox. A filter change is not a retraction. */
+export type ProjectWorkReceipts = ReadonlyMap<string, ProjectWorkReceipt>;
+
+/** A route can outlive its list while previewing another chat. */
+export function retainProjectWorkReceipts(
+  receipts: ProjectWorkReceipts,
+  project: ScopedProjectRef | null,
+  pending: (ref: ScopedProjectRef & ScopedThreadRef) => boolean,
+): ProjectWorkReceipts {
+  if (!receipts.size) return receipts;
+  if (!project) return new Map();
+  const kept = [...receipts].filter(([key, { row }]) => {
+    const ref = { ...project, threadId: row.threadId };
+    return row.projectId === project.projectId && key === threadKey(ref) && pending(ref);
+  });
+  return kept.length === receipts.size ? receipts : new Map(kept);
+}
+
+export type ProjectWorkRow = ProjectTask & {
+  readonly chatOnly?: "idle" | "complete";
+  readonly creation?: ProjectWorkCreation["phase"];
+};
+
+export function projectWorkStateLabel(row: ProjectWorkRow, m: M) {
+  return row.chatOnly ? m(STATUS_COPY[row.chatOnly]) : projectTaskStateLabel(row.state, m);
+}
+
+type WorkPosition = Pick<ProjectTask, "updatedAt" | "threadId">;
+const later = (row: WorkPosition, cursor: WorkPosition) =>
+  row.updatedAt < cursor.updatedAt ||
+  (row.updatedAt === cursor.updatedAt && row.threadId > cursor.threadId);
+
+/** The server owns task classification. Child requests roll up on the client, and chats with
+ * no recorded work and creations still in the outbox have no server row. Use the server's
+ * ordering for the entire page so a local row can also be the next cursor. */
+export function projectWorkPage(
+  environmentId: EnvironmentId,
+  input: ProjectTasksInput,
+  page: ProjectTaskPage | null,
+  standings: ReadonlyMap<string, ProjectStanding>,
+  arrangement: OrchestratorArrangement,
+  canWriteSourceControl: boolean,
+  creations: readonly ProjectWorkCreation[] = [],
+  previous?: ProjectWorkReceipts,
+  receivedAt?: number,
+) {
+  const { projectId, state: filter, cursor } = input;
+  const rows = new Map<ThreadId, ProjectWorkRow>();
+  for (const task of page?.items ?? []) {
+    if (task.projectId !== projectId) continue;
+    const current = rows.get(task.threadId);
+    if (!current || (current.queuedLaunch && !task.queuedLaunch)) rows.set(task.threadId, task);
+  }
+  const standing = standings.get(projectStandingKey({ environmentId, projectId }));
+  const term = input.query.trim().toLowerCase();
+  const accepts = (key: WorkPosition, ...terms: (string | null | undefined)[]) =>
+    (!cursor || later(key, cursor)) &&
+    (!page?.nextCursor || !later(key, page.nextCursor)) &&
+    (!term || terms.some((value) => value?.toLowerCase().includes(term)));
+  const assignments = new Map<ThreadId, OrchestratorTask>();
+  for (const lead of arrangement.orchestrators) {
+    if (lead.environmentId !== environmentId || lead.projectId !== projectId) continue;
+    for (const agent of lead.agents) if (agent.task) assignments.set(agent.threadId, agent.task);
+    if (!page) {
+      for (const entry of lead.queue ?? []) {
+        const updatedAt =
+          entry.task && entry.task.updatedAt > entry.queuedAt
+            ? entry.task.updatedAt
+            : entry.queuedAt;
+        const key = { updatedAt, threadId: entry.threadId };
+        const state = launchState(entry);
+        if ((!filter || filter === state) && accepts(key, entry.title, lead.title)) {
+          rows.set(entry.threadId, {
+            ...key,
+            state,
+            projectId,
+            title: entry.title,
+            ownerThreadId: lead.threadId,
+            ownerTitle: lead.title,
+            queuedLaunch: true,
+            ...(entry.task ? { task: entry.task } : {}),
+          });
+        }
+      }
+    }
+  }
+  const sending = new Set<ThreadId>();
+  const receipts = new Map<string, ProjectWorkReceipt>();
+  for (const creation of creations) {
+    if (creation.environmentId !== environmentId || creation.projectId !== projectId) continue;
+    const id = creation.threadId;
+    const key = threadKey(creation);
+    const observed = page && rows.get(id);
+    const prior = previous?.get(key);
+    const retained = prior?.row.projectId === projectId ? prior : undefined;
+    // A remounted filter may replay a cached page. Break server timestamp ties
+    // with the query's original response time, never the time of this render.
+    const stale =
+      observed &&
+      retained &&
+      (observed.updatedAt < retained.row.updatedAt ||
+        (observed.updatedAt === retained.row.updatedAt &&
+          retained.receivedAt !== undefined &&
+          (receivedAt === undefined || receivedAt < retained.receivedAt)));
+    const receipt =
+      observed && !stale && (observed !== retained?.row || receivedAt !== retained?.receivedAt)
+        ? { row: observed, receivedAt }
+        : retained;
+    if (receipt) {
+      receipts.set(key, receipt);
+      const task = receipt.row;
+      if (stale) rows.delete(id);
+      if (
+        (!page || stale) &&
+        accepts(task, task.title, task.ownerTitle, task.task?.nextAction, task.task?.target)
+      ) {
+        rows.set(id, task);
+      }
+    } else if (creation.phase === "sending") {
+      sending.add(id);
+    }
+  }
+  // The write grant can change while an earlier task response is still visible.
+  if (!canWriteSourceControl) {
+    for (const [id, row] of rows) {
+      if (row.reason === "workflow") rows.set(id, { ...row, state: "waiting", reason: "approval" });
+    }
+  }
+  const seen = new Set<ThreadId>();
+  const shells = standing ? Object.values(standing.chats).flat() : [];
+  if (standing?.leadRequest) shells.push(standing.leadRequest);
+  for (const shell of shells) {
+    if (shell.environmentId !== environmentId) continue;
+    const threadId = shell.id;
+    if (shell.linkOrigin && linkOriginIsFenced(shell.linkOrigin)) {
+      seen.add(threadId);
+      receipts.delete(threadKey({ environmentId, threadId }));
+      rows.delete(threadId);
+      continue;
+    }
+    const scopedKey = threadKey({ environmentId, threadId });
+    const owner = arrangement.ownerByThreadKey.get(scopedKey);
+    if ((owner?.projectId ?? shell.projectId) !== projectId) continue;
+    seen.add(threadId);
+    const receipt = receipts.get(scopedKey)?.row;
+    const newerRun =
+      receipt &&
+      shell.latestRun?.startedAt &&
+      shell.latestRun.startedAt > receipt.updatedAt &&
+      shell.source.activeRunId === shell.latestRun.runId;
+    if (newerRun) rows.delete(threadId);
+    const current = rows.get(threadId);
+    const childRequest = shell.pendingSubagentRequest != null;
+    if (!current && !childRequest && receipt && !newerRun) continue;
+    if (current && !current.queuedLaunch) {
+      if (childRequest && current.state !== "needs-you") {
+        const { reason: _reason, ...rest } = current;
+        if (filter && filter !== "needs-you") rows.delete(threadId);
+        else rows.set(threadId, { ...rest, state: "needs-you" });
+      }
+      continue;
+    }
+    const task = assignments.get(threadId) ?? current?.task;
+    const launching =
+      sending.has(threadId) &&
+      shell.source.status === "idle" &&
+      !shell.source.latestRunStopRequested;
+    const chat = assignmentChat(launching ? asLaunchingThread(shell) : shell, task);
+    const updatedAt = task && task.updatedAt > chat.updatedAt ? task.updatedAt : chat.updatedAt;
+    const key = { updatedAt, threadId };
+    if (
+      !current &&
+      !accepts(
+        key,
+        chat.title,
+        chat.branch,
+        owner?.title,
+        task?.nextAction,
+        task?.target,
+        task?.outcome,
+        ...(term ? (task?.evidence ?? []).map((proof) => proof.detail) : []),
+      )
+    )
+      continue;
+    // A launch can become live before the project query receives its invalidation.
+    const phase = orchestratorChatStatus(chat).phase;
+    const plain =
+      (phase === "idle" || phase === "complete") &&
+      (chat.source.status === "idle" || chat.source.status === "completed") &&
+      !chat.source.latestRunStopRequested &&
+      !owner &&
+      !task &&
+      !chat.stage &&
+      !chat.source.goal &&
+      !ownThreadPullRequests(chat).length;
+    // A missing row on a filtered server page usually means a different state, not missing data.
+    if (
+      page &&
+      !current &&
+      !childRequest &&
+      !plain &&
+      !newerRun &&
+      !sending.has(threadId) &&
+      (filter || !["preparing", "queued", "starting", "working"].includes(phase))
+    )
+      continue;
+    const live = plain ? null : workState(chat, task ?? null, !!owner, canWriteSourceControl);
+    const state = childRequest
+      ? "needs-you"
+      : phase === "queued"
+        ? "queued"
+        : plain && phase === "complete"
+          ? "complete"
+          : live?.section === "history" && live.state === "blocked"
+            ? "stopped"
+            : live?.section === "ready"
+              ? "ready"
+              : (live?.state ?? "waiting");
+    if (filter && (state !== filter || (plain && phase === "idle"))) {
+      rows.delete(threadId);
+      continue;
+    }
+    rows.set(threadId, {
+      ...key,
+      state,
+      title: chat.title,
+      projectId,
+      ...(plain && (phase === "idle" || phase === "complete") ? { chatOnly: phase } : {}),
+      ownerThreadId: owner?.threadId ?? current?.ownerThreadId ?? threadId,
+      ...(owner ? { ownerTitle: owner.title } : {}),
+      ...(chat.source.createdBy === "user" ? { userStarted: true } : {}),
+      ...(task ? { task } : {}),
+      ...(chat.stage ? { stage: chat.stage } : {}),
+    });
+  }
+  for (const creation of creations) {
+    const { threadId, title, createdAt: updatedAt, phase } = creation;
+    if (
+      creation.environmentId !== environmentId ||
+      creation.projectId !== projectId ||
+      receipts.has(threadKey(creation)) ||
+      seen.has(threadId) ||
+      !accepts({ threadId, updatedAt }, title)
+    )
+      continue;
+    const current = rows.get(threadId);
+    if (current && (!current.creation || current.creation === "sending")) continue;
+    rows.set(threadId, {
+      threadId,
+      title,
+      updatedAt,
+      projectId,
+      ownerThreadId: threadId,
+      userStarted: true,
+      state: phase === "unsent" ? "queued" : "working",
+      creation: phase,
+    });
+  }
+  const all = [...rows.values()]
+    .filter((row) => !filter || row.state === filter)
+    .sort((a, b) => (later(a, b) ? 1 : later(b, a) ? -1 : 0));
+  const items = all.slice(0, 40);
+  const tail = items.at(-1);
+  const nextCursor =
+    tail && all.length > items.length
+      ? { updatedAt: tail.updatedAt, threadId: tail.threadId }
+      : (page?.nextCursor ?? null);
+  const acknowledged =
+    previous &&
+    previous.size === receipts.size &&
+    [...receipts].every(([key, receipt]) => previous.get(key) === receipt)
+      ? previous
+      : receipts;
+  return { items, nextCursor, acknowledged };
 }
 
 export function matchesOrchestratorWork(
@@ -1630,6 +2035,7 @@ export function matchesOrchestratorWork(
 
 export function orchestratorWorkLabel(item: OrchestratorWorkItem, m: M): string {
   const { chat, task, state } = item;
+  if (state === "queued") return m(STATUS_COPY.queued);
   if (state === "blocked" && item.section === "history") return m(TASK_STATE_COPY.stopped);
   if (state === "blocked") {
     const reason = orchestratorBlockedReason(item, m);
@@ -1656,14 +2062,239 @@ export function orchestratorWorkLabel(item: OrchestratorWorkItem, m: M): string 
     const time = wakeFormat(isToday(at) ? "today" : "dated").format(at);
     return m(msg`Usage limit · Resumes after ${{ time }}`);
   }
-  if (task?.dependsOn?.length) return m(msg("Waiting for dependencies"));
+  if (status.phase === "ci-approval") return m(TASK_REASON_COPY.approval);
+  if (task?.waitFor === "external") return m(TASK_REASON_COPY.external);
   if (task?.waitFor === "approval") return m(msg("Waiting for approval"));
   if (task?.waitFor === "review") return m(STATUS_COPY.review);
   if (task?.waitFor === "release") return m(msg("Awaiting release"));
   if (task?.waitFor === "install") return m(msg("Awaiting installation"));
+  if (
+    status.phase === "conflicts" ||
+    status.phase === "changes-requested" ||
+    status.phase === "rebase" ||
+    status.phase === "checks-failed"
+  )
+    return orchestratorChatStatusLabel(status, m);
   if (status.phase === "complete" && !task) return m(STATUS_COPY.complete);
   if (item.section === "ready") return m(ORCHESTRATOR_WORK_LABELS.ready);
   return m(STATUS_COPY.waiting);
+}
+
+export interface WorkWait {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly task: OrchestratorTask | undefined;
+}
+
+interface Prerequisite {
+  readonly ownerThreadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly task: OrchestratorTask;
+  readonly target: ScopedThreadRef;
+  readonly title: string;
+  readonly chat: EnvironmentThreadShell | null;
+}
+
+export function workDependencyIndex(
+  environmentId: EnvironmentId,
+  threads: readonly EnvironmentThreadShell[],
+  arrangement: OrchestratorArrangement,
+) {
+  const now = DateTime.formatIso(DateTime.nowUnsafe());
+  const present = new Set<ThreadId>();
+  const visible = new Map<ThreadId, EnvironmentThreadShell>();
+  for (const chat of threads) {
+    if (chat.environmentId !== environmentId) continue;
+    present.add(chat.id);
+    if (
+      chat.archivedAt === null &&
+      chat.deletedAt === null &&
+      !chat.delegatedFrom &&
+      !(chat.linkOrigin && linkOriginIsFenced(chat.linkOrigin)) &&
+      isListedThreadLineage(chat.lineage) &&
+      !effectiveSnoozed(chat, { now })
+    ) {
+      visible.set(chat.id, chat);
+    }
+  }
+  // A live assignment can precede its shell. Its edges are current, its chat is not a target yet.
+  const assignments = new Map<ThreadId, OrchestratorTask | null>();
+  const nodes = new Map<ThreadId, Prerequisite>();
+  for (const lead of arrangement.orchestrators) {
+    if (lead.environmentId !== environmentId) continue;
+    const owner = { projectId: lead.projectId, ownerThreadId: lead.threadId };
+    for (const { threadId, task } of lead.agents) {
+      assignments.set(threadId, task ?? null);
+      const chat = visible.get(threadId);
+      if (!task || !chat) continue;
+      nodes.set(threadId, {
+        ...owner,
+        task,
+        target: { environmentId, threadId },
+        title: chat.title,
+        chat,
+      });
+    }
+    for (const entry of lead.queue ?? []) {
+      if (assignments.has(entry.threadId)) continue;
+      assignments.set(entry.threadId, entry.task ?? null);
+      if (!entry.task || present.has(entry.threadId) || !visible.has(lead.threadId)) continue;
+      nodes.set(entry.threadId, {
+        ...owner,
+        task: entry.task,
+        title: entry.title,
+        chat: null,
+        target: { environmentId, threadId: lead.threadId },
+      });
+    }
+  }
+  return { environmentId, nodes, assignments };
+}
+
+type WorkDependencyIndex = ReturnType<typeof workDependencyIndex>;
+
+export function createWorkDependenciesAtom(
+  environmentId: EnvironmentId,
+  threads: Atom.Atom<readonly EnvironmentThreadShell[]>,
+  arrangement: Atom.Atom<OrchestratorArrangement>,
+) {
+  return Atom.make((get) =>
+    workDependencyIndex(environmentId, get(threads), get(arrangement)),
+  ).pipe(
+    Atom.withEquality<WorkDependencyIndex>((before, after) => {
+      if (
+        before.assignments.size !== after.assignments.size ||
+        before.nodes.size !== after.nodes.size
+      )
+        return false;
+      for (const [id, task] of before.assignments) {
+        if (after.assignments.get(id) !== task) return false;
+      }
+      for (const [id, node] of before.nodes) {
+        const current = after.nodes.get(id);
+        if (
+          !current ||
+          current.chat !== node.chat ||
+          current.title !== node.title ||
+          current.ownerThreadId !== node.ownerThreadId ||
+          current.projectId !== node.projectId
+        )
+          return false;
+      }
+      return true;
+    }),
+  );
+}
+
+function waitingTask(index: WorkDependencyIndex, root: WorkWait) {
+  if (root.environmentId !== index.environmentId) return;
+  const live = index.assignments.get(root.threadId);
+  if (live === null) return;
+  return live && (!root.task || live.updatedAt >= root.task.updatedAt) ? live : root.task;
+}
+
+export function selectWorkDependencies(index: WorkDependencyIndex, root: WorkWait) {
+  return waitingTask(index, root)?.dependsOn?.length ? index : null;
+}
+
+export interface WorkBranch {
+  readonly launched: boolean;
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly target: ScopedThreadRef | null;
+  readonly state: ProjectTaskState;
+  readonly status: string;
+  readonly toggle: { readonly label: string; readonly path: readonly ThreadId[] } | null;
+  readonly children: readonly WorkBranch[];
+}
+
+export const WAITING_ON = msg("Waiting on");
+
+export function workBranches(
+  index: WorkDependencyIndex,
+  root: WorkWait,
+  expanded: readonly ThreadId[],
+  canWrite: boolean,
+  m: M = mSource,
+): readonly WorkBranch[] {
+  const task = waitingTask(index, root);
+  if (!task?.dependsOn?.length) return [];
+  const { nodes } = index;
+
+  function pending(plan: OrchestratorTask) {
+    return [...new Set(plan.dependsOn)].filter((id) => {
+      const node = nodes.get(id);
+      return !node?.chat || !deliveryFacts(node.task, node.chat).complete;
+    });
+  }
+
+  // Only the disclosed path is visited. Shared prerequisites remain visible under each parent.
+  function children(
+    parent: OrchestratorTask,
+    ids: readonly ThreadId[],
+    path: readonly ThreadId[],
+  ): WorkBranch[] {
+    return ids.map((id): WorkBranch => {
+      const node = nodes.get(id);
+      const cycle = id === root.threadId || path.includes(id);
+      if (!node || cycle) {
+        return {
+          id,
+          title: cycle ? m(msg("Circular dependency")) : m(msg("Unavailable prerequisite")),
+          state: "blocked",
+          status: projectTaskStateLabel("blocked", m),
+          target: null,
+          launched: false,
+          toggle: null,
+          children: [],
+        };
+      }
+      const { target, title, task } = node;
+      const chat = node.chat && assignmentChat(node.chat, task);
+      const classification = chat && workState(chat, task, true, canWrite);
+      const state =
+        classification?.section === "history"
+          ? "stopped"
+          : classification?.section === "ready"
+            ? "ready"
+            : (classification?.state ?? (task.missingDependency ? "blocked" : "queued"));
+      const status =
+        chat && classification
+          ? orchestratorWorkLabel(
+              {
+                ...classification,
+                chat,
+                task,
+                updatedAt: task.updatedAt,
+                projectId: node.projectId,
+                ownerThreadId: node.ownerThreadId,
+              },
+              m,
+            )
+          : projectTaskStateLabel(state, m);
+      const next = path.length < 12 && state !== "stopped" ? pending(task) : [];
+      const open = expanded[path.length] === id;
+      const more = [...path, id];
+      return {
+        id,
+        title,
+        target,
+        state,
+        status,
+        launched: target.threadId === id && parent.launchedDependencies?.includes(id) === true,
+        toggle: next.length
+          ? {
+              label: open
+                ? m(msg`Hide prerequisites for ${{ title }}`)
+                : m(msg`Show prerequisites for ${{ title }}`),
+              path: open ? path : more,
+            }
+          : null,
+        children: open && next.length ? children(task, next, more) : [],
+      };
+    });
+  }
+  return children(task, pending(task), []);
 }
 
 export function uniqueOrchestratorHistory(
@@ -1681,7 +2312,12 @@ export function uniqueOrchestratorHistory(
 /** Why blocked work stopped, or null when the chat only says that it did. */
 export function orchestratorBlockedReason(item: OrchestratorWorkItem, m: M): string | null {
   const { chat, task } = item;
-  if (task?.missingDependency) return m(msg("A task it depends on is unavailable"));
+  if (task?.missingDependency) {
+    // A blocked but readable prerequisite is also marked missing by the server.
+    return task.dependsOn?.includes(task.missingDependency)
+      ? null
+      : m(TASK_REASON_COPY["dependency-missing"]);
+  }
   const status = orchestratorChatStatus(chat);
   if (STATUS_TONE[status.phase] === "problem") return orchestratorChatStatusLabel(status, m);
   if (task && task.attempts >= ORCHESTRATOR_RECOVERY_LIMIT) {
@@ -1694,35 +2330,50 @@ export function orchestratorBlockedReason(item: OrchestratorWorkItem, m: M): str
     : null;
 }
 
-export interface OrchestratorWorkGroups {
-  readonly inbox: ReadonlyArray<OrchestratorWorkItem>;
-  readonly blocked: ReadonlyArray<OrchestratorWorkItem>;
-  readonly working: ReadonlyArray<OrchestratorWorkItem>;
-  readonly waiting: ReadonlyArray<OrchestratorWorkItem>;
-  readonly ready: ReadonlyArray<OrchestratorWorkItem>;
-}
-
-/** Open work by what moves it next. Running chats keep their place while they report progress. */
+/** Counts and filtered groups must classify a chat or an unstarted launch the same way. */
 export function orchestratorWorkGroups(
-  work: ReadonlyArray<OrchestratorWorkItem>,
-): OrchestratorWorkGroups {
-  const groups: Record<keyof OrchestratorWorkGroups, OrchestratorWorkItem[]> = {
+  work: readonly OrchestratorWorkItem[],
+  launches: ReturnType<typeof orchestratorQueue> = [],
+  filter: ProjectTaskState | "all" = "all",
+) {
+  const groups: Record<
+    "inbox" | "blocked" | "queued" | "working" | "waiting" | "ready",
+    OrchestratorWorkItem[]
+  > = {
     inbox: [],
     blocked: [],
+    queued: [],
     working: [],
     waiting: [],
     ready: [],
   };
+  const pending: Record<"queued" | "blocked", ReturnType<typeof orchestratorQueue>> = {
+    queued: [],
+    blocked: [],
+  };
   for (const item of work) {
     if (item.section === "history") continue;
-    if (item.section !== "progress") groups[item.section].push(item);
-    else if (item.state === "blocked" || item.state === "working") groups[item.state].push(item);
-    else groups.waiting.push(item);
+    const state = item.section === "ready" ? "ready" : item.state;
+    if (state === "complete" || (filter !== "all" && state !== filter)) continue;
+    groups[state === "needs-you" ? "inbox" : state].push(item);
+  }
+  for (const launch of launches) {
+    const state = launchState(launch.entry);
+    if (filter !== "all" && state !== filter) continue;
+    pending[state].push(launch);
   }
   const startedAt = ({ chat }: OrchestratorWorkItem) => chat.latestRun?.startedAt ?? chat.createdAt;
   groups.working.sort((a, b) => startedAt(b).localeCompare(startedAt(a)));
-  return groups;
+  const progress = {
+    working: groups.working.length,
+    waiting: groups.waiting.length,
+    blocked: groups.blocked.length + pending.blocked.length,
+    queued: groups.queued.length + pending.queued.length,
+  };
+  return { ...groups, pending, progress };
 }
+
+export type OrchestratorWorkGroups = ReturnType<typeof orchestratorWorkGroups>;
 
 /** Finished work whose delivery is on record since `since`, newest first. A settled chat is no proof. */
 export function orchestratorRecentDeliveries(
