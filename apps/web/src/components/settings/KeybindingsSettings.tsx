@@ -225,12 +225,10 @@ function defaultWhenGroup(operator: BooleanOperator = "and"): KeybindingWhenNode
 function WarningTooltipIcon({
   label,
   focusable = true,
-  className,
   children,
 }: {
   label: string;
   focusable?: boolean;
-  className?: string | undefined;
   children: ReactNode;
 }) {
   return (
@@ -240,8 +238,8 @@ function WarningTooltipIcon({
           tabIndex={focusable ? 0 : undefined}
           aria-label={label}
           className={cn(
-            "inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            className,
+            "inline-flex shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            focusable ? "size-6" : "size-4.5",
           )}
         />
       }
@@ -267,7 +265,7 @@ function UnknownWhenVariableWarning({
       : gt`Unknown conditions: ${{ conditions: identifiers.join(", ") }}`;
 
   return (
-    <WarningTooltipIcon label={label} focusable={focusable} className="size-4.5">
+    <WarningTooltipIcon label={label} focusable={focusable}>
       <T>
         CCode does not recognize this condition yet. It can still be saved, but it may not match
         unless the runtime provides it.
