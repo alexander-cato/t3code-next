@@ -27305,5 +27305,7 @@
   "2f1e8bcecafd5a7c": "Udostępnij agentowi",
   "8aae058add15fcc4": "Wątki na tym Macu",
   "e2e0975e22365f21": "Przestań udostępniać temu wątkowi",
-  "435f8795c6699230": "Kopiuj instrukcje dla innego agenta"
+  "435f8795c6699230": "Kopiuj instrukcje dla innego agenta",
+  "70803bde1b4037bd": "Ponowna próba wyśle wiadomości z kolejki bez wznawiania anulowanej tury.",
+  "dee5e88e16d38c55": "Ponów wysyłanie kolejki"
 }
