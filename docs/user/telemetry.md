@@ -32,7 +32,7 @@ Approval cards show the report's payload (expected/actual/workaround, turn outli
 
 ## Agent activity for mobile notifications
 
-**Settings → Sharing & access → Publish agent activity** sends project/thread titles, model names, and turn status to the T3 Connect relay for [mobile notifications and live activities](./mobile-notifications.md). This is independent of telemetry—turn it off directly on the host if you don't want it.
+**Settings → Sharing & access → Publish agent activity** sends project/thread titles, model names, and turn status to the CCloud relay for [mobile notifications and live activities](./mobile-notifications.md). This is independent of telemetry—turn it off directly on the host if you don't want it.
 
 ## Export diagnostics to your own OpenTelemetry receiver
 

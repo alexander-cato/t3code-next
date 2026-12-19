@@ -33,7 +33,7 @@ const UNRESOLVABLE_WITHOUT_PACKAGES = [2307, 2792, 7016, 2875, 7026, 2580, 2591,
 type EditorNavigation = (resource: MonacoModule.Uri, line: number | null) => boolean;
 const navigations = new WeakMap<MonacoModule.editor.ICodeEditor, EditorNavigation>();
 
-/** Go to definition in another file asks T3 Code to open it instead of swapping the model. */
+/** Go to definition in another file asks CCode to open it instead of swapping the model. */
 export function registerEditorNavigation(
   editor: MonacoModule.editor.ICodeEditor,
   navigate: EditorNavigation,

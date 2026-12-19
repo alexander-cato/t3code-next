@@ -26,6 +26,7 @@ import {
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
+  usageLimitsDriver,
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
 import { isForkComposerCommand } from "@t3tools/shared/composerTrigger";
@@ -419,7 +420,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     queuedEdit === null &&
     selectedProviderStatus !== null &&
     hasProviderUsageLimits(
-      selectedProviderStatus.driver,
+      usageLimitsDriver(selectedProviderStatus),
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
     );

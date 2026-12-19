@@ -1,10 +1,10 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@t3tools/contracts";
 import { T } from "gt-react";
 
 /** What turning on usage access lets T3 Code read for this agent. Keep in step with its usage reader. */
-export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKind }) {
-  switch (driver) {
-    case "claudeAgent":
+export function UsageAccessReads({ provider }: { readonly provider: UsageProviderKind }) {
+  switch (provider) {
+    case "claude":
       return (
         <T>
           Reads its session history, and its sign-in to match limits to your account and ask
@@ -15,6 +15,10 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
       return <T>Reads its usage database, and its Go key to ask OpenCode for your Go limits.</T>;
     case "antigravity":
       return <T>Reads its conversation history, and its sign-in to ask Google for your limits.</T>;
+    case "devin":
+      return <T>Reads its session history, and its sign-in to ask Devin for your limits.</T>;
+    case "copilot":
+      return <T>Reads its session history, and asks the Copilot CLI for your limits.</T>;
     case "cursor":
       return <T>Asks Grok Build for your account's usage, using the API key you gave CCode.</T>;
     default:

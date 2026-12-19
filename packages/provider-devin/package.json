@@ -15,6 +15,14 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./server/usage": {
+      "types": "./src/server/usage.ts",
+      "import": "./src/server/usage.ts"
+    },
+    "./server/usageLimits": {
+      "types": "./src/server/usageLimits.ts",
+      "import": "./src/server/usageLimits.ts"
+    },
     "./server/devinAcp": {
       "types": "./src/server/devinAcp.ts",
       "import": "./src/server/devinAcp.ts"

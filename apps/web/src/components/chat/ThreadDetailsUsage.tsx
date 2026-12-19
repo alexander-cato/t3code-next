@@ -15,6 +15,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
+  usageLimitsDriver,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
@@ -42,6 +43,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+import { usageProviderKind } from "../usage/usageProviders";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -110,6 +112,7 @@ export function ThreadDetailsUsage({
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const limitsDriver = provider && usageLimitsDriver(provider);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =
@@ -119,9 +122,9 @@ export function ThreadDetailsUsage({
       key: `${window.kind}:${window.id}`,
       window,
       accountLabel: undefined,
-      driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
+      driver: "members" in window ? window.members[0]?.account.driver : limitsDriver,
     })),
-    ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
+    ...quotas.map((quota) => ({ ...quota, driver: limitsDriver })),
   ];
   const groups = Object.entries(
     groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
@@ -191,7 +194,7 @@ export function ThreadDetailsUsage({
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
-            (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
+            (driver === limitsDriver && !pool && provider?.displayName?.trim()) ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
           const [weekly] = weeklyLimits;
@@ -336,6 +339,7 @@ function UsageAccessRow({
               environmentLabel: "",
               instanceId,
               driver: provider.driver,
+              provider: usageProviderKind(usageLimitsDriver(provider)),
             },
           ]}
           onOpenChange={setOpen}

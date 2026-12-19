@@ -219,7 +219,7 @@ function ConnectionTracesSetting() {
         <ConnectionTracesSwitch />
       </SettingsSection>
       <Text className="px-2 text-sm leading-normal text-foreground-muted">
-        {gt`When the app connects to a computer through ${{ product: "T3 Connect" }}, it sends the trace receiver this build was set up with how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`}
+        {gt`When the app connects to a computer through ${{ product: "CCloud" }}, it sends the trace receiver this build was set up with how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`}
       </Text>
     </View>
   );

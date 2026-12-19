@@ -1,6 +1,6 @@
-# Self-hosted T3 Connect
+# Self-hosted CCloud
 
-Run Connect on one VPS or home server. Node 26 runs the built-in OpenID Connect issuer, SQLite database, and WebSocket relay. T3 Code hosts open outbound connections to the relay. The relay terminates HTTPS for ordinary tunnel traffic, so operate it on a machine you trust. Pinned TLS keeps application traffic encrypted through the relay.
+Run Connect on one VPS or home server. Node 26 runs the built-in OpenID Connect issuer, SQLite database, and WebSocket relay. CCode hosts open outbound connections to the relay. The relay terminates HTTPS for ordinary tunnel traffic, so operate it on a machine you trust. Pinned TLS keeps application traffic encrypted through the relay.
 
 ## Set up DNS and TLS
 
@@ -30,9 +30,9 @@ node --env-file=.env src/cli.ts start
 
 Configure your TLS reverse proxy to forward both domains to `127.0.0.1:8787`, preserve the original Host header, and forward WebSocket upgrades.
 
-## Configure T3 Code
+## Configure CCode
 
-Put the output of `env-snippet` into the T3 Code repository's `.env.local` before building web, desktop, and mobile. For a standalone T3 server or CLI, pass the same values in its runtime environment. For a separate browser deployment, add its origin to `CONNECT_ALLOWED_WEB_ORIGINS`. To serve the web build from the Connect process, mount it at `CONNECT_WEB_DIST_DIR`, set `CONNECT_HOSTED_APP_HOST` to its own hostname, and configure TLS and proxying for that hostname.
+Put the output of `env-snippet` into the CCode repository's `.env.local` before building web, desktop, and mobile. For a standalone CCode server or CLI, pass the same values in its runtime environment. For a separate browser deployment, add its origin to `CONNECT_ALLOWED_WEB_ORIGINS`. To serve the web build from the Connect process, mount it at `CONNECT_WEB_DIST_DIR`, set `CONNECT_HOSTED_APP_HOST` to its own hostname, and configure TLS and proxying for that hostname.
 
 Check that `https://connect.example.com/.well-known/oauth-authorization-server` returns `"managed_endpoint_provider": "t3_relay"`. Sign in with the local user, link your environment with a managed tunnel, and open that environment from another network. Existing deployments should follow the [cutover steps](../../docs/operations/02_connect-setup.md#fork-operated-connect).
 

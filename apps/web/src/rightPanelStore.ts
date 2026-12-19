@@ -164,7 +164,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -575,6 +575,10 @@ const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
   return rest;
 };
 
+export function isAgentsSurface(surface: RightPanelSurface) {
+  return surface.kind === "hub" || surface.kind === "subagents";
+}
+
 const deviceSurfaceId = (device: Pick<DeviceTabTarget, "hostId" | "deviceId">) =>
   `device:${encodeURIComponent(device.hostId)}:${encodeURIComponent(device.deviceId)}` as const;
 
@@ -582,14 +586,23 @@ const upsertSurface = (
   current: ThreadRightPanelState,
   surface: RightPanelSurface,
   activate = true,
-): ThreadRightPanelState => ({
-  ...current,
-  isOpen: true,
-  surfaces: current.surfaces.some((entry) => entry.id === surface.id)
-    ? current.surfaces
-    : [...current.surfaces, surface],
-  activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
-});
+): ThreadRightPanelState => {
+  // Keep the legacy destinations addressable, but switch sections in the same tab slot.
+  const existing = current.surfaces.find((entry) =>
+    isAgentsSurface(surface) ? isAgentsSurface(entry) : entry.id === surface.id,
+  );
+  const surfaces = !existing
+    ? [...current.surfaces, surface]
+    : existing.id === surface.id
+      ? current.surfaces
+      : current.surfaces.map((entry) => (entry === existing ? surface : entry));
+  return {
+    ...current,
+    isOpen: true,
+    surfaces,
+    activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
+  };
+};
 
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
@@ -986,6 +999,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 )
                   surfacesById.set(surface.id, surface);
               }
+              if (surfacesById.has("hub") && surfacesById.has("subagents")) {
+                surfacesById.delete(savedActiveSurfaceId === "subagents" ? "hub" : "subagents");
+              }
               const dedupedSurfaces = [...surfacesById.values()];
               const preferredPreviewId =
                 dedupedSurfaces.find(
@@ -1198,9 +1214,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               }));
             }
             const alreadyInSurfaces =
-              !activateExisting &&
-              current.isOpen &&
-              current.surfaces.some((entry) => entry.id === "subagents");
+              !activateExisting && current.isOpen && current.surfaces.some(isAgentsSurface);
             opened =
               (state.userActionRevisionByThreadKey[threadKey] ?? 0) ===
                 expectedUserActionRevision && !alreadyInSurfaces;

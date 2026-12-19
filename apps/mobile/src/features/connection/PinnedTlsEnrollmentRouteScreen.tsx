@@ -102,7 +102,7 @@ export function PinnedTlsEnrollmentRouteScreen({
           </Text>
         ) : environment === undefined ? (
           <Text className="px-2 text-sm leading-normal text-foreground-muted">
-            {gt`This environment is no longer listed by ${{ product: "T3 Connect" }}. Refresh your environments and try again.`}
+            {gt`This environment is no longer listed by ${{ product: "CCloud" }}. Refresh your environments and try again.`}
           </Text>
         ) : (
           <EnrollmentForm environment={environment} onEnrolled={() => navigation.goBack()} />

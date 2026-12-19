@@ -8,7 +8,7 @@ import { ConnectionBlockedError } from "./model.ts";
 function pinnedTlsRequired() {
   return new ConnectionBlockedError({
     reason: "configuration",
-    ...translatableDetail(msg("This environment requires its enrolled T3 Connect TLS address.")),
+    ...translatableDetail(msg("This environment requires its enrolled CCloud TLS address.")),
   });
 }
 

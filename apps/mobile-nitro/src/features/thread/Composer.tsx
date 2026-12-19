@@ -32,7 +32,6 @@ import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type ComposerContextId,
-  type ComposerContextRecord,
   type OrchestrationMessageContext,
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -118,9 +117,13 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  deferFailedDraft,
+  failedDraftsAtom,
+  type FailedDraft,
   freshSessionAtom,
   queuedEditDraftKey,
   readComposerDraft,
+  removeFailedDraft,
   restoreComposerDraft,
   sentOverSuggestionAtom,
   setComposerDraftText,
@@ -156,6 +159,7 @@ import {
 } from "../../ui/ComposerEditor.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -655,6 +659,8 @@ export const Composer = memo(function Composer(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
+  const failedDrafts = failedDraftsAtom(composerKey);
+  const [failedDraft] = useAtomValue(failedDrafts);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
   const draftKey =
@@ -769,9 +775,10 @@ export const Composer = memo(function Composer(props: {
     clearComposerDraft(draftKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
-  const restoreDraft = (text: string, records: ReadonlyArray<ComposerContextRecord>) => {
-    restoreComposerDraft(draftKey, text, records);
-    replaceDraft(readComposerDraft(draftKey).text);
+  const restoreDraft = (failed: FailedDraft) => {
+    restoreComposerDraft(composerKey, failed.text, failed.records);
+    draftLoaders.get(composerKey)?.replace(readComposerDraft(composerKey).text);
+    restoreDraftAttachments(composerKey, environmentId, failed.attachments);
   };
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
@@ -1109,6 +1116,7 @@ export const Composer = memo(function Composer(props: {
     if (feedbackOnly && !text.trim()) return;
     setError(null);
     const sending = attachments;
+    const draftAtSend = readComposerDraft(draftKey);
     const records = composerDraftContext(draftKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -1223,6 +1231,23 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     const release = takeDraftAttachments(draftKey, environmentId, sending);
+    let cleared: typeof draftAtSend | null = null;
+    const recover = () => {
+      const failed = { text: typed, records, attachments: sending };
+      if (
+        !deferFailedDraft(
+          composerKey,
+          cleared,
+          failed,
+          !isCurrentQueuedRunEdit(props.threadRef, null) ||
+            loadingPasteRef.current ||
+            draftImportsPending(composerKey) ||
+            readDraftAttachments(composerKey).length > 0,
+        )
+      ) {
+        restoreDraft(failed);
+      }
+    };
     const settle = (failure: string | null) => {
       release();
       if (failure === null) {
@@ -1230,8 +1255,7 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       setError(failure);
-      restoreDraft(text, records);
-      restoreDraftAttachments(draftKey, environmentId, sending);
+      recover();
     };
     const context: OrchestrationMessageContext | undefined =
       records.length > 0 ? { version: 1, records } : undefined;
@@ -1239,6 +1263,7 @@ export const Composer = memo(function Composer(props: {
       // The text stays until the receiver leaves this screen; the thread's composer reads the
       // stored draft, so only that clears. Held until it answers, so a running upload finishes.
       clearComposerDraft(draftKey);
+      cleared = readComposerDraft(draftKey);
       setHandingOff(true);
       const failure = await props.onSend(text, sending, context).catch((error: unknown) => {
         // A failed save may follow the chat's queueing, so the text is not restored as a draft.
@@ -1257,8 +1282,11 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
-    if (readComposerDraft(draftKey).text === typed) clearDraft();
-    editor.current?.blur();
+    if (readComposerDraft(draftKey) === draftAtSend && draftAtSend.text === typed) {
+      clearDraft();
+      cleared = readComposerDraft(draftKey);
+      editor.current?.blur();
+    }
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
@@ -1298,8 +1326,7 @@ export const Composer = memo(function Composer(props: {
       }
       if (!declined) {
         release();
-        restoreDraft(text, records);
-        restoreDraftAttachments(draftKey, environmentId, sending);
+        recover();
         return;
       }
     }
@@ -1709,6 +1736,38 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {failedDraft && queuedEdit === null ? (
+        <View
+          layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 8 }}
+          style={{ background: theme.cardAlt, cornerRadius: 16 }}
+        >
+          <Text fontSize={13} numberOfLines={2} color={theme.foreground} layout={{ flex: 1 }}>
+            {m(
+              msg`Not sent · ${{ message: failedDraft.text || failedDraft.attachments[0]?.name || "" }}`,
+            )}
+          </Text>
+          <Button
+            label={m(msg("Restore draft"))}
+            disabled={
+              !editable || dictating || importsPending || draft !== "" || attachments.length > 0
+            }
+            onPress={() => {
+              const queue = appAtomRegistry.get(failedDrafts);
+              if (
+                queue[0] !== failedDraft ||
+                !attachmentsCurrent() ||
+                !isCurrentQueuedRunEdit(props.threadRef, null) ||
+                readComposerDraft(composerKey).text !== "" ||
+                readDraftAttachments(composerKey).length > 0
+              )
+                return;
+              restoreDraft(failedDraft);
+              removeFailedDraft(composerKey, failedDraft);
+              setError(null);
+            }}
+          />
+        </View>
+      ) : null}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}

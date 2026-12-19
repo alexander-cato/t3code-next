@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { isGlobalOrchestratorThreadId } from "@t3tools/contracts";
 import type {
   EditorId,
   EnvironmentId,
@@ -16,6 +17,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -120,6 +122,8 @@ export interface RightPanelSurfaceContentProps {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly hasChatAgents: boolean;
+  readonly hasProjectAgents: boolean;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
@@ -344,7 +348,39 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
         >{gt`Project tasks are unavailable.`}</p>
       );
     case "hub":
-      return <OrchestratorPanel threadRef={threadRef} />;
+    case "subagents": {
+      const project = props.hasProjectAgents && (!props.hasChatAgents || surface.kind === "hub");
+      return (
+        <div key={scopedThreadKey(threadRef)} className="flex min-h-0 flex-1 flex-col">
+          {props.hasChatAgents && props.hasProjectAgents ? (
+            <div className="shrink-0 border-b border-border/60 p-2">
+              <ToggleGroup
+                aria-label={gt`Agents`}
+                className="w-full *:flex-1"
+                value={[surface.kind]}
+                onValueChange={([section]) => {
+                  if (section === "hub" || section === "subagents") {
+                    useRightPanelStore.getState().open(threadRef, section);
+                  }
+                }}
+              >
+                <Toggle value="subagents">{gt`This chat`}</Toggle>
+                <Toggle value="hub">
+                  {isGlobalOrchestratorThreadId(threadRef.threadId)
+                    ? gt`All projects`
+                    : gt`Project`}
+                </Toggle>
+              </ToggleGroup>
+            </div>
+          ) : null}
+          {project ? (
+            <OrchestratorPanel threadRef={threadRef} />
+          ) : (
+            <ThreadSubagentsPanel threadRef={threadRef} />
+          )}
+        </div>
+      );
+    }
     case "notes":
       return <ThreadNotesPanel threadRef={threadRef} />;
     case "design":
@@ -353,8 +389,6 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
           <DesignPanel threadRef={threadRef} />
         </Suspense>
       );
-    case "subagents":
-      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
