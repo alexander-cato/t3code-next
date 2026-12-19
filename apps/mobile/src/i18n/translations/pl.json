@@ -16199,5 +16199,7 @@
     "Przytrzymaj puste miejsce na ekranie głównym, stuknij Edytuj, a potem Dodaj widżet. Wyszukaj CCode i dodaj Custom Widget. Następnie przytrzymaj go, stuknij Edytuj widżet i wybierz „",
     ["title"],
     "”."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Nie wysłano · ", ["message"]],
+  "477eeb7b1217b18e": "Przywróć wersję roboczą"
 }

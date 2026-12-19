@@ -20,6 +20,7 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
+      writeCacheFile.mock.lastCall?.[1] ??
       JSON.stringify({
         version: 1,
         drafts: {
@@ -40,6 +41,8 @@ const {
   addComposerDraftRecord,
   clearComposerDraft,
   composerDraftContext,
+  deferFailedDraft,
+  failedDraftsAtom,
   flushComposerDrafts,
   readComposerDraft,
   restoreComposerDraft,
@@ -69,6 +72,57 @@ it("does not send a record whose chip sits inside a fenced code block", () => {
   expect(composerDraftContext("fenced", text)).toEqual([]);
 });
 
+it("keeps an earlier failure separate even after the newer draft is sent", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const key = "two-sends";
+  const record = threadContextRecord(ref, "First");
+  const first = {
+    text: formatComposerContextReference(record),
+    records: [record],
+    attachments: [
+      {
+        id: "one",
+        kind: "image",
+        path: "one.png",
+        name: "one.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+  } as const;
+  clearComposerDraft(key);
+  const cleared = readComposerDraft(key);
+  setComposerDraftText(key, "Second");
+  clearComposerDraft(key);
+  const latest = readComposerDraft(key);
+  expect(deferFailedDraft(key, cleared, first, false)).toBe(true);
+  expect(readComposerDraft(key)).toBe(latest);
+  expect(appAtomRegistry.get(failedDraftsAtom(key))).toEqual([first]);
+  expect(
+    deferFailedDraft(key, latest, { text: "Second", records: [], attachments: [] }, false),
+  ).toBe(false);
+
+  setComposerDraftText(key, "Still typing");
+  await flushComposerDrafts();
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("one.png");
+  vi.resetModules();
+  const reopened = await import("./composerDrafts.ts");
+  await reopened.waitForComposerDraftsLoaded();
+  expect(reopened.readComposerDraft(key).text).toBe("Still typing");
+  const [failed] = appAtomRegistry.get(reopened.failedDraftsAtom(key));
+  expect(failed).toEqual({ ...first, attachments: [] });
+  if (!failed) throw new Error("Missing failed draft");
+  reopened.clearComposerDraft(key);
+  reopened.restoreComposerDraft(key, failed.text, failed.records);
+  reopened.removeFailedDraft(key, failed);
+  await reopened.flushComposerDrafts();
+  expect(reopened.composerDraftContext(key, first.text)).toEqual([record]);
+  expect(JSON.parse(writeCacheFile.mock.lastCall?.[1] ?? "{}").failed?.[key]).toBeUndefined();
+});
+
 it("keeps the follow-up typed while a failed send was pending", () => {
   setComposerDraftText("pending", "Check the build");
   clearComposerDraft("pending");
@@ -95,7 +149,8 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
-it("drops a removed environment's unsent new chat, picks and files included", async () => {
+it("removes only the environment's own new chat and failed draft files", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
   const target = {
     environmentId: EnvironmentId.make("removed"),
     threadId: ThreadId.make("unsent"),
@@ -117,6 +172,30 @@ it("drops a removed environment's unsent new chat, picks and files included", as
     thumbnailPath: "composer-attachments/thumbnail.png",
   };
   setNewChatTarget(target, { attachments: [photo] });
+  const deferred = {
+    ...photo,
+    id: "deferred",
+    path: "composer-attachments/deferred.png",
+    thumbnailPath: "composer-attachments/deferred-thumb.png",
+  };
+  const shared = {
+    ...photo,
+    id: "shared",
+    path: "composer-attachments/shared.png",
+    thumbnailPath: "composer-attachments/shared-thumb.png",
+  };
+  deferFailedDraft(
+    "removed:thread",
+    null,
+    {
+      text: "Remove me",
+      records: [],
+      attachments: [deferred, shared, photo],
+    },
+    false,
+  );
+  const kept = { text: "Keep me", records: [], attachments: [shared] };
+  deferFailedDraft("other:thread", null, kept, false);
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
 
@@ -124,6 +203,15 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   await flushComposerDrafts();
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
+  expect(removeCacheFiles).toHaveBeenCalledWith(deferred.path);
+  expect(removeCacheFiles).toHaveBeenCalledWith(deferred.thumbnailPath);
+  expect(removeCacheFiles).toHaveBeenCalledTimes(4);
+  expect(removeCacheFiles).not.toHaveBeenCalledWith(shared.path);
+  expect(removeCacheFiles).not.toHaveBeenCalledWith(shared.thumbnailPath);
+  expect(appAtomRegistry.get(failedDraftsAtom("removed:thread"))).toEqual([]);
+  expect(appAtomRegistry.get(failedDraftsAtom("other:thread"))).toEqual([kept]);
+  expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("Remove me");
+  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Keep me");
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
   expect(writeCacheFile.mock.lastCall?.[1]).not.toContain("removed:unsent");
 });

@@ -23,7 +23,14 @@ import {
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
-import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import {
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  TextInput,
+  useKeyboardInset,
+  View,
+} from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -419,7 +426,7 @@ export function PendingUserInputCard(props: {
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
   const canRespond = request.responseCapability !== "not_resumable";
-  const disabled = !canRespond || responding;
+  const disabled = !props.canOperate || !canRespond || responding;
   const stop = props.onStop ? (
     <View
       layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
@@ -576,6 +583,7 @@ export function PendingUserInputCard(props: {
                 </GroupedSection>
                 {question.allowCustomAnswer !== false ? (
                   <TextInput
+                    isUserInteractionEnabled={!disabled}
                     multiline
                     defaultValue={draft?.customAnswer ?? ""}
                     placeholder={m(msg("Or type a custom answer"))}
@@ -622,7 +630,7 @@ export function PendingUserInputCard(props: {
             label={m(msg("Submit answers"))}
             fullWidth
             tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
+            disabled={disabled || answers === null}
             onPress={() => void submitUserInput(props.threadRef, request)}
           />
         </View>
@@ -633,7 +641,7 @@ export function PendingUserInputCard(props: {
           label={m(msg("Dismiss without answering"))}
           tone="text"
           fullWidth
-          disabled={responding}
+          disabled={!props.canOperate || responding}
           onPress={() => void dismissUserInput(props.threadRef, request)}
         />
       ) : null}
@@ -658,9 +666,10 @@ function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
   const { height } = useScreenSize();
   const insets = useSafeArea("top", "bottom");
+  const keyboard = useKeyboardInset();
   const maxHeight = Math.max(
     MIN_CARD_HEIGHT,
-    height - insets.top - insets.bottom - COMPOSER_RESERVE,
+    height - insets.top - insets.bottom - keyboard - COMPOSER_RESERVE,
   );
   return (
     <View

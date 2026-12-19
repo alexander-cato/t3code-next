@@ -22735,11 +22735,7 @@
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
   "0419a86dcbff1088": "beta popout ablösen schwebend eigenständig thread fenster",
   "1157f537c401b4c1": "Subagenten anzeigen",
-  "812a2837be6f89a7": "Dieser Thread hat noch keine Subagenten.",
-  "af78759c2937cec5": "In diesem Thread gibt es noch keine Subagenten.",
   "9a471246c0b75e69": "Subagenten",
-  "87c43dba480dd8e0": "Subagenten beobachten und öffnen, die für diesen Thread laufen.",
-  "37369a29116b293b": "Zurück zu Subagenten",
   "8d085c9ed0273724": "Gesamten Workflow stoppen",
   "e7f34f4a3a1ad8ad": "Subagent stoppen",
   "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
@@ -23105,8 +23101,6 @@
   "ed5ca609ba8a0303": "Skripte automatisch erstellen",
   "3cfcd1708e5e7721": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst CCode.",
   "cf76f15526131b60": "Browservorschauen sind nur in der CCode-Desktop-App verfügbar.",
-  "ffd6035fcab694c4": "Orchestrator",
-  "21e5e54f307fff0f": "Sieh die Chats des Projekts und die Dateien, die Agenten teilen.",
   "d5f1a5db0d83cf6d": "Notizen",
   "38064176c611ed29": "Notizen, angeheftete Nachrichten und [[Links]] zu anderen Threads behalten.",
   "eb61a3b5f74c6a29": [
@@ -24394,11 +24388,7 @@
   "14553b1ed5d29e15": [["count"], " offen"],
   "9f6c523d5c8281ea": "In Arbeit",
   "72267bb9f452bc76": "Weitere offene Chats",
-  "bcb216330e993827": "Erledigte Agenten",
   "da9c5812f6e05f0b": [["listed"], " von ", ["total"]],
-  "92d173d8315814db": "Noch keine erledigten Agenten.",
-  "b847eb8dfc1d8bf0": "Chats können nach Inaktivität oder beim Schließen oder Mergen eines Pull Requests automatisch als erledigt markiert werden. Wähle im Chat „Erledigt aufheben“, um ihn wieder in der Liste offener Chats anzuzeigen.",
-  "2b448d067cea2d63": "Ältere Chats findest du in der Seitenleiste unter „Erledigt“. Dort gelten die Seitenleistenfilter.",
   "9490c04b2acceb8e": "Versionshinweise werden geladen…",
   "77ca5ea58b63cccb": "Einige Versionshinweise zu diesem Update sind nicht verfügbar.",
   "1e38c29b9949110c": "Versionshinweise",
@@ -25546,5 +25536,11 @@
     ") ausführen."
   ],
   "6cc89f1a758d56fd": "Liest den Sitzungsverlauf und die Anmeldung, um bei Devin deine Limits abzufragen.",
-  "e03666db934f5f16": "Liest den Sitzungsverlauf und fragt die Copilot CLI nach deinen Limits."
+  "e03666db934f5f16": "Liest den Sitzungsverlauf und fragt die Copilot CLI nach deinen Limits.",
+  "256c13ce072cd267": "Dieser Chat",
+  "28911012ce383be6": "Zurück zu den Agenten",
+  "a33622b911f05719": "Umgebung verbinden",
+  "1d01b3a189807992": "Chats können nach Inaktivität oder beim Schließen oder Mergen eines Pull Requests automatisch enden. Du kannst sie im Gespräch wieder öffnen.",
+  "b3d058c8c35307cb": "Abgeschlossene Agenten",
+  "f3ec667e49c2795b": "Ältere Chats findest du in der Seitenleiste. Die dortigen Filter gelten auch für sie."
 }

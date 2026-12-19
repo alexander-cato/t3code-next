@@ -15095,5 +15095,7 @@
     "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez CCode et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
     ["title"],
     " »."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Non envoyé · ", ["message"]],
+  "477eeb7b1217b18e": "Restaurer le brouillon"
 }

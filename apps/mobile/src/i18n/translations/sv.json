@@ -14898,5 +14898,7 @@
     "Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter CCode och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”",
     ["title"],
     "”."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Inte skickat · ", ["message"]],
+  "477eeb7b1217b18e": "Återställ utkast"
 }

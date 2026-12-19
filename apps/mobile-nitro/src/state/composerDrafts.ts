@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
+import type { DraftAttachment } from "./composerAttachments.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
@@ -72,6 +73,14 @@ const isEmptyDraft = (draft: ComposerDraft | undefined) =>
 
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
+  failed: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Array(
+        Schema.Struct({ text: Schema.String, records: OrchestrationMessageContext.fields.records }),
+      ),
+    ),
+  ),
   drafts: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -87,8 +96,12 @@ const encodeDocument = Schema.encodeUnknownSync(Schema.fromJsonString(DraftsDocu
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ComposerDraft>>;
+  readonly failed: Readonly<Record<string, readonly FailedDraft[]>>;
   readonly ready: boolean;
-}>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
+}>({ drafts: {}, failed: {}, ready: false }).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:composer-drafts"),
+);
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 
@@ -114,7 +127,16 @@ function load() {
         }
       }
       // Edits made before the file was read win over what it holds.
-      const current = appAtomRegistry.get(state).drafts;
+      const { drafts: current, failed: pending } = appAtomRegistry.get(state);
+      const failed = { ...pending };
+      if (document?._tag === "Some") {
+        for (const [key, queue] of Object.entries(document.value.failed ?? {})) {
+          failed[key] = [
+            ...queue.map((draft) => ({ ...draft, attachments: [] })),
+            ...(pending[key] ?? []),
+          ];
+        }
+      }
       const drafts = { ...saved, ...current };
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
@@ -133,7 +155,7 @@ function load() {
         );
         if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
-      appAtomRegistry.set(state, { drafts, ready: true });
+      appAtomRegistry.set(state, { drafts, failed, ready: true });
     });
   return loading;
 }
@@ -143,8 +165,18 @@ function save() {
   writes = writes
     .then(load)
     .then(() => {
+      const current = appAtomRegistry.get(state);
+      // Like the editor, retain text and mentions across launches, never transient file paths.
+      const failed = Object.fromEntries(
+        Object.entries(current.failed).flatMap(([key, queue]) => {
+          const saved = queue
+            .filter((draft) => !isEmptyDraft(draft))
+            .map(({ text, records }) => ({ text, records }));
+          return saved.length ? [[key, saved] as const] : [];
+        }),
+      );
       const drafts = Object.fromEntries(
-        Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
+        Object.entries(current.drafts).flatMap(([key, draft]) =>
           isEmptyDraft(draft) && !draft.newChatPicks?.attachments.length
             ? []
             : [
@@ -162,7 +194,10 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+      return t3Platform().writeCacheFile(
+        DRAFTS_FILE,
+        encodeDocument({ version: 1, drafts, failed }),
+      );
     })
     // A failed write leaves the draft in memory; the next edit writes again.
     .catch(() => undefined);
@@ -259,9 +294,42 @@ export function composerDraftContext(
 }
 
 export function clearComposerDraft(key: string): void {
-  const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
+  // Each send needs a distinct snapshot even when a newer send has also emptied the editor.
   update(key, ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }));
+}
+
+export interface FailedDraft extends ComposerDraft {
+  readonly attachments: ReadonlyArray<DraftAttachment>;
+}
+
+const NO_FAILURES: readonly FailedDraft[] = [];
+export const failedDraftsAtom = Atom.family((key: string) =>
+  Atom.map(state, ({ failed }) => failed[key] ?? NO_FAILURES),
+);
+
+function setFailedDrafts(key: string, queue: readonly FailedDraft[]) {
+  const current = appAtomRegistry.get(state);
+  const failed = { ...current.failed };
+  if (queue.length) failed[key] = queue;
+  else delete failed[key];
+  appAtomRegistry.set(state, { ...current, failed });
+  scheduleSave();
+}
+
+export function removeFailedDraft(key: string, restored: FailedDraft) {
+  const queue = appAtomRegistry.get(failedDraftsAtom(key));
+  if (queue[0] === restored) setFailedDrafts(key, queue.slice(1));
+}
+
+export function deferFailedDraft(
+  key: string,
+  cleared: ComposerDraft | null,
+  failed: FailedDraft,
+  hasNewInput: boolean,
+): boolean {
+  if (readComposerDraft(key) === cleared && !hasNewInput) return false;
+  setFailedDrafts(key, [...appAtomRegistry.get(failedDraftsAtom(key)), failed]);
+  return true;
 }
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
@@ -275,14 +343,23 @@ export function moveComposerDraft(from: string, to: string): void {
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
   const current = appAtomRegistry.get(state);
+  const removed: DraftAttachment[] = [];
+  const retained: DraftAttachment[] = [];
+  const prefix = `${environmentId}:`;
   const drafts = { ...current.drafts };
   for (const [key, draft] of Object.entries(drafts)) {
-    if (!key.startsWith(`${environmentId}:`)) continue;
-    // A failed outbox read can leave cached files outside the live attachment map.
-    if (draft.newChatPicks) discardAttachmentFiles(draft.newChatPicks.attachments);
-    delete drafts[key];
+    const removing = key.startsWith(prefix);
+    if (draft.newChatPicks) (removing ? removed : retained).push(...draft.newChatPicks.attachments);
+    if (removing) delete drafts[key];
   }
-  appAtomRegistry.set(state, { ...current, drafts });
+  const failed = { ...current.failed };
+  for (const [key, queue] of Object.entries(failed)) {
+    const removing = key.startsWith(prefix);
+    for (const entry of queue) (removing ? removed : retained).push(...entry.attachments);
+    if (removing) delete failed[key];
+  }
+  discardAttachmentFiles(removed, retained);
+  appAtomRegistry.set(state, { ...current, drafts, failed });
   scheduleSave();
 });
 

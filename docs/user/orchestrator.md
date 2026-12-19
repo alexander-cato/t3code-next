@@ -29,6 +29,8 @@ Even when the orchestrator is idle, **Agents** above the message box shows work 
 
 The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation.
 
+On web and desktop, open **+ → Agents** beside the orchestrator. **This chat** shows work delegated by the current conversation. **Project** opens the Hub with project chats, queued work and shared files. When only one section is available it opens directly. In the picker, press **A** for this chat or **H** for the project. Choose **Side chat** to ask a separate question.
+
 ## Direct the work
 
 Tell the global orchestrator which projects need to work together. It hands each part to that project’s lead. For a change spanning an API and a client, for example, the client work can wait for the verified API change. Ask for a combined check before delivery.

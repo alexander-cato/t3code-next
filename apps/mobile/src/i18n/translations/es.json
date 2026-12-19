@@ -15056,5 +15056,7 @@
     "Mantén pulsado un espacio vacío de la pantalla de inicio, toca Editar y luego Añadir widget. Busca CCode y añade Custom Widget. Después mantenlo pulsado, toca Editar widget y elige «",
     ["title"],
     "»."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Sin enviar · ", ["message"]],
+  "477eeb7b1217b18e": "Restaurar borrador"
 }

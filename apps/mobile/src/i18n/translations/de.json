@@ -15086,5 +15086,7 @@
     "Halte eine freie Stelle auf deinem Home-Bildschirm gedrückt, tippe auf „Bearbeiten“ und dann auf „Widget hinzufügen“. Suche nach CCode und füge „Custom Widget“ hinzu. Halte es dann gedrückt, tippe auf „Widget bearbeiten“ und wähle „",
     ["title"],
     "“."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Nicht gesendet · ", ["message"]],
+  "477eeb7b1217b18e": "Entwurf wiederherstellen"
 }

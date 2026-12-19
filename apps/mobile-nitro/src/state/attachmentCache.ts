@@ -17,16 +17,20 @@ export const SavedDraftAttachment = Schema.Struct({
   source: Schema.optionalKey(PastedTextAttachmentSource),
 });
 
-/** Deletes the attachments' cached copies. */
-export function discardAttachmentFiles(attachments: ReadonlyArray<PickedAttachment>): void {
-  for (const attachment of attachments) {
+/** Delete each cached file once, unless a surviving draft still references it. */
+export function discardAttachmentFiles(
+  attachments: ReadonlyArray<PickedAttachment>,
+  retained: ReadonlyArray<PickedAttachment> = [],
+): void {
+  const paths = new Set(attachments.flatMap(({ path, thumbnailPath }) => [path, thumbnailPath]));
+  paths.delete("");
+  for (const { path, thumbnailPath } of retained) {
+    paths.delete(path);
+    paths.delete(thumbnailPath);
+  }
+  for (const path of paths) {
     void t3Platform()
-      .removeCacheFiles(attachment.path)
+      .removeCacheFiles(path)
       .catch(() => undefined);
-    if (attachment.thumbnailPath !== "") {
-      void t3Platform()
-        .removeCacheFiles(attachment.thumbnailPath)
-        .catch(() => undefined);
-    }
   }
 }
