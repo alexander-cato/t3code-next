@@ -11,7 +11,13 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
-import { buildKanbanColumns, KANBAN_DONE_LIMIT } from "./Kanban.logic";
+import {
+  buildKanbanColumns,
+  delegatedThreadKeys,
+  delegatedThreadState,
+  KANBAN_DONE_LIMIT,
+  withoutDelegatedThreads,
+} from "./Kanban.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
 const now = "2026-11-30T18:00:00.000Z";
@@ -91,5 +97,20 @@ describe("buildKanbanColumns", () => {
     const columns = buildKanbanColumns(settled, now);
     expect(columns.done).toHaveLength(KANBAN_DONE_LIMIT);
     expect(columns.doneCount).toBe(KANBAN_DONE_LIMIT + 5);
+  });
+
+  it("shows a chat a to-do was delegated to on the to-do's card, not as its own card", () => {
+    const delegated = shell("delegated", completed, { hasPendingApprovals: true });
+    const other = shell("other", completed);
+    const todos = [{ environmentId, threadId: ThreadId.make("delegated") }];
+
+    const columns = buildKanbanColumns(
+      withoutDelegatedThreads([delegated, other], delegatedThreadKeys(todos)),
+      now,
+    );
+    expect(columns.inProgress).toEqual([]);
+    expect(columns.review.map((thread) => thread.id)).toEqual(["other"]);
+    expect(delegatedThreadState(delegated, now)).toBe("waiting");
+    expect(delegatedThreadState(undefined, now)).toBe("unsent");
   });
 });

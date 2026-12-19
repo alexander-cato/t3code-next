@@ -99,6 +99,8 @@ import { DesignToolkit } from "./toolkits/design/tools.ts";
 import { SkillsToolkit } from "./toolkits/skills/tools.ts";
 import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import { TodosToolkit } from "./toolkits/todos/tools.ts";
+import * as TodosHandlers from "./toolkits/todos/handlers.ts";
 import * as DesignHandlers from "./toolkits/design/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
@@ -1732,6 +1734,8 @@ const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const layerTodosToolkit = servedToolkitRegistration(TodosToolkit, TodosHandlers.layer);
+
 const layerDesignToolkit = servedToolkitRegistration(DesignToolkit, DesignHandlers.layer);
 
 const layerSkillsToolkit = servedToolkitRegistration(SkillsToolkit, SkillsHandlers.layer).pipe(
@@ -1853,6 +1857,7 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
+  layerTodosToolkit,
   layerDesignToolkit,
   layerSkillsToolkit,
   layerHomeWidgetToolkit,

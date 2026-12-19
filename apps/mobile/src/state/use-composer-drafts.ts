@@ -15,6 +15,7 @@ import {
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
+  ThreadId as ThreadIdSchema,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
@@ -520,6 +521,8 @@ export interface ComposerDraftProject {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly createdAt: string;
+  /** The id the chat is created with, when something already links to it, such as a to-do. */
+  readonly threadId?: ThreadId;
 }
 
 export interface ComposerDraftContent {
@@ -572,6 +575,7 @@ const ComposerDraftProjectSchema = Schema.Struct({
   environmentId: EnvironmentIdSchema,
   projectId: ProjectIdSchema,
   createdAt: Schema.String,
+  threadId: Schema.optional(ThreadIdSchema),
 });
 
 // Recovery can exceed send limits; keep payloads reloadable and let send guards request trimming.
@@ -2124,15 +2128,13 @@ export function removeComposerDraftsForEnvironment(
   );
 }
 
-export function createNewTaskDraft(project: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-}): string {
+export function createNewTaskDraft(project: Omit<ComposerDraftProject, "createdAt">): string {
   const draftKey = newTaskDraftKey(newDraftId());
   const stamp: ComposerDraftProject = {
     environmentId: project.environmentId,
     projectId: project.projectId,
     createdAt: new Date().toISOString(),
+    ...(project.threadId === undefined ? {} : { threadId: project.threadId }),
   };
   updateComposerDrafts((current) => ({
     ...current,
@@ -2199,6 +2201,9 @@ export function retargetNewTaskDraft(
           environmentId: project.environmentId,
           projectId: project.projectId,
           createdAt: stamp?.createdAt ?? new Date().toISOString(),
+          ...(stamp?.threadId === undefined || stamp.environmentId !== project.environmentId
+            ? {}
+            : { threadId: stamp.threadId }),
         },
       },
     };
@@ -2216,6 +2221,14 @@ export async function retargetSavedNewTaskDraft(
     return false;
   retargetNewTaskDraft(draftKey, project);
   return true;
+}
+
+/** The unsent draft whose chat will be created as `threadId`. */
+export function findNewTaskDraftForThread(ref: ScopedThreadRef) {
+  return Object.entries(appAtomRegistry.get(composerDraftsAtom)).find(
+    ([, { project }]) =>
+      project?.environmentId === ref.environmentId && project.threadId === ref.threadId,
+  );
 }
 
 export function findNewTaskDraftKeys(

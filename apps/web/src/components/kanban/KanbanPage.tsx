@@ -7,9 +7,13 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useNavigate } from "@tanstack/react-router";
+import { groupTodosByStatus, TODO_STATUS_LABELS } from "@t3tools/client-runtime/state/todos";
+import { localDayOf } from "@t3tools/client-runtime/daily-recap";
+import { TODOS_DONE_LISTED, type TodoStatus } from "@t3tools/contracts";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import type { ReactNode } from "react";
+import { PlusIcon } from "lucide-react";
+import { type DragEvent, type ReactNode, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -18,6 +22,8 @@ import { useThreadActions } from "~/hooks/useThreadActions";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { todosEnvironment, useEnvironmentTodos, useTodoEnvironmentIds } from "~/state/todos";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
 import {
@@ -28,8 +34,10 @@ import {
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { TodoDialog, type TodoDialogTarget } from "../todos/TodoDialog";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { buildKanbanColumns } from "./Kanban.logic";
+import { buildKanbanColumns, delegatedThreadKeys, withoutDelegatedThreads } from "./Kanban.logic";
+import { TODO_DRAG_TYPE, TodoCard } from "./TodoCard";
 
 type ProjectLookup = (environmentId: string, projectId: string) => EnvironmentProject | null;
 
@@ -45,14 +53,85 @@ function threadActivityAt(thread: EnvironmentThreadShell): string {
   return thread.latestRun?.completedAt ?? thread.latestRun?.requestedAt ?? thread.updatedAt;
 }
 
-/** Threads as a board: unsent drafts, work in progress, finished work to review, and settled work. */
+export interface KanbanSearch {
+  /** Opens the editor for a new to-do, as the command palette does. */
+  readonly new?: "todo";
+}
+
+/**
+ * The board: to-dos the user keeps in columns they choose, beside threads placed by their state.
+ * Unsent drafts sit in the backlog; a to-do's chat shows on its card, not as a card of its own.
+ */
 export function KanbanPage() {
   const gt = useGT();
   const now = `${useNowMinute()}:00.000Z`;
+  const today = localDayOf(now);
   const threads = useVisibleThreadShells();
-  const columns = buildKanbanColumns(threads, now);
-  const drafts = useBoardDrafts();
+  const [doneLimit, setDoneLimit] = useState(TODOS_DONE_LISTED);
+  const { todos, doneTotal, hasOlderDone } = useEnvironmentTodos(doneLimit);
+  const todoColumns = groupTodosByStatus(todos);
+  const delegated = delegatedThreadKeys(todos);
+  const columns = buildKanbanColumns(withoutDelegatedThreads(threads, delegated), now);
+  const drafts = useBoardDrafts().filter(
+    (draft) => !delegated.has(`${draft.environmentId}:${draft.threadId}`),
+  );
   const projectOf = useProjectLookup();
+  const m = useMessages();
+  const todosAvailable = useTodoEnvironmentIds().length > 0;
+  const search = useSearch({ from: "/_chat/kanban" });
+  const navigate = useNavigate();
+  const [dialog, setDialog] = useState<TodoDialogTarget | null>(null);
+  const shownDialog: TodoDialogTarget | null =
+    dialog ??
+    (search.new === "todo" && todosAvailable ? { kind: "create", status: "backlog" } : null);
+  const closeDialog = () => {
+    setDialog(null);
+    if (search.new !== undefined) void navigate({ to: "/kanban", search: {}, replace: true });
+  };
+  const moveTodo = useAtomCommand(todosEnvironment.update, "to-do move");
+  const threadOf = (environmentId: string, threadId: string | null) =>
+    threadId === null
+      ? undefined
+      : threads.find((thread) => thread.environmentId === environmentId && thread.id === threadId);
+
+  const dropTarget = (status: TodoStatus) =>
+    todosAvailable
+      ? {
+          onDragOver: (event: DragEvent) => {
+            if (!event.dataTransfer.types.includes(TODO_DRAG_TYPE)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          },
+          onDrop: (event: DragEvent) => {
+            const [environmentId, id] = event.dataTransfer.getData(TODO_DRAG_TYPE).split("\n");
+            const todo = todos.find(
+              (candidate) => candidate.environmentId === environmentId && candidate.id === id,
+            );
+            if (todo === undefined || todo.status === status) return;
+            event.preventDefault();
+            void moveTodo({
+              environmentId: todo.environmentId,
+              input: { id: todo.id, status },
+            });
+          },
+        }
+      : {};
+
+  const todoCards = (status: TodoStatus) =>
+    todoColumns[status].map((todo) => (
+      <TodoCard
+        key={`${todo.environmentId}:${todo.id}`}
+        todo={todo}
+        project={todo.projectId === null ? null : projectOf(todo.environmentId, todo.projectId)}
+        thread={threadOf(todo.environmentId, todo.threadId)}
+        today={today}
+        now={now}
+        className={CARD_CLASS_NAME}
+        onEdit={() => setDialog({ kind: "edit", todo })}
+      />
+    ));
+  const addTodo = (status: TodoStatus) =>
+    todosAvailable ? () => setDialog({ kind: "create", status }) : undefined;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -61,9 +140,25 @@ export function KanbanPage() {
           <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
             <T>Kanban</T>
           </h1>
+          {todosAvailable ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setDialog({ kind: "create", status: "backlog" })}
+            >
+              <PlusIcon aria-hidden />
+              <T>New to-do</T>
+            </Button>
+          ) : null}
         </WorkspacePageHeader>
         <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
-          <KanbanColumn title={gt({ context: "kanban column" })`Drafts`} count={drafts.length}>
+          <KanbanColumn
+            title={m(TODO_STATUS_LABELS.backlog)}
+            count={todoColumns.backlog.length + drafts.length}
+            onAdd={addTodo("backlog")}
+            {...dropTarget("backlog")}
+          >
+            {todoCards("backlog")}
             {drafts.map((draft) => (
               <DraftCard
                 key={draft.draftId}
@@ -73,9 +168,12 @@ export function KanbanPage() {
             ))}
           </KanbanColumn>
           <KanbanColumn
-            title={gt({ context: "kanban column" })`In progress`}
-            count={columns.inProgress.length}
+            title={m(TODO_STATUS_LABELS.in_progress)}
+            count={todoColumns.in_progress.length + columns.inProgress.length}
+            onAdd={addTodo("in_progress")}
+            {...dropTarget("in_progress")}
           >
+            {todoCards("in_progress")}
             {columns.inProgress.map(({ thread, awaitingUser }) => (
               <ThreadCard
                 key={`${thread.environmentId}:${thread.id}`}
@@ -90,9 +188,12 @@ export function KanbanPage() {
             ))}
           </KanbanColumn>
           <KanbanColumn
-            title={gt({ context: "kanban column" })`Needs review`}
-            count={columns.review.length}
+            title={m(TODO_STATUS_LABELS.review)}
+            count={todoColumns.review.length + columns.review.length}
+            onAdd={addTodo("review")}
+            {...dropTarget("review")}
           >
+            {todoCards("review")}
             {columns.review.map((thread) => (
               <ThreadCard
                 key={`${thread.environmentId}:${thread.id}`}
@@ -105,7 +206,25 @@ export function KanbanPage() {
               />
             ))}
           </KanbanColumn>
-          <KanbanColumn title={gt({ context: "kanban column" })`Done`} count={columns.doneCount}>
+          <KanbanColumn
+            title={m(TODO_STATUS_LABELS.done)}
+            count={doneTotal + columns.doneCount}
+            onAdd={addTodo("done")}
+            {...dropTarget("done")}
+          >
+            {todoCards("done")}
+            {hasOlderDone ? (
+              <li className="list-none">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="w-full"
+                  onClick={() => setDoneLimit((limit) => limit + TODOS_DONE_LISTED)}
+                >
+                  <T>Show older to-dos</T>
+                </Button>
+              </li>
+            ) : null}
             {columns.done.map((thread) => (
               <ThreadCard
                 key={`${thread.environmentId}:${thread.id}`}
@@ -117,16 +236,40 @@ export function KanbanPage() {
           </KanbanColumn>
         </div>
       </div>
+      {shownDialog !== null ? <TodoDialog target={shownDialog} onClose={closeDialog} /> : null}
     </SidebarInset>
   );
 }
 
-function KanbanColumn(props: { title: string; count: number; children: ReactNode }) {
+function KanbanColumn(props: {
+  title: string;
+  count: number;
+  children: ReactNode;
+  onAdd?: (() => void) | undefined;
+  onDragOver?: (event: DragEvent) => void;
+  onDrop?: (event: DragEvent) => void;
+}) {
+  const gt = useGT();
   return (
-    <section className="flex w-72 min-w-64 shrink-0 flex-col rounded-xl bg-muted/70">
+    <section
+      className="flex w-72 min-w-64 shrink-0 flex-col rounded-xl bg-muted/70"
+      onDragOver={props.onDragOver}
+      onDrop={props.onDrop}
+    >
       <h2 className="flex items-center gap-2 px-3 pt-3 pb-2 text-xs font-medium text-muted-foreground">
         {props.title}
-        <span className="font-normal tabular-nums">{props.count}</span>
+        <span className="flex-1 font-normal tabular-nums">{props.count}</span>
+        {props.onAdd ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            className="-my-1"
+            aria-label={gt`Add a to-do to ${{ column: props.title }}`}
+            onClick={props.onAdd}
+          >
+            <PlusIcon aria-hidden />
+          </Button>
+        ) : null}
       </h2>
       {props.count === 0 ? (
         <p className="px-3 pb-3 text-xs text-muted-foreground/70">
@@ -237,6 +380,7 @@ function ThreadCard(props: {
 
 interface BoardDraft {
   readonly draftId: DraftId;
+  readonly threadId: string;
   readonly environmentId: string;
   readonly projectId: string;
   readonly preview: string;
@@ -260,6 +404,7 @@ function useBoardDrafts(): readonly BoardDraft[] {
     return [
       {
         draftId,
+        threadId: session.threadId,
         environmentId: session.environmentId,
         projectId: session.projectId,
         preview: composer ? draftPromptPreview(composer, resolve) : "",

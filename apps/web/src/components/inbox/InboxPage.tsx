@@ -2,6 +2,11 @@ import { buildDailyRecap, localDayOf } from "@t3tools/client-runtime/daily-recap
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { orchestratorInbox } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentTodo,
+  formatTodoDay,
+  todoDueState,
+} from "@t3tools/client-runtime/state/todos";
 import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
 import {
   AuthSourceControlWriteScope,
@@ -12,21 +17,24 @@ import {
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, GlobeIcon, Trash2Icon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, GlobeIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useOpenOrchestrator } from "~/hooks/useOpenOrchestrator";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentsWithScope } from "~/state/session";
 import { useGlobalOrchestrators } from "~/state/orchestrators";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadNotesEnvironment } from "~/state/threadNotes";
+import { todosEnvironment, useEnvironmentTodos } from "~/state/todos";
 import { useAtomCommand } from "~/state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTime } from "../RelativeTime";
+import { TodoDialog } from "../todos/TodoDialog";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -137,13 +145,91 @@ function InboxWork() {
   const { environments } = useEnvironments();
   const writers = useEnvironmentsWithScope(environments, AuthSourceControlWriteScope);
   const requests = orchestratorInbox(useQuietThreadShells(), now, writers);
-  if (requests.length === 0)
+  const today = localDayOf(now);
+  const due = useEnvironmentTodos().todos.filter((todo) => todoDueState(todo, today) !== null);
+  if (requests.length === 0 && due.length === 0)
     return (
       <p className="py-12 text-center text-sm text-muted-foreground">
         {gt`Nothing needs you right now.`}
       </p>
     );
-  return <InboxSection title={gt`Waiting on you`} threads={requests} />;
+  return (
+    <>
+      <InboxSection title={gt`Waiting on you`} threads={requests} />
+      <InboxDueTodos todos={due} today={today} />
+    </>
+  );
+}
+
+/** Unfinished to-dos due today or earlier, from every connected environment. */
+function InboxDueTodos(props: {
+  readonly todos: ReadonlyArray<EnvironmentTodo>;
+  readonly today: string;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const projectName = useProjectName();
+  const complete = useAtomCommand(todosEnvironment.update, "to-do complete");
+  const [editing, setEditing] = useState<EnvironmentTodo | null>(null);
+  if (props.todos.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-1">
+      <h2 className="text-xs font-medium text-muted-foreground">
+        {gt`Your to-dos due`} · {props.todos.length}
+      </h2>
+      <ul className="flex flex-col">
+        {props.todos.map((todo) => (
+          <li
+            key={`${todo.environmentId}:${todo.id}`}
+            className="flex items-center gap-1 rounded-md hover:bg-accent"
+          >
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="ms-1"
+              aria-label={gt`Mark ${{ title: todo.title }} done`}
+              onClick={() =>
+                void complete({
+                  environmentId: todo.environmentId,
+                  input: { id: todo.id, status: "done" },
+                })
+              }
+            >
+              <CheckIcon aria-hidden="true" />
+            </Button>
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pe-2 text-left"
+              onClick={() => setEditing(todo)}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm">{todo.title}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {todo.projectId === null
+                    ? gt`No project`
+                    : projectName({ environmentId: todo.environmentId, projectId: todo.projectId })}
+                </span>
+              </span>
+              <span
+                className={
+                  todo.dueDate === props.today
+                    ? "shrink-0 text-xs text-warning-foreground"
+                    : "shrink-0 text-xs text-destructive-foreground tabular-nums"
+                }
+              >
+                {todo.dueDate === props.today
+                  ? gt`Due today`
+                  : gt`Overdue · ${{ day: formatTodoDay(todo.dueDate ?? props.today, locale, props.today) }}`}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {editing !== null ? (
+        <TodoDialog target={{ kind: "edit", todo: editing }} onClose={() => setEditing(null)} />
+      ) : null}
+    </section>
+  );
 }
 
 function threadActivityAt(thread: EnvironmentThreadShell): string {

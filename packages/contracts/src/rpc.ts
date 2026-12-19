@@ -562,6 +562,16 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  TodoCreateInput,
+  TodoDeleteInput,
+  TodoDeleteResult,
+  TodoList,
+  TodosError,
+  TodosSubscribeInput,
+  TodoUpdateInput,
+  Todo,
+} from "./todos.ts";
+import {
   DailyRecap,
   DailyRecapDeleteInput,
   DailyRecapDeleteResult,
@@ -865,6 +875,10 @@ export const WS_METHODS = {
   dailyRecapsSubscribe: "dailyRecaps.subscribe",
   dailyRecapsSave: "dailyRecaps.save",
   dailyRecapsDelete: "dailyRecaps.delete",
+  todosSubscribe: "todos.subscribe",
+  todosCreate: "todos.create",
+  todosUpdate: "todos.update",
+  todosDelete: "todos.delete",
   designsSubscribeLibrary: "designs.subscribeLibrary",
   designsSubscribe: "designs.subscribe",
   designsCreate: "designs.create",
@@ -3123,6 +3137,29 @@ const WsDesignsDeleteRpc = Rpc.make(WS_METHODS.designsDelete, {
   error: DesignRpcError,
 });
 
+const TodosRpcError = Schema.Union([TodosError, EnvironmentAuthorizationError]);
+const WsTodosSubscribeRpc = Rpc.make(WS_METHODS.todosSubscribe, {
+  payload: TodosSubscribeInput,
+  success: TodoList,
+  error: TodosRpcError,
+  stream: true,
+});
+const WsTodosCreateRpc = Rpc.make(WS_METHODS.todosCreate, {
+  payload: TodoCreateInput,
+  success: Todo,
+  error: TodosRpcError,
+});
+const WsTodosUpdateRpc = Rpc.make(WS_METHODS.todosUpdate, {
+  payload: TodoUpdateInput,
+  success: Todo,
+  error: TodosRpcError,
+});
+const WsTodosDeleteRpc = Rpc.make(WS_METHODS.todosDelete, {
+  payload: TodoDeleteInput,
+  success: TodoDeleteResult,
+  error: TodosRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3370,6 +3407,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsDailyRecapsSubscribeRpc,
   WsDailyRecapsSaveRpc,
   WsDailyRecapsDeleteRpc,
+  WsTodosSubscribeRpc,
+  WsTodosCreateRpc,
+  WsTodosUpdateRpc,
+  WsTodosDeleteRpc,
   WsDesignsSubscribeLibraryRpc,
   WsDesignsSubscribeRpc,
   WsDesignsCreateRpc,

@@ -178,6 +178,7 @@ import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as Todos from "./todos/Todos.ts";
 import * as Designs from "./design/Designs.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import {
@@ -3405,6 +3406,7 @@ const layerWsRpc = (
         const secretRequests = yield* SecretRequests.SecretRequests;
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const threadNotes = yield* ThreadNotes.ThreadNotes;
+        const todos = yield* Todos.Todos;
         const designs = yield* Designs.Designs;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
@@ -4028,6 +4030,16 @@ const layerWsRpc = (
           [WS_METHODS.dailyRecapsSubscribe]: (_input) => threadNotes.subscribeRecaps(),
           [WS_METHODS.dailyRecapsSave]: (input) => threadNotes.saveRecap(input),
           [WS_METHODS.dailyRecapsDelete]: (input) => threadNotes.deleteRecap(input),
+          [WS_METHODS.todosSubscribe]: (input) => todos.subscribe(input),
+          [WS_METHODS.todosCreate]: (input) => todos.create(input),
+          [WS_METHODS.todosUpdate]: (input) =>
+            Effect.annotateCurrentSpan({ "todo.id": input.id }).pipe(
+              Effect.andThen(todos.update(input)),
+            ),
+          [WS_METHODS.todosDelete]: (input) =>
+            Effect.annotateCurrentSpan({ "todo.id": input.id }).pipe(
+              Effect.andThen(todos.remove(input)),
+            ),
           [WS_METHODS.designsSubscribeLibrary]: ({ projectId }) =>
             designs.subscribeLibrary(projectId),
           [WS_METHODS.designsSubscribe]: ({ designId }) => designs.subscribe(designId),

@@ -185,6 +185,20 @@ Each thread has a note and a list of pinned messages, kept on the machine that r
 
 Open **Recaps** and click **Save today's recap** to keep a summary of the day's threads on each machine. Saving again the same day updates that day's recap.
 
+## To-dos and the Kanban board
+
+To-dos are your own list of things to get to. They are separate from the work agents are doing: a to-do runs nothing until you start a chat from it, and agents' own steps never appear as to-dos.
+
+On web and desktop, to-dos are the cards with a checkbox on **Kanban**, next to your chats. Add one with **New to-do**: a title, and optionally notes, a project, a priority, and a due day. On mobile, open **Settings > Your to-dos**.
+
+Choose **Start chat** from a to-do's menu to open a draft in its project holding the to-do's text. Send the draft to start the agent. The to-do stays linked to that chat, so choosing **Open chat** later returns to it.
+
+Tick the checkbox to finish a to-do, and clear it to reopen. Drag a card to another column, or use its menu, to move it. Delete a to-do from its menu on mobile, or from its editor on web and desktop. The 50 most recently finished to-dos are listed first; choose **Show older to-dos** for the rest.
+
+On web and desktop, to-dos due today or earlier also appear in **Inbox**.
+
+To-dos are kept on each server you connect to. You can also ask an agent to add, update, or tidy them for you.
+
 ## Export a thread
 
 Send `/export` in the composer, or choose **Export thread as ZIP** from the command palette (on mobile, **Export as ZIP** from a thread's menu). The ZIP holds `thread.md` to read and `thread.json` with the full timeline, notes and pins. Very long threads may be too large to export.

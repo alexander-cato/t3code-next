@@ -37,6 +37,7 @@ import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
+import { TodoScreen, TodosScreen } from "./TodosScreen.tsx";
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
@@ -81,6 +82,8 @@ const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
 const StandardProvidersScreen = standardSettings(ProvidersScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
+const StandardTodosScreen = standardSettings(TodosScreen);
+const StandardTodoScreen = standardSettings(TodoScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
@@ -218,6 +221,19 @@ export function SettingsTab() {
         name="IssueTracker"
         component={StandardIssueTrackerScreen}
         options={{ title: m(msg("Issue tracker")) }}
+      />
+      <SettingsStack.Screen
+        name="Todos"
+        component={StandardTodosScreen}
+        getId={() => "Todos"}
+        options={{ title: m(msg("Your to-dos")) }}
+      />
+      <SettingsStack.Screen
+        name="Todo"
+        component={StandardTodoScreen}
+        options={({ route }) => ({
+          title: route.params.todo === null ? m(msg("New to-do")) : m(msg("Edit to-do")),
+        })}
       />
       <SettingsStack.Screen
         name="ScheduledTasks"

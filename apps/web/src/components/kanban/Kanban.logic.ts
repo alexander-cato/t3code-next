@@ -1,7 +1,11 @@
-import { partitionInbox } from "@t3tools/client-runtime/state/inbox-buckets";
+import {
+  type InboxBucket,
+  inboxBucket,
+  partitionInbox,
+} from "@t3tools/client-runtime/state/inbox-buckets";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage } from "@t3tools/contracts";
+import { isListedThreadLineage, type Todo } from "@t3tools/contracts";
 
 export interface KanbanThreadColumns<T> {
   /** Threads waiting on the user first, then running ones. */
@@ -38,4 +42,35 @@ export function buildKanbanColumns<T extends EnvironmentThreadShell>(
     done: settled.slice(0, KANBAN_DONE_LIMIT),
     doneCount: settled.length,
   };
+}
+
+/** `environmentId:threadId` of every chat, sent or still a draft, a to-do was delegated to. */
+export function delegatedThreadKeys(
+  todos: ReadonlyArray<Pick<Todo, "threadId"> & { readonly environmentId: string }>,
+): ReadonlySet<string> {
+  return new Set(
+    todos.flatMap((todo) =>
+      todo.threadId === null ? [] : [`${todo.environmentId}:${todo.threadId}`],
+    ),
+  );
+}
+
+/** Chats a to-do was delegated to show on that to-do's card, not as cards of their own. */
+export function withoutDelegatedThreads<T extends EnvironmentThreadShell>(
+  threads: ReadonlyArray<T>,
+  delegated: ReadonlySet<string>,
+): ReadonlyArray<T> {
+  return delegated.size === 0
+    ? threads
+    : threads.filter((thread) => !delegated.has(`${thread.environmentId}:${thread.id}`));
+}
+
+/** What the chat a to-do was delegated to is doing, for its card. */
+export function delegatedThreadState(
+  thread: EnvironmentThreadShell | undefined,
+  now: string,
+): InboxBucket | "settled" | "idle" | "unsent" {
+  if (thread === undefined) return "unsent";
+  if (thread.settledOverride === "settled") return "settled";
+  return inboxBucket(thread, now) ?? "idle";
 }

@@ -76,6 +76,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.threadNotesSubscribe
   | typeof WS_METHODS.dailyRecapsSubscribe
+  | typeof WS_METHODS.todosSubscribe
   | typeof WS_METHODS.designsSubscribeLibrary
   | typeof WS_METHODS.designsSubscribe
   | typeof WS_METHODS.homeWidgetsSubscribe

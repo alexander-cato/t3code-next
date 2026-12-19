@@ -115,6 +115,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
+  todos: "checkmark.square",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   orchestrators: "person.2",
@@ -444,6 +445,13 @@ function OpenCommandPaletteContent() {
         title: m(msg("Manage environments")),
         searchTerms: ["connections", "server", "remote"],
         run: () => openAppLink({ kind: "settings", screen: { name: "Environments" } }),
+      },
+      {
+        key: "todos",
+        kind: "action",
+        title: m(msg("Your to-dos")),
+        searchTerms: ["todo", "backlog", "kanban", "reminders"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Todos" } }),
       },
       {
         key: "scheduledTasks",

@@ -107,6 +107,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "providers";
     case "ServerSettings":
       return typeof detail.params.page === "string" ? detail.params.page : null;
+    case "Todos":
+    case "Todo":
+      return "todos";
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
@@ -361,6 +364,18 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),
+        },
+        {
+          id: "todos",
+          icon: "checkmark.square",
+          title: m(msg("Your to-dos")),
+          terms: [
+            msg({ context: "settings search keyword" })`backlog`,
+            msg({ context: "settings search keyword" })`reminders`,
+            msg({ context: "settings search keyword" })`due`,
+            "kanban",
+          ],
+          open: openPage("Todos"),
         },
       ],
     },
