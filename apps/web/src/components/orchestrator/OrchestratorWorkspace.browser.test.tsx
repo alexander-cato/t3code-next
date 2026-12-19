@@ -63,6 +63,7 @@ import { goalNowItem } from "../chat/ThreadActivityBanners";
 import { OrchestratorComposerActivity } from "./OrchestratorComposerActivity";
 import { OrchestratorContext } from "./OrchestratorContext";
 import { OrchestratorPanel } from "./OrchestratorPanel";
+import ProjectTasksPanel from "./ProjectTasksPanel";
 import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
 import { NextActions } from "./NextActions";
 import { OrchestratorStanding } from "./OrchestratorStanding";
@@ -154,6 +155,7 @@ const contextFiles: ReadonlyArray<OrchestratorContextFile> = [
 
 interface WorkspaceOptions {
   readonly list?: OrchestratorList;
+  readonly taskPage?: RpcAnswer<typeof WS_METHODS.orchestratorsProjectTasks>;
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   /** The threads whose detail the server has, such as open questions and plans. */
   readonly details?: ReadonlyArray<OrchestrationV2ThreadProjection>;
@@ -165,6 +167,7 @@ interface WorkspaceOptions {
 async function connectWorkspace({
   list: initialList = { orchestrators: [makeOwner()] },
   threads = projectThreads,
+  taskPage,
   details = [],
   history: historyItems = [],
   scopes,
@@ -203,6 +206,7 @@ async function connectWorkspace({
     answers: {
       [WS_METHODS.orchestratorsSubscribe]: () => list.changes,
       [WS_METHODS.orchestratorsHistory]: history,
+      ...(taskPage ? { [WS_METHODS.orchestratorsProjectTasks]: taskPage } : {}),
       [WS_METHODS.orchestratorsContext]: context,
       [WS_METHODS.orchestratorsReadFile]: readFile,
       [WS_METHODS.orchestratorsWriteFile]: writeFile,
@@ -353,6 +357,77 @@ const rejected = () =>
   });
 
 describe("OrchestratorWorkspace", () => {
+  it("updates dependencies while the server page stays fixed and the root shell is absent", async () => {
+    const owner = makeOwner("orchestrator");
+    const rootId = ThreadId.make("delayed");
+    const task = {
+      outcome: "verified",
+      nextAction: "Verify",
+      attempts: 0,
+      evidence: [],
+      updatedAt: owner.createdAt,
+    } as const;
+    const arrange = (...dependsOn: ThreadId[]): OrchestratorList => ({
+      global: null,
+      orchestrators: [
+        {
+          ...owner,
+          agents: [
+            ...owner.agents.map((agent) => ({ ...agent, task })),
+            {
+              ...owner.agents[0]!,
+              threadId: rootId,
+              title: "Delayed",
+              task: { ...task, dependsOn },
+            },
+          ],
+        },
+      ],
+    });
+    const taskPage = Effect.succeed({
+      items: [
+        {
+          projectId,
+          threadId: rootId,
+          ownerThreadId: owner.threadId,
+          title: "Delayed",
+          state: "waiting" as const,
+          updatedAt: owner.createdAt,
+          task,
+        },
+      ],
+      nextCursor: null,
+    });
+    await using workspace = await connectWorkspace({ list: arrange(), taskPage: () => taskPage });
+    await using screen = await render(
+      inApp(
+        <ProjectTasksPanel
+          projectRef={workspace.projectRef}
+          threadRef={workspace.orchestratorRef}
+        />,
+      ),
+    );
+    const heading = screen.getByRole("list", { name: "Waiting on" });
+    const first = heading.getByRole("link", { name: idleAgent.title });
+    const second = heading.getByRole("link", { name: waitingAgent.title });
+    await expect.element(screen.getByText("Delayed", { exact: true })).toBeVisible();
+    await expect.element(heading).not.toBeInTheDocument();
+    await workspace.publishList(arrange(idleAgent.id, waitingAgent.id));
+    await expect.element(first).toBeVisible();
+    await expect.element(second).toBeVisible();
+    workspace.publishThreads([host, waitingAgent, otherProjectChat]);
+    await expect.element(first).not.toBeInTheDocument();
+    await expect.element(heading.getByText("Unavailable prerequisite")).toBeVisible();
+    await expect.element(second).toBeVisible();
+    workspace.publishThreads(projectThreads);
+    await expect.element(first).toBeVisible();
+    await workspace.publishList(arrange(waitingAgent.id));
+    await expect.element(first).not.toBeInTheDocument();
+    await expect.element(second).toBeVisible();
+    await workspace.publishList(arrange());
+    await expect.element(heading).not.toBeInTheDocument();
+  });
+
   it.each([false, true])(
     "reveals a plan in its desktop window (via panel: %s)",
     async (viaPanel) => {
@@ -465,6 +540,57 @@ describe("OrchestratorWorkspace", () => {
       }
     },
   );
+
+  it("keeps a decision at the composer and a separate approval in project Work", async () => {
+    const owner = makeOwner();
+    const question = hostAsking(1);
+    const taskPage = Effect.succeed({
+      items: [
+        {
+          projectId,
+          threadId: host.id,
+          ownerThreadId: host.id,
+          title: host.title,
+          state: "needs-you" as const,
+          reason: "question" as const,
+          updatedAt: owner.createdAt,
+        },
+      ],
+      nextCursor: null,
+    });
+    await using workspace = await connectWorkspace({
+      list: { global: null, orchestrators: [{ ...owner, agents: [] }] },
+      threads: [question],
+      details: [askingDecisions(["Release now?"])],
+      taskPage: () => taskPage,
+    });
+    const { orchestratorRef, projectRef } = workspace;
+    await using screen = await render(
+      inApp(
+        <>
+          <NextActions threadRef={orchestratorRef} />
+          <ProjectTasksPanel projectRef={projectRef} threadRef={orchestratorRef} />
+        </>,
+      ),
+    );
+    const questionHeading = screen.getByRole("heading", { name: "Release now?" });
+    await expect.element(questionHeading).toBeVisible();
+    await expect.element(screen.getByText("No tasks yet.")).toBeVisible();
+    workspace.publishDetail(askingDecisions(["Release now?"], true));
+    workspace.publishThreads([
+      {
+        ...question,
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("release-approval"),
+          kind: "command",
+          createdAt: ASKED_AT,
+        },
+      },
+    ]);
+    await expect.element(screen.getByText("No tasks yet.")).not.toBeInTheDocument();
+    await expect.element(screen.getByText(host.title, { exact: true })).toBeVisible();
+    await expect.element(questionHeading).toBeVisible();
+  });
 
   it("shows one inline decision at a time without counting it again or losing its draft", async () => {
     await using workspace = await connectWorkspace({
@@ -678,7 +804,6 @@ describe("OrchestratorWorkspace", () => {
     const setWorking = (working: ReadonlyArray<OrchestrationV2ThreadShell>) =>
       workspace.publishThreads(chatsWith(working));
     useOrchestratorPanelStore.getState().setView(orchestratorRef, "context");
-    useOrchestratorPanelStore.getState().setFilter(orchestratorRef, "needs-you");
     const onGoalCommand = vi.fn(async () => {});
     const objective =
       "Refine the active work experience with a clearly labeled summary and preserve each action for people using a keyboard or a narrow window.";
@@ -725,7 +850,7 @@ describe("OrchestratorWorkspace", () => {
     await screen.rerender(view(true));
     await expect.element(prPill).toBeVisible();
     await expect.element(status).toBeEmptyDOMElement();
-    await expect.element(screen.getByRole("button", { name: "Agents 1" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Work 1" })).not.toBeInTheDocument();
     await publishList({ orchestrators: [owner] });
     await expect.element(status).toHaveTextContent("1 chat working");
     expect(status.element()).toBe(announcement);
@@ -751,7 +876,7 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(screen.getByRole("button", { name: "Goal", exact: true })).toHaveFocus();
     expect(onGoalCommand).not.toHaveBeenCalled();
     setWorking([active, duplicate]);
-    await expect.element(screen.getByRole("button", { name: "Agents 2" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Work 2" })).toBeVisible();
     await userEvent.click(prPill);
     await expect.element(screen.getByText("Linked pull requests", { exact: true })).toBeVisible();
     await expect.element(screen.getByRole("link", { name: "#42" })).toBeVisible();
@@ -789,27 +914,21 @@ describe("OrchestratorWorkspace", () => {
     setWorking([active, merged]);
     await expect.element(prPill).not.toBeInTheDocument();
     await expect.element(screen.getByRole("link", { name: "#42" })).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Agents 2" })).toHaveFocus();
+    await expect.element(screen.getByRole("button", { name: "Work 2" })).toHaveFocus();
     setWorking([active]);
     await expect.element(prPill).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(prPill);
-    await userEvent.click(screen.getByRole("button", { name: "Agents 1" }));
+    await userEvent.click(screen.getByRole("button", { name: "Work 1" }));
     await expect.element(screen.getByRole("link", { name: "#42" })).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: /1 chat needs you/i })).toBeVisible();
-    await expect.element(worker).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: /show \d+ more/i }))
-      .not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
+    await expect.element(worker).not.toBeInTheDocument();
     expect(useOrchestratorPanelStore.getState().viewByThreadKey[threadKey(orchestratorRef)]).toBe(
-      "context",
+      "work",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
-    worker.element().focus();
-    await userEvent.keyboard("{Enter}");
-    expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, orchestratorRef),
-    ).toMatchObject({ kind: "thread", threadId: idleAgent.id });
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, orchestratorRef)).toBe(
+      "hub",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Close Work" }));
     const overflowWorkers = [
       active,
       ...[2, 3, 4, 5, 6].map((n) => ({
@@ -819,23 +938,23 @@ describe("OrchestratorWorkspace", () => {
       })),
     ];
     setWorking(overflowWorkers);
-    await expect.element(screen.getByRole("button", { name: "Agents 6" })).toBeVisible();
-    const list = screen.getByRole("list", { name: "Project activity" }).element();
-    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
-    worker.element().focus();
-    for (let i = 2; i <= 6; i++) await userEvent.keyboard("{Tab}");
-    await expect.element(screen.getByRole("button", { name: /^Worker 6\b/ })).toHaveFocus();
-    expect(list.scrollTop).toBeGreaterThan(0);
+    await expect.element(screen.getByRole("button", { name: "Work 6" })).toBeVisible();
+    const shortcut = screen.getByRole("button", { name: "Work 6" });
+    shortcut.element().focus();
+    await userEvent.keyboard("{Enter}");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, orchestratorRef)).toBe(
+      "hub",
+    );
+    await expect
+      .element(screen.getByRole("list", { name: "Project activity" }))
+      .not.toBeInTheDocument();
     setWorking(overflowWorkers.slice(0, 3));
-    await expect.element(screen.getByRole("button", { name: "Agents 3" })).toHaveFocus();
-    worker.element().focus();
-    setWorking(overflowWorkers.slice(1, 3));
-    await expect.element(screen.getByRole("button", { name: "Agents 2" })).toHaveFocus();
+    await expect.element(screen.getByRole("button", { name: "Work 3" })).toHaveFocus();
     setWorking(overflowWorkers);
-    await expect.element(screen.getByRole("button", { name: "Agents 6" })).toBeVisible();
+    await expect.element(shortcut).toBeVisible();
     await publishList({ orchestrators: [] });
     await screen.rerender(view(false));
-    await expect.element(screen.getByRole("button", { name: "Agents 6" })).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Work 6" })).not.toBeInTheDocument();
     prPill.element().focus();
     setWorking([]);
     await expect.element(screen.getByRole("textbox")).toHaveFocus();
@@ -848,13 +967,13 @@ describe("OrchestratorWorkspace", () => {
       inApp(<OrchestratorStanding threadRef={orchestratorRef} projectRef={projectRef} />),
     );
 
-    const hubButton = screen.getByRole("button", { name: "Open orchestrator hub" });
+    const hubButton = screen.getByRole("button", { name: "Open Work" });
     await userEvent.click(hubButton);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, orchestratorRef)).toBe(
       "hub",
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close Work" }));
     expect(
       selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, orchestratorRef),
     ).toBeNull();
@@ -870,7 +989,7 @@ describe("OrchestratorWorkspace", () => {
     ).toMatchObject({ kind: "thread", threadId: waitingAgent.id });
   });
 
-  it("filters agents vs other chats and triggers peek, settle, and add/remove in OrchestratorPanel", async () => {
+  it("keeps legacy chats and agents together and supports peek, settle, and add/remove in OrchestratorPanel", async () => {
     await page.viewport(1280, 800);
     await using workspace = await connectWorkspace();
     const { environmentId, orchestratorRef } = workspace;
@@ -882,24 +1001,15 @@ describe("OrchestratorWorkspace", () => {
       ),
     );
 
-    await expect.element(screen.getByText("Orchestrator agents")).toBeVisible();
-    await expect.element(screen.getByText("Other project chats")).toBeVisible();
+    await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
     await expect.element(screen.getByText("Question", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("#108")).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: `Open question in ${waitingAgent.title}` }))
       .toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: /Agents/i }));
     await expect.element(screen.getByText(waitingAgent.title)).toBeVisible();
     await expect.element(screen.getByText(idleAgent.title)).toBeVisible();
-    await expect.element(screen.getByText(otherProjectChat.title)).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
-    await expect.element(screen.getByText(waitingAgent.title)).toBeVisible();
-    await expect.element(screen.getByText(idleAgent.title)).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: /^All/i }));
     await userEvent.click(
       screen.getByRole("button", { name: `Peek ${idleAgent.title} in right panel` }),
     );
@@ -951,6 +1061,20 @@ describe("OrchestratorWorkspace", () => {
       ...owner,
       olderAgentCount: 2,
       agents: [
+        {
+          threadId: shipped.id,
+          title: shipped.title,
+          projectId: shipped.projectId,
+          addedBy: "orchestrator",
+          settled: true,
+          task: {
+            outcome: "confirmed",
+            nextAction: "Verify",
+            attempts: 0,
+            updatedAt,
+            evidence: [],
+          },
+        },
         {
           ...owner.agents[0]!,
           task: {
@@ -1044,7 +1168,7 @@ describe("OrchestratorWorkspace", () => {
       ).toMatchObject({ kind: "thread", threadId: shipped.id });
       expect(screen.router?.state.location.pathname).toBe("/");
     };
-    await expect.element(screen.getByText("Waits for")).toBeVisible();
+    await expect.element(screen.getByText("Waiting on", { exact: true })).toBeVisible();
     await openWorker();
     await userEvent.click(screen.getByText("History", { exact: true }));
     await expect.element(screen.getByText("Install build")).toBeVisible();
@@ -1169,7 +1293,7 @@ describe("OrchestratorWorkspace", () => {
     await expect.element(editor).toHaveValue(NOTES.text);
   });
 
-  it("keeps the editor draft when the hub closes and resets the chat filter from the standing popover", async () => {
+  it("keeps the editor draft when Work closes and reopens from the standing popover", async () => {
     await using workspace = await connectWorkspace();
     const { orchestratorRef, projectRef } = workspace;
     function Workspace() {
@@ -1185,19 +1309,18 @@ describe("OrchestratorWorkspace", () => {
     }
     await using screen = await render(inApp(<Workspace />));
 
-    await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
-    await userEvent.click(screen.getByRole("button", { name: /Agents/i }));
-    await expect.element(screen.getByText(otherProjectChat.title)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open Work" }));
+    await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Context" }));
     await userEvent.click(screen.getByRole("button", { name: /notes\.md/i }));
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     const editor = screen.getByRole("textbox", { name: "notes.md" });
     await userEvent.fill(editor, "Keep this draft");
 
-    await userEvent.click(screen.getByRole("button", { name: "Close orchestrator hub" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close Work" }));
     await expect.element(editor).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Open orchestrator hub" }));
-    await expect.element(editor).toHaveValue("Keep this draft");
+    await userEvent.click(screen.getByRole("button", { name: "Open Work" }));
+    await expect.element(screen.getByText(otherProjectChat.title)).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "1 chat needs you" }));
     await userEvent.click(page.getByRole("button", { name: "All chats" }));
@@ -1209,7 +1332,7 @@ describe("OrchestratorWorkspace", () => {
     const save = pendingAnswer<{ readonly version: string }, OrchestratorError>();
     workspace.writeFile.mockReturnValueOnce(save.answer);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await userEvent.click(screen.getByRole("button", { name: /^Chats/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Work", exact: true }));
     await expect.element(editor).not.toBeInTheDocument();
     save.settle(Effect.fail(new OrchestratorError({ message: "Write failed" })));
     await userEvent.click(screen.getByRole("button", { name: "Context" }));

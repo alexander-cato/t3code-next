@@ -1,3 +1,4 @@
+import { openWork } from "~/components/orchestrator/orchestratorPanelStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -16,7 +17,6 @@ import {
   readOrchestratorMenu,
   runOrchestratorMenuAction,
 } from "../orchestratorActions";
-import { useRightPanelStore } from "../rightPanelStore";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "./ui/dialog";
 import { useOrchestratorArrangement, useOrchestratorListPending } from "../state/orchestrators";
 import {
@@ -1595,7 +1595,7 @@ export default function Sidebar({
                 ? [
                     {
                       id: group.memberProjects.length === 1 ? taskProjects[0]!.id : "project-tasks",
-                      label: gt`Project tasks`,
+                      label: gt({ context: "current orchestrator tasks" })`Work`,
                       ...(group.memberProjects.length > 1
                         ? {
                             children: taskProjects.map(({ id, label, detail }) => ({
@@ -1641,7 +1641,7 @@ export default function Sidebar({
             readRouteThreadKey(router) === scopedThreadKey(ref)
           ) {
             if (isMobile) setOpenMobile(false);
-            useRightPanelStore.getState().open(ref, "project-tasks");
+            openWork(ref, "project-tasks");
           } else {
             setTasksProject(tasks);
           }
@@ -3984,7 +3984,7 @@ export default function Sidebar({
         >
           <DialogPopup className="h-[min(42rem,80dvh)]">
             <DialogHeader>
-              <DialogTitle>{gt`Project tasks`}</DialogTitle>
+              <DialogTitle>{gt({ context: "current orchestrator tasks" })`Work`}</DialogTitle>
             </DialogHeader>
             <Suspense fallback={null}>
               <ProjectTasksPanel

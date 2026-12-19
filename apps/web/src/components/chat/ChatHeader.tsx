@@ -464,16 +464,18 @@ export const ChatHeader = memo(function ChatHeader({
                 size="xs"
                 variant={projectTasksOpen ? "secondary" : "ghost-muted"}
                 aria-pressed={projectTasksOpen}
-                aria-label={gt`Project tasks`}
+                aria-label={gt({ context: "current orchestrator tasks" })`Work`}
                 onClick={() =>
                   useRightPanelStore.getState().toggle(activeThreadRef, "project-tasks")
                 }
               />
             }
-            label={gt`Project tasks`}
+            label={gt({ context: "current orchestrator tasks" })`Work`}
           >
             <ListChecksIcon aria-hidden />
-            <span className="hidden @min-[38rem]/chat-header:inline">{gt`Tasks`}</span>
+            <span className="hidden @min-[38rem]/chat-header:inline">{gt({
+              context: "current orchestrator tasks",
+            })`Work`}</span>
           </SharedTooltipTrigger>
         ) : null}
         {isServerThread && !isOrchestrator && activeProject && !activeProject.isScratch ? (

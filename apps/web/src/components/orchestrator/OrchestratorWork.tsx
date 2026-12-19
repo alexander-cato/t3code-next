@@ -1,6 +1,11 @@
-import { useAtom } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  selectWorkDependencies,
+  workBranches,
+  WAITING_ON,
+  type WorkBranch,
+  type WorkWait,
   matchesOrchestratorWork,
   ORCHESTRATOR_PROGRESS_LABELS,
   ORCHESTRATOR_WORK_LABELS,
@@ -18,20 +23,32 @@ import {
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
+  type ThreadId,
   isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   type OrchestratorHistoryItem,
   type ProjectId,
+  type ProjectTaskState,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { T, useGT, useMessages } from "gt-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  CircleAlertIcon,
+  CircleArrowUpIcon,
+  CircleDotIcon,
+  CircleXIcon,
+  ClockIcon,
+  ListOrderedIcon,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import {
   orchestratorEnvironment,
@@ -40,6 +57,7 @@ import {
 } from "../../state/orchestrators";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -57,15 +75,13 @@ import {
   RelativeTime,
 } from "./OrchestratorChats";
 import { useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
-import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { openWork, useOrchestratorPanelStore } from "./orchestratorPanelStore";
 import { TaskEvidence, UnarchiveTaskButton, useUnarchiveTask } from "./TaskDetails";
 import { ChatTaskStage } from "./TaskStage";
 import { chatActivityTimestamp, chatPullRequestPill } from "./orchestratorWorkspace.logic";
 
 const RECENT_DELIVERY_MS = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 8;
-
-const QUEUED_LABEL = msg({ context: "launches waiting for a free agent slot" })`Queued`;
 
 type Work = ReturnType<typeof useOrchestratorWork>;
 
@@ -82,6 +98,9 @@ export function OrchestratorWork({
   readonly history: boolean;
 }) {
   const { items: work, queue } = useOrchestratorWork(threadRef);
+  const destination = useOrchestratorPanelStore(
+    (state) => state.workByThreadKey[threadKey(threadRef)],
+  );
   const [showActivity, setShowActivity] = useAtom(
     environmentThreadDetails.showOrchestratorActivityAtom(threadRef),
   );
@@ -104,7 +123,14 @@ export function OrchestratorWork({
       {history ? (
         <History threadRef={threadRef} work={work} titles={titles} live={live} />
       ) : (
-        <OpenWork threadRef={threadRef} titles={titles} work={work} queue={queue} />
+        <OpenWork
+          key={destination?.revision ?? 0}
+          filter={destination?.filter ?? "all"}
+          threadRef={threadRef}
+          titles={titles}
+          work={work}
+          queue={queue}
+        />
       )}
       <Button variant="ghost-muted" size="sm" onClick={() => setShowActivity(!showActivity)}>
         {showActivity ? gt`Hide background activity` : gt`Show background activity`}
@@ -115,17 +141,28 @@ export function OrchestratorWork({
 
 function OpenWork({
   work,
-  queue,
+  queue: launches,
+  filter,
   ...context
-}: WorkContext & { readonly work: Work["items"]; readonly queue: Work["queue"] }) {
+}: WorkContext & {
+  readonly work: Work["items"];
+  readonly queue: Work["queue"];
+  readonly filter: ProjectTaskState | "all";
+}) {
   const gt = useGT();
   const m = useMessages();
-  const groups = orchestratorWorkGroups(work);
-  const progress = groups.blocked.length + groups.working.length + groups.waiting.length;
-  const inProgress = progress + queue.length;
+  const all = filter === "all";
+  const groups = orchestratorWorkGroups(work, launches, filter);
+  const inProgress = Object.values(groups.progress).reduce((sum, count) => sum + count, 0);
   return (
     <>
-      <HostStatus threadRef={context.threadRef} />
+      {all ? (
+        <HostStatus threadRef={context.threadRef} />
+      ) : (
+        <Button variant="ghost-muted" size="sm" onClick={() => openWork(context.threadRef, "hub")}>
+          {gt`All states`}
+        </Button>
+      )}
       {groups.inbox.length > 0 ? (
         <WorkSection
           label={m(ORCHESTRATOR_WORK_LABELS.inbox)}
@@ -134,7 +171,7 @@ function OpenWork({
         >
           <WorkRows {...context} items={groups.inbox} />
         </WorkSection>
-      ) : (
+      ) : !all ? null : (
         <p className="flex items-center gap-1.5 px-2 pt-1 text-muted-foreground text-xs">
           <CheckIcon aria-hidden className="size-3.5 shrink-0" />
           {gt`Nothing needs you right now.`}
@@ -142,27 +179,33 @@ function OpenWork({
       )}
       {inProgress > 0 ? (
         <WorkSection label={m(ORCHESTRATOR_WORK_LABELS.progress)} count={inProgress}>
-          {(["blocked", "working", "waiting"] as const).map((state) =>
-            groups[state].length > 0 ? (
+          {(["blocked", "working", "waiting", "queued"] as const).map((state) => {
+            if (!groups.progress[state]) return null;
+            const launches = state === "blocked" || state === "queued" ? groups.pending[state] : [];
+            return (
               <WorkState
                 key={state}
                 label={m(ORCHESTRATOR_PROGRESS_LABELS[state])}
-                count={groups[state].length}
+                count={groups.progress[state]}
                 dot={STATE_DOT[state]}
               >
-                <WorkRows {...context} items={groups[state]} />
+                {groups[state].length > 0 && <WorkRows {...context} items={groups[state]} />}
+                {launches.length > 0 && (
+                  <ul className="grid grid-cols-1">
+                    {launches.map(({ entry, owner }) => (
+                      <QueuedRow
+                        key={entry.threadId}
+                        hostRef={context.threadRef}
+                        entry={entry}
+                        owner={owner}
+                        blocked={state === "blocked"}
+                      />
+                    ))}
+                  </ul>
+                )}
               </WorkState>
-            ) : null,
-          )}
-          {queue.length > 0 ? (
-            <WorkState label={m(QUEUED_LABEL)} count={queue.length} dot="border border-current">
-              <ul className="grid grid-cols-1">
-                {queue.map(({ entry, owner }) => (
-                  <QueuedRow key={entry.threadId} title={entry.title} owner={owner} />
-                ))}
-              </ul>
-            </WorkState>
-          ) : null}
+            );
+          })}
         </WorkSection>
       ) : null}
       {groups.ready.length > 0 ? (
@@ -172,15 +215,20 @@ function OpenWork({
       ) : null}
       {groups.inbox.length + inProgress + groups.ready.length === 0 ? (
         <p className="px-2 text-muted-foreground text-xs">
-          <T>Tell the orchestrator what you want done. It starts agents to do it.</T>
+          {all ? (
+            <T>Tell the orchestrator what you want done. It starts agents to do it.</T>
+          ) : (
+            gt`No results found.`
+          )}
         </p>
       ) : null}
-      <RecentDeliveries {...context} work={work} />
+      {all ? <RecentDeliveries {...context} work={work} /> : null}
     </>
   );
 }
 
 const STATE_DOT = {
+  queued: "border border-current",
   blocked: "bg-error",
   working: "bg-info",
   waiting: "bg-muted-foreground/60",
@@ -384,14 +432,6 @@ function WorkRow({
           <dd dir="auto" className="line-clamp-3 wrap-anywhere">
             {task.nextAction}
           </dd>
-          {task.dependsOn?.map((id) => (
-            <Dependency
-              key={id}
-              hostRef={threadRef}
-              threadRef={scopeThreadRef(threadRef.environmentId, id)}
-              launched={task.launchedDependencies?.includes(id) === true}
-            />
-          ))}
           <dt className="text-muted-foreground">
             {gt({ context: "label before the outcome a task must reach" })`Goal`}
           </dt>
@@ -399,6 +439,14 @@ function WorkRow({
             {task.evidence.length > 0 ? <TaskEvidence task={task} label={goal} /> : goal}
           </dd>
         </dl>
+      ) : null}
+      {task?.dependsOn?.length ? (
+        <WorkDependencies
+          hostRef={threadRef}
+          environmentId={threadRef.environmentId}
+          threadId={chat.id}
+          task={task}
+        />
       ) : null}
     </li>
   );
@@ -437,11 +485,15 @@ function WorkProject({
 }
 
 function QueuedRow({
-  title,
+  blocked,
+  entry,
+  hostRef,
   owner,
 }: {
-  readonly title: string;
+  readonly hostRef: ScopedThreadRef;
+  readonly entry: Work["queue"][number]["entry"];
   readonly owner: Work["queue"][number]["owner"];
+  readonly blocked: boolean;
 }) {
   return (
     <li>
@@ -451,17 +503,24 @@ function QueuedRow({
         params={buildThreadRouteParams(owner)}
         onClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-          useOrchestratorPanelStore.getState().showAllChats(owner);
-          useRightPanelStore.getState().open(owner, "hub");
+          openWork(owner, "hub", blocked ? "blocked" : "queued");
         }}
       >
         <span dir="auto" className="line-clamp-2 wrap-anywhere text-sm">
-          {title}
+          {entry.title}
         </span>
         <span dir="auto" className="truncate text-muted-foreground text-xs">
           {owner.title}
         </span>
       </Link>
+      {entry.task?.dependsOn?.length ? (
+        <WorkDependencies
+          hostRef={hostRef}
+          environmentId={hostRef.environmentId}
+          threadId={entry.threadId}
+          task={entry.task}
+        />
+      ) : null}
     </li>
   );
 }
@@ -515,35 +574,144 @@ function RecentDeliveries({
   );
 }
 
-function Dependency({
+export function WorkDependencies({
   hostRef,
-  threadRef,
-  launched,
-}: {
-  readonly hostRef: ScopedThreadRef;
-  readonly threadRef: ScopedThreadRef;
-  readonly launched: boolean;
+  onNavigate,
+  ...root
+}: WorkWait & {
+  readonly hostRef: ScopedThreadRef | undefined;
+  readonly onNavigate?: (() => void) | undefined;
 }) {
-  const gt = useGT();
-  const shell = useQuietThreadShell(threadRef);
-  if (!shell || shell.archivedAt !== null || shell.deletedAt !== null) return null;
+  const m = useMessages();
+  const read = useEnvironmentScope(root.environmentId, AuthOrchestrationReadScope);
+  const canWrite = useEnvironmentScope(root.environmentId, AuthSourceControlWriteScope);
+  const index = useAtomValue(
+    orchestratorEnvironment.workDependenciesAtom(root.environmentId),
+    (value) => (read ? selectWorkDependencies(value, root) : null),
+  );
+  const [expanded, setExpanded] = useState<readonly ThreadId[]>([]);
+  if (!read || !index || (hostRef && hostRef.environmentId !== root.environmentId)) return null;
+  const branches = workBranches(index, root, expanded, canWrite, m);
+  if (!branches.length) return null;
+
+  function list(rows: readonly WorkBranch[], depth: number): ReactNode {
+    return (
+      <ul className="min-w-0" aria-label={m(WAITING_ON)}>
+        {rows.map(({ id, target, title, state, status, toggle, children, launched }, i) => {
+          const Icon =
+            state === "needs-you"
+              ? CircleAlertIcon
+              : state === "blocked" || state === "stopped"
+                ? CircleXIcon
+                : state === "working"
+                  ? CircleDotIcon
+                  : state === "ready"
+                    ? CircleArrowUpIcon
+                    : state === "queued"
+                      ? ListOrderedIcon
+                      : ClockIcon;
+          const label = (
+            <>
+              <Icon
+                aria-hidden
+                className={cn(
+                  "mt-0.5 size-3.5 shrink-0",
+                  state === "blocked" || state === "stopped"
+                    ? "text-destructive-foreground"
+                    : state === "needs-you"
+                      ? "text-warning-foreground"
+                      : "text-muted-foreground",
+                )}
+              />
+              <span className="min-w-0 flex-1 wrap-anywhere">
+                <bdi
+                  className={
+                    target
+                      ? "underline decoration-muted-foreground/50 underline-offset-2"
+                      : undefined
+                  }
+                >
+                  {title}
+                </bdi>{" "}
+                <span className="text-muted-foreground">{status}</span>
+              </span>
+            </>
+          );
+          const row = "flex min-w-0 flex-1 items-start gap-1.5 rounded-sm py-1 text-start";
+          return (
+            <li key={id} className="relative min-w-0 ps-4">
+              <span
+                aria-hidden
+                className="absolute start-1 top-0 h-3.5 w-2 rounded-es border-s border-b border-muted-foreground/50"
+              />
+              {i + 1 < rows.length && (
+                <span
+                  aria-hidden
+                  className="absolute start-1 top-3 bottom-0 border-s border-muted-foreground/50"
+                />
+              )}
+              <div className="flex items-start gap-1">
+                {target ? (
+                  <Link
+                    className={cn(
+                      row,
+                      "hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    )}
+                    aria-label={title}
+                    aria-description={status}
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams(target)}
+                    onClick={(event) => {
+                      if (hostRef) {
+                        openOrchestratorChatLink(event, hostRef, target, launched);
+                        return;
+                      }
+                      if (
+                        event.button !== 0 ||
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey
+                      )
+                        return;
+                      onNavigate?.();
+                    }}
+                  >
+                    {label}
+                  </Link>
+                ) : (
+                  <span className={row}>{label}</span>
+                )}
+                {toggle && (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={toggle.label}
+                    aria-expanded={children.length > 0}
+                    onClick={() => setExpanded(toggle.path)}
+                  >
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={children.length ? "rotate-180" : undefined}
+                    />
+                  </Button>
+                )}
+              </div>
+              {children.length > 0 && (
+                <div className={depth >= 3 ? "-ms-4" : undefined}>{list(children, depth + 1)}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
   return (
-    <>
-      <dt className="text-muted-foreground">
-        {gt({ context: "label before another task this one depends on" })`Waits for`}
-      </dt>
-      <dd className="min-w-0">
-        <Link
-          to="/$environmentId/$threadId"
-          params={buildThreadRouteParams(threadRef)}
-          onClick={(event) => openOrchestratorChatLink(event, hostRef, threadRef, launched)}
-          dir="auto"
-          className="line-clamp-2 wrap-anywhere underline underline-offset-2"
-        >
-          {shell.title}
-        </Link>
-      </dd>
-    </>
+    <div className="mt-1 min-w-0 text-xs leading-5">
+      <span className="font-medium text-muted-foreground">{m(WAITING_ON)}</span>
+      {list(branches, 0)}
+    </div>
   );
 }
 

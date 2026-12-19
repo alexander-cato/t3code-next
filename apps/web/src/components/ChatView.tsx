@@ -1,3 +1,5 @@
+import { openWork } from "./orchestrator/orchestratorPanelStore";
+import { isWorkSurface } from "../rightPanelStore";
 import { CliAgentLauncher } from "./chat/CliAgentLauncher";
 import {
   composerRequiresModifier,
@@ -3644,10 +3646,11 @@ export default function ChatView(props: ChatViewProps) {
     !activeProject.isScratch &&
     !isGlobalOrchestratorThreadId(activeThreadRef.threadId);
   const openProjectTasksStable = useStableCallback(() => {
-    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "project-tasks");
+    if (activeThreadRef) openWork(activeThreadRef, "project-tasks");
   });
   const openHubStable = useStableCallback(() => {
-    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "hub");
+    if (!activeThreadRef) return;
+    openWork(activeThreadRef, "hub");
   });
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
@@ -4287,14 +4290,18 @@ export default function ChatView(props: ChatViewProps) {
         onSendAnnotation: sendPreviewAnnotationStable,
         onCloseSurface: closeRightPanelSurface,
         sideChatParentPanel,
-        hasChatAgents: subagentsSurfaceAvailable,
-        hasProjectAgents: isOrchestratorChat,
         onBackToSubagents:
-          isOrchestratorChat && rightPanelState.surfaces.some((item) => item.kind === "hub")
-            ? openHubStable
-            : subagentsSurfaceAvailable
-              ? addSubagentsSurfaceStable
-              : undefined,
+          subagentsSurfaceAvailable || isOrchestratorChat || projectTasksOffered
+            ? () => {
+                const slot = renderedRightPanelSurfaces.find((surface) =>
+                  isWorkSurface(surface.kind),
+                );
+                if (slot) useRightPanelStore.getState().activateSurface(activeThreadRef, slot.id);
+                else if (isOrchestratorChat) openHubStable();
+                else if (subagentsSurfaceAvailable) addSubagentsSurfaceStable();
+                else openProjectTasksStable();
+              }
+            : undefined,
         onOpenInMainView: openSurfaceInMainView,
         terminal: rightPanelTerminal,
         pullRequest: {
@@ -4309,6 +4316,8 @@ export default function ChatView(props: ChatViewProps) {
               ? addPullRequestsSurfaceStable
               : undefined,
         },
+        hasChatAgents: subagentsSurfaceAvailable,
+        hasLead: isOrchestratorChat,
         tasksProject: projectTasksOffered ? activeProjectRef : null,
         orchestratorProject:
           isOrchestratorChat && !isGlobalOrchestratorThreadId(activeThread.id)
@@ -4472,7 +4481,9 @@ export default function ChatView(props: ChatViewProps) {
               }
               activeProject={activeProject ?? null}
               projectTasksOpen={
-                projectTasksOffered ? activeRightPanelSurface?.kind === "project-tasks" : undefined
+                projectTasksOffered && !isOrchestratorChat
+                  ? isWorkSurface(activeRightPanelSurface?.kind)
+                  : undefined
               }
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
