@@ -59,14 +59,14 @@ export function extractDevinSubagentUpdate(
   };
 }
 
-// Devin invokes skills as `/name`; T3 composers insert `$name`.
+// Devin invokes skills as `/name`; CCode composers insert `$name`.
 export function rewriteDevinSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
   return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
     skillNames.has(name) ? `${prefix}/${name}` : match,
   );
 }
 
-// Devin's plan exit offers several allow_once options in no promised order; T3 never answers with bypass.
+// Devin's plan exit offers several allow_once options in no promised order; CCode never answers with bypass.
 function devinAnswerablePermissionOptions(
   request: AcpSchema.RequestPermissionRequest,
 ): ReadonlyArray<AcpSchema.PermissionOption> {

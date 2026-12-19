@@ -97,7 +97,7 @@ export async function startOidcSignIn(options?: { readonly switchAccount?: boole
   } catch (cause) {
     const m = await getMessages();
     Alert.alert(
-      m(msg("Could not sign in to T3 Connect")),
+      m(msg("Could not sign in to CCloud")),
       thrownErrorMessage(cause, m) ?? m(msg("Try again.")),
     );
   }

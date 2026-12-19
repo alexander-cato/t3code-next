@@ -32,7 +32,7 @@ function OidcT3ConnectSidebarAccount() {
   const gt = useGT();
   if (snapshot._tag !== "SignedIn") return null;
 
-  const accountLabel = snapshot.name ?? snapshot.email ?? gt`T3 Connect account`;
+  const accountLabel = snapshot.name ?? snapshot.email ?? gt`CCloud account`;
   return (
     <>
       <SidebarMenu>
@@ -93,7 +93,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
           <SidebarMenuButton onClick={retryClerkLoad}>
             <RotateCwIcon />
             <span>
-              <T>Retry T3 Connect</T>
+              <T>Retry CCloud</T>
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -108,7 +108,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
           <span>
-            <T>Sign in to T3 Connect</T>
+            <T>Sign in to CCloud</T>
           </span>
         </SidebarMenuButton>
       </SidebarMenuItem>

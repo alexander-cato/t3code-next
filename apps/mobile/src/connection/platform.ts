@@ -81,7 +81,7 @@ const layerCapabilities = Layer.effectContext(
             return yield* new ConnectionBlockedError({
               reason: "authentication",
               ...translatableDetail(
-                msg`Sign in to ${{ product: "T3 Connect" }} to connect this environment.`,
+                msg`Sign in to ${{ product: "CCloud" }} to connect this environment.`,
               ),
             });
           }
@@ -97,7 +97,7 @@ const layerCapabilities = Layer.effectContext(
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              ...translatableDetail(msg`The ${{ product: "T3 Connect" }} session is unavailable.`),
+              ...translatableDetail(msg`The ${{ product: "CCloud" }} session is unavailable.`),
             });
           }
           return token;
