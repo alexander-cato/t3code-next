@@ -367,10 +367,10 @@ export function pushHooksApprovalRows(
 }
 
 export const ACCESS_REQUEST_LABEL = msg("One-time permission");
-export const ACCESS_REQUEST_NOTE = msg(
+const ACCESS_REQUEST_NOTE = msg(
   "This allows one call with exactly these values. The chat's access stays the same.",
 );
-export const ACCESS_REQUEST_DENIED_NOTE = msg(
+const ACCESS_REQUEST_DENIED_NOTE = msg(
   "This connection does not have the permissions this change needs, so it can only decline.",
 );
 
