@@ -27275,5 +27275,24 @@
   "44b3b66b58975417": "Zależność cykliczna",
   "36ca225e8ca3ab63": "Wymagane zadanie niedostępne",
   "083d400a186dcb85": ["Ukryj zadania wymagane przez „", ["title"], "”"],
-  "b43d797743cb67f1": ["Pokaż zadania wymagane przez „", ["title"], "”"]
+  "b43d797743cb67f1": ["Pokaż zadania wymagane przez „", ["title"], "”"],
+  "3c69a571eff00b22": "Naciśnięcie klawisza",
+  "e89a5918365c0889": "Przewijanie",
+  "5c592e35fadf7c09": "inny wątek",
+  "0284d72f6b7cd251": ["Udostępniono w „", ["title"], "”"],
+  "7ee8132ef4b6617c": "Jego agent może teraz oglądać to okno i z niego korzystać za pomocą narzędzi komputera.",
+  "c85719ed9dcf694f": "Sesja nie została udostępniona",
+  "f5c974a1dc870ea3": "Nie udało się udostępnić sesji",
+  "76aa9bdaaf0ba035": "Nie udało się zakończyć udostępniania",
+  "0d72b9d3b8ab49ec": [
+    "Udostępniono w „",
+    ["title"],
+    "”. ",
+    ["expiry"],
+    ". Przenieś to okno na wierzch, aby agent mógł z niego korzystać."
+  ],
+  "2f1e8bcecafd5a7c": "Udostępnij agentowi",
+  "8aae058add15fcc4": "Wątki na tym Macu",
+  "e2e0975e22365f21": "Przestań udostępniać temu wątkowi",
+  "435f8795c6699230": "Kopiuj instrukcje dla innego agenta"
 }

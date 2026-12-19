@@ -245,5 +245,7 @@
     "). Stoppe ihn mit `",
     ["command"],
     "` und öffne CCode dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ]
+  ],
+  "a47fd3d683ef960f": ["Diese Sitzung mit dem Agenten in „", ["title"], "“ teilen?"],
+  "6711f8217e3a1037": "Der Agent in diesem Thread kann dieses App-Fenster sehen und darin klicken, tippen und die Menüs verwenden, bis die Sitzung endet."
 }

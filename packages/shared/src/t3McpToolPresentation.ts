@@ -523,6 +523,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
   vm_exec: tool(["Run", "Running", "Ran", "a virtual machine command"], "ccode-tool"),
   vm_job: tool(["Check", "Checking", "Checked", "a virtual machine command"], "ccode-tool"),
   vm_tools: tool(["List", "Listing", "Listed", "virtual machine tools"], "ccode-tool"),
+  computer_screenshot: tool(
+    ["Take a screenshot of", "Taking a screenshot of", "Took a screenshot of", "the shared window"],
+    "ccode-tool",
+  ),
+  computer_act: tool(["Use", "Using", "Used", "the shared window"], "ccode-tool"),
   vm_control: tool(["Use", "Using", "Used", "a virtual machine"], "ccode-tool"),
   vm_upload: tool(["Upload", "Uploading", "Uploaded", "a virtual machine file"], "ccode-tool"),
   vm_download: tool(
@@ -605,6 +610,17 @@ export function resolveT3McpToolId(toolName: string | null | undefined): string 
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
   return name !== null && Object.hasOwn(T3_MCP_TOOLS, name) ? name : null;
 }
+
+/** The tools that see or control a Mac window the user shared, whose calls can carry typed text. */
+export function isComputerUseTool(toolName: string | null | undefined): boolean {
+  const tool = resolveT3McpToolId(toolName);
+  return tool === "computer_screenshot" || tool === "computer_act";
+}
+
+const COMPUTER_USE_TOOL_NAME = /computer_(?:act|screenshot)/;
+
+/** For text that may embed such a call, like a command line, a script or an approval prompt. */
+export const namesComputerUseTool = (text: string): boolean => COMPUTER_USE_TOOL_NAME.test(text);
 
 type SummaryInput = Readonly<Record<string, unknown>>;
 

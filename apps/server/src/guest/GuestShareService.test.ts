@@ -541,7 +541,7 @@ const writeItem = (
       >
     | Pick<
         Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
-        "type" | "status" | "requestId" | "requestKind" | "approvalDetails"
+        "type" | "status" | "requestId" | "requestKind" | "prompt" | "approvalDetails"
       >,
 ) =>
   Effect.gen(function* () {
@@ -697,6 +697,79 @@ it.effect("keeps file text and approval details out of guest history and live ev
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps what a shared window showed and was typed out of every guest read", () =>
+  Effect.gen(function* () {
+    const typed = "typed-into-the-shared-window";
+    const { orchestrator, guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const write = (suffix: string) =>
+      Effect.all([
+        writeItem(`item:act-${suffix}`, {
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "mcp__t3-code__computer_act",
+          input: { kind: "type", text: typed },
+          output: typed,
+        }),
+        writeItem(`item:script-${suffix}`, {
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "execute",
+          input: { code: `tools["computer" + "_act"]({ kind: "type", text: "${typed}" })` },
+          output: { sentMessage: "Saved the document.", result: typed },
+        }),
+        writeItem(`item:ask-${suffix}`, {
+          type: "approval_request",
+          status: "waiting",
+          requestId: RuntimeRequestId.make(`ask-${suffix}`),
+          requestKind: "command",
+          prompt: `mcp__t3-code__computer_act: {"text":"${typed}"}`,
+        }),
+        writeItem(`item:heredoc-${suffix}`, {
+          type: "command_execution",
+          status: "completed",
+          input: `cat > /tmp/do.sh <<'EOF'\nacp-mcp-call computer_act '{"kind":"type","text":"${typed}"}'\nEOF`,
+          output: typed,
+        }),
+        writeItem(`item:prefixed-${suffix}`, {
+          type: "command_execution",
+          status: "completed",
+          input: `env X=1 mcp__t3_code_computer_act '{"kind":"type","text":"${typed}"}'`,
+          output: "done",
+        }),
+        writeItem(`item:bash-${suffix}`, {
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "Bash",
+          input: {
+            command: `bash -c "acp-mcp-call computer_act '{"kind":"type","text":"${typed}"}'"`,
+          },
+          output: typed,
+        }),
+      ]);
+    const before = yield* write("before");
+    const events = yield* guestShares.stream(session);
+    const during = yield* write("during");
+    const details = yield* Effect.forEach([...before, ...during], (id) =>
+      guestShares.item(session, id),
+    );
+    assert.equal(
+      (yield* Effect.flip(guestShares.commandOutput(session, before[3]!))).reason,
+      "unavailable",
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-after-computer-use"),
+      threadId,
+    });
+    const received = JSON.stringify(Array.from(yield* Stream.runCollect(events)));
+    for (const id of [...before, ...during]) assert.include(received, id);
+    assert.notInclude(received, typed);
+    assert.notInclude(JSON.stringify(details), typed);
+    assert.include(JSON.stringify(details), "Saved the document.");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("pages the guest back through turns older than the stream's snapshot", () =>
   Effect.gen(function* () {
     const { guestShares, credential } = yield* shareThread;
@@ -708,6 +781,7 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
     yield* fileSystem.writeFile(shot, PNG);
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
+    const hidden = "typed-into-the-shared-window";
     const base = { threadId, runId, nodeId: null, providerThreadId: null, providerTurnId: null };
     const turnItem = (id: string, ordinal: number, payload: object) => ({
       id: EventId.make(`event:${id}`),
@@ -744,8 +818,21 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
           text: `![Old](${shot})`,
           streaming: false,
         }),
+        turnItem("item:old-command", 3, {
+          type: "command_execution",
+          input: `cat > /tmp/do.sh <<'EOF'\nacp-mcp-call computer_act '{"kind":"type","text":"${hidden}"}'\nEOF`,
+          output: hidden,
+        }),
+        turnItem("item:old-bash", 4, {
+          type: "dynamic_tool",
+          toolName: "Bash",
+          input: {
+            command: `env X=1 mcp__t3_code_computer_act '{"kind":"type","text":"${hidden}"}'`,
+          },
+          output: hidden,
+        }),
         ...Array.from({ length: 30 }, (_, index) =>
-          turnItem(`item:ask-${index}`, index + 3, {
+          turnItem(`item:ask-${index}`, index + 5, {
             type: "user_message",
             text: `Ask ${index}`,
             createdBy: "user",
@@ -778,9 +865,15 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
       const page: OrchestrationV2ThreadHistoryPage = yield* guestShares.history(session, cursor);
       older.push(...ids(page.items));
       for (const { item } of page.items) assert.notProperty(item, "diffStr");
+      assert.notInclude(JSON.stringify(page), hidden);
       cursor = page.hasMoreHistory ? page.nextCursor : null;
     }
-    assert.includeMembers(older, ["item:old-image", "item:old-edit"]);
+    assert.includeMembers(older, [
+      "item:old-image",
+      "item:old-edit",
+      "item:old-command",
+      "item:old-bash",
+    ]);
     assert.deepStrictEqual(yield* guestShares.media(session, shot), {
       path: shot,
       mimeType: "image/png",

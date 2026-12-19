@@ -1,12 +1,18 @@
-import type {
-  HostComputerUseAuditEntry,
-  HostComputerUseBridge,
-  HostComputerUseState,
-  HostComputerUseTarget,
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentId,
+  isListedThreadLineage,
+  linkOriginIsFenced,
+  type HostComputerUseAuditEntry,
+  type HostComputerUseBridge,
+  type HostComputerUseState,
+  type HostComputerUseTarget,
 } from "@t3tools/contracts";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+
+const SHAREABLE_THREADS_SHOWN = 8;
 
 export function getHostComputerUseBridge(): HostComputerUseBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge?.hostComputerUse;
@@ -61,6 +67,10 @@ export function computerUseOperationLabel(
       return resolve(msg({ context: "computer use activity" })`Pasted text`);
     case "menu":
       return resolve(msg({ context: "computer use activity" })`Menu command`);
+    case "key":
+      return resolve(msg({ context: "computer use activity, a keyboard key press" })`Key press`);
+    case "scroll":
+      return resolve(msg({ context: "computer use activity" })`Scroll`);
     case "preview":
       return resolve(msg({ context: "computer use activity" })`Screen preview`);
     case "agent-access":
@@ -114,4 +124,27 @@ export function liveComputerUseSession(
   if (!session) return null;
   const expiresAt = Date.parse(session.expiresAt);
   return Number.isFinite(expiresAt) && expiresAt <= nowMs ? null : session;
+}
+
+/**
+ * Threads on the server this app launched, newest first. No other server can use a share, so
+ * threads in remote environments, or in a background service the app only connects to, are never
+ * offered.
+ */
+export function shareableComputerUseThreads(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  launchedEnvironmentId: EnvironmentId | null,
+): ReadonlyArray<EnvironmentThreadShell> {
+  if (launchedEnvironmentId === null) return [];
+  return threads
+    .filter(
+      (thread) =>
+        thread.environmentId === launchedEnvironmentId &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null &&
+        !(thread.linkOrigin && linkOriginIsFenced(thread.linkOrigin)) &&
+        isListedThreadLineage(thread.lineage),
+    )
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .slice(0, SHAREABLE_THREADS_SHOWN);
 }

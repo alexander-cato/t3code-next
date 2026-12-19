@@ -89,6 +89,7 @@ const backendConfigurationLayer = Layer.succeed(
     resolvePrimaryLabel: Effect.succeed("Windows"),
     resolveWsl: () => Effect.die("unexpected resolveWsl"),
     currentBootstrapToken: Effect.succeed("current-window-token"),
+    sealComputerUseGrant: () => Effect.die("unexpected computer use grant seal"),
   } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
 );
 

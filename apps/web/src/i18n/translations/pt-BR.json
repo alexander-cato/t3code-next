@@ -25510,5 +25510,24 @@
   "44b3b66b58975417": "Dependência circular",
   "36ca225e8ca3ab63": "Pré-requisito indisponível",
   "083d400a186dcb85": ["Ocultar pré-requisitos de “", ["title"], "”"],
-  "b43d797743cb67f1": ["Mostrar pré-requisitos de “", ["title"], "”"]
+  "b43d797743cb67f1": ["Mostrar pré-requisitos de “", ["title"], "”"],
+  "3c69a571eff00b22": "Tecla pressionada",
+  "e89a5918365c0889": "Rolagem",
+  "5c592e35fadf7c09": "outra conversa",
+  "0284d72f6b7cd251": ["Compartilhada com “", ["title"], "”"],
+  "7ee8132ef4b6617c": "O agente dela agora pode ver e usar esta janela com as ferramentas de computador.",
+  "c85719ed9dcf694f": "Sessão não compartilhada",
+  "f5c974a1dc870ea3": "Não foi possível compartilhar a sessão",
+  "76aa9bdaaf0ba035": "Não foi possível parar de compartilhar",
+  "0d72b9d3b8ab49ec": [
+    "Compartilhada com “",
+    ["title"],
+    "”. ",
+    ["expiry"],
+    ". Traga esta janela para a frente para que o agente possa usá-la."
+  ],
+  "2f1e8bcecafd5a7c": "Compartilhar com agente",
+  "8aae058add15fcc4": "Conversas neste Mac",
+  "e2e0975e22365f21": "Parar de compartilhar com esta thread",
+  "435f8795c6699230": "Copiar instruções para outro agente"
 }

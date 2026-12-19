@@ -25508,5 +25508,24 @@
   "44b3b66b58975417": "Dependencia circular",
   "36ca225e8ca3ab63": "Requisito no disponible",
   "083d400a186dcb85": ["Ocultar los requisitos de «", ["title"], "»"],
-  "b43d797743cb67f1": ["Mostrar los requisitos de «", ["title"], "»"]
+  "b43d797743cb67f1": ["Mostrar los requisitos de «", ["title"], "»"],
+  "3c69a571eff00b22": "Pulsación de tecla",
+  "e89a5918365c0889": "Desplazamiento",
+  "5c592e35fadf7c09": "otro hilo",
+  "0284d72f6b7cd251": ["Compartida con «", ["title"], "»"],
+  "7ee8132ef4b6617c": "Su agente ya puede ver y usar esta ventana con sus herramientas de computadora.",
+  "c85719ed9dcf694f": "Sesión no compartida",
+  "f5c974a1dc870ea3": "No se pudo compartir la sesión",
+  "76aa9bdaaf0ba035": "No se pudo dejar de compartir",
+  "0d72b9d3b8ab49ec": [
+    "Compartida con «",
+    ["title"],
+    "». ",
+    ["expiry"],
+    ". Trae esta ventana al frente para que el agente pueda usarla."
+  ],
+  "2f1e8bcecafd5a7c": "Compartir con un agente",
+  "8aae058add15fcc4": "Hilos en este Mac",
+  "e2e0975e22365f21": "Dejar de compartir con este hilo",
+  "435f8795c6699230": "Copiar instrucciones para otro agente"
 }

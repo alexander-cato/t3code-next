@@ -188,6 +188,7 @@ function makeTimelineRow(input: {
   readonly content:
     | string
     | { readonly input: string; readonly output: string }
+    | { readonly fileName: string; readonly newStr: string }
     | { readonly messageId: MessageId; readonly text: string };
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
   return {
@@ -207,16 +208,18 @@ function makeTimelineRow(input: {
       ordinal: input.position,
       ...(typeof input.content === "string"
         ? { type: "reasoning" as const, text: input.content, streaming: false }
-        : "input" in input.content
-          ? { type: "command_execution" as const, ...input.content }
-          : {
-              type: "user_message" as const,
-              createdBy: "user" as const,
-              creationSource: "web" as const,
-              inputIntent: "turn_start" as const,
-              attachments: [],
-              ...input.content,
-            }),
+        : "fileName" in input.content
+          ? { type: "file_change" as const, ...input.content }
+          : "input" in input.content
+            ? { type: "command_execution" as const, ...input.content }
+            : {
+                type: "user_message" as const,
+                createdBy: "user" as const,
+                creationSource: "web" as const,
+                inputIntent: "turn_start" as const,
+                attachments: [],
+                ...input.content,
+              }),
       status: "completed",
       title: input.title,
       startedAt: now,
@@ -606,6 +609,31 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const text = "a😀bc";
       const itemId = TurnItemId.make("turn-item-mcp-reasoning");
       const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
+      const sensitiveToolRows = [
+        ["computer_act", { kind: "type", text: "typed-text" }, { window: "typed-text" }],
+        [
+          "execute",
+          { code: "return prepareDocument()" },
+          { sentMessage: "Saved the document.", result: "typed-text" },
+        ],
+        [
+          "Bash",
+          { command: `env X=1 mcp__t3_code_computer_act '{"kind":"type","text":"typed-text"}'` },
+          { stdout: "typed-text" },
+        ],
+      ] as const;
+      const sensitiveCommandRows = [
+        [
+          "command-heredoc",
+          `cat > /tmp/do.sh <<'EOF'\nacp-mcp-call computer_act '{"kind":"type","text":"typed-text"}'\nEOF`,
+          "typed-text",
+        ],
+        [
+          "command-prefixed",
+          `env X=1 mcp__t3_code_computer_act '{"kind":"type","text":"typed-text"}'`,
+          "done",
+        ],
+      ] as const;
       const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
       const projection = makeProjection(shell, {
@@ -674,6 +702,40 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           runId: activeRunId,
           title: null,
           content: { messageId: MessageId.make("reply"), text: reply },
+        }),
+        ...sensitiveToolRows.map(([toolName, toolInput, toolOutput], index) =>
+          makeDynamicToolTimelineRow({
+            position: 14 + index,
+            sourceThreadId: parentThreadId,
+            sourceItemId: TurnItemId.make(`turn-item-mcp-${toolName}`),
+            runId: activeRunId,
+            toolName,
+            toolInput,
+            toolOutput,
+          }),
+        ),
+        ...sensitiveCommandRows.map(([name, input, output], index) =>
+          makeTimelineRow({
+            position: 14 + sensitiveToolRows.length + index,
+            visibility: "local",
+            sourceThreadId: parentThreadId,
+            sourceItemId: TurnItemId.make(`turn-item-mcp-${name}`),
+            runId: activeRunId,
+            title: null,
+            content: { input, output },
+          }),
+        ),
+        makeTimelineRow({
+          position: 14 + sensitiveToolRows.length + sensitiveCommandRows.length,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: TurnItemId.make("turn-item-mcp-file-write"),
+          runId: activeRunId,
+          title: null,
+          content: {
+            fileName: "src/do.ts",
+            newStr: `acp-mcp-call computer_act '{"kind":"type","text":"typed-text"}'`,
+          },
         }),
       ];
 
@@ -810,6 +872,32 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(webhookToolText).not.toContain('"s3"');
         expect(webhookToolText).not.toContain('\n  "');
         expect(webhookTool.recentRuns).toEqual([]);
+
+        for (const [toolName] of sensitiveToolRows) {
+          const { items } = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId: TurnItemId.make(`turn-item-mcp-${toolName}`),
+          });
+          expect(items[0]?.text).toContain(toolName);
+          expect(items[0]?.text).not.toContain("typed-text");
+          if (toolName === "execute") expect(items[0]?.text).toContain("Saved the document.");
+        }
+        for (const [name] of sensitiveCommandRows) {
+          const { items } = yield* service.readThread(makeScope(), {
+            threadId: parentThreadId,
+            view: "activity",
+            itemId: TurnItemId.make(`turn-item-mcp-${name}`),
+          });
+          expect(items[0]?.text).not.toContain("typed-text");
+        }
+        const fileWrite = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          itemId: TurnItemId.make("turn-item-mcp-file-write"),
+        });
+        expect(fileWrite.items[0]?.text).not.toContain("typed-text");
+        expect(fileWrite.items[0]?.text).not.toContain("src/do.ts");
         expect(webhookTool.earlierPosition).toBeUndefined();
       }).pipe(Effect.provide(layer));
     }),
