@@ -14813,5 +14813,18 @@
     "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for CCode and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
     ["title"],
     "”."
-  ]
+  ],
+  "74302cad49751327": "Decline with feedback",
+  "6d920de861902b3c": "Your text declines only the first request. Attachments stay in the draft.",
+  "bbd5e954259027d4": "Your text declines only the first request. No new message is sent.",
+  "d8f42099265a0550": "Sending will try to decline one live request now.",
+  "026abc1bc0427c15": "Sending will try to decline all live requests now.",
+  "e97db40b089bdf0a": "Send or queue",
+  "22c48a0645d30bed": "If the turn continues, the message waits in the queue.",
+  "14d5b1b4b6521e00": "The message may be queued.",
+  "d7c94e1578c24f6f": "Immediate delivery would interrupt and restart the current turn.",
+  "7feb50b857ccbbc5": "The current turn cannot accept this message. Sending may fail.",
+  "700b7efbfc7e3d6e": "Immediate delivery may interrupt the current turn.",
+  "85920e61ab3e97e7": "Enter feedback text to decline this request.",
+  "e58fe46c606ebb57": "Sending unavailable"
 }

@@ -15036,5 +15036,18 @@
     "Toque e segure um espaço vazio da Tela de Início, toque em Editar e depois em Adicionar Widget. Busque CCode e adicione Custom Widget. Depois, toque e segure o widget, toque em Editar Widget e escolha “",
     ["title"],
     "”."
-  ]
+  ],
+  "74302cad49751327": "Recusar com feedback",
+  "6d920de861902b3c": "Seu texto recusa apenas a primeira solicitação. Os anexos ficam no rascunho.",
+  "bbd5e954259027d4": "Seu texto recusa apenas a primeira solicitação. Nenhuma nova mensagem será enviada.",
+  "d8f42099265a0550": "Ao enviar, o app tentará recusar uma solicitação ativa imediatamente.",
+  "026abc1bc0427c15": "Ao enviar, o app tentará recusar todas as solicitações ativas imediatamente.",
+  "e97db40b089bdf0a": "Enviar ou colocar na fila",
+  "22c48a0645d30bed": "Se o turno continuar, a mensagem aguardará na fila.",
+  "14d5b1b4b6521e00": "A mensagem pode entrar na fila.",
+  "d7c94e1578c24f6f": "A entrega imediata interromperia e reiniciaria o turno atual.",
+  "7feb50b857ccbbc5": "O turno atual não aceita esta mensagem. O envio pode falhar.",
+  "700b7efbfc7e3d6e": "A entrega imediata pode interromper o turno atual.",
+  "85920e61ab3e97e7": "Digite um comentário para recusar esta solicitação.",
+  "e58fe46c606ebb57": "Envio indisponível"
 }

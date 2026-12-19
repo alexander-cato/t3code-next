@@ -13,6 +13,8 @@ import type { M } from "gt-i18n";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
 
+import type { ThreadPendingApproval } from "./threadRequests.ts";
+
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
@@ -132,11 +134,71 @@ export function orchestratorFollowUp(
     readonly selection: ModelSelection | null;
     readonly hasAttachments: boolean;
     readonly redirectsApproval: boolean;
+    readonly approvals?: ReadonlyArray<
+      Pick<ThreadPendingApproval, "supportsFeedback" | "responseCapability">
+    >;
   },
   resolve: M = mSource,
 ): OrchestratorFollowUp | null {
   const { projection, selection, hasAttachments, redirectsApproval } = input;
   if (!projection) return null;
+  if (redirectsApproval && input.approvals?.length) {
+    if (input.approvals[0]?.supportsFeedback) {
+      return {
+        label: resolve(msg("Decline with feedback")),
+        warning: hasAttachments
+          ? resolve(
+              msg("Your text declines only the first request. Attachments stay in the draft."),
+            )
+          : resolve(msg("Your text declines only the first request. No new message is sent.")),
+        declinesApproval: true,
+      };
+    }
+    const count = input.approvals.filter((request) => request.responseCapability === "live").length;
+    const turns = resolveThreadProviderSession(projection)?.capabilities.turns;
+    const active = resolveActiveThreadRun(projection);
+    const warnings: string[] = [];
+    if (count === 1)
+      warnings.push(resolve(msg("Sending will try to decline one live request now.")));
+    if (count > 1)
+      warnings.push(resolve(msg("Sending will try to decline all live requests now.")));
+
+    // Describe the cost of immediate delivery. The server can queue even an explicit steer.
+    if (turns?.supportsQueuedMessages && !supportsSteering(turns)) {
+      warnings.push(resolve(msg("If the turn continues, the message waits in the queue.")));
+    } else {
+      if (!turns || turns.supportsQueuedMessages) {
+        warnings.push(resolve(msg("The message may be queued.")));
+      }
+      if (
+        turns &&
+        (!turns.supportsActiveSteering ||
+          (hasAttachments && turns.activeSteeringAcceptsAttachments === false))
+      ) {
+        warnings.push(
+          turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart
+            ? resolve(msg("Immediate delivery would interrupt and restart the current turn."))
+            : resolve(msg("The current turn cannot accept this message. Sending may fail.")),
+        );
+      } else if (
+        !turns ||
+        turns.activeSteeringInterruptsTools ||
+        (active && selection && !draftModelPickMatchesThread(selection, active.modelSelection))
+      ) {
+        warnings.push(resolve(msg("Immediate delivery may interrupt the current turn.")));
+      }
+    }
+    return {
+      label:
+        count > 0
+          ? resolve(msg("Decline and send"))
+          : !turns || turns.supportsQueuedMessages
+            ? resolve(msg("Send or queue"))
+            : resolve(msg({ context: "verb, sends the message" })`Send`),
+      warning: warnings.join(" ") || null,
+      declinesApproval: true,
+    };
+  }
   if (redirectsApproval) {
     return {
       label: resolve(msg("Decline and send")),

@@ -25602,5 +25602,16 @@
     "Exécutez la CLI de CCode sous le nom `t3` depuis n’importe quel terminal dans WSL (",
     ["distro"],
     ")."
-  ]
+  ],
+  "74302cad49751327": "Refuser avec un commentaire",
+  "6d920de861902b3c": "Votre texte sert à refuser uniquement la première demande. Les pièces jointes restent dans le brouillon.",
+  "bbd5e954259027d4": "Votre texte sert à refuser uniquement la première demande. Aucun nouveau message ne sera envoyé.",
+  "d8f42099265a0550": "L’envoi tentera de refuser immédiatement une demande active.",
+  "026abc1bc0427c15": "L’envoi tentera de refuser immédiatement toutes les demandes actives.",
+  "e97db40b089bdf0a": "Envoyer ou mettre en file d’attente",
+  "22c48a0645d30bed": "Si le tour se poursuit, le message attendra dans la file d’attente.",
+  "14d5b1b4b6521e00": "Le message peut être mis en file d’attente.",
+  "d7c94e1578c24f6f": "Une livraison immédiate interromprait et relancerait le tour en cours.",
+  "7feb50b857ccbbc5": "Le tour en cours ne peut pas accepter ce message. L’envoi risque d’échouer.",
+  "700b7efbfc7e3d6e": "Une livraison immédiate peut interrompre le tour en cours."
 }

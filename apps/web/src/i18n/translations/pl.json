@@ -27254,5 +27254,16 @@
     "Uruchamiaj CLI CCode jako `t3` z dowolnego terminala w WSL (",
     ["distro"],
     ")."
-  ]
+  ],
+  "74302cad49751327": "Odrzuć z komentarzem",
+  "6d920de861902b3c": "Twój tekst posłuży do odrzucenia tylko pierwszej prośby. Załączniki pozostaną w wersji roboczej.",
+  "bbd5e954259027d4": "Twój tekst posłuży do odrzucenia tylko pierwszej prośby. Nowa wiadomość nie zostanie wysłana.",
+  "d8f42099265a0550": "Przy wysyłaniu nastąpi próba natychmiastowego odrzucenia jednej aktywnej prośby.",
+  "026abc1bc0427c15": "Przy wysyłaniu nastąpi próba natychmiastowego odrzucenia wszystkich aktywnych próśb.",
+  "e97db40b089bdf0a": "Wyślij lub dodaj do kolejki",
+  "22c48a0645d30bed": "Jeśli tura będzie trwała dalej, wiadomość poczeka w kolejce.",
+  "14d5b1b4b6521e00": "Wiadomość może trafić do kolejki.",
+  "d7c94e1578c24f6f": "Natychmiastowe dostarczenie przerwałoby bieżącą turę i rozpoczęło ją od nowa.",
+  "7feb50b857ccbbc5": "Bieżąca tura nie może przyjąć tej wiadomości. Wysyłanie może się nie powieść.",
+  "700b7efbfc7e3d6e": "Natychmiastowe dostarczenie może przerwać bieżącą turę."
 }

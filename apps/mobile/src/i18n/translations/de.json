@@ -15090,5 +15090,18 @@
     "Halte eine freie Stelle auf deinem Home-Bildschirm gedrückt, tippe auf „Bearbeiten“ und dann auf „Widget hinzufügen“. Suche nach CCode und füge „Custom Widget“ hinzu. Halte es dann gedrückt, tippe auf „Widget bearbeiten“ und wähle „",
     ["title"],
     "“."
-  ]
+  ],
+  "74302cad49751327": "Mit Rückmeldung ablehnen",
+  "6d920de861902b3c": "Mit deinem Text lehnst du nur die erste Anfrage ab. Anhänge bleiben im Entwurf.",
+  "bbd5e954259027d4": "Mit deinem Text lehnst du nur die erste Anfrage ab. Es wird keine neue Nachricht gesendet.",
+  "d8f42099265a0550": "Beim Senden wird versucht, sofort eine aktive Anfrage abzulehnen.",
+  "026abc1bc0427c15": "Beim Senden wird versucht, sofort alle aktiven Anfragen abzulehnen.",
+  "e97db40b089bdf0a": "Senden oder einreihen",
+  "22c48a0645d30bed": "Wenn der Schritt weiterläuft, bleibt die Nachricht in der Warteschlange.",
+  "14d5b1b4b6521e00": "Die Nachricht kann in die Warteschlange kommen.",
+  "d7c94e1578c24f6f": "Eine sofortige Zustellung würde den laufenden Schritt unterbrechen und neu starten.",
+  "7feb50b857ccbbc5": "Der laufende Schritt kann diese Nachricht nicht annehmen. Das Senden kann fehlschlagen.",
+  "700b7efbfc7e3d6e": "Eine sofortige Zustellung kann den laufenden Schritt unterbrechen.",
+  "85920e61ab3e97e7": "Gib eine Rückmeldung ein, um diese Anfrage abzulehnen.",
+  "e58fe46c606ebb57": "Senden nicht verfügbar"
 }
