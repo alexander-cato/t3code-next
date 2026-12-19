@@ -80,20 +80,43 @@ export const draftAttachmentsAtom = Atom.family((key: string) =>
 // A canceled edit and its replacement can use the same key while native copies are still running.
 const pendingImportsAtom = Atom.family((_key: string) => Atom.make<ReadonlyArray<symbol>>([]));
 
+function startDraftImport(key: string) {
+  const pending = pendingImportsAtom(key);
+  const release = appAtomRegistry.mount(pending);
+  const id = Symbol();
+  let open = true;
+  appAtomRegistry.update(pending, (ids) => [...ids, id]);
+  return {
+    isCurrent: () => appAtomRegistry.get(pending).includes(id),
+    finish: () => {
+      if (!open) return false;
+      open = false;
+      const current = appAtomRegistry.get(pending).includes(id);
+      appAtomRegistry.update(pending, (ids) => ids.filter((other) => other !== id));
+      release();
+      return current;
+    },
+  };
+}
+
+/**
+ * Starts a keyed draft import. The returned finish removes the import and resolves whether its
+ * token still belongs to the draft's current generation; `moveDraftAttachments` invalidates them.
+ */
+export function beginDraftImport(key: string): () => boolean {
+  return startDraftImport(key).finish;
+}
+
 // A picker can dismiss before its files have been copied into the draft.
 function trackImport<Input extends { readonly key: string }, Result>(
   run: (input: Input, isCurrent: () => boolean) => Promise<Result>,
 ) {
   return async (input: Input) => {
-    const pending = pendingImportsAtom(input.key);
-    const release = appAtomRegistry.mount(pending);
-    const id = Symbol();
-    appAtomRegistry.update(pending, (ids) => [...ids, id]);
+    const importToken = startDraftImport(input.key);
     try {
-      return await run(input, () => appAtomRegistry.get(pending).includes(id));
+      return await run(input, importToken.isCurrent);
     } finally {
-      appAtomRegistry.update(pending, (ids) => ids.filter((other) => other !== id));
-      release();
+      importToken.finish();
     }
   };
 }
@@ -427,19 +450,35 @@ export function takeDraftAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): () => void {
-  const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
-  const ids = new Set(attachments.map((attachment) => attachment.id));
-  // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
-  setLiveDraft(
-    key,
-    environmentId,
-    readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
-  );
-  // A failed send releases before it restores, so let go only once the restored draft holds them.
-  return () =>
-    queueMicrotask(() => {
-      for (const release of releases) release();
-    });
+  const releases: Array<() => void> = [];
+  const releaseNow = () => {
+    for (const release of releases.splice(0)) {
+      try {
+        release();
+      } catch {
+        // Never strand the remaining independent upload holds.
+      }
+    }
+  };
+  const current = readDraftAttachments(key);
+  try {
+    for (const attachment of attachments) {
+      releases.push(uploads().hold({ environmentId, attachment }));
+    }
+    const ids = new Set(attachments.map((attachment) => attachment.id));
+    // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
+    setLiveDraft(
+      key,
+      environmentId,
+      current.filter((attachment) => !ids.has(attachment.id)),
+    );
+    // A failed send releases before it restores, so let go only once the restored draft holds them.
+    return () => queueMicrotask(releaseNow);
+  } catch (error) {
+    releaseNow();
+    if (readDraftAttachments(key) !== current) setLiveDraft(key, environmentId, current);
+    throw error;
+  }
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
@@ -849,24 +888,20 @@ async function importPickedAttachments(
 }
 
 /**
- * Imports files shared from another app (iOS Share Extension or Android Share Intent) into a
- * composer draft, enforcing per-message count and server file-size caps.
+ * Copies files shared from another app (iOS Share Extension or Android Share Intent), enforcing
+ * per-message count and server file-size caps without owning draft insertion.
  */
-export const addSharedAttachmentFiles = trackImport(importSharedAttachments);
-
-async function importSharedAttachments(
-  input: {
-    readonly key: string;
-    readonly environmentId: EnvironmentId;
-    readonly fileURLs: ReadonlyArray<string>;
-  },
-  isCurrent: () => boolean,
-): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
-  if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
-  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
-  if (remaining <= 0) {
-    return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
-  }
+export async function copySharedAttachmentFiles(input: {
+  readonly environmentId: EnvironmentId;
+  readonly fileURLs: ReadonlyArray<string>;
+  readonly remaining?: number;
+}): Promise<{
+  attachments: readonly DraftAttachment[];
+  warnings: readonly string[];
+  copyFailed: boolean;
+}> {
+  if (input.fileURLs.length === 0) return { attachments: [], warnings: [], copyFailed: false };
+  const remaining = input.remaining ?? PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const fileLimit = clampFileAttachmentUploadBytes(
@@ -884,15 +919,11 @@ async function importSharedAttachments(
       pickerOptions(remaining, fileLimit),
     );
   } catch {
-    if (!isCurrent()) return { addedCount: 0, warnings: [] };
     return {
-      addedCount: 0,
+      attachments: [],
+      copyFailed: true,
       warnings: [...warnings, mNow(msg("Could not import shared content."))],
     };
-  }
-  if (!isCurrent()) {
-    discardAttachmentFiles(result.attachments);
-    return { addedCount: 0, warnings: [] };
   }
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
@@ -923,8 +954,43 @@ async function importSharedAttachments(
     }
   }
   discardAttachmentFiles(rejected);
-  if (accepted.length > 0) {
-    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+  // Native import can omit an unreadable URI. Policy skips still have a copied file.
+  const copyFailed =
+    result.failedNames.length > 0 ||
+    result.attachments.length < Math.min(remaining, input.fileURLs.length) ||
+    result.attachments.some((file) => file.sizeBytes <= 0);
+  return { attachments: accepted, warnings, copyFailed };
+}
+
+/**
+ * Direct delivery target for a share already bound to one composer. Recovery uses the lower-level
+ * copy primitive so it can defer the complete share instead of losing text when copying fails.
+ */
+export const addSharedAttachmentFiles = trackImport(importSharedAttachments);
+
+async function importSharedAttachments(
+  input: {
+    readonly key: string;
+    readonly environmentId: EnvironmentId;
+    readonly fileURLs: ReadonlyArray<string>;
+  },
+  isCurrent: () => boolean,
+): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
+  if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
+  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
+  if (remaining <= 0) {
+    return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
-  return { addedCount: accepted.length, warnings };
+  const copy = await copySharedAttachmentFiles({ ...input, remaining });
+  if (!isCurrent()) {
+    discardAttachmentFiles(copy.attachments);
+    return { addedCount: 0, warnings: [] };
+  }
+  if (copy.attachments.length > 0) {
+    setDraft(input.key, input.environmentId, [
+      ...readDraftAttachments(input.key),
+      ...copy.attachments,
+    ]);
+  }
+  return { addedCount: copy.attachments.length, warnings: copy.warnings };
 }

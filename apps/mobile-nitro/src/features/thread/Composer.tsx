@@ -68,7 +68,6 @@ import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import {
   memo,
-  type RefObject,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -117,6 +116,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  draftLoaders,
   deferFailedDraft,
   failedDraftsAtom,
   type FailedDraft,
@@ -533,14 +533,6 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Dictation can outlive the composer that started it and finish in a reopened thread.
-const draftLoaders = new Map<
-  string,
-  {
-    readonly replace: (text: string, start?: number, end?: number) => void;
-    readonly selection: RefObject<Selection | null>;
-    readonly editor: RefObject<ComposerEditorHandle | null>;
-  }
->();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -1462,7 +1454,8 @@ export const Composer = memo(function Composer(props: {
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
-    if (!editable) return;
+    if (!editable || draftRef.current !== state.text) return;
+    const pastedDraftKey = draftKey;
     const range = { start: state.selectionStart, end: state.selectionEnd };
     const insert = () => {
       const insertion = replaceTextSelection({ value: state.text, selection: range, text });
@@ -1479,13 +1472,19 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     const existingAttachmentNames = keptAttachments.map(({ name }) => name);
+    const beforePaste = readComposerDraft(pastedDraftKey);
     if (
       await addPastedTextAttachment({
-        key: draftKey,
+        key: pastedDraftKey,
         environmentId,
         text,
         existingAttachmentNames,
       })
+    )
+      return;
+    if (
+      shownDraftKey.current !== pastedDraftKey ||
+      readComposerDraft(pastedDraftKey) !== beforePaste
     )
       return;
     if (!wouldExceedInputLimit) insert();
@@ -1802,7 +1801,7 @@ export const Composer = memo(function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               dictation.cancel();
-              endQueuedRunEdit(props.threadRef);
+              endQueuedRunEdit(props.threadRef, queuedEdit);
             }}
             layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >

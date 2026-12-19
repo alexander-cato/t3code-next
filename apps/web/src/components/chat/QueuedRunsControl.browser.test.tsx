@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -12,6 +13,13 @@ const state = vi.hoisted(() => ({
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
+  canOperate: true,
+}));
+
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentScope: (() => state.canOperate) as never,
+  readEnvironmentScope: (() => state.canOperate) as never,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -82,6 +90,7 @@ import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../..
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
+  state.canOperate = true;
   state.workflow = null;
   state.commandResult = undefined;
   state.commandCalls = 0;
@@ -202,6 +211,64 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
   await expect.element(moveDown).not.toBeInTheDocument();
+});
+
+it("rechecks operate scope for shortcuts and clicks from a previously editable row", async () => {
+  setup();
+  const text = "Keep this prompt";
+  state.workflow = {
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run", userMessageId: "message" },
+        message: {
+          id: "message",
+          role: "user",
+          text,
+          attachments: [],
+          createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        },
+        text,
+        attachments: [],
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  const edit = vi.fn();
+  await using screen = await renderQueue({ ref, onEditQueuedRun: edit });
+  const button = page.getByRole("button", { name: "Edit queued message" });
+  await expect.element(button).toBeEnabled();
+  state.canOperate = false;
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(ref.current?.editLatest(false)).toBe(false);
+  await button.click();
+  await page.getByRole("button", { name: "Remove queued message" }).click();
+  expect(edit).not.toHaveBeenCalled();
+  expect(state.commandCalls).toBe(0);
+  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} />);
+  await expect.element(page.getByText(text)).toBeVisible();
+  await expect.element(button).not.toBeInTheDocument();
+});
+
+it("keeps local Cancel for a collapsed edit after permission loss", async () => {
+  setup();
+  const editingRunId = RunId.make("run:3");
+  state.workflow = {
+    canPromoteToSteer: true,
+    queuedRuns: Array.from({ length: 4 }, (_, index) => ({
+      run: { id: RunId.make(`run:${index}`), userMessageId: `message:${index}` },
+      text: `Queued ${index}`,
+      attachments: [],
+    })),
+  };
+  const onCancelEdit = vi.fn();
+  const props = { ...baseProps, editingRunId, onCancelEdit };
+  await using screen = await renderQueue(props);
+  state.canOperate = false;
+  await screen.rerender(<QueuedRunsControl {...props} />);
+  await page.getByRole("button", { name: "Cancel editing queued message" }).click();
+  expect(onCancelEdit).toHaveBeenCalledOnce();
+  expect(state.commandCalls).toBe(0);
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {

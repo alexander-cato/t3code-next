@@ -22940,7 +22940,7 @@
   "4c2da7242c3729fc": "Mensagem para o subagente",
   "746600c1fd8ebd84": "Enviar ao subagente",
   "fb1a4ff560505f52": "Se este subagente terminar antes de ler sua mensagem, o Claude retoma o mesmo subagente para respondê-la.",
-  "f03c276bdd8a02a9": "Enviado pelo CCode",
+  "5c441feca0aee87f": "Enviado pelo CCode",
   "a4528548253bb9b2": "Atualize o servidor do CCode deste ambiente para navegar pelos pull requests.",
   "b07b087f2e0e5673": "Atualize o servidor do CCode deste ambiente para navegar pelas issues.",
   "dfedebf0c1998e27": [["percent"], "% usado · ", ["window"]],

@@ -1,8 +1,13 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  queuedRunMoves,
+  type QueuedThreadRun,
+  type ThreadQueueWorkflowState,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  messageActivityLabel,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -37,6 +42,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
   beginQueuedRunEdit,
+  currentQueuedRunEdit,
+  isQueuedRunEditSaving,
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
@@ -84,8 +91,8 @@ function QueuedAutomationSender(props: {
 }
 
 /** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
-function queuedDisplayText(text: string): string {
-  return isAttachmentOnlyBootstrapPrompt(text)
+function queuedDisplayText(text: string, hasAttachments: boolean): string {
+  return hasAttachments && isAttachmentOnlyBootstrapPrompt(text)
     ? ""
     : assistantCitationsToPlainText(
         composerFileLinksToPlainText(
@@ -97,6 +104,20 @@ function queuedDisplayText(text: string): string {
 function QueueContent() {
   const target = useAtomValue(targetAtom);
   return target === null ? null : <ThreadQueue target={target} />;
+}
+
+function canSendEntry(
+  workflow: ThreadQueueWorkflowState | null | undefined,
+  entry: QueuedThreadRun,
+  editingRunId: RunId | undefined,
+) {
+  return (
+    editingRunId !== entry.run.id &&
+    (workflow?.canSendNow === true ||
+      (workflow?.canPromoteToSteer === true &&
+        !entry.stopBlocksPromotion &&
+        (!entry.startsOwnTurn || workflow.promoteSkipsCompaction === true)))
+  );
 }
 
 /** apps/mobile's ThreadQueueSheet: the thread's queued messages, to send now, edit or remove. */
@@ -128,18 +149,31 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     else if (hadQueuedRuns.current) uikit().dismissSheet();
   }, [queuedRuns.length]);
 
+  const operating = useRef(false);
+  const canEditEntry = (entry: (typeof queuedRuns)[number]) =>
+    canOperate &&
+    entry.message !== undefined &&
+    entry.context?.guest === undefined &&
+    entry.message.context?.guest === undefined &&
+    editing === null &&
+    currentQueuedRunEdit(target) === null &&
+    !isQueuedRunEditSaving(target) &&
+    editBlockedReason === null;
+
   const act = async (runId: RunId, action: QueueAction) => {
-    if (resuming || busyRunId !== null) return;
-    const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    const entry = queuedRuns[index];
+    if (operating.current || resuming || busyRunId !== null) return;
+    const current = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(target));
+    const currentRuns = current?.queuedRuns ?? [];
+    const index = currentRuns.findIndex(({ run }) => run.id === runId);
+    const entry = currentRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (!canEditEntry(entry)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
         withoutVoiceReferences(
-          stripAttachmentOnlyBootstrapPrompt(entry.text),
+          entry.attachments.length ? stripAttachmentOnlyBootstrapPrompt(entry.text) : entry.text,
           entry.context,
           entry.attachments,
         ),
@@ -164,9 +198,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       uikit().dismissSheet();
       return;
     }
-    const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
+    const beforeRunId = (canOperate ? queuedRunMoves(currentRuns, index, m) : []).find(
+      ({ id }) => id === action,
+    )?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && (workspaceMissing || !canSendEntry(current, entry, editing?.runId)))
+      return;
+    operating.current = true;
     setBusyRunId(runId);
     setFailure(null);
     const result =
@@ -175,6 +213,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         : action === "remove"
           ? await removeQueuedRun(target, runId)
           : await sendQueuedRunNow(target, runId);
+    operating.current = false;
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
       const reason = Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
@@ -193,9 +232,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
             label={m(msg("Resume queue"))}
             disabled={workspaceMissing || resuming || busyRunId !== null}
             onPress={() => {
-              if (workspaceMissing) return;
+              if (operating.current || workspaceMissing) return;
+              operating.current = true;
               setResuming(true);
               void resumeQueue(target).then((result) => {
+                operating.current = false;
                 setResuming(false);
                 if (result._tag === "Failure") {
                   const reason =
@@ -235,21 +276,32 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message } = entry;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
-        const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
-        const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
-        const canEdit =
-          !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
+        const canSend = !busy && !workspaceMissing && canSendEntry(workflow, entry, editing?.runId);
+        const canEdit = !busy && canEditEntry(entry);
         const presentation = message ? resolveUserMessagePresentation(message) : null;
-        const attribution = presentation?.attribution ?? null;
+        const attributionKind = presentation?.attribution ?? null;
+        const label = messageActivityLabel(attributionKind);
+        const senderId = message?.linkedSender?.threadId ?? message?.senderThreadId;
+        const senderTitle = senderId
+          ? appAtomRegistry
+              .get(
+                environmentThreadShells.quietThreadShellAtom({
+                  threadId: senderId,
+                  environmentId: message?.linkedSender?.environmentId ?? target.environmentId,
+                }),
+              )
+              ?.title.trim() || message?.linkedSender?.title.trim()
+          : undefined;
+        const attribution = context?.guest?.name ?? (label ? senderTitle || m(label) : undefined);
         const displayText = queuedDisplayText(
           withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+          context?.guest === undefined &&
+            message?.context?.guest === undefined &&
+            attachments.length > 0,
         );
         const title =
           displayText ||
@@ -258,7 +310,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
               <Pressable
-                onPress={() => void act(run.id, "edit")}
+                onPress={() => {
+                  if (canEdit) void act(run.id, "edit");
+                }}
                 layout={{
                   flex: 1,
                   minHeight: 56,
@@ -270,14 +324,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
+                  {attributionKind === "automation" ? (
                     <QueuedAutomationSender
                       environmentId={target.environmentId}
                       scheduledTaskId={presentation?.scheduledTaskId}
                     />
-                  ) : attribution === "t3code" ? (
+                  ) : attribution ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by CCode"))}
+                      {attribution}
                     </Text>
                   ) : null}
                   <Text
@@ -286,7 +340,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     numberOfLines={1}
                     iosRenderer="label"
                   >
-                    {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
+                    {title}
                   </Text>
                 </View>
                 {isEditing ? (
@@ -297,7 +351,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   </Text>
                 ) : null}
                 <MenuOverlay
-                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
+                  accessibilityTitle={[
+                    m(msg`Actions for queued message ${{ number: index + 1 }}`),
+                    attribution,
+                    title,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
                   items={[
                     ...(offersSend
                       ? [
@@ -337,7 +397,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     },
                   ]}
                   onSelect={(id) => void act(run.id, id as QueueAction)}
-                  onPress={() => void act(run.id, "edit")}
+                  onPress={() => {
+                    if (canEdit) void act(run.id, "edit");
+                  }}
                 />
               </Pressable>
               {offersSend ? (

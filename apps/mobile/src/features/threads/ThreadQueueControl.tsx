@@ -50,11 +50,15 @@ import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { usePinnedAssetUri } from "../../lib/usePinnedAssetUri";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
+import {
+  beginQueuedRunEdit,
+  getQueuedRunEdit,
+  useQueuedRunEdit,
+} from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -89,13 +93,17 @@ type QueuedRunMessage = NonNullable<
 /** Who sent a queued message, as its sent form shows it in the thread. */
 function QueuedRunSender(props: {
   readonly environmentId: EnvironmentId;
-  readonly message: QueuedRunMessage;
+  readonly message: QueuedRunMessage | undefined;
+  readonly title: string;
+  readonly children: (label: string, badge: React.ReactNode) => React.ReactNode;
 }) {
   const gt = useGT();
-  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
-  const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
+  const { attribution, scheduledTaskId, guestName } = props.message
+    ? resolveUserMessagePresentation(props.message)
+    : { attribution: null, scheduledTaskId: undefined, guestName: undefined };
+  const senderThreadId = attribution === "agent" ? props.message?.senderThreadId : undefined;
   // A linked environment's agent sent it from a thread there.
-  const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
+  const linkedSender = attribution === "agent" ? props.message?.linkedSender : undefined;
   const senderShell = useQuietThreadShell(
     linkedSender ?? (senderThreadId ? scopeThreadRef(props.environmentId, senderThreadId) : null),
   );
@@ -119,31 +127,38 @@ function QueuedRunSender(props: {
         : attribution === "t3code"
           ? { icon: null, label: gt`Sent by CCode` }
           : null;
-  if (sender === null) return null;
-  return (
-    <View className="flex-row items-center gap-1">
-      {sender.icon ? (
-        <SymbolView
-          name={sender.icon}
-          size={11}
-          weight="medium"
-          tintColorClassName="accent-foreground-muted"
-          type="monochrome"
-        />
-      ) : null}
-      <Text
-        numberOfLines={1}
-        className="min-w-0 shrink font-t3-medium text-2xs text-foreground-muted"
-      >
-        {sender.label}
-      </Text>
-    </View>
+  const badge =
+    sender === null ? null : (
+      <View className="flex-row items-center gap-1">
+        {sender.icon ? (
+          <SymbolView
+            name={sender.icon}
+            size={11}
+            weight="medium"
+            tintColorClassName="accent-foreground-muted"
+            type="monochrome"
+          />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          className="min-w-0 shrink font-t3-medium text-2xs text-foreground-muted"
+        >
+          {sender.label}
+        </Text>
+      </View>
+    );
+  return props.children(
+    [sender?.label ?? guestName, props.title].filter(Boolean).join(", "),
+    badge,
   );
 }
 
 export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const theme = useUniwindTheme();
   const target = route.params;
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const mayMutate = () =>
+    canOperate && readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
@@ -173,7 +188,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
-  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
@@ -187,13 +201,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (busyRef.current) return;
-    const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    if (index < 0) return;
+    if (!mayMutate() || busyRef.current) return;
+    const current = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(target));
+    const entry = current?.queuedRuns.find(({ run }) => run.id === runId);
+    if (!current || !entry) return;
     if (action === "edit") {
       if (editBlockedReason !== null) return;
-      const entry = queuedRuns[index]!;
-      void Haptics.selectionAsync();
+      if (
+        !entry.message ||
+        entry.context?.guest !== undefined ||
+        entry.message.context?.guest !== undefined ||
+        getQueuedRunEdit(threadKey) !== null
+      )
+        return;
       beginQueuedRunEdit(
         threadKey,
         {
@@ -217,12 +237,28 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           ),
         }),
       );
+      if (getQueuedRunEdit(threadKey)?.runId !== runId) return;
+      void Haptics.selectionAsync();
       navigation.goBack();
       return;
     }
-    const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
+    const index = current.queuedRuns.findIndex((queued) => queued.run.id === runId);
+    const beforeRunId = (canOperate ? queuedRunMoves(current.queuedRuns, index, m) : []).find(
+      ({ id }) => id === action,
+    )?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (
+      action === "steer" &&
+      (workspaceMissing ||
+        getQueuedRunEdit(threadKey)?.runId === runId ||
+        !(
+          current.canSendNow ||
+          (current.canPromoteToSteer &&
+            !entry.stopBlocksPromotion &&
+            (!entry.startsOwnTurn || current.promoteSkipsCompaction))
+        ))
+    )
+      return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -234,15 +270,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           })
         : action === "remove"
           ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-          : workflow?.canSendNow
+          : current.canSendNow
             ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-            : workflow?.activeRun && workflow.canPromoteToSteer
+            : current.activeRun && current.canPromoteToSteer
               ? await promote({
                   ...target,
                   input: {
                     threadId: target.threadId,
                     queuedRunId: runId,
-                    targetRunId: workflow.activeRun.id,
+                    targetRunId: current.activeRun.id,
                   },
                 })
               : null;
@@ -275,9 +311,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           </Text>
           <Button
             label={gt`Resume queue`}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
+            disabled={!canOperate || workspaceMissing || resuming || busyRunId !== null}
             onPress={async () => {
-              if (workspaceMissing || busyRef.current) return;
+              if (!mayMutate() || workspaceMissing || busyRef.current) return;
               busyRef.current = true;
               setResuming(true);
               const result = await resumeHeldQueue({
@@ -318,16 +354,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
         const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
+          busy: !canOperate || busyRunId !== null,
           canPromoteToSteer:
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          editBlocked: editBlockedReason !== null,
+          attachmentCount: attachments.length,
+          editBlocked: !message || editing !== null || editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
-          isGuestMessage: context?.guest !== undefined,
+          isGuestMessage: context?.guest !== undefined || message?.context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
         const title =
@@ -340,91 +377,100 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               onRemove={() => void act(run.id, "remove")}
             >
               <View className="mx-5 flex-row items-center border-b border-border">
-                <Menu
-                  accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
-                  shouldOpenOnLongPress
-                  style={{ flex: 1 }}
-                  actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
-                      ? [
-                          {
-                            id: "steer",
-                            title: gt`Send now`,
-                            attributes: { disabled: !controls.canSend },
-                            image: "arrow.up",
-                          },
-                        ]
-                      : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      image: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      attributes: {
-                        disabled: resuming || busyRunId !== null || beforeRunId === undefined,
-                      },
-                    })),
-                    {
-                      id: "edit",
-                      title: gt({ context: "verb, menu action" })`Edit`,
-                      attributes: { disabled: !controls.canEdit },
-                      image: "pencil",
-                    },
-                    {
-                      id: "remove",
-                      title: gt({ context: "verb, menu action" })`Remove`,
-                      attributes: { disabled: !controls.canDismiss, destructive: true },
-                    },
-                  ]}
-                  onPressAction={({ nativeEvent }) =>
-                    void act(run.id, nativeEvent.event as QueueAction)
-                  }
+                <QueuedRunSender
+                  environmentId={target.environmentId}
+                  message={message}
+                  title={title}
                 >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={title}
-                    accessibilityHint={
-                      controls.canEdit
-                        ? gt`Opens this message in the composer for editing`
-                        : (editBlockedReason ?? undefined)
-                    }
-                    disabled={!controls.canEdit}
-                    onPress={() => void act(run.id, "edit")}
-                    className="min-h-14 flex-row items-center gap-2.5 py-2.5 active:opacity-70"
-                  >
-                    <QueueAttachmentThumbnails
-                      environmentId={target.environmentId}
-                      attachments={attachments}
-                      onPressPreview={setPreviewFile}
-                    />
-                    <View className="min-w-0 flex-1 gap-0.5">
-                      {message ? (
-                        <QueuedRunSender environmentId={target.environmentId} message={message} />
-                      ) : null}
-                      <Text
-                        className={
-                          controls.isEditing
-                            ? "text-sm text-foreground-muted"
-                            : "text-sm text-foreground"
+                  {(accessibleLabel, badge) => (
+                    <Menu
+                      accessibilityLabel={[
+                        gt`Actions for queued message ${{ number: index + 1 }}`,
+                        accessibleLabel,
+                      ].join(", ")}
+                      shouldOpenOnLongPress
+                      style={{ flex: 1 }}
+                      actions={[
+                        ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                          ? [
+                              {
+                                id: "steer",
+                                title: gt`Send now`,
+                                attributes: { disabled: !controls.canSend },
+                                image: "arrow.up",
+                              },
+                            ]
+                          : []),
+                        ...movesFor(index).map(({ id, title, beforeRunId }) => ({
+                          id,
+                          title,
+                          image: id === "moveUp" ? "chevron.up" : "chevron.down",
+                          attributes: {
+                            disabled: resuming || busyRunId !== null || beforeRunId === undefined,
+                          },
+                        })),
+                        {
+                          id: "edit",
+                          title: gt({ context: "verb, menu action" })`Edit`,
+                          attributes: { disabled: !controls.canEdit },
+                          image: "pencil",
+                        },
+                        {
+                          id: "remove",
+                          title: gt({ context: "verb, menu action" })`Remove`,
+                          attributes: { disabled: !controls.canDismiss, destructive: true },
+                        },
+                      ]}
+                      onPressAction={({ nativeEvent }) =>
+                        void act(run.id, nativeEvent.event as QueueAction)
+                      }
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={accessibleLabel}
+                        accessibilityHint={
+                          controls.canEdit
+                            ? gt`Opens this message in the composer for editing`
+                            : (editBlockedReason ?? undefined)
                         }
-                        numberOfLines={1}
+                        disabled={!controls.canEdit}
+                        onPress={() => void act(run.id, "edit")}
+                        className="min-h-14 flex-row items-center gap-2.5 py-2.5 active:opacity-70"
                       >
-                        {context?.guest === undefined ? null : (
-                          <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
-                            {`${context.guest.name}  `}
+                        <QueueAttachmentThumbnails
+                          environmentId={target.environmentId}
+                          attachments={attachments}
+                          onPressPreview={setPreviewFile}
+                        />
+                        <View className="min-w-0 flex-1 gap-0.5">
+                          {badge}
+                          <Text
+                            className={
+                              controls.isEditing
+                                ? "text-sm text-foreground-muted"
+                                : "text-sm text-foreground"
+                            }
+                            numberOfLines={1}
+                          >
+                            {context?.guest === undefined ? null : (
+                              <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
+                                {`${context.guest.name}  `}
+                              </Text>
+                            )}
+                            {title}
                           </Text>
-                        )}
-                        {title}
-                      </Text>
-                    </View>
-                    {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
-                        {gt({
-                          context: "status badge on the queued message being edited",
-                        })`Editing`}
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                </Menu>
+                        </View>
+                        {controls.isEditing ? (
+                          <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
+                            {gt({
+                              context: "status badge on the queued message being edited",
+                            })`Editing`}
+                          </Text>
+                        ) : null}
+                      </Pressable>
+                    </Menu>
+                  )}
+                </QueuedRunSender>
                 {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable

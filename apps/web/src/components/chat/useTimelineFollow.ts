@@ -1,3 +1,4 @@
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
@@ -316,7 +317,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   });
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
-    const startedRunAnchor = runObservation.anchorMessageId;
+    const item = dispatchedUserItem?.item;
+    const startedRunAnchor =
+      item?.type === "user_message" &&
+      resolveUserMessagePresentation({ ...item, role: "user", id: item.messageId }).attribution ===
+        null
+        ? runObservation.anchorMessageId
+        : null;
     if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
       setShowScrollToBottom(false);
       setTimelineAnchor({ threadKey: activeThreadKey, messageId: startedRunAnchor });
