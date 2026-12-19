@@ -25595,5 +25595,7 @@
   "2f1e8bcecafd5a7c": "Mit Agent teilen",
   "8aae058add15fcc4": "Threads auf diesem Mac",
   "e2e0975e22365f21": "Freigabe für diesen Thread beenden",
-  "435f8795c6699230": "Anweisungen für einen anderen Agenten kopieren"
+  "435f8795c6699230": "Anweisungen für einen anderen Agenten kopieren",
+  "70803bde1b4037bd": "Beim erneuten Versuch werden die Nachrichten in der Warteschlange gesendet, ohne den abgebrochenen Schritt neu zu starten.",
+  "dee5e88e16d38c55": "Warteschlange erneut senden"
 }
