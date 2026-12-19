@@ -276,6 +276,7 @@ import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementSer
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import * as SideChatExpiryService from "./orchestration-v2/SideChatExpiryService.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
+import * as Todos from "./todos/Todos.ts";
 import * as Designs from "./design/Designs.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
@@ -756,6 +757,11 @@ const layerThreadNotes = ThreadNotes.layerCleanup.pipe(
   Layer.provide(ProjectionStoreV2.layer),
 );
 
+const layerTodos = Todos.layerCleanup.pipe(
+  Layer.provideMerge(Todos.layer),
+  Layer.provide(ProjectStore.layer),
+);
+
 const layerSideChatExpiryWorker = SideChatExpiryService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
 );
@@ -826,6 +832,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerIdleCompactionWorker,
   layerSideChatExpiryWorker,
   layerThreadNotes,
+  layerTodos,
   Designs.layer,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(

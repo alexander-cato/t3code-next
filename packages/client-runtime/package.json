@@ -532,6 +532,10 @@
       "types": "./src/state/designs.ts",
       "default": "./src/state/designs.ts"
     },
+    "./state/todos": {
+      "types": "./src/state/todos.ts",
+      "default": "./src/state/todos.ts"
+    },
     "./state/inbox-buckets": {
       "types": "./src/state/inboxBuckets.ts",
       "default": "./src/state/inboxBuckets.ts"
