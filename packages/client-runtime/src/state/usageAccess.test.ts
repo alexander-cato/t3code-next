@@ -70,7 +70,10 @@ describe("unansweredUsageAccessRequests", () => {
   });
   const summary = { accessRequests: [request(codex), request(custom)] };
   const config = (
-    providerInstances: Record<string, { driver: string; usageAccess?: "allowed" | "denied" }>,
+    providerInstances: Record<
+      string,
+      { driver: string; usageAccess?: "allowed" | "denied"; config?: unknown }
+    >,
     providers: ReadonlyArray<{ instanceId: ProviderInstanceId; enabled: boolean }>,
   ) => ({ settings: { providerInstances }, providers }) as unknown as ServerConfig;
   const live = [
@@ -93,5 +96,21 @@ describe("unansweredUsageAccessRequests", () => {
         (entry) => entry.instanceId,
       ),
     ).toEqual([custom]);
+  });
+
+  it("drops a question about the agent an ACP entry ran before it switched", () => {
+    const instanceId = ProviderInstanceId.make("acp");
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const asked = {
+      accessRequests: [{ instanceId, driver, provider: "copilot" as const, paths: [] }],
+    };
+    const ask = (agentId: string) =>
+      unansweredUsageAccessRequests({
+        canAnswer: true,
+        summary: asked,
+        config: config({ acp: { driver, config: { agentId } } }, [{ instanceId, enabled: true }]),
+      });
+    expect(ask("github-copilot-cli")).toHaveLength(1);
+    expect(ask("devin")).toEqual([]);
   });
 });

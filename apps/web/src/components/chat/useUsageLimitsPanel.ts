@@ -8,7 +8,11 @@ import type {
   ServerProvider,
   UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
-import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  usageLimitsDriver,
+} from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -85,8 +89,9 @@ export function useUsageLimitsPanel(input: {
         )
       : null;
   // Intercept /usage-limits only when Limits has selected-provider data.
-  const offered =
-    providerDriver !== null && hasProviderUsageLimits(providerDriver, providers, sources);
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const limitsDriver = provider ? usageLimitsDriver(provider) : providerDriver;
+  const offered = limitsDriver !== null && hasProviderUsageLimits(limitsDriver, providers, sources);
 
   const open = useStableCallback(() => {
     const now = Date.now();
