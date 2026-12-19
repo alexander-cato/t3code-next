@@ -2298,25 +2298,21 @@
   "4453bd64f3953ed4": ["Dossier de configuration, ex. ", ["path"]],
   "200b118f02777c45": "Ajouter",
   "a7ddc2e3231f2462": "Actualiser les environnements",
-  "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
+  "d4c8651b27eef91b": ["Connectez-vous à votre compte CCloud pour configurer ", ["product"], "."],
   "ec88a8212d95fe67": "Ne plus afficher",
-  "f340e3b7ed882d90": [
+  "90b8a57da45e818f": [
     "Il reste sur votre compte ",
     ["connect"],
     " et conserve son emplacement d’hôte. Désinscrivez-le dans ",
     ["account"],
-    " → ",
-    ["connect"],
     " pour le libérer."
   ],
   "69d9229628160937": ["Il n’est plus sur votre compte ", ["connect"], "."],
-  "bc2ca92986f086c5": [
+  "47977b02134c000a": [
     "Cela ne modifie pas votre compte ",
     ["connect"],
     ". Pour l’y désinscrire, utilisez ",
     ["account"],
-    " → ",
-    ["connect"],
     "."
   ],
   "819a868b666b7c22": "Retirer de cet appareil ?",
@@ -2850,7 +2846,7 @@
   "ed2b58aa84b4ca1c": "Empêcher la mise en veille pendant que les agents travaillent",
   "6422aaf10e826a7a": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent. Fermer le capot d’un portable le met quand même en veille.",
   "b35682794f0edef1": "Connexions",
-  "e629567149ce1724": "Compte T3",
+  "f38de84710b4ede2": "Compte CCloud",
   "d29aa6295b2ed960": "se connecter",
   "15368ca423bc9cd5": "se déconnecter",
   "d84e696bb1658803": "identifiant",
@@ -4441,7 +4437,7 @@
     ["organization"],
     " n’autorise pas la connexion depuis d’autres appareils."
   ],
-  "9f63780fba436eaf": ["La politique de ", ["organization"], " n’autorise pas T3 Connect."],
+  "dc765638da2afdcc": ["La politique de ", ["organization"], " n’autorise pas CCloud."],
   "ce3cd163937e0408": ["La politique de ", ["organization"], " n’autorise pas les tâches webhook."],
   "dd55ffa14363ed2b": [
     "La politique de ",
@@ -7053,9 +7049,9 @@
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
   "29996e99c60908c9": "Contexte compacté avant l’envoi",
-  "b4dc01021faf4127": "Associez cet environnement à T3 Connect pour obtenir une URL publique.",
-  "c197c95f5ed66584": "Seul cet ordinateur peut appeler cette adresse. Associez T3 Connect pour obtenir une URL publique.",
-  "656bc2938fa43ab7": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy. Associez T3 Connect pour obtenir une URL publique.",
+  "790dc0c24022eb7a": "Associez cet environnement à CCloud pour obtenir une URL publique.",
+  "112db6c42067cb73": "Seul cet ordinateur peut appeler cette adresse. Associez CCloud pour obtenir une URL publique.",
+  "defea6a8058eb9c2": "Fonctionne partout où l’adresse de cet environnement est joignable, par exemple via Tailscale ou votre propre proxy. Associez CCloud pour obtenir une URL publique.",
   "50bf2c8a1914d74d": "N’est plus enregistré sur ce serveur",
   "ff740b9a85183f7a": "S’exécute dans le cadre d’autres workflows",
   "3a22d6e521b377c5": "Démarré à la main",
@@ -7090,7 +7086,7 @@
   ],
   "f2364cf2e915fb11": "Impossible de créer la preuve d’autorisation WebSocket.",
   "fa218ed09d743bea": "Votre connexion cloud a changé. Reconnectez-vous pour autoriser l’environnement.",
-  "b333695edbedd54d": "En attente du chargement de la connexion T3 Connect.",
+  "1bcc62365e59440f": "En attente du chargement de la connexion CCloud.",
   "84d2e00915e85ac4": "Impossible de créer la preuve d’autorisation de l’environnement.",
   "bb92b468263bf828": "Impossible de charger la clé d’autorisation de l’environnement.",
   "10a08bee0ec77b65": "Délai dépassé lors du renouvellement des identifiants de l’environnement.",
@@ -7100,23 +7096,23 @@
     "."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
-  "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
+  "5af54988a0eb01db": "Cet appareil charge encore sa connexion CCloud",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
-  "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
-  "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
+  "cfd540f632ce5ca6": [["host"], " n’est pas associé à votre compte CCloud"],
+  "3f3f9810d11d2a06": "CCloud a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
-  "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
+  "c422aecbae16a94c": ["CCloud n’est pas activé sur ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
   "e10f24b8aaffb6cc": ["La connexion sécurisée au tunnel de ", ["host"], " a échoué"],
   "89afd6fd3f7e1da0": ["Le tunnel de ", ["host"], " a refusé la connexion"],
   "b55a208cde6310e5": [["host"], " n’a pas répondu à temps"],
   "0e7c41f9168ff3d4": "Cet appareil n’a pas pu préparer la connexion",
-  "232d79ff914c910d": "T3 Connect n’a pas accepté la connexion de cet appareil",
-  "c987a6d0235cc6c4": "Cet appareil ne parvient pas à joindre T3 Connect",
+  "b421253e77f5ac13": "CCloud n’a pas accepté la connexion de cet appareil",
+  "0ea245c74135005a": "Cet appareil ne parvient pas à joindre CCloud",
   "8f820ec6dbabefd2": ["Cet appareil ne parvient pas à joindre le tunnel de ", ["host"]],
-  "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
+  "c6ca174d4f62fc6b": ["CCloud n’a pas pu joindre le tunnel de ", ["host"]],
   "bb54c41bcdcd711b": [
     "Sur ",
     ["host"],
@@ -7146,11 +7142,11 @@
     ["host"],
     ", puis réessayez."
   ],
-  "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
-  "08623649139481e8": [
+  "2f7db6dcaed451c4": "Vérifiez que cet appareil est connecté au même compte CCloud que l’hôte.",
+  "6cee9b46716a9ad6": [
     "Sur ",
     ["host"],
-    ", ouvrez Paramètres > Partage et accès et activez T3 Connect."
+    ", ouvrez Paramètres > Partage et accès et activez CCloud."
   ],
   "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
   "39eb7a38b5f05efa": [
@@ -7164,9 +7160,9 @@
     ["host"],
     " de cet appareil puis ajoutez-le à nouveau."
   ],
-  "a300aff809415eee": "Déconnectez-vous de T3 Connect, puis reconnectez-vous.",
+  "98bd593c7ddfbe36": "Déconnectez-vous de CCloud, puis reconnectez-vous.",
   "e074b845dd506894": "Vérifiez la connexion Internet de cet appareil.",
-  "886730f4461ac81a": "Un VPN, un pare-feu ou un bloqueur de publicités sur cet appareil peut bloquer T3 Connect.",
+  "e0017c66c4c724f6": "Un VPN, un pare-feu ou un bloqueur de publicités sur cet appareil peut bloquer CCloud.",
   "78e71c35396e1200": "Un VPN, un pare-feu ou un filtre DNS sur cet appareil peut bloquer le tunnel.",
   "1a91e028fcc66d25": "Essayez un autre réseau, ou ajoutez une route directe comme une adresse Tailscale.",
   "a13e24621d73dee1": [
@@ -7292,7 +7288,7 @@
   "4f334daae8d6f5fd": "Ce navigateur ne peut pas recevoir le flux WebRTC de l’appareil.",
   "f1b60a28c714227b": "Ce navigateur ne peut pas décoder le flux Android (WebCodecs indisponible).",
   "65dacd78e64ee408": "Ce navigateur ne peut pas décoder le flux de cet appareil (WebCodecs indisponible).",
-  "d3136d981487784d": "Votre DNS ou votre pare-feu bloque peut-être T3 Connect. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
+  "b33ec96c7049a447": "Votre DNS ou votre pare-feu bloque peut-être CCloud. Essayez un autre réseau, comme un autre Wi-Fi ou les données mobiles.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
   "43f8b64a91308514": "URL Git",
@@ -7331,9 +7327,9 @@
     ["reason"],
     ")."
   ],
-  "f1d9007e232392b0": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de T3 Connect, associez-le à nouveau sur cette machine.",
-  "8589743dd6d95593": "Le tunnel T3 Connect de l’environnement est encore en cours de configuration.",
-  "7ce2293d65777d54": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez T3 Connect.",
+  "1d108cddc49332ad": "Le relais n’a aucune association active pour cet environnement. S’il a été désinscrit de CCloud, associez-le à nouveau sur cette machine.",
+  "901bad86e10fd30a": "Le tunnel CCloud de l’environnement est encore en cours de configuration.",
+  "eb32006d3ea5e9ae": "Cet environnement est associé uniquement pour publier l’activité des agents ; il ne peut donc pas accepter de connexions. Sur cet ordinateur, ouvrez Paramètres > Partage et accès et activez CCloud.",
   "0185144978496216": [
     "Le relais a rejeté la demande de connexion à l’environnement (",
     ["reason"],
@@ -7359,10 +7355,10 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
+  "fd53e696c8245d9d": [
     "Le relais a refusé l’association : ce compte a déjà atteint son maximum de ",
     ["maxTunnels"],
-    " tunnels gérés. Dissociez un environnement, ou associez un compte T3 Chat payant dans les paramètres de votre compte T3 Connect sur le web ou sur desktop. Pro relève la limite par défaut à ",
+    " tunnels gérés. Dissociez un environnement, ou associez un compte T3 Chat payant dans les paramètres de votre compte CCloud sur le web ou sur desktop. Pro relève la limite par défaut à ",
     ["pro"],
     " et Premier à ",
     ["premier"],
@@ -7432,14 +7428,14 @@
   "732a89aba392f0e2": "Le relais a accordé des portées inattendues au jeton d’accès DPoP.",
   "5f452876d6f22e93": "Impossible de créer la preuve DPoP du jeton du relais.",
   "5ccb5d6ac62fb4c4": "Impossible de créer la preuve DPoP de la requête au relais.",
-  "6901989f53524711": "Impossible d’obtenir le jeton de session T3 Connect.",
-  "33a1468c910c1c59": "Délai dépassé pour l’obtention du jeton de session T3 Connect.",
-  "8d8c6560ae7c6983": "Le jeton de session T3 Connect n’est pas disponible.",
-  "5dcd1920bf4390e5": "Connectez-vous à T3 Connect avant de désinscrire un environnement.",
-  "90eecee7de5a621f": "Connectez-vous à T3 Connect avant d’associer T3 Chat.",
-  "165d0f587b040a74": "Connectez-vous à T3 Connect avant de dissocier T3 Chat.",
-  "4ab74e5b04bcbbdb": "Connectez-vous à T3 Connect avant de charger les données du relais.",
-  "f50c2c167df8c59e": "Impossible de charger les données T3 Connect.",
+  "4700a7739fc1a680": "Impossible d’obtenir le jeton de session CCloud.",
+  "f6fee21c422898e6": "Délai dépassé pour l’obtention du jeton de session CCloud.",
+  "4da6daef0941d5f2": "Le jeton de session CCloud n’est pas disponible.",
+  "74ff6b76bb22c99f": "Connectez-vous à CCloud avant de désinscrire un environnement.",
+  "ee4f66183f6d0a95": "Connectez-vous à CCloud avant d’associer T3 Chat.",
+  "4fc63d6bc3909aa0": "Connectez-vous à CCloud avant de dissocier T3 Chat.",
+  "2ebec79ea6436076": "Connectez-vous à CCloud avant de charger les données du relais.",
+  "db6449ac8c228140": "Impossible de charger les données CCloud.",
   "3d04fa76db44a4c8": ["Cette connexion nécessite ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " n’est pas connecté."],
   "0521142bfed308ba": [
@@ -7494,7 +7490,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
-  "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
+  "c8541367f1ac3bba": "Impossible de joindre cet environnement via CCloud avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "faf9a54c3da0cfa0": "Hub d’appareils",
   "dd60f32ec278b01d": "Outils de l’agent",
@@ -10004,9 +10000,9 @@
   "db5c97ba37b447fc": "Voir le relais",
   "ab1791be94df42b5": "Inspecter la connectivité du relais géré.",
   "c4753af3e09f2b90": "Gérer le relais",
-  "33b60e0f1fb5dd0a": "Modifier les préférences du relais ou dissocier T3 Connect.",
+  "24abfbf31ef7543d": "Modifier les préférences du relais ou dissocier CCloud.",
   "131302c65dab486f": "Configurer le relais (admin)",
-  "e1b7c11173f4c01a": "Configurer ou remplacer T3 Connect, y compris son émetteur de confiance d’identifiants d’appairage.",
+  "6b6de35442abcb55": "Configurer ou remplacer CCloud, y compris son émetteur de confiance d’identifiants d’appairage.",
   "b71c623f6b725126": "Connectez-vous à cet environnement pour voir les autorisations de cette session.",
   "e15223b5e89cdd51": "Cet environnement n’a pas accepté votre session. Reconnectez-vous pour réessayer.",
   "599f8a0035749616": "Impossible de vérifier vos autorisations. Nouvelle tentative automatique.",
@@ -13422,7 +13418,7 @@
   "d94081fe7365f85b": "Impossible d'ajouter la machine :",
   "a91876ba6f77c9da": "Impossible de refuser la machine.",
   "9d4f6d521e23b390": "Impossible de refuser la machine :",
-  "92ec6fee3f2afee1": "Connectez-vous à T3 Connect avant d'ajouter ou de refuser une machine.",
+  "989ffa60f867a595": "Connectez-vous à CCloud avant d'ajouter ou de refuser une machine.",
   "53d86c6c1d6bd54c": "Ajoutez-la uniquement si la machine affiche ce code.",
   "ed5a32eddd489a9d": "En attente de la connexion de la machine",
   "60886391b6fa0380": "La clé de cette demande ne correspond pas. Refusez-la.",
@@ -13440,13 +13436,13 @@
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
   "324a3f62972322ee": ["CCode sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
-  "96b19540d3b0d48b": "T3 Connect a rejeté la preuve de connexion de cet appareil",
+  "0fde6f7ac7d4c5cb": "CCloud a rejeté la preuve de connexion de cet appareil",
   "579368286af17860": ["CCode sur ", ["host"], " a rejeté la preuve de connexion de cet appareil"],
   "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
-  "f121312ffb55e385": [
+  "e380b635643ba898": [
     "La session de cet appareil sur ",
     ["host"],
-    " a expiré. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+    " a expiré. Réessayez, ou déconnectez-vous de CCloud puis reconnectez-vous."
   ],
   "296de0abdaad2844": [
     "La session de cet appareil sur ",
@@ -13476,16 +13472,16 @@
     ["host"],
     "."
   ],
-  "2e7dc4607c528a79": "Réessayez. Si l’échec persiste, déconnectez-vous de T3 Connect puis reconnectez-vous.",
+  "4f360cd7ffdd8698": "Réessayez. Si l’échec persiste, déconnectez-vous de CCloud puis reconnectez-vous.",
   "f6b8265f592c9ff9": [
     "Réessayez. Si l’échec persiste, vérifiez tout proxy entre cet appareil et ",
     ["host"],
     ", ou appairez cet appareil à nouveau."
   ],
-  "cfce15ec99663778": [
+  "803c13031021a967": [
     "La connexion de cet appareil à ",
     ["host"],
-    " n’accorde pas l’accès requis. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+    " n’accorde pas l’accès requis. Réessayez, ou déconnectez-vous de CCloud puis reconnectez-vous."
   ],
   "be9c037310085460": [
     "La connexion de cet appareil à ",
@@ -13494,10 +13490,10 @@
     ["host"],
     " qui accorde les permissions nécessaires."
   ],
-  "69c1aad3b2eb1327": [
+  "99b72cbde20542c1": [
     "CCode sur ",
     ["host"],
-    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
+    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de CCloud puis reconnectez-vous."
   ],
   "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
   "4e35f20768655e8d": "La session de l’environnement a expiré.",
@@ -13810,7 +13806,7 @@
   "135f72c5a7146584": "Autorisez CCode à ajouter des photos dans Réglages.",
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
-  "a00650204a67f954": "Seule une adresse trouvée par T3 Connect peut être associée directement.",
+  "c61f7ad779cd180e": "Seule une adresse trouvée par CCloud peut être associée directement.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
   "657dcbe961351899": "Mettez à jour CCode sur cet environnement pour l’associer directement.",
   "2f27f3ecb9bf8c15": ["L’environnement n’a pas pu émettre de code d’association : ", ["cause"]],
@@ -13819,11 +13815,11 @@
   "e0714695efb14842": "trouvée automatiquement",
   "ef47854ab3206640": "Association…",
   "38d7dab5d4d934bd": "Associer directement",
-  "4d46008614db6682": "Connectez-vous à cet environnement via T3 Connect avant de l’associer directement.",
-  "392aee0f679754d8": "Vous vous êtes déconnecté de T3 Connect pendant l’association.",
+  "8d4d88c84d0742b5": "Connectez-vous à cet environnement via CCloud avant de l’associer directement.",
+  "d9ba368ff847bae3": "Vous vous êtes déconnecté de CCloud pendant l’association.",
   "7277ba8fdbec9bf4": "associé directement",
   "e5b172ccc7d67441": "Associé directement",
-  "58e50732a57c3e94": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
+  "c4b85eeb72a806ea": "Supprimé lorsque vous vous déconnectez de CCloud ou changez de compte.",
   "5a6ecd53c23f1ef1": [["address"], " · associé directement"],
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
@@ -14050,15 +14046,15 @@
     " manuellement ; il ne peut pas se mettre à jour seul."
   ],
   "10cfd64fc7109910": [["host"], " n’est pas revenu sur une version compatible de CCode."],
-  "2be5c9a15f508487": "This environment requires its enrolled T3 Connect TLS address.",
-  "af21ed0ad9fb9597": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez CCode sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
-  "c6a35cafc037ea2b": "Impossible de joindre le fournisseur de connexion de T3 Connect.",
-  "2a93eeafbdc5a783": "Le fournisseur de connexion de T3 Connect n’a émis aucun jeton d’accès.",
-  "46c4c7ed615a4589": "Le fournisseur de connexion de T3 Connect a émis un jeton d’accès que T3 Connect ne peut pas utiliser.",
-  "5648f6712d1da14e": "Impossible de renouveler la session T3 Connect.",
-  "2b8dcb0dc05dab7d": "Cette connexion à T3 Connect a expiré. Reconnectez-vous.",
-  "0a05bae4bbe57bed": "Cette connexion à T3 Connect provient d’un fournisseur inattendu.",
-  "3484beb4908ad3d0": "La connexion à T3 Connect n’a pas abouti.",
+  "75da411fd2f1aad2": "This environment requires its enrolled CCloud TLS address.",
+  "3fd858f44c29ca0b": "Hors ligne depuis un moment, son tunnel CCloud a donc été supprimé. Lancez CCode sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
+  "5b91e3d867d4a558": "Impossible de joindre le fournisseur de connexion de CCloud.",
+  "b7d691494b00c30f": "Le fournisseur de connexion de CCloud n’a émis aucun jeton d’accès.",
+  "b2b5f30793286154": "Le fournisseur de connexion de CCloud a émis un jeton d’accès que CCloud ne peut pas utiliser.",
+  "cd19faf321f673e2": "Impossible de renouveler la session CCloud.",
+  "b4457bc991558734": "Cette connexion à CCloud a expiré. Reconnectez-vous.",
+  "d66a17657684882d": "Cette connexion à CCloud provient d’un fournisseur inattendu.",
+  "f0f9bf28f32fb14b": "La connexion à CCloud n’a pas abouti.",
   "8704424bd1e51d61": "Le worker n’a pas démarré",
   "7af6b276fdfcbea2": "Son exécution n’a jamais démarré. Le fournisseur est peut-être encore en train de la lancer.",
   "045decbc9b7f9e11": "Le worker est bloqué",
@@ -14105,7 +14101,7 @@
     " exécute une version de CCode qui ne peut pas ouvrir ses pages localhost sur cet appareil. Mettez-la à jour là-bas, puis réessayez."
   ],
   "133d2af1cfa0083e": "Envoie des traces de connexion au récepteur de traces configuré pour cette version afin d’aider à résoudre les problèmes de connexion. Les traces contiennent des durées, des types d’erreur, un ID de cette session de l’app et la version de l’app, jamais vos fils, prompts ou code. Vous pouvez modifier cela dans Réglages > À propos de CCode > Diagnostics.",
-  "a56041db69d41cf7": "Impossible de se connecter à T3 Connect",
+  "695854720c3635c5": "Impossible de se connecter à CCloud",
   "0bdf80ce75b857ab": ["Inscrire ", ["environment"], " sur cet appareil"],
   "b94aadce625fb7cb": "TLS épinglé · Inscrivez cet appareil pour vous connecter",
   "a3172647ba02ae9e": "TLS épinglé · Non pris en charge par cette version",

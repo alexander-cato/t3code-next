@@ -523,7 +523,7 @@ it("keeps the started projects checked when the page opens again after a quit", 
     await click("Import 2 projects and start");
     await vi.waitFor(() => expect(state.importThreads).toHaveBeenCalledOnce());
   }
-  // The app quit during the first project's history; it now exists in T3 Code.
+  // The app quit during the first project's history; it now exists in CCode.
   const [first] = appAtomRegistry.get(projectsAtom());
   appAtomRegistry.set(candidatesAtom(), [
     candidate("/projects/first", { alreadyImported: true, projectId: first!.id }),

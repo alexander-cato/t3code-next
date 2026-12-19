@@ -89,7 +89,7 @@ const VirtualMachineSession = Schema.Struct({
 const VirtualMachine = Schema.Struct({
   name: VirtualMachineName,
   status: Schema.String,
-  // A Lume VM made outside T3 and registered in place. Removing it unregisters it and keeps it.
+  // A Lume VM made outside CCode and registered in place. Removing it unregisters it and keeps it.
   adopted: Schema.optionalKey(Schema.Boolean),
 });
 

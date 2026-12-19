@@ -143,7 +143,7 @@ it.layer(layerTest)("SkillLibrary", (it) => {
           path.join(dirs.cursor, "deploy"),
         );
 
-        // Devin shows before its folder exists because T3 Code runs it.
+        // Devin shows before its folder exists because CCode runs it.
         assert.deepEqual(states(yield* list), {
           deploy: { claude_code: "off", codex: "off", cursor: "linked", devin: "off" },
           notes: { claude_code: "external", codex: "off", cursor: "off", devin: "off" },

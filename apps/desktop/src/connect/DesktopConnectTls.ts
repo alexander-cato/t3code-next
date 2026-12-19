@@ -175,7 +175,7 @@ export async function openDesktopConnectTlsGateway(origin: URL, dial: Dial) {
   const address = server.address();
   if (address === null || typeof address === "string") {
     server.close();
-    throw new Error("Could not bind the T3 Connect TLS gateway.");
+    throw new Error("Could not bind the CCloud TLS gateway.");
   }
   return {
     httpOrigin: `http://${LOOPBACK}:${address.port}`,
@@ -214,6 +214,6 @@ export async function startDesktopConnectTls(baseDir: string) {
     return { routes, gateways, close };
   } catch {
     close();
-    throw new Error("Could not load the local T3 Connect TLS enrollment.");
+    throw new Error("Could not load the local CCloud TLS enrollment.");
   }
 }

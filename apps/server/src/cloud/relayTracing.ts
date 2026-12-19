@@ -28,7 +28,7 @@ export const allowedFor = (
   isRelayTracingEnabled(env);
 
 /**
- * Relay traces leave the machine for T3 Connect, so a policy with `telemetry: false` or the
+ * Relay traces leave the machine for CCloud, so a policy with `telemetry: false` or the
  * user's usage data opt-out stops them.
  */
 export const relayLayer = (

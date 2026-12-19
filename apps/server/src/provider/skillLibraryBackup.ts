@@ -71,7 +71,7 @@ export const backUpCatalog = Effect.fn("skillLibraryBackup.backUpCatalog")(funct
     (yield* run(["config", "user.email"])).stdout.trim() === ""
       ? ["-c", "user.name=T3 Code", "-c", "user.email=t3code@localhost"]
       : [];
-  // T3's staging folders, including an old copy kept after a failed update, stay local.
+  // CCode's staging folders, including an old copy kept after a failed update, stay local.
   yield* succeed([
     "add",
     "--all",
