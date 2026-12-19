@@ -25574,5 +25574,7 @@
     "Die CLI von CCode als `t3` in jedem Terminal in WSL (",
     ["distro"],
     ") ausführen."
-  ]
+  ],
+  "6cc89f1a758d56fd": "Liest den Sitzungsverlauf und die Anmeldung, um bei Devin deine Limits abzufragen.",
+  "e03666db934f5f16": "Liest den Sitzungsverlauf und fragt die Copilot CLI nach deinen Limits."
 }

@@ -47,6 +47,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import { withoutTransferredUsageAccess } from "@t3tools/provider-acp-registry/settings";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
@@ -256,6 +257,19 @@ function withoutUnknownSecretProviderConfigs(
       return [id, envelope];
     }),
   ) as ServerSettings["secretProviders"];
+}
+
+function withoutTransferredUsageAccessGrants(
+  current: ServerSettings,
+  next: ServerSettings,
+): ServerSettings {
+  const providerInstances = Object.fromEntries(
+    Object.entries(next.providerInstances).map(([id, instance]) => {
+      const previous = current.providerInstances[ProviderInstanceId.make(id)];
+      return [id, previous ? withoutTransferredUsageAccess(previous, instance) : instance];
+    }),
+  );
+  return { ...next, providerInstances };
 }
 
 export function applyProviderInstanceMutation(
@@ -1595,9 +1609,12 @@ const make = Effect.gen(function* () {
         if (replacement === current) return yield* getMaterializedSettings;
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
-        const updated = withoutRedirectedSecrets(
+        const updated = withoutTransferredUsageAccessGrants(
           current,
-          withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, replacement)),
+          withoutRedirectedSecrets(
+            current,
+            withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, replacement)),
+          ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);

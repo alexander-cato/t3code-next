@@ -25180,5 +25180,7 @@
   ],
   "447b0cc42de36c76": ["Update CCode to ", ["version"], " manually on this machine."],
   "41ffc2d3223040aa": "Home Screen widgets aren't supported on this platform. The next version of the CCode phone app can add this widget.",
-  "38f0177e6defb271": ["Run CCode's CLI as `t3` from any terminal in WSL (", ["distro"], ")."]
+  "38f0177e6defb271": ["Run CCode's CLI as `t3` from any terminal in WSL (", ["distro"], ")."],
+  "6cc89f1a758d56fd": "Reads its session history, and its sign-in to ask Devin for your limits.",
+  "e03666db934f5f16": "Reads its session history, and asks the Copilot CLI for your limits."
 }

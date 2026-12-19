@@ -79,6 +79,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { usageDriverForInstance } from "@t3tools/provider-acp-registry/settings";
 import { mSource, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
@@ -1230,6 +1231,7 @@ export function createServerEnvironmentAtoms<R, E>(
             id,
             resolveProviderInstanceEnabled(instance),
             instance.usageAccess,
+            usageDriverForInstance(instance),
           ])
           .sort(([a], [b]) => String(a).localeCompare(String(b))),
       ]);

@@ -25342,5 +25342,7 @@
     "Kör CCode Codes CLI som `t3` från valfri terminal i WSL (",
     ["distro"],
     ")."
-  ]
+  ],
+  "6cc89f1a758d56fd": "Läser sessionshistoriken och inloggningen för att fråga Devin om dina gränser.",
+  "e03666db934f5f16": "Läser sessionshistoriken och frågar Copilot CLI om dina gränser."
 }

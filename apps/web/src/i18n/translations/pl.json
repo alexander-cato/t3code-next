@@ -27284,5 +27284,7 @@
     "Uruchamiaj CLI CCode jako `t3` z dowolnego terminala w WSL (",
     ["distro"],
     ")."
-  ]
+  ],
+  "6cc89f1a758d56fd": "Odczytuje historię sesji oraz dane logowania, aby zapytać Devin o Twoje limity.",
+  "e03666db934f5f16": "Odczytuje historię sesji i pyta Copilot CLI o Twoje limity."
 }

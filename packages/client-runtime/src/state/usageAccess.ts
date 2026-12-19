@@ -4,8 +4,11 @@ import {
   type ServerConfig,
   type SessionGrantInput,
   type UsageAccessRequest,
+  type UsageProviderKind,
   type UsageSummary,
 } from "@t3tools/contracts";
+
+import { usageDriverForInstance } from "@t3tools/provider-acp-registry/settings";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { mSource, msg } from "gt-i18n";
@@ -49,6 +52,21 @@ export function resolveUsageAccess(
   };
 }
 
+/** An ACP entry can switch agents after it is asked about, and an answer covers only the agent it names. */
+export function usageAccessNamesCurrentAgent(
+  request: Pick<UsageAccessRequest, "instanceId" | "driver"> & {
+    readonly provider: UsageProviderKind | undefined;
+  },
+  settings: Pick<ServerConfig["settings"], "providerInstances">,
+): boolean {
+  return (
+    request.driver !== "acpRegistry" ||
+    usageDriverForInstance(
+      settings.providerInstances[request.instanceId] ?? { driver: request.driver },
+    ) === request.provider
+  );
+}
+
 /**
  * The agents a session can still answer for. A summary lists who was unanswered when its scan
  * began, and a first scan can run long, so it is checked against the live settings.
@@ -65,6 +83,7 @@ export function unansweredUsageAccessRequests(input: {
   return (input.summary?.accessRequests ?? []).filter(
     (request) =>
       config.settings.providerInstances[request.instanceId]?.usageAccess === undefined &&
+      usageAccessNamesCurrentAgent(request, config.settings) &&
       // An agent removed or turned off since the scan must not be saved back into settings.
       config.providers.some(
         (provider) => provider.instanceId === request.instanceId && provider.enabled,
@@ -73,11 +92,16 @@ export function unansweredUsageAccessRequests(input: {
 }
 
 /** What usage access lets T3 Code read for an agent, as the short note beside its switch. */
-export function usageAccessReadsLabel(driver: string, resolve: M = mSource): string {
-  switch (driver) {
-    case "claudeAgent":
+export function usageAccessReadsLabel(
+  provider: UsageProviderKind | undefined,
+  resolve: M = mSource,
+): string {
+  switch (provider) {
+    case "claude":
     case "grok":
     case "antigravity":
+    case "devin":
+    case "copilot":
       return resolve(msg("Session history and sign-in"));
     case "opencode":
       return resolve(msg("Usage database and Go key"));
