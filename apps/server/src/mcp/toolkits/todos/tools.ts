@@ -1,7 +1,6 @@
 import {
   OrchestratorMcpFailure,
   ProjectId,
-  ThreadId,
   Todo,
   TodoDeleteResult,
   TodoDoneLimit,
@@ -47,7 +46,7 @@ const TodosListTool = Tool.make("t3_todos_list", {
 const TodoSaveTool = Tool.make("t3_todo_save", {
   ...shared,
   description:
-    "Add one of the user's own to-dos (omit `id`, give `title`) or change one (give `id`; omitted fields stay, null clears). Not for tracking your own steps or delegated work. A to-do starts no work. `status` moves its Kanban card, `done` finishes it, and any other reopens it. `threadId` links the chat working on it.",
+    "Add one of the user's own to-dos (omit `id`, give `title`) or change one (give `id`; omitted fields stay, null clears). Not for tracking your own steps or delegated work. A to-do starts no work. `status` moves its Kanban card, `done` finishes it, and any other reopens it.",
   parameters: Schema.Struct({
     id: Schema.optional(TodoId),
     title: Schema.optional(TodoTitle),
@@ -56,7 +55,6 @@ const TodoSaveTool = Tool.make("t3_todo_save", {
     priority: Schema.optional(TodoPriority),
     dueDate: Schema.optional(Schema.NullOr(TodoDueDate)),
     status: Schema.optional(TodoStatus),
-    threadId: Schema.optional(Schema.NullOr(ThreadId)),
   }),
   success: Todo,
 }).annotate(Tool.Destructive, false);

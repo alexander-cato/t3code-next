@@ -63,12 +63,12 @@ it.effect("an agent adds, moves, lists and deletes the user's to-dos", () =>
     const created = (yield* call("t3_todo_save", { title: "File the flaky test" })).result as {
       id: string;
     };
-    yield* call("t3_todo_save", { id: created.id, status: "in_progress", threadId });
+    yield* call("t3_todo_save", { id: created.id, status: "in_progress" });
     yield* call("t3_todo_save", { title: "Unrelated" });
 
     const listed = (yield* call("t3_todos_list", { status: "in_progress" })).result;
     expect(listed).toEqual({
-      todos: [expect.objectContaining({ title: "File the flaky test", threadId })],
+      todos: [expect.objectContaining({ title: "File the flaky test", status: "in_progress" })],
       doneTotal: 0,
     });
     expect((yield* call("t3_todo_delete", { id: created.id })).result).toEqual({ deleted: true });

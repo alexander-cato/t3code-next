@@ -204,7 +204,7 @@ export function formatTodoDay(day: string, locale: string | undefined, today: st
   });
 }
 
-type TodoFields = Required<Omit<TodoCreateInput, "threadId">>;
+type TodoFields = Required<TodoCreateInput>;
 
 /** Only what the user changed, so saving an edit never undoes a move made while it was open. */
 export function changedTodoFields(opened: Todo, fields: TodoFields): Partial<TodoFields> {

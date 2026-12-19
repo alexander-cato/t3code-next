@@ -31,6 +31,12 @@ const listed = (doneLimit?: number) =>
 it.effect("keeps a to-do through edits, completion, reopening, unlinking and deletion", () =>
   Effect.gen(function* () {
     const todos = yield* Todos.Todos;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:app");
+    yield* sql`
+      INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES (${projectId}, 'app', '/app', '[]', '2026-01-01', '2026-01-01')`;
     const created = yield* todos.create({ title: "Write release notes" });
     expect(created).toMatchObject({
       notes: "",
@@ -41,11 +47,13 @@ it.effect("keeps a to-do through edits, completion, reopening, unlinking and del
       completedAt: null,
     });
 
+    yield* todos.update({ id: created.id, projectId });
+    const linked = yield* todos.startChat({ id: created.id, threadId: thread });
+    expect(linked.chat).toBe("claimed");
     const delegated = yield* todos.update({
       id: created.id,
       dueDate: "2026-12-10",
       status: "in_progress",
-      threadId: thread,
     });
     expect(delegated).toMatchObject({ title: "Write release notes", dueDate: "2026-12-10" });
 

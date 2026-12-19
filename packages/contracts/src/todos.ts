@@ -74,7 +74,8 @@ export const TodoSummary = Schema.Struct({
 });
 export type TodoSummary = typeof TodoSummary.Type;
 
-export const TodoDoneLimit = PositiveInt;
+export const TODOS_DONE_LIMIT_MAX = 200;
+export const TodoDoneLimit = PositiveInt.check(Schema.isLessThanOrEqualTo(TODOS_DONE_LIMIT_MAX));
 
 export const TodosSubscribeInput = Schema.Struct({
   /** Finished to-dos to list, newest first. Omitted means `TODOS_DONE_LISTED`. */
@@ -125,11 +126,10 @@ export const TodoCreateInput = Schema.Struct({
   priority: Schema.optional(TodoPriority),
   dueDate: Schema.optional(Schema.NullOr(TodoDueDate)),
   status: Schema.optional(TodoStatus),
-  threadId: Schema.optional(Schema.NullOr(ThreadId)),
 });
 export type TodoCreateInput = typeof TodoCreateInput.Type;
 
-/** Omitted fields keep their value; `null` clears a project, due date or thread link. */
+/** Omitted fields keep their value; `null` clears a project or due date. Chats link only through startChat. */
 export const TodoUpdateInput = Schema.Struct({
   id: TodoId,
   title: Schema.optional(TodoTitle),
@@ -138,7 +138,6 @@ export const TodoUpdateInput = Schema.Struct({
   priority: Schema.optional(TodoPriority),
   dueDate: Schema.optional(Schema.NullOr(TodoDueDate)),
   status: Schema.optional(TodoStatus),
-  threadId: Schema.optional(Schema.NullOr(ThreadId)),
 });
 export type TodoUpdateInput = typeof TodoUpdateInput.Type;
 

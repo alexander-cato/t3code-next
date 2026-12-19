@@ -197,7 +197,7 @@ const make = Effect.gen(function* () {
       priority: input.priority ?? "none",
       dueDate: input.dueDate ?? null,
       status,
-      threadId: input.threadId ?? null,
+      threadId: null,
       createdAt: now,
       updatedAt: now,
       completedAt: status === "done" ? now : null,
@@ -240,7 +240,6 @@ const make = Effect.gen(function* () {
             ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             ...(input.priority === undefined ? {} : { priority: input.priority }),
             ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
-            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
             status,
             updatedAt: now,
             completedAt:

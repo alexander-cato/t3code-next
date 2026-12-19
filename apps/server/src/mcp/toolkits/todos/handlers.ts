@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure, TODOS_DONE_LISTED, type TodosError } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  TODOS_DONE_LIMIT_MAX,
+  TODOS_DONE_LISTED,
+  type TodosError,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Todos from "../../../todos/Todos.ts";
@@ -15,7 +20,6 @@ const toFailure = (error: TodosError) =>
 
 const refused = "read or change this environment's to-dos";
 /** Keeps one answer readable; the description states it. */
-const DONE_LIMIT_MAX = 200;
 
 // To-dos are personal, so unlike other reads and writes, even a full-access link gets none of them.
 const refuseLinkedWork = loadCaller().pipe(
@@ -28,7 +32,7 @@ export const layer = McpToolAccess.toLayer(TodosToolkit, {
       yield* refuseLinkedWork;
       const todos = yield* Todos.Todos;
       return yield* todos
-        .list({ ...filter, doneLimit: Math.min(doneLimit, DONE_LIMIT_MAX) })
+        .list({ ...filter, doneLimit: Math.min(doneLimit, TODOS_DONE_LIMIT_MAX) })
         .pipe(Effect.mapError(toFailure));
     }),
   ),
