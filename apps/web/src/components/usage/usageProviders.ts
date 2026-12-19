@@ -51,9 +51,23 @@ export const PROVIDER_PRESENTATION = {
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
   },
+  devin: {
+    label: "Devin",
+    color: "#d1a23c",
+    driverKind: ProviderDriverKind.make("devin"),
+  },
+  copilot: {
+    label: "GitHub Copilot",
+    color: "#b8609e",
+    driverKind: ProviderDriverKind.make("copilot"),
+  },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
+
+export function usageProviderKind(driver: ProviderDriverKind): UsageProviderKind | undefined {
+  return PROVIDER_ORDER.find((provider) => PROVIDER_PRESENTATION[provider].driverKind === driver);
+}
 
 export function providersWithUsage(
   totals: readonly {

@@ -39,6 +39,7 @@ import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { usageDriverForInstance } from "@t3tools/provider-acp-registry/settings";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -112,9 +113,15 @@ const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
 );
 
-const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-  driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
-);
+// Drivers that run the same agent share its reader, so one scan covers all their instances.
+const scanReaders = [
+  ...Map.groupBy(
+    BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
+      driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
+    ),
+    ({ reader }) => reader.provider,
+  ).values(),
+].map((entries) => ({ drivers: entries.map(({ driver }) => driver), reader: entries[0]!.reader }));
 
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
@@ -748,10 +755,13 @@ export const make = Effect.gen(function* () {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
+    const appliesTo = driver.usage?.appliesTo;
     return yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
           usageInstanceEnabled(instance) &&
+          (appliesTo === undefined ||
+            Option.exists(decodeConfig(instance.config ?? {}), appliesTo)) &&
           (access === "allowed"
             ? instance.usageAccess === "allowed"
             : instance.usageAccess === undefined),
@@ -1090,6 +1100,8 @@ export const make = Effect.gen(function* () {
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
     "MUSE_HOME",
+    "COPILOT_HOME",
+    "APPDATA",
   ]);
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({
@@ -1139,7 +1151,7 @@ export const make = Effect.gen(function* () {
               : null;
         return [
           id,
-          instance.driver,
+          usageDriverForInstance(instance),
           usageInstanceEnabled(instance),
           instance.usageAccess ?? null,
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
@@ -1728,11 +1740,11 @@ export const make = Effect.gen(function* () {
 
     const scans = Effect.forEach(
       scanReaders,
-      ({ driver, reader }) =>
-        usageInstances(driver, settings).pipe(
+      ({ drivers, reader }) =>
+        Effect.forEach(drivers, (driver) => usageInstances(driver, settings)).pipe(
           Effect.flatMap((instances) =>
             reader.scan({
-              instances,
+              instances: instances.flat(),
               settings,
               windowStartMs,
               retentionCutoffMs,

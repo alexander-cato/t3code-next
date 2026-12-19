@@ -30,7 +30,7 @@ import {
 } from "@t3tools/contracts";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
-import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { hasProviderUsageLimits, usageLimitsDriver } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
@@ -134,7 +134,7 @@ export function useComposerLocalCommands(
       !editingQueuedMessage &&
       provider !== null &&
       hasProviderUsageLimits(
-        provider.driver,
+        usageLimitsDriver(provider),
         config?.providers ?? [],
         config?.usageLimitSources ?? [],
       ),

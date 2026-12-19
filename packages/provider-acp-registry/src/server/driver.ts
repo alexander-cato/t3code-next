@@ -7,8 +7,9 @@ import {
   type CustomModelSetting,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
-import { AcpRegistrySettings } from "../settings.ts";
+import { AcpRegistrySettings, acpRegistryUsageAgent } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -25,14 +26,18 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { devinUsageReader } from "@t3tools/provider-devin/server/usage";
+import { readDevinUsageLimits } from "@t3tools/provider-devin/server/usageLimits";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import type { AcpRegistryAdapterDriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -59,6 +64,8 @@ import type {
   AcpRegistryLiveConfiguration,
   AcpRegistryModelDiscovery,
 } from "./probe.ts";
+import { copilotUsageReader } from "./copilotUsage.ts";
+import { readCopilotUsageLimits } from "./copilotUsageLimits.ts";
 import { makeAcpRegistrySessionPages } from "./sessionPages.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
@@ -665,9 +672,17 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
     : snapshot;
 });
 
+type UsageLimitsEnv =
+  | AcpRegistrySupport.AcpRegistryCatalog
+  | ChildProcessSpawner.ChildProcessSpawner
+  | Digest.Digest
+  | FileSystem.FileSystem
+  | HttpClient.HttpClient
+  | Path.Path;
+
 export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterDriverEnv
-  | Digest.Digest
+  | UsageLimitsEnv
   | ProviderHost.ProviderHost;
 
 export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
@@ -686,6 +701,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -854,6 +870,36 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const reportedLocalVersion = yield* Ref.make<string | null>(null);
     // Auth discovery fails while the agent is unprepared, and the controller is built after the snapshot.
     const refreshAuthMethods = yield* Deferred.make<Effect.Effect<void>>();
+    const usageAgent = acpRegistryUsageAgent(effectiveConfig);
+    const readUsageLimits: Effect.Effect<ServerProviderUsageLimits, never, UsageLimitsEnv> =
+      usageAgent === "devin"
+        ? readDevinUsageLimits(processEnvironment)
+        : readCopilotUsageLimits({
+            settings: effectiveConfig,
+            cwd: host.paths.cwd,
+            environment: processEnvironment,
+          });
+    const usageLimitsContext = yield* Effect.context<UsageLimitsEnv>();
+    const checkUsageLimits =
+      usageAgent === undefined
+        ? undefined
+        : withUsageAccess(usageAccess, readUsageLimits).pipe(
+            Effect.map((limits) => ({
+              ...limits,
+              poolDriver: ProviderDriverKind.make(usageAgent),
+            })),
+            Effect.provideContext(usageLimitsContext),
+          );
+    const withUsageLimits = Effect.fnUntraced(function* (provider: ServerProvider) {
+      if (
+        checkUsageLimits === undefined ||
+        !provider.installed ||
+        provider.auth.status === "unauthenticated"
+      ) {
+        return provider;
+      }
+      return { ...provider, usageLimits: yield* checkUsageLimits };
+    });
     const checkProvider = checkAcpRegistryProviderReadiness({
       ...readinessInput,
       onPrepared: Effect.flatten(Deferred.await(refreshAuthMethods)),
@@ -865,6 +911,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           : provider,
       ),
       Effect.flatMap(withLiveRuntimeState),
+      Effect.flatMap(withUsageLimits),
     );
     const modelsToDiscover = Effect.fn("AcpRegistryDriver.modelsToDiscover")(function* (
       provider: ServerProvider,
@@ -1075,6 +1122,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       // Inspection may fetch the registry when its disk cache is missing; creation must not wait on that.
       initialSnapshot: () => buildInitialAcpRegistrySnapshot(readinessInput),
       checkProvider,
+      ...(checkUsageLimits === undefined ? {} : { checkUsageLimits }),
       enrichSnapshot: Effect.fn("enrichSnapshot")(function* ({
         snapshot,
         getSnapshot,
@@ -1503,3 +1551,25 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     } satisfies ProviderInstance;
   }),
 };
+
+const isUsageAgent = (agent: "devin" | "copilot") => (settings: AcpRegistrySettings) =>
+  acpRegistryUsageAgent(settings) === agent;
+
+/** This driver once per agent with readable usage, since a driver carries a single usage reader. */
+export const AcpRegistryDevinUsageDriver = {
+  ...AcpRegistryDriver,
+  usage: { ...devinUsageReader, appliesTo: isUsageAgent("devin") },
+} satisfies ProviderDriver<
+  AcpRegistrySettings,
+  AcpRegistryDriverEnv,
+  FileSystem.FileSystem | Path.Path
+>;
+
+export const AcpRegistryCopilotUsageDriver = {
+  ...AcpRegistryDriver,
+  usage: { ...copilotUsageReader, appliesTo: isUsageAgent("copilot") },
+} satisfies ProviderDriver<
+  AcpRegistrySettings,
+  AcpRegistryDriverEnv,
+  FileSystem.FileSystem | Path.Path
+>;
