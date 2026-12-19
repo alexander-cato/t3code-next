@@ -9,6 +9,7 @@ import type {
   WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import {
+  type ChatAttachment,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2TurnItem,
@@ -126,6 +127,11 @@ export interface TimelineRowActivityState {
   liveAnswerPreview: string | null;
 }
 
+// A shared transcript can serve attachments without access to the host environment.
+export type SharedAttachmentRenderer = (attachments: ReadonlyArray<ChatAttachment>) => ReactNode;
+export const TimelineAttachmentContext = createContext<
+  "environment" | "names" | SharedAttachmentRenderer
+>("environment");
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
 
 export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(null!);

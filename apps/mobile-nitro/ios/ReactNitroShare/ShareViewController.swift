@@ -61,7 +61,9 @@ final class ShareViewController: UIViewController {
       let encoded = try? JSONEncoder().encode(payloads),
       let json = String(data: encoded, encoding: .utf8)
     {
-      defaults.set(json, forKey: Self.payloadsKey)
+      // The host can still be copying an earlier handoff in another process.
+      let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+      defaults.set(json, forKey: "\(Self.payloadsKey).\(timestamp)-\(batchId)")
       defaults.synchronize()
       openHostApp()
     }

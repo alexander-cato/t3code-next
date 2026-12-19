@@ -405,6 +405,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func openAndroidLiveUpdateSettings() throws -> Bool { false }
 
+  func getIncomingShareBatches() throws -> [IncomingShareBatch] {
+    T3AppGroupStore.getIncomingShareBatches()
+  }
+
+  func acknowledgeIncomingShare(id: String) throws -> Bool {
+    T3AppGroupStore.acknowledgeIncomingShare(id: id)
+  }
+
   func getIncomingSharePayloads() throws -> [IncomingSharePayload] {
     T3AppGroupStore.getIncomingSharePayloads()
   }

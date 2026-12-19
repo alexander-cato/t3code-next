@@ -260,8 +260,8 @@ const MarkdownText = memo(function MarkdownText(props: {
       linkMenusJson={props.linkMenusJson ?? ""}
       hugsContent={props.variant === "userBubble"}
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
-      preserveSoftBreaks={props.variant === "userBubble"}
-      literalMath={props.variant === "userBubble"}
+      preserveSoftBreaks={props.variant === "userBubble" || props.variant === "activity"}
+      literalMath={props.variant === "userBubble" || props.variant === "activity"}
       blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={preparedText}
       streaming={props.streaming ?? false}

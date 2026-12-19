@@ -53,7 +53,7 @@ import {
 } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
-import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { environmentThreadShells } from "../../state/threads";
@@ -358,7 +358,12 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined || item.sourceQuestion) {
+  if (
+    !use(SideThreadsOpenContext) ||
+    item?.type !== "notification" ||
+    childThreadId === undefined ||
+    item.sourceQuestion
+  ) {
     return <WorkEntryLogRow {...props} />;
   }
   const ctx = use(TimelineRowCtx);
@@ -411,6 +416,7 @@ export function ViewedImagesTimelineRow({
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
+  const canOpenThread = use(SideThreadsOpenContext);
   const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -827,7 +833,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               className="leading-6"
             />
           ) : null}
-          {createdThread ? (
+          {canOpenThread && createdThread ? (
             <button
               type="button"
               className="inline-flex min-h-7 shrink-0 items-center rounded-sm px-1.5 text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -845,7 +851,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <T>Open chat</T>
             </button>
           ) : null}
-          {sourceQuestion ? (
+          {canOpenThread && sourceQuestion ? (
             <InlineButton
               onClick={(event) => {
                 event.stopPropagation();
@@ -855,7 +861,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             >
               <T>Open chat</T>
             </InlineButton>
-          ) : notifiedSubagentThreadId ? (
+          ) : canOpenThread && notifiedSubagentThreadId ? (
             <NotifiedSubagentOpenButton
               threadId={notifiedSubagentThreadId}
               onOpenThread={ctx.onOpenThread}

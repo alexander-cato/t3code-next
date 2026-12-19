@@ -34,6 +34,7 @@ import {
   createThreadFeedCache,
   deriveThreadFeedPresentation,
   messageFoldRunId,
+  threadFeedReadTargets,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
   type ThreadFeedEntry,
@@ -654,6 +655,42 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("anchors a local silent reply on visible work without moving the prompt bookmark", () => {
+    const silent = projected({ ...assistantMessage(), text: "  " }, 2);
+    const notice = projected(
+      {
+        ...base("notice", "2026-06-20T00:00:02.000Z", 1),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [], childThreadId: sourceThreadId },
+        sourceQuestion: { threadId: sourceThreadId, requestId: RuntimeRequestId.make("question") },
+        outcome: "failed",
+        summary: "Review stopped",
+      },
+      1,
+    );
+    const cache = createThreadFeedCache();
+    const prompt = projected(userMessage(), 0);
+    const read = (items: OrchestrationV2ProjectedTurnItem[], gaps?: { ordinal: number }[]) => {
+      const feed = buildThreadFeed(items, { cache });
+      expect(feed).toHaveLength(1);
+      return threadFeedReadTargets(feed, items, gaps).get(feed[0]!.id);
+    };
+    expect(read([prompt])?.receipt.itemId).toBe(prompt.item.id);
+    expect(read([prompt, silent])).toMatchObject({
+      start: { itemId: prompt.item.id },
+      receipt: { itemId: silent.item.id },
+    });
+    expect(read([prompt])?.receipt.itemId).toBe(prompt.item.id);
+    expect(read([notice, silent])).toMatchObject({
+      start: { itemId: silent.item.id },
+      receipt: { itemId: silent.item.id },
+    });
+    expect(read([notice, silent], [{ ordinal: 2 }])).toBeUndefined();
+    expect(
+      read([notice, projected({ ...assistantMessage(), runId: RunId.make("other"), text: "" }, 2)]),
+    ).toBeUndefined();
+  });
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {

@@ -28,7 +28,7 @@ export function waitForScrollIdle(): Promise<void> {
   return native.waitForScrollIdle();
 }
 
-/** A native action sheet; resolves the chosen index, or -1. */
+/** Returns the selected index, -1 for user dismissal or -2 if presentation is unavailable or interrupted. */
 export function chooseOption(
   title: string,
   options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,

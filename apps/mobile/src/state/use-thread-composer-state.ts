@@ -526,7 +526,12 @@ export function useThreadComposerState(input: {
 
   const saveQueuedRunEdit = async () => {
     const thread = selectedThreadShell;
-    if (!thread || savingQueuedEditRef.current) return;
+    if (
+      !thread ||
+      savingQueuedEditRef.current ||
+      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
     const threadKey = scopedThreadKey(thread.environmentId, thread.id);
     const edit = getQueuedRunEdit(threadKey);
     if (edit === null) return;
@@ -594,7 +599,22 @@ export function useThreadComposerState(input: {
       );
       return;
     }
-    if (prepared.value.status !== "ready") {
+    const draftIsCurrent = () => {
+      const latest = getComposerDraftSnapshot(draftKey);
+      return (
+        getQueuedRunEdit(threadKey) === edit &&
+        !hasComposerDraftOperations(draftKey) &&
+        latest.text === draft.text &&
+        latest.attachments === draft.attachments &&
+        latest.context === draft.context &&
+        latest.modelSelection === draft.modelSelection
+      );
+    };
+    if (
+      prepared.value.status !== "ready" ||
+      !draftIsCurrent() ||
+      !readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)
+    ) {
       savingQueuedEditRef.current = false;
       setIsSavingQueuedEdit(false);
       finishSave(false);
@@ -634,6 +654,10 @@ export function useThreadComposerState(input: {
       return;
     }
     // False when the edit was cancelled or begun again meanwhile; its draft is the newer edit's.
+    if (!draftIsCurrent()) {
+      finishSave(false);
+      return;
+    }
     if (finishSave(true)) {
       clearComposerDraft(draftKey, {
         deferAttachmentCleanup: true,

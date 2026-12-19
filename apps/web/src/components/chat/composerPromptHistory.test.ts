@@ -1,3 +1,4 @@
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { ScheduledTaskId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -78,8 +79,23 @@ describe("buildComposerPromptHistoryEntries", () => {
       },
       { id: "m3", role: "user", text: "from agent", createdBy: "agent", creationSource: "mcp" },
       { id: "m4", role: "user", text: "from server", createdBy: "agent", creationSource: "server" },
+      { id: "m5", role: "user", text: "workflow", createdBy: "system" },
+      { id: "m6", role: "user", text: "restored", senderThreadId: "source" },
+      {
+        id: "m7",
+        role: "user",
+        text: "[Triggered by schedule task: Daily]\n\npasted",
+        createdBy: "user",
+      },
+      {
+        id: "m8",
+        role: "user",
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: [{ id: "file" }],
+      },
+      { id: "m9", role: "user", text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT },
     ]);
-    expect(typed.map((entry) => entry.id)).toEqual(["m1"]);
+    expect(typed.map((entry) => entry.id)).toEqual(["m1", "m7", "m9"]);
   });
 });
 

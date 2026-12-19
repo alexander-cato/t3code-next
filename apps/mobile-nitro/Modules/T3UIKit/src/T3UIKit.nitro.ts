@@ -145,7 +145,7 @@ export declare class T3UIKit extends HybridObject {
    */
   setComposeFabShown(shown: boolean): void;
 
-  /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
+  /** Returns the selected index, -1 for user dismissal or -2 if presentation is unavailable or interrupted. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
 
   /** A native alert over the top view controller; resolves the tapped button's index. */
