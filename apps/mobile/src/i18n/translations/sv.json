@@ -14964,5 +14964,7 @@
   "f0f9bf28f32fb14b": "Inloggningen på CCloud slutfördes inte.",
   "695854720c3635c5": "Kunde inte logga in på CCloud",
   "43c53ff07d8ffa3e": ["Inte skickat · ", ["message"]],
-  "477eeb7b1217b18e": "Återställ utkast"
+  "477eeb7b1217b18e": "Återställ utkast",
+  "70803bde1b4037bd": "Ett nytt försök skickar meddelandena i kön utan att starta om den avbrutna turen.",
+  "dee5e88e16d38c55": "Försök skicka kön igen"
 }

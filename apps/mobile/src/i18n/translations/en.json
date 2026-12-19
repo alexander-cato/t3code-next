@@ -14871,5 +14871,7 @@
   "f0f9bf28f32fb14b": "CCloud sign-in was not completed.",
   "695854720c3635c5": "Could not sign in to CCloud",
   "43c53ff07d8ffa3e": ["Not sent · ", ["message"]],
-  "477eeb7b1217b18e": "Restore draft"
+  "477eeb7b1217b18e": "Restore draft",
+  "70803bde1b4037bd": "Retrying sends queued messages without restarting the cancelled turn.",
+  "dee5e88e16d38c55": "Retry queue"
 }
