@@ -6,6 +6,7 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
+  ProviderApprovalAccessRequest,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
   ProviderApprovalDetails,
@@ -26,7 +27,7 @@ import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
-import type { M } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
@@ -69,6 +70,8 @@ export interface ThreadPendingApproval {
   readonly appName?: string;
   /** Set when T3 Code itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
+  /** Set when CCode asks to let one call exceed its chat's access; `detail` is the same in English. */
+  readonly accessRequest?: ProviderApprovalAccessRequest;
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
@@ -363,6 +366,105 @@ export function pushHooksApprovalRows(
   ];
 }
 
+export const ACCESS_REQUEST_LABEL = msg("One-time permission");
+export const ACCESS_REQUEST_NOTE = msg(
+  "This allows one call with exactly these values. The chat's access stays the same.",
+);
+export const ACCESS_REQUEST_DENIED_NOTE = msg(
+  "This connection does not have the permissions this change needs, so it can only decline.",
+);
+
+const ACCESS_REQUEST_QUESTIONS: Readonly<Record<string, string>> = {
+  "project-create": msg("Allow the agent to add a project, once?"),
+  "project-update": msg("Allow the agent to change a project's settings, once?"),
+  "project-delete": msg("Allow the agent to delete a project, once?"),
+  "project-clone": msg("Allow the agent to clone a repository, once?"),
+  "preferences-update": msg("Allow the agent to change this environment's preferences, once?"),
+  "theme-set": msg("Allow the agent to change the app theme, once?"),
+  "scheduled-task-run": msg("Allow the agent to run a scheduled task now, once?"),
+  "thread-send": msg("Allow the agent to send a message to a chat with broader access, once?"),
+  "thread-interrupt": msg("Allow the agent to stop work in a chat with broader access, once?"),
+  "thread-change": msg("Allow the agent to change a chat with broader access, once?"),
+  "thread-launch": msg("Allow the agent to start a chat with broader access, once?"),
+};
+
+const ACCESS_REQUEST_FIELDS: Readonly<Record<string, string | Msg>> = {
+  thread: msg({ context: "noun, a chat thread" })`Chat`,
+  runtimeMode: msg("Access mode"),
+  message: msg({ context: "noun, text sent to a chat" })`Message`,
+  queuedMessage: msg("Queued message"),
+  attachment: msg({ context: "noun, a file sent with a message" })`Attachment`,
+  project: msg({ context: "noun, field label" })`Project`,
+  workspaceRoot: msg({ context: "noun, a directory on disk" })`Folder`,
+  title: msg({ context: "noun, field label" })`Title`,
+  script: msg({ context: "a project script's new command" })`Script command`,
+  scriptBefore: msg({ context: "a project script's command before a change" })`Current command`,
+  scriptSettings: msg("Script settings"),
+  scriptRemoved: msg("Removed script"),
+  scriptsKept: msg("Unchanged scripts"),
+  task: msg("Scheduled task"),
+  prompt: msg({ context: "noun, instructions for an agent" })`Prompt`,
+  gateScript: msg("Check script"),
+  "modelSelection.model": msg({ context: "noun, an AI model" })`Model`,
+};
+
+const ACCESS_MODES: Readonly<Record<string, string | Msg>> = {
+  "approval-required": msg({
+    context: "permission mode, agent asks before acting",
+  })`Supervised`,
+  "auto-accept-edits": msg("Auto-accept edits"),
+  auto: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
+  "full-access": msg("Full access"),
+};
+
+const known = <Value>(table: Readonly<Record<string, Value>>, key: string) =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
+/**
+ * One call an agent asks to make above its chat's access, for a card to show whole. An action or
+ * field this client does not know keeps the server's own words. `canAllow`: this session holds
+ * every permission in the request's `scopes`; without them it can only decline.
+ */
+export function accessRequestView(
+  approval: ThreadPendingApproval,
+  canAllow: boolean,
+  resolve: M = mSource,
+):
+  | {
+      readonly question: string;
+      readonly rows: ReadonlyArray<ApprovalDetailRow>;
+      readonly note: string;
+      readonly options: ReadonlyArray<ProviderApprovalOption>;
+    }
+  | undefined {
+  const { accessRequest } = approval;
+  if (accessRequest === undefined) return undefined;
+  const question = known(ACCESS_REQUEST_QUESTIONS, accessRequest.action);
+  return {
+    question:
+      question === undefined
+        ? (approval.detail?.split("\n", 1)[0] ?? accessRequest.action)
+        : resolve(question),
+    rows: accessRequest.values.map(({ field, name, value }) => {
+      const label = known(ACCESS_REQUEST_FIELDS, field);
+      const mode = field === "runtimeMode" ? known(ACCESS_MODES, value) : undefined;
+      return {
+        label: label === undefined ? field : resolve(label),
+        ...(name === undefined ? {} : { name }),
+        code: mode === undefined ? value : resolve(mode),
+      };
+    }),
+    note: resolve(canAllow ? ACCESS_REQUEST_NOTE : ACCESS_REQUEST_DENIED_NOTE),
+    options: [
+      {
+        decision: "decline",
+        label: resolve(msg({ context: "verb, response to an approval request" })`Decline`),
+      },
+      ...(canAllow ? [{ decision: "accept" as const, label: resolve(msg("Allow once")) }] : []),
+    ],
+  };
+}
+
 export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
@@ -635,6 +737,9 @@ export function derivePendingThreadRequests(
         : {}),
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.pushHooks ? { pushHooks: item.pushHooks } : {}),
+      ...(item?.type === "approval_request" && item.accessRequest
+        ? { accessRequest: item.accessRequest }
+        : {}),
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),

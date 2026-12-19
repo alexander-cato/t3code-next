@@ -159,6 +159,7 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CanRememberProjectApproval,
+  PersonScopes,
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
@@ -13766,6 +13767,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "Changing project tool approvals requires permission to change settings.",
         });
+      }
+      if (
+        approvalTurnItem?.type === "approval_request" &&
+        approvalTurnItem.accessRequest !== undefined &&
+        command.decision !== "decline" &&
+        command.decision !== "cancel"
+      ) {
+        const held = yield* PersonScopes;
+        const cause =
+          command.decision !== "accept"
+            ? "This request can be allowed once or declined."
+            : held === undefined
+              ? "Only a person can allow this request, in the app."
+              : approvalTurnItem.accessRequest.scopes.every((scope) => held.includes(scope))
+                ? undefined
+                : "This session does not have the permissions this change needs.";
+        if (cause !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause,
+          });
+        }
       }
       // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
       if (

@@ -151,6 +151,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import { limitsForCall } from "./oneTimeAccess.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -1764,10 +1765,10 @@ const make = Effect.gen(function* () {
     const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
     return {
       parent,
-      limits: {
+      limits: yield* limitsForCall({
         runtimeMode: parent.thread.runtimeMode,
         interactionMode: parent.thread.interactionMode,
-      },
+      }),
     } as const;
   });
 

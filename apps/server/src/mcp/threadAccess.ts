@@ -35,6 +35,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { limitsForCall } from "./oneTimeAccess.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
@@ -223,7 +224,10 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
     scope,
     threads,
     caller,
-    limits: { runtimeMode: caller.runtimeMode, interactionMode: caller.interactionMode },
+    limits: yield* limitsForCall({
+      runtimeMode: caller.runtimeMode,
+      interactionMode: caller.interactionMode,
+    }),
   } satisfies Caller;
 });
 

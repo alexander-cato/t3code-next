@@ -80,6 +80,7 @@ import {
   PullRequestWatchUntil,
 } from "./threadPullRequest.ts";
 import {
+  ProviderApprovalAccessRequest,
   ProviderApprovalDecision,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
@@ -2430,6 +2431,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
       appName: Schema.optional(Schema.String),
       pushHooks: Schema.optional(ProviderApprovalPushHooks),
+      accessRequest: Schema.optional(ProviderApprovalAccessRequest),
       options: Schema.optional(Schema.Array(ProviderApprovalOption)),
     }),
     Schema.Struct({

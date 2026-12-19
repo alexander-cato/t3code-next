@@ -1,4 +1,6 @@
 import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   CommandId,
   type EnvironmentId,
   GitRefName,
@@ -13,6 +15,8 @@ import {
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
+  type ProjectScript,
+  requiredScopesForProjectMutation,
   type RunId,
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
@@ -58,6 +62,7 @@ import {
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
+import { type AccessValue, accessValues } from "../../oneTimeAccess.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
@@ -292,6 +297,65 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+const scriptSettings = ({ id: _id, name: _name, command: _command, ...settings }: ProjectScript) =>
+  accessValues(settings)
+    .map(({ field, value }) => `${field}: ${value}`)
+    .join("\n");
+
+/** A call replaces every script, so what it adds, changes and drops is told apart here. */
+const scriptValues = (
+  scripts: ReadonlyArray<ProjectScript> | undefined,
+  saved: ReadonlyArray<ProjectScript>,
+): ReadonlyArray<AccessValue> => {
+  if (scripts === undefined) return [];
+  const kept: Array<string> = [];
+  const given = scripts.flatMap((script): ReadonlyArray<AccessValue> => {
+    const before = saved.find((candidate) => candidate.id === script.id);
+    const settings = scriptSettings(script);
+    if (
+      before?.name === script.name &&
+      before.command === script.command &&
+      scriptSettings(before) === settings
+    ) {
+      kept.push(script.name);
+      return [];
+    }
+    return [
+      ...(before === undefined
+        ? []
+        : [{ field: "scriptBefore", name: before.name, value: before.command }]),
+      { field: "script", name: script.name, value: script.command },
+      { field: "scriptSettings", name: script.name, value: settings },
+    ];
+  });
+  return [
+    ...given,
+    ...saved
+      .filter((script) => !scripts.some(({ id }) => id === script.id))
+      .map(({ name, command }) => ({ field: "scriptRemoved", name, value: command })),
+    ...(kept.length === 0 ? [] : [{ field: "scriptsKept", value: kept.join(", ") }]),
+  ];
+};
+
+const savedProject = Effect.fn("mcp.savedProject")(function* (projectId: ProjectId) {
+  const projects = yield* Project.ProjectService;
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
+  const { id, title, workspaceRoot, scripts } = (yield* withSavedProjectSettings)(project.value);
+  return {
+    values: [
+      { field: "project", name: title, value: id },
+      { field: "workspaceRoot", value: workspaceRoot },
+    ],
+    scripts,
+    bound: { workspaceRoot, scripts },
+  };
+});
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -855,6 +919,36 @@ const launchesThread = McpToolAccess.startsThreads(
     }).pipe(Effect.scoped),
   // The launched thread carries the caller's link, if it has one.
   "stamped",
+  {
+    action: "thread-launch",
+    // An orchestrator's launch may wait in its queue and stays its agent to direct and recover.
+    refuses: (input, { caller }) =>
+      caller === undefined || isOrchestratorThreadId(caller.id) || input.plan !== undefined,
+    describe: Effect.fn("mcp.launchRequest")(function* (input, context) {
+      const project =
+        input.scratch === true
+          ? undefined
+          : yield* savedProject(yield* resolveProjectId(context, input.projectId));
+      const { caller } = context;
+      const files = yield* AttachmentHandlers.describeAttachments({
+        requested: input.attachments ?? [],
+        targetThreadId: undefined,
+        callerThreadId: caller?.id,
+        threads: context.threads,
+      });
+      return {
+        values: [
+          ...(project?.values ?? []),
+          ...accessValues(input, ["projectId", "attachments", "clientRequestId"]),
+          ...files.values,
+          ...(input.modelSelection === undefined && caller !== undefined
+            ? accessValues({ modelSelection: caller.modelSelection })
+            : []),
+        ],
+        bound: [project?.bound, files.bound],
+      };
+    }),
+  },
 );
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
@@ -1091,36 +1185,81 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),
-    // Linked work may bring the repository it works in; an existing
-    // registered workspace is still refused.
-    { linkedCallers: "allowed" },
+    {
+      // Linked work may bring the repository it works in; an existing
+      // registered workspace is still refused.
+      linkedCallers: "allowed",
+      allowedOnce: ({ scripts, ...input }) =>
+        Effect.succeed({
+          action: "project-create",
+          scopes: requiredScopesForProjectMutation({
+            ...input,
+            type: "project.create",
+            commandId: CommandId.make("access-request"),
+            projectId: ProjectId.make("access-request"),
+            workspaceRoot: input.workspaceRoot ?? input.title,
+            scripts,
+          }),
+          values: [...accessValues(input), ...scriptValues(scripts, [])],
+        }),
+    },
   ),
-  t3_project_update: McpToolAccess.writesEnvironment((input) =>
-    Effect.gen(function* () {
-      const projects = yield* Project.ProjectService;
-      const updated = yield* projects
-        .update({ ...input, commandId: yield* newCommandId() })
-        .pipe(Effect.mapError(projectFailure));
-      return (yield* withSavedProjectSettings)(updated);
-    }),
+  t3_project_update: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const projects = yield* Project.ProjectService;
+        const updated = yield* projects
+          .update({ ...input, commandId: yield* newCommandId() })
+          .pipe(Effect.mapError(projectFailure));
+        return (yield* withSavedProjectSettings)(updated);
+      }),
+    {
+      allowedOnce: Effect.fn("mcp.updateRequest")(function* (input) {
+        const project = yield* savedProject(input.projectId);
+        return {
+          action: "project-update",
+          scopes: requiredScopesForProjectMutation({
+            ...input,
+            type: "project.update",
+            commandId: CommandId.make("access-request"),
+          }),
+          values: [
+            ...project.values,
+            ...accessValues(input, ["projectId", "scripts"]),
+            ...scriptValues(input.scripts, project.scripts),
+          ],
+          bound: project.bound,
+        };
+      }),
+    },
   ),
-  t3_project_delete: McpToolAccess.writesEnvironment((input) =>
-    Effect.gen(function* () {
-      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      if (yield* folders.isScratchProject(input.projectId))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
-        });
-      const projects = yield* Project.ProjectService;
-      const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
-      return yield* mutateProjectWithClone(projects, clones, {
-        ...input,
-        type: "project.delete",
-        commandId: yield* newCommandId(),
-      }).pipe(Effect.mapError(projectFailure));
-    }),
+  t3_project_delete: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        if (yield* folders.isScratchProject(input.projectId))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+          });
+        const projects = yield* Project.ProjectService;
+        const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
+        return yield* mutateProjectWithClone(projects, clones, {
+          ...input,
+          type: "project.delete",
+          commandId: yield* newCommandId(),
+        }).pipe(Effect.mapError(projectFailure));
+      }),
+    {
+      allowedOnce: (input) =>
+        Effect.map(savedProject(input.projectId), ({ values, bound }) => ({
+          action: "project-delete",
+          scopes: [AuthOrchestrationOperateScope],
+          values: [...values, ...accessValues(input, ["projectId"])],
+          bound,
+        })),
+    },
   ),
   t3_project_clone: McpToolAccess.writesEnvironment(
     (input) =>
@@ -1137,7 +1276,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ),
         );
       }),
-    // An existing destination is never adopted.
-    { linkedCallers: "allowed" },
+    {
+      // An existing destination is never adopted.
+      linkedCallers: "allowed",
+      allowedOnce: (input) =>
+        Effect.succeed({
+          action: "project-clone",
+          scopes: [AuthSourceControlWriteScope],
+          values: accessValues(input),
+        }),
+    },
   ),
 });

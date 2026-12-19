@@ -1,11 +1,13 @@
 import { graphemeSegmenter } from "../../../utils/graphemePrefix.ts";
 
 import {
+  AuthOrchestrationOperateScope,
   type CommandId,
   type ProviderUserInputAnswers,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
@@ -19,6 +21,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { accessValues } from "../../oneTimeAccess.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -177,9 +180,10 @@ const required = <A>(value: A | undefined, name: string) =>
         }),
       )
     : Effect.succeed(value);
-const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
+const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R, R2 = never>(
   handle: (params: P) => Effect.Effect<A, E, R>,
-) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
+  allowedOnce?: McpToolAccess.AllowedOnce<P, OrchestrationV2ThreadShell, R2>,
+) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle, allowedOnce);
 
 // The tool is hidden while the setting is off. A call that still arrives is refused here too.
 const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
@@ -207,42 +211,72 @@ const scheduledRunFailure = (error: { readonly message: string }) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
-  run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
-    Effect.gen(function* () {
-      const scheduler = yield* ScheduledTasks.ScheduledTaskService;
-      const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message: "The scheduled task was not found.",
-        });
-      const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId })
-        .pipe(
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-          ),
-        );
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      return {
-        taskId: task.id,
-        threadId,
-        ...(threadId === null
-          ? {}
-          : {
-              link: McpInvocationContext.threadLinkFor(scope, threadId),
+  run_scheduled_task_now: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const scheduler = yield* ScheduledTasks.ScheduledTaskService;
+        const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
+        if (!tasks.some((task) => task.id === input.taskId))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The scheduled task was not found.",
+          });
+        const { task, threadId } = yield* scheduler
+          .runNow({ id: input.taskId })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+            ),
+          );
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        return {
+          taskId: task.id,
+          threadId,
+          ...(threadId === null
+            ? {}
+            : {
+                link: McpInvocationContext.threadLinkFor(scope, threadId),
+              }),
+          lastRunStatus:
+            task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+              ? "running"
+              : task.lastRunStatus,
+          ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
+          lastRunError: task.lastRunError,
+          runCount: task.runCount,
+          nextRunAt: task.nextRunAt,
+        };
+      }),
+    {
+      allowedOnce: Effect.fn("mcp.scheduledRunRequest")(function* (input) {
+        const scheduler = yield* ScheduledTasks.ScheduledTaskService;
+        const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
+        const task = tasks.find(({ id }) => id === input.taskId);
+        if (task === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The scheduled task was not found.",
+          });
+        const { prompt, runtimeMode, interactionMode, gateScript, modelSelection } = task;
+        const { workspaceStrategy, projectId, threadId, threadMode, sendMode } = task;
+        return {
+          action: "scheduled-task-run",
+          scopes: [AuthOrchestrationOperateScope],
+          values: [
+            { field: "task", name: task.title, value: task.id },
+            ...accessValues({ prompt, runtimeMode, interactionMode, gateScript, modelSelection }),
+            ...accessValues({
+              projectId,
+              threadId: threadId ?? undefined,
+              threadMode,
+              workspaceStrategy,
             }),
-        lastRunStatus:
-          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
-            ? "running"
-            : task.lastRunStatus,
-        ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
-        lastRunError: task.lastRunError,
-        runCount: task.runCount,
-        nextRunAt: task.nextRunAt,
-      };
-    }),
+          ],
+          bound: { sendMode },
+        };
+      }),
+    },
   ),
   t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
@@ -507,100 +541,133 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         );
       }),
     ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const runId = yield* required(input.queuedRunId, "queuedRunId");
-        switch (input.action) {
-          case "edit": {
-            const text = yield* required(input.text, "text");
-            const { threads, projection } = yield* readThread(input.threadId);
-            // An agent must not turn a person's queued message into a provider sign-out.
-            const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
-              type: "queued-run.edit",
-              commandId: yield* newCommandId(),
-              threadId: projection.thread.id,
-              runId,
-              text,
-            }).pipe(
-              Effect.mapError((error) =>
-                error._tag === "EnvironmentAuthorizationError"
-                  ? new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: "A queued message cannot be edited into a provider sign-out.",
-                    })
-                  : dispatchFailure(error),
-              ),
-            );
-            const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-            return { sequence: result.sequence };
+    writesThread(
+      (input) =>
+        Effect.gen(function* () {
+          const runId = yield* required(input.queuedRunId, "queuedRunId");
+          switch (input.action) {
+            case "edit": {
+              const text = yield* required(input.text, "text");
+              const { threads, projection } = yield* readThread(input.threadId);
+              // An agent must not turn a person's queued message into a provider sign-out.
+              const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
+                type: "queued-run.edit",
+                commandId: yield* newCommandId(),
+                threadId: projection.thread.id,
+                runId,
+                text,
+              }).pipe(
+                Effect.mapError((error) =>
+                  error._tag === "EnvironmentAuthorizationError"
+                    ? new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: "A queued message cannot be edited into a provider sign-out.",
+                      })
+                    : dispatchFailure(error),
+                ),
+              );
+              const result = yield* threads
+                .dispatch(command)
+                .pipe(Effect.mapError(dispatchFailure));
+              return { sequence: result.sequence };
+            }
+            case "reorder": {
+              const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
+              return yield* dispatch(input.threadId, (common) => ({
+                ...common,
+                type: "queued-run.reorder",
+                runId,
+                beforeRunId,
+              }));
+            }
+            case "promote_to_steer": {
+              const targetRunId = yield* required(input.targetRunId, "targetRunId");
+              return yield* dispatch(input.threadId, (common) => ({
+                ...common,
+                type: "queued-message.promote-to-steer",
+                queuedRunId: runId,
+                targetRunId,
+              }));
+            }
+            default:
+              return yield* dispatch(input.threadId, (common) => ({
+                ...common,
+                type: "queued-run.cancel",
+                runId,
+              }));
           }
-          case "reorder": {
-            const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.reorder",
-              runId,
-              beforeRunId,
-            }));
-          }
-          case "promote_to_steer": {
-            const targetRunId = yield* required(input.targetRunId, "targetRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-message.promote-to-steer",
-              queuedRunId: runId,
-              targetRunId,
-            }));
-          }
-          default:
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.cancel",
-              runId,
-            }));
-        }
-      }),
+        }),
+      {
+        action: "thread-change",
+        describe: Effect.fn("mcp.queueRequest")(function* (input, target) {
+          const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
+          const { threads } = yield* readCaller();
+          const { runs } = yield* threads
+            .getThreadRecords(target.id, ["runs"], { runIds: [queuedRunId] })
+            .pipe(Effect.mapError(unavailable));
+          const messages = yield* threads
+            .getMessagesById(
+              target.id,
+              runs.map((run) => run.userMessageId),
+            )
+            .pipe(Effect.mapError(unavailable));
+          const queued = [...messages.values()][0];
+          if (runs[0]?.status !== "queued" || queued === undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "The queued message was not found.",
+            });
+          return {
+            values: [
+              ...accessValues(input, ["threadId"]),
+              { field: "queuedMessage", value: queued.text },
+            ],
+          };
+        }),
+      },
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller } = yield* readThread(input.threadId);
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
-        return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "snooze":
-          command = {
-            ...common,
-            type: "thread.snooze",
-            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
-          };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
+  t3_thread_organize: writesThread(
+    (input) =>
+      Effect.gen(function* () {
+        const { threads, projection, caller } = yield* readThread(input.threadId);
+        const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+        if (input.action === "settle") {
+          return yield* threads
+            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+            .pipe(Effect.mapError(dispatchFailure));
         }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+        let command: OrchestrationV2Command;
+        switch (input.action) {
+          case "snooze":
+            command = {
+              ...common,
+              type: "thread.snooze",
+              snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+            };
+            break;
+          case "unsnooze":
+          case "unsettle":
+            command = { ...common, type: `thread.${input.action}`, reason: "user" };
+            break;
+          case "mark_unread":
+            command = { ...common, type: "thread.mark-unread" };
+            break;
+          case "pin": {
+            // Always send a key, as the client does: the reducer ignores it for a
+            // thread that is already pinned, and a projection read before this
+            // command can be stale if an unpin commits in between.
+            const orderKey = yield* topOfPinnedRunKey(threads);
+            command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+            break;
+          }
+          default:
+            command = { ...common, type: `thread.${input.action}` };
+        }
+        const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+        return { sequence: result.sequence };
+      }),
+    { action: "thread-change" },
   ),
   t3_thread_group: writesThread((input) =>
     Effect.gen(function* () {

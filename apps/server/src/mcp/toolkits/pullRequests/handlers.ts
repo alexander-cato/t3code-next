@@ -635,7 +635,10 @@ const make = Effect.gen(function* () {
 
   const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
     handle: (params: P) => Effect.Effect<A, E, R>,
-  ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
+  ) =>
+    McpToolAccess.writesThreads((params: P) => [params.threadId], handle, {
+      action: "thread-change",
+    });
 
   const forgeFailure = (error: { readonly message: string }) =>
     new PullRequestForgeError({
