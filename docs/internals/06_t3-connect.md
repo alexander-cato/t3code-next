@@ -1,6 +1,6 @@
-# T3 Connect
+# CCloud
 
-T3 Connect uses Clerk or an operator-configured OpenID Connect issuer for cloud identity. The relay manages environment links, bootstrap
+CCloud uses Clerk or an operator-configured OpenID Connect issuer for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname when using the relay Worker.
 
@@ -95,7 +95,7 @@ the public endpoint, connection timing, and encrypted record sizes.
 Trust starts with the environment certificate and client CA provisioned outside the carrier. The
 client must never learn its pin from a response on the public endpoint. The ingress offers only
 the TLS carrier, and a failed upgrade or handshake closes the socket. This mode uses local pairing
-and has no dependency on the T3 Connect broker.
+and has no dependency on the CCloud broker.
 
 For managed pinned TLS, the host includes the transport in its signed loopback origin. The
 allocation advertises the mode in discovery and configures only the carrier route. Clients
@@ -106,7 +106,7 @@ credentials stay inside the authenticated TLS stream. This transport assumes tru
 client loopback networks. Brokered minting, webhook forwarding, and agent activity delivery
 are disabled for pinned TLS.
 
-See the setup instructions for [managed](../user/remote-access.md#managed-t3-connect-with-pinned-tls)
+See the setup instructions for [managed](../user/remote-access.md#managed-ccloud-with-pinned-tls)
 and [self-managed](../user/remote-access.md#self-managed-cloudflare-tunnel-with-pinned-tls) tunnels.
 
 ## T3 Chat plan cap link

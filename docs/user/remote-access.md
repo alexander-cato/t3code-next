@@ -24,26 +24,30 @@ In CCode, open **Settings → Environments → Existing T3 installations**, or c
 The connected host runs the backend. To use the fork's backend changes in both apps, first
 import into the fork, then connect the other app to the fork's environment. Otherwise, connect
 from the fork to the existing install's environment. App preferences are copied during an
-import, and remain local afterward. Browser sign-ins, OS permissions, T3 Connect authorization,
+import, and remain local afterward. Browser sign-ins, OS permissions, CCloud authorization,
 and saved connection credentials stay under each app's controls and may require setup again.
 
-## T3 Connect (recommended)
+## CCloud (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding.
+CCloud links your host to your other devices without router port-forwarding.
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
+- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **CCloud** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
-- **Other devices**: Sign in to the same T3 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+- **Other devices**: Sign in to the same CCloud account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+
+### Who runs CCloud
+
+CCloud is CCode's name for the hosted sign-in, relay, and tunnels. By default, CCode uses the service operated by T3 Tools, which makes the upstream T3 Code. T3 Tools holds that account and its data, and its sign-in pages and emails may use the names T3 Code and T3 Connect. The upstream T3 Code phone app and `app.t3.codes` also call this service T3 Connect; sign in there with the same account. A build configured for a [self-hosted server](../../infra/connect/README.md) uses that server instead.
 
 ### Add a machine without signing in on it
 
-On the machine you want to add, run this command with a verified email address on your T3 account. Check the address carefully. Whoever owns it can approve the request and control this machine.
+On the machine you want to add, run this command with a verified email address on your CCloud account. Check the address carefully. Whoever owns it can approve the request and control this machine.
 
 ```sh
 t3 connect --for you@example.com
 ```
 
-Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **T3 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
+Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **CCloud** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
 
 Run `t3 connect request status` to check progress or `t3 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
 
@@ -53,15 +57,15 @@ Environments use their machine's name. To rename one on every device, choose **R
 
 ### Approve new devices
 
-By default, any device signed into your T3 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t3 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t3 auth connect-device revoke <code>`.
+By default, any device signed into your CCloud account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `t3 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `t3 auth connect-device revoke <code>`.
 
 ### More machines with T3 Chat
 
-Free T3 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+Free CCloud accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
 
-### Managed T3 Connect with pinned TLS
+### Managed CCloud with pinned TLS
 
-Pinned TLS uses T3 Connect to discover the host and open a WebSocket carrier. The client and host
+Pinned TLS uses CCloud to discover the host and open a WebSocket carrier. The client and host
 authenticate each other with TLS 1.3 inside that carrier. The browser on the client machine and
 the app on the host each use HTTP on loopback.
 
@@ -69,7 +73,7 @@ the app on the host each use HTTP on loopback.
    certificate and key for each device. Keep each private key on its own machine. Give clients
    the public environment certificate, environment ID, and expected managed hostname through
    an independently trusted channel such as an already trusted SSH connection.
-2. If the host already uses T3 Connect, turn off **Hold webhooks while offline** to clear the
+2. If the host already uses CCloud, turn off **Hold webhooks while offline** to clear the
    relay's pending webhook deliveries. On the host, run `t3 connect link`.
    Start or restart the host with the TLS files configured and CCode bound to loopback.
 
@@ -106,7 +110,7 @@ The desktop app reads `connect-tls.json` when it starts and needs no forwarder. 
 you edit the file, then add the environment with a pairing link created with
 `--base-url https://your-managed-hostname.example`. In **Settings → Environments**, **Copy setup**
 on a pinned environment copies its `connect-tls.json` entry with placeholder paths. In the mobile
-app, tap the pinned environment under **T3 Connect** in **Settings → Environments**. Choose the
+app, tap the pinned environment under **CCloud** in **Settings → Environments**. Choose the
 environment certificate PEM and the device's PKCS#12 identity (`.p12` or `.pfx`), then enter the
 identity password and a pairing link for the managed hostname. Removing the environment from a
 phone deletes its stored identity. Enrolling again requires a new pairing link. To revoke a lost
@@ -138,7 +142,7 @@ local HTTP on loopback and the tunnel between the machines uses mutual TLS 1.3.
    ```
 
 3. Set the public hostname's Cloudflare service to `http://127.0.0.1:8773` with WebSockets enabled.
-   Keep the app port off public routes, including any managed T3 Connect hostname for this
+   Keep the app port off public routes, including any managed CCloud hostname for this
    environment. The public hostname answers regular HTTP requests with `426 Upgrade Required`.
 4. On the client machine, use a distinct local port for each environment and run:
 
@@ -153,21 +157,21 @@ local HTTP on loopback and the tunnel between the machines uses mutual TLS 1.3.
    while using that local address. A failed certificate check or tunnel upgrade closes the connection.
 
 The CLI forwarder is the TLS client. A desktop browser can use its local address. Hosted web, the
-mobile app, and automatic T3 Connect discovery lack built-in support for this transport. Pairing and
+mobile app, and automatic CCloud discovery lack built-in support for this transport. Pairing and
 session management for this tunnel use the running environment's standard one-time links.
 
 ## Pair over a LAN or private network
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (CCloud or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). CCode automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, CCloud). CCode automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above CCloud gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
 
-Routes CCode finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a CCode version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+Routes CCode finds for a machine you added through CCloud still sign in through CCloud, so they stop working if CCloud is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through CCloud. The button appears only when the machine runs a CCode version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of CCloud, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 
@@ -261,7 +265,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
+- **Deregister from CCloud**: Open your account menu → **CCloud → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only
@@ -270,4 +274,4 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 
 ## Troubleshooting
 
-See [T3 Connect troubleshooting](./t3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+See [CCloud troubleshooting](./t3-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.

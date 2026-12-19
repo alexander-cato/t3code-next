@@ -27,7 +27,7 @@ export const T3_CONNECT_ACCOUNT_PAGES = [
     content: <MobileClientsUserProfilePage />,
   },
   {
-    label: "T3 Connect",
+    label: "CCloud",
     url: "t3-connect",
     icon: <ServerIcon className="size-4" />,
     content: <T3ConnectUserProfilePage />,
@@ -110,7 +110,7 @@ function useOidcConnectAccountPage(): {
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            <T>T3 Connect Account</T>
+            <T>CCloud account</T>
           </DialogTitle>
           {accountSummary ? (
             <p className="truncate text-xs text-muted-foreground">{accountSummary}</p>
@@ -122,7 +122,7 @@ function useOidcConnectAccountPage(): {
               onClick={() => setActiveTab("t3-connect")}
             >
               <ServerIcon className="size-3.5" />
-              <span>T3 Connect</span>
+              <span>CCloud</span>
             </Button>
             <Button
               size="sm"

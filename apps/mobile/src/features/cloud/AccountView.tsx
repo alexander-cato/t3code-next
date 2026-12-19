@@ -18,7 +18,7 @@ import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 const USER_PROFILE_CUSTOM_PAGES = [
   {
     path: "t3-connect",
-    label: "T3 Connect",
+    label: "CCloud",
     icon: "globe",
     content: <T3ConnectProfilePage />,
   },
@@ -76,7 +76,7 @@ function OidcAccountView(props: { readonly onClose: () => void }) {
         {closeButton}
         <View collapsable={false} className="gap-4 px-5 pt-3">
           <Text className="text-sm leading-normal text-foreground-muted">
-            {gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
+            {gt`Sign in to your CCloud account to set up ${{ product: "CCloud" }}.`}
           </Text>
           <Button
             label={gt`Sign in`}

@@ -1,18 +1,18 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
 const MESSAGE =
-  'This fork is called CCode. Write "CCode" instead of "T3"/"T3 Code" in copy users or agents read. Internal identifiers (t3_* tools, t3-thread://, ~/.t3, the t3 command) keep their names.';
+  'This fork is called CCode. Write "CCode" instead of "T3"/"T3 Code" in copy users or agents read, and "CCloud" for the hosted service (T3 Connect, T3 account, T3 relay). Internal identifiers (t3_* tools, t3-thread://, ~/.t3, the t3 command) keep their names.';
 
-// Names of upstream services and records that keep their wording, and wire markers.
+// Names of products and companies that are not the fork's, and wire markers.
 const KEPT = [
-  /\bT3\s+(?:Connect|CONNECT|Chat|Tools|Account|account|relay)\b/g,
+  /\bT3\s+(?:Chat|Tools)\b/g,
   /\bupstream T3 Code\b/g,
   /\bT3 installations?\b/g,
   /\bT3 Code · /g, // peer-link session labels that existing links are matched by
   /\bT3-(?=[A-Z])/g, // headers and trailers such as T3-Mode-Limit
   /\bT3\.(?=\w)/g, // the workflow API global
 ];
-const LOG_CALLEE = /^(?:console|Console\.(?:debug|error|warn)|Effect\.log\w*|log\w*)$/u;
+const LOG_CALLEE = /^(?:console|Effect\.log\w*|log\w*)$/u;
 
 function namesT3(text: string | null | undefined): boolean {
   if (!text?.includes("T3")) return false;
@@ -47,6 +47,8 @@ function isExempt(node: ESTree.Node): boolean {
       return true;
     if (current.type === "CallExpression") {
       const name = calleeName(current.callee);
+      // Effect's Console prints what the CLI tells its user.
+      if (name.startsWith("Console.")) return false;
       return LOG_CALLEE.test(name) || LOG_CALLEE.test(name.split(".").pop() ?? "");
     }
     if (current.type === "ImportDeclaration") return true;
