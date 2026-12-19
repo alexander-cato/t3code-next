@@ -25363,5 +25363,7 @@
   "2f1e8bcecafd5a7c": "Dela med agent",
   "8aae058add15fcc4": "Trådar på den här Macen",
   "e2e0975e22365f21": "Sluta dela med den här tråden",
-  "435f8795c6699230": "Kopiera instruktioner för en annan agent"
+  "435f8795c6699230": "Kopiera instruktioner för en annan agent",
+  "70803bde1b4037bd": "Ett nytt försök skickar meddelandena i kön utan att starta om den avbrutna turen.",
+  "dee5e88e16d38c55": "Försök skicka kön igen"
 }
