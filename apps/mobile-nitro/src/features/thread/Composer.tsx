@@ -1051,7 +1051,7 @@ export const Composer = memo(function Composer(props: {
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
-  const lead = useAtomValue(environmentThreadDetails.orchestratorThreadAtom(props.threadRef));
+  const lead = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
   const pendingApprovalSend = pendingApprovalComments(composerKey);
   const sendingApproval = useAtomValue(pendingApprovalSend) !== null;
   const isThreadDraft =
