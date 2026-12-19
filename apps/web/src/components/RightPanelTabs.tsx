@@ -1,3 +1,4 @@
+import { isWorkSurface } from "../rightPanelStore";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -32,7 +33,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { AuthSourceControlWriteScope, isGlobalOrchestratorThreadId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -56,6 +57,7 @@ import {
   CircleDotIcon,
   Smartphone,
   Monitor,
+  Network,
   NotebookPen,
   PenTool,
   ChevronDown,
@@ -90,7 +92,7 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isAgentsSurface, isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -248,14 +250,37 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
   return pointerType !== "touch";
 }
 
-const PROJECT_TASKS_ACTION = {
-  label: msg("Tasks"),
-  description: msg("See progress and next steps across this project."),
-  icon: ListChecks,
-  shortcut: "K",
-  available: true,
-  disabledReason: "",
-} as const;
+const WORK_LABEL = msg({ context: "current orchestrator tasks" })`Work`;
+
+function workAction(
+  props: Pick<
+    RightPanelTabsProps,
+    "onAddHub" | "onAddProjectTasks" | "onAddSubagents" | "subagentsAvailable"
+  >,
+) {
+  const children = props.subagentsAvailable ? props.onAddSubagents : undefined;
+  const onClick = props.onAddHub ?? props.onAddProjectTasks ?? children;
+  if (!onClick) return [];
+  const keys = [children && "A", props.onAddHub && "H", props.onAddProjectTasks && "K"].filter(
+    Boolean,
+  );
+  return [
+    {
+      label: WORK_LABEL,
+      description: msg("See progress and next steps across this project."),
+      icon: ListChecks,
+      shortcut: keys.join(" "),
+      onShortcut: (key: string) => {
+        const open =
+          key === "a" ? children : key === "h" ? props.onAddHub : props.onAddProjectTasks;
+        open?.();
+      },
+      available: true,
+      disabledReason: "",
+      onClick,
+    },
+  ];
+}
 
 const SURFACE_DISABLED_REASONS = {
   browser: msg("Browser previews are only available in the CCode desktop app."),
@@ -362,8 +387,11 @@ export function surfaceShortcutActionForKey<
   if (event.defaultPrevented || event.isComposing) return null;
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = surfaceShortcutKey(event);
+  if (!key) return null;
   return (
-    actions.find((action) => action.available && action.shortcut.toLowerCase() === key) ?? null
+    actions.find(
+      (action) => action.available && action.shortcut.toLowerCase().split(" ").includes(key),
+    ) ?? null
   );
 }
 
@@ -381,37 +409,10 @@ function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement })
   return <SharedTooltipTrigger render={props.trigger} label={props.reason} disabled={false} />;
 }
 
-type AgentShortcutScope = false | "project" | "global";
-
-function AgentShortcutHelp({
-  combined,
-  children,
-}: {
-  combined: AgentShortcutScope;
-  children: ReactElement;
-}) {
-  const gt = useGT();
-  if (!combined) return children;
-  return (
-    <SharedTooltipTrigger
-      render={children}
-      label={
-        <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
-          <Kbd>A</Kbd>
-          <span>{gt`This chat`}</span>
-          <Kbd>H</Kbd>
-          <span>{combined === "global" ? gt`All projects` : gt`Project`}</span>
-        </div>
-      }
-    />
-  );
-}
-
 function SurfaceMenuItem(props: {
   available: boolean;
   disabledReason?: string;
   shortcut: string;
-  combined?: AgentShortcutScope;
   onPreload?: () => void;
   onClick: () => void;
   children: ReactNode;
@@ -423,40 +424,17 @@ function SurfaceMenuItem(props: {
       onFocus={props.available ? props.onPreload : undefined}
       onClick={props.onClick}
       disabled={!props.available}
-      aria-keyshortcuts={props.combined ? "A H" : props.shortcut}
+      aria-keyshortcuts={props.shortcut}
     >
       {props.children}
       <MenuShortcut>{props.shortcut}</MenuShortcut>
     </MenuItem>
   );
-  if (props.combined)
-    return <AgentShortcutHelp combined={props.combined}>{item}</AgentShortcutHelp>;
   if (props.available || !props.disabledReason) return item;
   return <DisabledReasonTooltip reason={props.disabledReason} trigger={item} />;
 }
 
-function agentSurfaceActions(
-  props: Pick<
-    RightPanelTabsProps,
-    "onAddHub" | "onAddSubagents" | "subagentsAvailable" | "hubThreadRef"
-  >,
-) {
-  const chat = props.subagentsAvailable ? props.onAddSubagents : undefined;
-  const project = props.onAddHub;
-  const combined = !project
-    ? false
-    : props.hubThreadRef && isGlobalOrchestratorThreadId(props.hubThreadRef.threadId)
-      ? "global"
-      : "project";
-  const agent = { label: msg("Agents"), icon: Bot, available: true, disabledReason: "" };
-  return [
-    ...(chat ? [{ ...agent, shortcut: "A", onClick: chat, combined } as const] : []),
-    ...(project ? [{ ...agent, shortcut: "H", onClick: project, shortcutOnly: !!chat }] : []),
-  ];
-}
-
 function RightPanelEmptyState(props: {
-  hubThreadRef: ScopedThreadRef | null;
   open: boolean;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -491,6 +469,7 @@ function RightPanelEmptyState(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const [highlight, setHighlight] = useState(-1);
 
   const actions = [
     {
@@ -552,7 +531,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
-    ...agentSurfaceActions(props),
+    ...workAction(props),
     ...(props.onAddSideChat
       ? [
           {
@@ -566,9 +545,6 @@ function RightPanelEmptyState(props: {
             onClick: props.onAddSideChat,
           },
         ]
-      : []),
-    ...(props.onAddProjectTasks
-      ? [{ ...PROJECT_TASKS_ACTION, onClick: props.onAddProjectTasks }]
       : []),
     ...(props.onAddNotes
       ? [
@@ -602,10 +578,10 @@ function RightPanelEmptyState(props: {
 
   type SurfaceAction = (typeof actions)[number];
 
-  const visibleActions = actions.filter(
-    (action) => !("shortcutOnly" in action && action.shortcutOnly),
-  );
   const availableActions = actions.filter((action) => action.available);
+  const highlightIndex =
+    availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
+
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -617,7 +593,9 @@ function RightPanelEmptyState(props: {
     if (isElementOfAnyWindow(target) && surfaceShortcutTargetsTypingContext(target)) return;
     event.preventDefault();
     event.stopPropagation();
-    action.onClick();
+    if ("onShortcut" in action && typeof action.onShortcut === "function")
+      action.onShortcut(surfaceShortcutKey(event)!);
+    else action.onClick();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
@@ -628,28 +606,32 @@ function RightPanelEmptyState(props: {
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
-    const backward = event.key === "ArrowUp" || event.key === "ArrowLeft";
-    if (!forward && !backward && event.key !== "Home" && event.key !== "End") return;
-    const buttons = Array.from(
-      event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-launch-action]"),
-    );
-    if (buttons.length === 0) return;
-    event.preventDefault();
-    const current = buttons.findIndex((button) => button === event.target);
-    const next =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? buttons.length - 1
-          : forward
-            ? (current + 1) % buttons.length
-            : current <= 0
-              ? buttons.length - 1
-              : current - 1;
-    buttons[next]?.focus();
+    if (availableActions.length === 0) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      event.preventDefault();
+      setHighlight((highlightIndex + 1) % availableActions.length);
+      return;
+    }
+    if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      setHighlight(
+        highlightIndex === -1
+          ? availableActions.length - 1
+          : (highlightIndex - 1 + availableActions.length) % availableActions.length,
+      );
+      return;
+    }
+    if (event.key === "Enter") {
+      if (event.target !== event.currentTarget) return;
+      const action = availableActions[highlightIndex];
+      if (!action) return;
+      event.preventDefault();
+      action.onClick();
+    }
   };
+
+  const isHighlighted = (action: SurfaceAction) =>
+    highlightIndex !== -1 && availableActions[highlightIndex] === action;
 
   const actionIcon = (action: SurfaceAction, iconClassName = "size-4") => {
     const Icon = action.icon;
@@ -663,50 +645,60 @@ function RightPanelEmptyState(props: {
   return (
     <div
       data-workspace-focus-default
-      role="group"
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      role="group"
       aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
-        props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
+        props.open
+          ? availableActions.map((action) => action.shortcut.replaceAll(" ", "")).join("")
+          : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >
-      <div className="my-auto w-full max-w-xs shrink-0 py-6">
+      <div className="w-full max-w-xs py-6">
         <h3 className="mb-3 text-center font-medium text-foreground text-sm">
           <T>Open a surface</T>
         </h3>
         <div className="flex flex-col gap-0.5">
-          {visibleActions.map((action) =>
+          {actions.map((action) =>
             action.available ? (
-              <div key={action.shortcut} className="group relative">
-                <AgentShortcutHelp combined={"combined" in action && action.combined}>
-                  <button
-                    type="button"
-                    data-launch-action=""
-                    aria-keyshortcuts={
-                      "combined" in action && action.combined ? "A H" : action.shortcut
-                    }
-                    onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
-                    onFocus={"onPreload" in action ? action.onPreload : undefined}
-                    onClick={action.onClick}
-                    className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60 focus-visible:bg-accent/60"
+              <div
+                key={action.shortcut}
+                className="group relative"
+                onMouseEnter={() => setHighlight(availableActions.indexOf(action))}
+                onMouseLeave={() =>
+                  setHighlight((current) =>
+                    current === availableActions.indexOf(action) ? -1 : current,
+                  )
+                }
+              >
+                <button
+                  type="button"
+                  aria-keyshortcuts={action.shortcut}
+                  onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
+                  onFocus={"onPreload" in action ? action.onPreload : undefined}
+                  onClick={action.onClick}
+                  className={cn(
+                    "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
+                    isHighlighted(action) &&
+                      "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+                  )}
+                >
+                  {actionIcon(action, "size-4")}
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
+                    )}
                   >
-                    {actionIcon(action, "size-4")}
-                    <span
-                      className={cn(
-                        "min-w-0 flex-1 truncate",
-                        action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
-                      )}
-                    >
-                      {messages(action.label)}
-                    </span>
-                    <Kbd>{action.shortcut}</Kbd>
-                  </button>
-                </AgentShortcutHelp>
+                    {messages(action.label)}
+                  </span>
+                  <Kbd>{action.shortcut}</Kbd>
+                </button>
                 {action.label === "Browser" && props.browserProfiles.length > 1 ? (
                   <Menu>
                     <MenuTrigger
@@ -788,10 +780,9 @@ function surfaceTitle(
     case "project-pull-requests":
       return resolve(msg("Pull requests"));
     case "project-tasks":
-      return resolve(msg("Tasks"));
     case "hub":
     case "subagents":
-      return resolve(msg("Agents"));
+      return resolve(WORK_LABEL);
     case "notes":
       return resolve(
         msg({ context: "right panel tab with the thread's notes and pinned messages" })`Notes`,
@@ -972,12 +963,15 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 
 function useHubTabCounts(threadRef: ScopedThreadRef) {
   const shell = useQuietThreadShell(threadRef);
+  const read = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const standings = useProjectStandings();
   const hasWork = useOrchestratorArrangement().globalByEnvironmentId.has(threadRef.environmentId);
-  const work = orchestratorWorkGroups(useOrchestratorWork(threadRef).items);
+  const { items, queue } = useOrchestratorWork(threadRef);
+  if (!read) return { needsYou: 0, failed: 0 };
+  const work = orchestratorWorkGroups(items, queue);
   // The global orchestrator's project only hosts its chat, so that project's chats are not its own.
-  if (hasWork) return { needsYou: work.inbox.length, failed: work.blocked.length };
+  if (hasWork) return { needsYou: work.inbox.length, failed: work.progress.blocked };
   const standing =
     shell !== null
       ? standings.get(
@@ -991,7 +985,7 @@ function useHubTabCounts(threadRef: ScopedThreadRef) {
 function HubTabIcon({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {
   return (
     <>
-      <Bot className="size-3 shrink-0" />
+      <Network className="size-3 shrink-0" />
       {threadRef === null ? null : <HubTabDot threadRef={threadRef} />}
     </>
   );
@@ -1315,7 +1309,7 @@ function RightPanelTab(
   const title = sideChatTitle ?? props.title;
   const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
-    !isAgentsSurface(surface) ||
+    surface.kind !== "subagents" ||
     props.subagentsStatus === null ||
     props.subagentsStatus === undefined
       ? null
@@ -1422,7 +1416,7 @@ function RightPanelTab(
               >
                 {title}
               </span>
-              {isAgentsSurface(surface) && props.hubThreadRef !== null ? (
+              {isWorkSurface(surface.kind) && props.hubThreadRef !== null ? (
                 <HubTabAttentionBadge threadRef={props.hubThreadRef} />
               ) : null}
             </button>
@@ -1615,7 +1609,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
-    ...agentSurfaceActions(props),
+    ...workAction(props),
     ...(props.onAddSideChat
       ? [
           {
@@ -1628,9 +1622,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onClick: props.onAddSideChat,
           },
         ]
-      : []),
-    ...(props.onAddProjectTasks
-      ? [{ ...PROJECT_TASKS_ACTION, onClick: props.onAddProjectTasks }]
       : []),
     ...(props.onAddNotes
       ? [
@@ -1713,7 +1704,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     event.preventDefault();
     event.stopPropagation();
     setAddSurfaceMenuOpen(false);
-    action.onClick();
+    if ("onShortcut" in action && typeof action.onShortcut === "function")
+      action.onShortcut(surfaceShortcutKey(event.nativeEvent)!);
+    else action.onClick();
   };
 
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
@@ -2082,7 +2075,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                   >
                     {addSurfaceActions.map((action) => {
-                      if ("shortcutOnly" in action && action.shortcutOnly) return null;
                       const Icon = action.icon;
                       if (action.label === "Browser" && action.available) {
                         return (
@@ -2130,7 +2122,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           available={action.available}
                           disabledReason={action.disabledReason}
                           shortcut={action.shortcut}
-                          combined={"combined" in action && action.combined}
                           {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
                           onClick={action.onClick}
                         >
@@ -2207,7 +2198,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
-            hubThreadRef={props.hubThreadRef ?? null}
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}

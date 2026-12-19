@@ -14,7 +14,7 @@ import { Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { connectedEnvironmentIdsAtom, environmentPresentations } from "./presentation";
 import { environmentProjects } from "./projects";
-import { useEnvironmentScope } from "./session";
+import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
 import { environmentThreadShells } from "./threads";
 
 const sameIds = (left: ReadonlyArray<EnvironmentId>, right: ReadonlyArray<EnvironmentId>) =>
@@ -26,7 +26,13 @@ const sameIds = (left: ReadonlyArray<EnvironmentId>, right: ReadonlyArray<Enviro
  */
 export const orchestratorEnvironmentIdsAtom = Atom.make((get) =>
   [...get(environmentPresentations.serverConfigsAtom)].flatMap(([environmentId, config]) =>
-    config.environment.capabilities.orchestrators === true ? [environmentId] : [],
+    config.environment.capabilities.orchestrators === true &&
+    sessionHasScope(
+      get(environmentSession.sessionStateAtom(environmentId)),
+      AuthOrchestrationReadScope,
+    )
+      ? [environmentId]
+      : [],
   ),
 ).pipe(Atom.withEquality(sameIds), Atom.withLabel("mobile:orchestrator-environment-ids"));
 
@@ -65,7 +71,7 @@ export const globalOrchestratorHostsAtom = Atom.make((get) => {
 export function useOrchestratorWork(ref: ScopedThreadRef) {
   const canWrite = useEnvironmentScope(ref.environmentId, AuthSourceControlWriteScope);
   const items = useAtomValue(orchestratorEnvironment.workAtom(ref, canWrite));
-  const queue = orchestratorQueue(ref, useOrchestratorArrangement());
+  const queue = orchestratorQueue(ref, useOrchestratorArrangement(), items);
   return { items, queue };
 }
 

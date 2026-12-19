@@ -68,6 +68,7 @@ import { useEnvironment, useEnvironmentProvidersIgnoringCheckedAt } from "~/stat
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentShellStatus } from "~/state/shell";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -822,18 +823,31 @@ function SubagentRowItem(props: {
   );
 }
 
-export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function ThreadSubagentsPanel({
+  threadRef,
+  embedded,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly embedded?: boolean | undefined;
+}) {
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) return null;
   return (
     <EnabledThreadSubagentsPanel
       key={`${threadRef.environmentId}:${threadRef.threadId}`}
+      embedded={embedded}
       threadRef={threadRef}
     />
   );
 }
 
-function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function EnabledThreadSubagentsPanel({
+  threadRef,
+  embedded,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly embedded?: boolean | undefined;
+}) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
@@ -855,10 +869,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const canOperateWorkflow = useAtomValue(
-    orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
-  );
+  const live = useEnvironmentShellStatus(environmentId) === "live";
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && live;
+  const canOperateWorkflow =
+    useAtomValue(orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId)) && live;
   const [stoppingId, setStoppingId] = useState<string | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
@@ -982,8 +996,16 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
         }}
       >
-        <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
+        <div
+          data-testid="thread-subagents-panel"
+          className={embedded ? "border-b border-border/60 pb-1" : "flex h-full min-h-0 flex-col"}
+        >
+          {embedded ? (
+            <h3 className="px-2 pt-2 text-xs font-medium text-muted-foreground">{gt({
+              context: "agents in the current chat",
+            })`This chat`}</h3>
+          ) : null}
+          <ScrollArea scrollFade className={embedded ? "max-h-[38dvh]" : "min-h-0 flex-1"}>
             <div className="flex flex-col p-1.5">
               <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
                 {overview.rows.map((row) => (

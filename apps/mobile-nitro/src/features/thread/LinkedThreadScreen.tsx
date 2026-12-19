@@ -178,7 +178,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
                 : [
                     {
                       id: "back-to-agents",
-                      title: m(msg("Agents")),
+                      title: m(msg("Back to Work")),
                       systemImage: "chevron.left",
                     },
                   ]),

@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { orchestratorCatchUpLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
-import { isOrchestratorThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  AuthOrchestrationReadScope,
+  isOrchestratorThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -76,6 +81,8 @@ function CatchUp({
   const threads = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
   const { ownerByThreadKey } = useOrchestratorArrangement();
   const messages = useMessages();
+  const read = useEnvironmentScope(shell.environmentId, AuthOrchestrationReadScope);
+  if (!read) return null;
   const label = orchestratorCatchUpLabel(shell, threads, ownerByThreadKey, previousVisit, messages);
   return label ? <AppText className="text-foreground-muted text-xs">{label}</AppText> : null;
 }

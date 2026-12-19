@@ -16,6 +16,7 @@ import { useState } from "react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { TreeRowStop } from "../../components/ui/TreeRow.types";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -50,7 +51,10 @@ export function useSubagentStop(props: {
   const [phase, setPhase] = useState<"idle" | "confirming" | "stopping">("idle");
 
   const workflow = target?.kind === "workflow";
-  if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
+  const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) =>
+    ids.includes(props.environmentId),
+  );
+  if (!connected || target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;
 
   const busy = phase !== "idle";
   const stopping = phase === "stopping";

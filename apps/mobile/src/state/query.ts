@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { selectEnvironmentQueryTimestamp } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
@@ -11,6 +12,7 @@ const EMPTY_ASYNC_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(fals
 
 export interface EnvironmentQueryView<A> {
   readonly data: A | null;
+  readonly dataTimestamp: number | undefined;
   readonly successResult: AsyncResult.Success<A, unknown> | null;
   readonly error: string | null;
   readonly failure: unknown;
@@ -42,6 +44,7 @@ export function useEnvironmentQuery<A, E>(
   const resolve = useMessages();
   return {
     data: AsyncResult.getOrElse(result, () => null),
+    dataTimestamp: selectEnvironmentQueryTimestamp(result),
     // Data may be structurally shared; only a settled success proves a new response.
     successResult: result._tag === "Success" && !result.waiting ? result : null,
     failure: result._tag === "Failure" ? Cause.squash(result.cause) : null,

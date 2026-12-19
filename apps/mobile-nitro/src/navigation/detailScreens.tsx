@@ -42,11 +42,14 @@ import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
-import { OrchestratorsScreen } from "../features/orchestrators/OrchestratorsScreen.tsx";
-import { ProjectTasksScreen } from "../features/orchestrators/ProjectTasksScreen.tsx";
+import {
+  OrchestratorsScreen,
+  ThreadAgentsScreen,
+  ProjectTasksScreen,
+} from "../features/orchestrators/OrchestratorsScreen.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
 import { McpAppScreen } from "../features/thread/McpApp.tsx";
-import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
+
 import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
@@ -107,7 +110,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="ProjectTasks"
         component={ProjectTasksScreen}
-        options={{ title: m(msg("Project tasks")) }}
+        options={{ title: m(msg("Work")) }}
       />
       <DetailStack.Screen
         name="Thread"
@@ -280,7 +283,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="ThreadAgents"
         component={ThreadAgentsScreen}
-        options={{ title: m(msg("Agents")) }}
+        options={{ title: m(msg("Work")) }}
       />
       <DetailStack.Screen
         name="ThreadBackgroundWork"

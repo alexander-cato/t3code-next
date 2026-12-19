@@ -1,3 +1,5 @@
+import { retainProjectWorkReceipts } from "@t3tools/client-runtime/orchestrator-presentation";
+import { useProjectWorkPosition, type WorkPosition } from "../orchestrators/ProjectTasksSheet";
 import * as Dialog from "../../components/ui/Dialog";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { projectEnvironment } from "../../state/projects";
@@ -739,6 +741,7 @@ function ThreadRouteContent(
   const onReconnectEnvironment = useRetryEnvironment();
   const {
     selectedThread,
+    hasPendingCreation,
     selectedThreadListed,
     selectedThreadCreation,
     selectedThreadDetailRef,
@@ -898,8 +901,15 @@ function ThreadRouteContent(
   const threadId = firstRouteParam(params.threadId);
   const routeThreadIdentity =
     environmentIdRaw !== null && threadId !== null ? `${environmentIdRaw}:${threadId}` : null;
+  const workProject = orchestratorControls.tasksProject ?? null;
+  const workPosition = useProjectWorkPosition(
+    undefined,
+    JSON.stringify([environmentId, threadId, workProject?.projectId]),
+    (rows) => retainProjectWorkReceipts(rows, workProject, hasPendingCreation),
+  );
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
+  const { fileInspector } = useWorkspacePaneState();
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
@@ -1002,7 +1012,18 @@ function ThreadRouteContent(
     showInspector();
   };
   const handleOpenAgentsInspector = () => {
+    if (orchestratorControls.action) {
+      orchestratorControls.action.onPress();
+      return;
+    }
     if (selectedThread === null) {
+      return;
+    }
+    if (!fileInspector.supported) {
+      navigation.navigate("ThreadAgents", {
+        environmentId: selectedThread.environmentId,
+        threadId: selectedThread.id,
+      });
       return;
     }
     navigation.setParams({ inspector: undefined });
@@ -1038,6 +1059,7 @@ function ThreadRouteContent(
     environmentId !== null && threadId !== null ? (
       <ThreadAgentsInspectorWhileVisible
         key={`${environmentId}:${threadId}`}
+        position={workProject ? workPosition : undefined}
         active={inspectorMode === "agents"}
         environmentId={environmentId}
         threadId={ThreadId.make(threadId)}
@@ -1596,10 +1618,15 @@ function ThreadRouteContent(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
   const activityItems: AppBarMenuItem[] = [];
-  if (hasSubagents && !props.inspectorPresentation) {
+  if (
+    hasSubagents &&
+    !props.inspectorPresentation &&
+    !orchestratorControls.action &&
+    !orchestratorControls.tasksAction
+  ) {
     activityItems.push({
       id: "thread-agents",
-      title: gt`Agents`,
+      title: gt`Work`,
       icon: "person.2",
       onPress: handleOpenAgentsInspector,
     });
@@ -1685,7 +1712,17 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
-              orchestrator={orchestratorControls}
+              orchestrator={
+                hasSubagents && orchestratorControls.tasksAction
+                  ? {
+                      ...orchestratorControls,
+                      tasksAction: {
+                        ...orchestratorControls.tasksAction,
+                        onPress: handleOpenAgentsInspector,
+                      },
+                    }
+                  : orchestratorControls
+              }
             />
           )
         }
@@ -1815,6 +1852,7 @@ function ThreadInspectorPreviewWhileVisible(props: Parameters<typeof ThreadInspe
 
 /** Avoids keeping overview derivations and live timers active while the Agents pane is detached or hidden. */
 function ThreadAgentsInspectorWhileVisible(props: {
+  readonly position: WorkPosition | undefined;
   readonly active: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -1824,6 +1862,7 @@ function ThreadAgentsInspectorWhileVisible(props: {
   if (!props.active || (!panes.auxiliaryPaneVisible && closeInspectorSheet === null)) return null;
   return (
     <ThreadAgentsSheet
+      position={props.position}
       presentation="inspector"
       route={{ params: { environmentId: props.environmentId, threadId: props.threadId } }}
     />

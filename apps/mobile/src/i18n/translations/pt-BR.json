@@ -3517,6 +3517,7 @@
   "f5416717675d12c3": "Vinculado",
   "5d012fd36123ffc3": "Mostrando o que foi lido antes.",
   "91dd9851247de1ac": "este ambiente",
+  "3bdec26f25d5fba7": "Voltar para Trabalho",
   "7aabe96a369fbcab": ["Lendo de ", ["label"], "…"],
   "545c33818b9ffb85": "Carregar anteriores",
   "96049c45cbd5f0e5": "Não foi possível carregar os turnos anteriores. Tente novamente.",
@@ -11462,6 +11463,7 @@
       "v": "v"
     }
   ],
+  "406388171e0e3b89": "Não enviadas",
   "624da266e73f125b": "Selecione uma linha atual e escolha “Mover rascunho para esta linha” no menu dela.",
   "8731a3896978fa9f": "O branch mudou. Recarregue antes de adicionar comentários de linha.",
   "099f09dc56979b98": "Carregando mais arquivos…",
@@ -12464,6 +12466,7 @@
   "1e4799a24780496c": "Copiar link do prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pendente",
+  "cf3ce8f2995aa846": ["Abrir Trabalho · ", ["agents"]],
   "c2cd1abeed1da46d": "Compactação do contexto",
   "c37f986818531665": "Editar mensagem pendente",
   "de5331276861cb54": "Copiar mensagem",
@@ -12623,7 +12626,6 @@
   "d34728de093178e2": "O servidor não informou se este projeto está na raiz do repositório, então este worktree não pode ser reutilizado com segurança. Atualize o servidor ou escolha outro branch.",
   "19884bc2089327b0": "Este projeto é um subdiretório do repositório. Escolha outro branch ou adicione a raiz do repositório como projeto para reutilizar este worktree.",
   "3d99040e64e890ed": "Mostra o status completo do Pi",
-  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
   "da53e8b2e6b0f117": "Abre os subagentes deste turno",
   "f7868e6f4f77c279": [
     [
@@ -14005,18 +14007,17 @@
   "da7a9faf11288a2b": "Ocultar agentes",
   "9f51faa3dba214e3": "Mostrar agentes",
   "3f938e05000a315a": "Abre o orquestrador do projeto",
-  "cc89981ad1f75d0a": "Chats e contexto",
   "518e4030baa69cd2": "Arquivar chat",
   "47301727c2b7c663": "Excluir chat",
   "3cad317327cc8d6c": "Ocultar resumo do projeto",
   "22f29282b60db2bf": "Mostrar resumo do projeto",
   "327f4476adca5268": ["Ouvindo ", ["count"]],
+  "d5ab66d923736091": "Abrir Trabalho",
   "4d04630f3852805e": "Não foi possível escrever o resumo. Uma nova tentativa será feita em alguns minutos.",
   "b0e7a052318f39b5": "Lendo os chats do projeto…",
   "4c1b8ddfb9254418": "Nenhum chat ainda. Diga ao orquestrador o que você quer que seja feito.",
   "764dfb165791b02e": "Atualizando…",
   "126cbf095a74fc95": "Orquestrador",
-  "4ea55a4b7c0c714f": "Chats",
   "849cb5f34ffccc35": "Ouvindo",
   "b0b8205aa2592bd7": "Contexto",
   "ef4e8ef2caca3c9d": "Remover do orquestrador",
@@ -14154,7 +14155,6 @@
       }
     ]
   ],
-  "069c70601b56ee6a": "Abrir o painel do orquestrador",
   "6dc9750828d5f55c": ["Orquestrador · ", ["phase"]],
   "8ed925e35d24797d": "Pull requests do projeto",
   "8eb94ba079b2d259": "Conecte-se ao ambiente deste projeto para ver os pull requests.",
@@ -14294,7 +14294,7 @@
   "6c37db7a7d4a669a": "Monitorando alterações",
   "d7fd5405856262ab": "Caixa de entrada",
   "6c80f27229e67ea1": "Orquestradores",
-  "8dab85e829063e6c": "Tarefas do projeto",
+  "53f9c8e2d790a3a5": "Trabalho",
   "be186309bc160b94": "Nenhum projeto",
   "66a03d5ae4d365f3": "Orquestrador global",
   "48c690f56a3450e9": "Este orquestrador não está disponível. Ele pode estar arquivado ou offline.",
@@ -14328,6 +14328,11 @@
   "7a141dc07b2cdb0a": [["stage"], " · Meta: ", ["goal"]],
   "958b3266afb45674": "Concluído",
   "626b14833b194710": ["Limite de uso · Retomada após ", ["time"]],
+  "55738a58537a14d1": "Aguardando",
+  "44b3b66b58975417": "Dependência circular",
+  "36ca225e8ca3ab63": "Pré-requisito indisponível",
+  "083d400a186dcb85": ["Ocultar pré-requisitos de “", ["title"], "”"],
+  "b43d797743cb67f1": ["Mostrar pré-requisitos de “", ["title"], "”"],
   "116ab6001491b936": [
     "Não resolvido após ",
     [

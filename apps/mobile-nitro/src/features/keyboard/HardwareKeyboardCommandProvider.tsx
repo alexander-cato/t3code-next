@@ -1,3 +1,4 @@
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Atom } from "effect/reactivity";
@@ -146,7 +147,9 @@ export function HardwareKeyboardCommandProvider() {
 
       if (activeThreadRef === null) return;
       if (command === "agents" && activeRoute.name !== "ThreadAgents") {
-        openTabDetail("Chats", "ThreadAgents", activeThreadRef);
+        if (isOrchestratorThreadId(activeThreadRef.threadId))
+          openTabDetail("Chats", "Orchestrators", activeThreadRef);
+        else openTabDetail("Chats", "ThreadAgents", activeThreadRef);
       } else if (command === "files" && activeRoute.name !== "ThreadFiles") {
         openTabDetail("Chats", "ThreadFiles", activeThreadRef);
       } else if (command === "terminal" && activeRoute.name !== "ThreadTerminal") {
