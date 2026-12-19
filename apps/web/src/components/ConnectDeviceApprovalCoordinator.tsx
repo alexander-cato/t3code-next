@@ -152,9 +152,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
             ),
       description:
         notice.devices.length === 1
-          ? m(
-              msg`${{ device }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
-            )
+          ? m(msg`${{ device }} connected through ${{ product: "CCloud" }}. Not you? Review it.`)
           : m(
               msg`${plural(
                 { count: notice.devices.length },
@@ -162,7 +160,7 @@ function NewConnectDeviceToast({ hosts }: { readonly hosts: ReadonlyArray<Manage
                   one: part`${{ count: notice.devices.length }} device`,
                   other: part`${{ count: notice.devices.length }} devices`,
                 },
-              )} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
+              )} connected through ${{ product: "CCloud" }}. Not you? Review them.`,
             ),
       timeout: 0,
       actionProps: {

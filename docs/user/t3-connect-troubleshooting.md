@@ -1,9 +1,9 @@
-# T3 Connect troubleshooting
+# CCloud troubleshooting
 
-A T3 Connect connection passes through four stages:
+A CCloud connection passes through four stages:
 
-1. **This device** reaches T3 Connect over the internet.
-2. **T3 Connect** verifies your sign-in and host link.
+1. **This device** reaches CCloud over the internet.
+2. **CCloud** verifies your sign-in and host link.
 3. **The host's tunnel** (`cloudflared`) forwards the request to the host.
 4. **CCode on the host** answers.
 
@@ -11,7 +11,7 @@ When a connection fails, open **Settings → Environments**, select the environm
 
 ## The host's tunnel is offline
 
-T3 Connect could not reach the host's tunnel (host is asleep/offline, CCode isn't running, or outbound port 7844 is blocked).
+CCloud could not reach the host's tunnel (host is asleep/offline, CCode isn't running, or outbound port 7844 is blocked).
 
 1. Confirm the host is awake and running CCode.
 2. Run `t3 connect status` on the host.
@@ -22,7 +22,7 @@ T3 Connect could not reach the host's tunnel (host is asleep/offline, CCode isn'
 `cloudflared` connects outbound to Cloudflare on **TCP and UDP port 7844** (normal web traffic still works when 7844 is blocked).
 
 - **Tailscale exit node**: Run `tailscale set --exit-node=` on the host or allow outbound 7844 on the exit node.
-- **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass T3 Connect by adding a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
+- **Work VPN / firewall**: Allow outbound TCP/UDP 7844, or bypass CCloud by adding a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
 ## The tunnel works, but CCode does not answer
 
@@ -30,15 +30,15 @@ The tunnel is up, but CCode didn't respond on `127.0.0.1` (crashed, starting up,
 
 Restart CCode on the host (`t3 service restart` for a background service) and run `t3 connect status`.
 
-## The T3 Connect address does not resolve or answer
+## The CCloud address does not resolve or answer
 
-The host's T3 Connect address failed DNS, TLS, connection, or timed out.
+The host's CCloud address failed DNS, TLS, connection, or timed out.
 
 1. Confirm the host is online and run `t3 connect status`.
 2. If only the host fails, check DNS/VPN/proxy (stale DNS caches clear in ~30 minutes).
-3. If the address no longer points to this host, re-link it: toggle **T3 Connect** off and on in **Settings → Sharing & access**, or run `t3 connect link` and restart the server.
+3. If the address no longer points to this host, re-link it: toggle **CCloud** off and on in **Settings → Sharing & access**, or run `t3 connect link` and restart the server.
 
-## This device can't reach T3 Connect
+## This device can't reach CCloud
 
 The issue is on the client device's network:
 
@@ -48,22 +48,22 @@ The issue is on the client device's network:
 
 ## Sign-in, account, or link problems
 
-- **Different account**: Sign in to the same T3 Connect account on both sides (on host: `t3 connect logout && t3 connect`).
-- **T3 Connect disabled on host**: Turn on **Settings → Sharing & access → T3 Connect** or run `t3 connect`.
+- **Different account**: Sign in to the same CCloud account on both sides (on host: `t3 connect logout && t3 connect`).
+- **CCloud disabled on host**: Turn on **Settings → Sharing & access → CCloud** or run `t3 connect`.
 - **Link not yet applied**: Restart CCode on the host (`t3 service restart` or restart desktop app).
-- **Expired session**: Sign out of T3 Connect and sign back in.
+- **Expired session**: Sign out of CCloud and sign back in.
 - **Waiting for device approval**: Approve the displayed code from an existing device or run `t3 auth connect-device approve <code>` on the host ([Approve new devices](./remote-access.md#approve-new-devices)).
 - **Machine limit reached**: Deregister an unused host or [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat), then restart the host.
 
 ## The clock is off
 
-T3 Connect uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry.
+CCloud uses short-lived signed proofs. Enable automatic date and time on both the host and client device, then retry.
 
 ## The host runs an older CCode
 
 Update CCode on the host machine ([Updating CCode](./updating.md)).
 
-## T3 Connect returned an error
+## CCloud returned an error
 
 | Error                                            | Fix                                                                                                                           |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |

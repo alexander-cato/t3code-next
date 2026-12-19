@@ -77,7 +77,7 @@ const ExecReply = Schema.Struct({
   stderr: Schema.String,
   returncode: Schema.Number,
 });
-// Lume reports every VM in its store, including ones Cua and T3 did not create.
+// Lume reports every VM in its store, including ones Cua and CCode did not create.
 const LumeMachine = Schema.Struct({
   name: Schema.String,
   status: Schema.String,
@@ -363,7 +363,7 @@ export class VirtualMachineService extends Context.Service<
         readonly preserve?: boolean;
       },
     ) => Effect.Effect<void, VirtualMachineError>;
-    /** Deletes the VM, or for one adopted in place, suspends it and unregisters it from T3. */
+    /** Deletes the VM, or for one adopted in place, suspends it and unregisters it from CCode. */
     readonly remove: (
       name: string,
       options?: { readonly forThread?: ThreadId },
@@ -380,7 +380,7 @@ export class VirtualMachineService extends Context.Service<
     readonly setPolicy: (
       input: VirtualMachinePolicyInput,
     ) => Effect.Effect<void, VirtualMachineError>;
-    /** Registers a stopped Lume VM made outside Cua, in place, so T3 can open it. */
+    /** Registers a stopped Lume VM made outside Cua, in place, so CCode can open it. */
     readonly adopt: (name: string) => Effect.Effect<VirtualMachineState, VirtualMachineError>;
     readonly dismiss: (name: string) => Effect.Effect<void, VirtualMachineError>;
     readonly exec: (
@@ -456,10 +456,10 @@ const make = Effect.gen(function* () {
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Configuration))),
     Effect.orElseSucceed(() => ({ enabled: false })),
   );
-  // Lume VMs the user registered in place. T3 never deletes these; it only unregisters them.
+  // Lume VMs the user registered in place. CCode never deletes these; it only unregisters them.
   const adoptedPath = path.join(root, "adopted.json");
   // Only a missing file means none. An unreadable one could hide an adopted VM, and treating
-  // that VM as T3's own would make removing it a deletion, so T3 then removes and adopts nothing.
+  // that VM as CCode's own would make removing it a deletion, so CCode then removes and adopts nothing.
   const savedAdopted = (yield* fs.exists(adoptedPath).pipe(Effect.orElseSucceed(() => true)))
     ? yield* fs
         .readFileString(adoptedPath)
@@ -959,7 +959,7 @@ const make = Effect.gen(function* () {
     const [machines, snapshot] = yield* Effect.all(
       [
         managedMachines(),
-        // A failed Lume refresh must not hide T3's own VMs or offer stale external actions.
+        // A failed Lume refresh must not hide CCode's own VMs or offer stale external actions.
         withExternal ? loadLumeInventory().pipe(Effect.option) : Effect.succeedNone,
       ],
       { concurrency: 2 },
@@ -1536,7 +1536,7 @@ const make = Effect.gen(function* () {
   });
   /**
    * Registers a Lume VM made outside Cua under its own name, with the files a clone gets.
-   * Its disk is untouched until T3 starts it; the user chose to run the original.
+   * Its disk is untouched until CCode starts it; the user chose to run the original.
    */
   const adoptMachine = Effect.fn("VirtualMachineService.adopt")(function* (name: string) {
     yield* requireEnabled();
@@ -1560,7 +1560,7 @@ const make = Effect.gen(function* () {
     }
     const vmm = cuaVmm(name);
     const tokenPath = path.join(vmm, "setup", "env-token");
-    // The guest service reads its token at boot. A guest T3 suspended still holds the old one.
+    // The guest service reads its token at boot. A guest CCode suspended still holds the old one.
     const existing = (yield* fs
       .readFileString(tokenPath)
       .pipe(Effect.orElseSucceed(() => ""))).trim();
@@ -1577,7 +1577,7 @@ const make = Effect.gen(function* () {
       createdAt: DateTime.formatIso(yield* DateTime.now),
     });
     adopted.add(name);
-    // The record goes last because it makes the VM visible to Cua and to T3.
+    // The record goes last because it makes the VM visible to Cua and to CCode.
     yield* (
       existing ? Effect.void : writePrivate(path.join(vmm, "setup"), "env-token", token)
     ).pipe(
@@ -1598,7 +1598,7 @@ const make = Effect.gen(function* () {
   /** Gives an adopted VM back to Lume. Its token stays, so a suspended guest can be adopted again. */
   const release = Effect.fn("VirtualMachineService.release")(function* (name: string) {
     const machine = yield* requireMachine(name);
-    // Cua cannot shut a guest down, so a running one is suspended before T3 lets it go.
+    // Cua cannot shut a guest down, so a running one is suspended before CCode lets it go.
     if (machine.status === "running" || machine.status === "ready") yield* changePower(name, false);
     else {
       yield* disconnectGuest(name);
@@ -1892,7 +1892,7 @@ const make = Effect.gen(function* () {
     )
       return yield* new VirtualMachineError({ operation: "create", reason: "already-exists" });
     const startedAt = yield* Clock.currentTimeMillis;
-    // A VM adopted under this name was deleted outside T3; the new one is T3's to delete.
+    // A VM adopted under this name was deleted outside CCode; the new one is CCode's to delete.
     if (adopted.delete(input.name))
       yield* saveAdopted.pipe(
         Effect.mapError(

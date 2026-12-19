@@ -110,10 +110,10 @@ function EmptyMobileClients() {
           <T>No mobile clients</T>
         </EmptyTitle>
         <EmptyDescription>
-          {/* oxlint-disable t3code/no-t3-product-name -- names upstream's store app and its T3 Connect service */}
+          {/* oxlint-disable t3code/no-t3-product-name -- names upstream's store app */}
           <T>
-            Install T3 Code on your phone and sign in to T3 Connect to get push notifications and
-            Live Activities.
+            Install T3 Code on your phone and sign in with the same account to get push
+            notifications and Live Activities.
           </T>
           {/* oxlint-enable t3code/no-t3-product-name */}
         </EmptyDescription>

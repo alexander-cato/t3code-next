@@ -301,9 +301,8 @@ export const checkCloudReachability: (input: {
         request: ({ client, headers }) => client.checkReachability({ headers }),
       },
       {
-        message: msg("Could not check T3 Connect."),
-        withDetail: ({ detail }: { detail: string }) =>
-          msg`Could not check T3 Connect: ${{ detail }}`,
+        message: msg("Could not check CCloud."),
+        withDetail: ({ detail }: { detail: string }) => msg`Could not check CCloud: ${{ detail }}`,
       },
     );
   });
@@ -372,11 +371,7 @@ export const unlinkEnvironmentFromCloud: (input: {
       .pipe(
         Effect.mapError(
           decodedRelayClientError(
-            m(
-              msg(
-                "Disconnected locally, but T3 Connect did not confirm it removed this environment",
-              ),
-            ),
+            m(msg("Disconnected locally, but CCloud did not confirm it removed this environment")),
             m,
           ),
         ),

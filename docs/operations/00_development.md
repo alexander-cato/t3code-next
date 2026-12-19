@@ -39,7 +39,7 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 ## Running dev servers
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
-- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. Leave T3 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
+- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. Leave CCloud settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
 - **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
@@ -48,7 +48,7 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 ### Measure history reads locally
 
-Set `T3CODE_DEBUG_HISTORY_READS=1` in the **server process** environment and restart that server. For a managed service, put the line in `service.env` under its T3 home. Only the exact value `1` enables the probe. Unset it and restart to stop. Existing files remain on disk.
+Set `T3CODE_DEBUG_HISTORY_READS=1` in the **server process** environment and restart that server. For a managed service, put the line in `service.env` under its CCode home. Only the exact value `1` enables the probe. Unset it and restart to stop. Existing files remain on disk.
 
 Each minute and on clean shutdown, the server appends one aggregate to `debug/history-reads.ndjson` next to the database, with up to three numbered backups at 4 MiB per file. The probe has no upload path. It keeps source thread IDs in memory for a batched read-only lookup. It writes no IDs, titles, search terms, commands, tool names or content.
 
@@ -139,7 +139,7 @@ In `alexander-cato/t3code-next`, `main` contains the application source and is t
 `upstream/nightly` records the pinned published upstream nightly. Custom changes use PRs into
 `main`; do not develop on or push custom changes to the upstream snapshot branch.
 
-Start each feature from a current `origin/main`. In T3, explicitly select that starting branch. For
+Start each feature from a current `origin/main`. In CCode, explicitly select that starting branch. For
 an existing clean checkout:
 
 ```sh
@@ -194,11 +194,16 @@ The fork drops upstream's request for model and harness attribution. When a nigh
 the Pull requests section of `AGENTS.md`, `.github/pull_request_template.md`, or step 8 of
 `.github/triage/PLAYBOOK.md`, keep the fork's version of that line.
 
-The fork is called CCode, so new upstream copy that says "T3" or "T3 Code" fails the lint rule
-`t3code/no-t3-product-name` and `vp run i18n:check`. On `sync/upstream-nightly`, change those
-strings to CCode, then run `vp run i18n:generate` and carry each translation to its new key. Keep
-upstream service names (T3 Connect, T3 Chat) and internal identifiers (`t3_*` tools, `t3-thread://`,
-`~/.t3`, the `t3` command).
+The fork is called CCode and its hosted service CCloud (upstream's T3 Connect, T3 account, and T3
+relay). New upstream copy that says "T3" fails the lint rule `t3code/no-t3-product-name` or
+`vp run i18n:check`, which also reads the user docs, skills, and native and packaging text. On
+`sync/upstream-nightly`, change those strings to CCode or CCloud, then run `vp run i18n:generate`
+and carry each translation to its new key. Keep names that belong to someone else (T3 Chat, T3
+Tools, the upstream T3 Code app and its store listings) and internal identifiers (`t3_*` tools,
+`t3-thread://`, `~/.t3`, the `t3` command, the `T3` workflow global). The text that says T3 Tools
+operates the default CCloud service must stay accurate. Two scopes are left alone on purpose:
+`apps/marketing` is upstream's site, which the fork does not deploy, and upstream's own code
+comments, where a rename would only add sync conflicts.
 
 Installed clients update from this repository's releases; the earlier `alexander-cato/t3code` fork
 is retired.
