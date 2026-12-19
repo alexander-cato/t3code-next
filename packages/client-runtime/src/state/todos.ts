@@ -134,7 +134,7 @@ export const TODO_PRIORITY_LABELS: Record<TodoPriority, string | Msg> = {
 const PRIORITY_RANK: Record<TodoPriority, number> = { high: 0, medium: 1, low: 2, none: 3 };
 
 /** Unfinished by priority, due day, then age. Finished last, newest first. */
-export function compareTodos(left: Todo, right: Todo): number {
+function compareTodos(left: Todo, right: Todo): number {
   if (left.status === "done" || right.status === "done") {
     return (
       Number(left.status === "done") - Number(right.status === "done") ||
