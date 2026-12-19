@@ -33,7 +33,7 @@ const shared = {
 const TodosListTool = Tool.make("t3_todos_list", {
   ...shared,
   description:
-    "List the user's own to-dos, the cards they keep on Kanban, not agent work. Unfinished first, then the newest finished up to `doneLimit` (default 50) of `doneTotal`.",
+    "List the user's own to-dos, the cards on their Kanban, not agent work. Unfinished first, then the newest `doneLimit` finished (default 50, max 200) of `doneTotal`.",
   parameters: Schema.Struct({
     status: Schema.optional(TodoStatus),
     projectId: Schema.optional(ProjectId),

@@ -4,6 +4,7 @@ import { ProjectId, ThreadId, TodoId, TODOS_DONE_LISTED } from "@t3tools/contrac
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -83,7 +84,7 @@ it.effect("keeps every field when edits to one to-do overlap", () =>
         title: "Final",
         status: "review",
         priority: "high",
-        notes: "Ship it",
+        notesPreview: "Ship it",
       }),
     ]);
   }).pipe(Effect.provide(layer)),
@@ -103,7 +104,53 @@ it.effect("counts finished to-dos past the listed ones and lists them on request
     expect(first.todos.map((todo) => todo.id)).not.toContain(oldest.id);
 
     const longer = yield* listed(TODOS_DONE_LISTED * 2);
-    expect(longer.todos.at(-1)).toEqual(oldest);
+    expect(longer.todos.at(-1)?.id).toBe(oldest.id);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("gives a to-do one chat, whichever device asks, until that chat is gone", () =>
+  Effect.gen(function* () {
+    const todos = yield* Todos.Todos;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:app");
+    yield* sql`
+      INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES (${projectId}, 'app', '/app', '[]', '2026-01-01', '2026-01-01')`;
+    const { id } = yield* todos.create({ title: "Delegate", notes: "Details", projectId });
+    const [desktop, phone, next] = ["desktop", "phone", "next"].map((name) =>
+      ThreadId.make(`thread:${name}`),
+    ) as [ThreadId, ThreadId, ThreadId];
+
+    expect(yield* todos.startChat({ id, threadId: desktop })).toMatchObject({
+      chat: "claimed",
+      todo: { threadId: desktop, status: "in_progress", notes: "Details" },
+    });
+    // The other device cannot see that draft, so it must ask before replacing it.
+    expect(yield* todos.startChat({ id, threadId: phone })).toMatchObject({
+      chat: "unsent",
+      todo: { threadId: desktop },
+    });
+    expect(yield* todos.startChat({ id, threadId: phone, replaceThreadId: desktop })).toMatchObject(
+      { chat: "claimed", todo: { threadId: phone } },
+    );
+
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+         created_at, updated_at, archived_at, payload_json)
+      VALUES (${phone}, ${projectId}, 'Delegate', 'codex', 'full-access', 'default',
+        '2026-01-01', '2026-01-01', '2026-01-02', '{}')`;
+    expect(yield* todos.startChat({ id, threadId: next, replaceThreadId: phone })).toMatchObject({
+      chat: "exists",
+      todo: { threadId: phone },
+    });
+
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-03'`;
+    expect(yield* todos.startChat({ id, threadId: next })).toMatchObject({
+      chat: "claimed",
+      todo: { threadId: next },
+    });
   }).pipe(Effect.provide(layer)),
 );
 

@@ -24113,6 +24113,8 @@
   "3b3dd459ff113068": "Conéctate a un servidor de CCode que guarde pendientes para añadir uno.",
   "aba29e77e52bca46": "Eliminar",
   "025086fcc79000b1": "Añadir pendiente",
+  "b8b9c613d9fcc50f": "¿Iniciar un chat nuevo?",
+  "a67faed3a753a206": "El chat de este pendiente nunca se envió y su borrador no está en este dispositivo.",
   "75564189a4660dd1": "Buscar en la terminal",
   "818bc65dd79cab8d": "CCode lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
   "df1b8b9468334453": "Asks Grok Build for your account's usage, using the API key you gave CCode.",

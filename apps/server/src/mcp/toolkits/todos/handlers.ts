@@ -1,8 +1,10 @@
-import { OrchestratorMcpFailure, type TodosError } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, TODOS_DONE_LISTED, type TodosError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as Todos from "../../../todos/Todos.ts";
+import { assertNotFromLink } from "../../linkOrigin.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import { TodosToolkit } from "./tools.ts";
 
 const toFailure = (error: TodosError) =>
@@ -11,28 +13,29 @@ const toFailure = (error: TodosError) =>
     message: error.message,
   });
 
-const refused = "change this environment's to-dos";
+const refused = "read or change this environment's to-dos";
+/** Keeps one answer readable; the description states it. */
+const DONE_LIMIT_MAX = 200;
+
+// To-dos are personal, so unlike other reads and writes, even a full-access link gets none of them.
+const refuseLinkedWork = loadCaller().pipe(
+  Effect.flatMap((caller) => assertNotFromLink(caller, refused)),
+);
 
 export const layer = McpToolAccess.toLayer(TodosToolkit, {
-  t3_todos_list: McpToolAccess.reads(({ status, projectId, doneLimit }) =>
+  t3_todos_list: McpToolAccess.reads(({ doneLimit = TODOS_DONE_LISTED, ...filter }) =>
     Effect.gen(function* () {
+      yield* refuseLinkedWork;
       const todos = yield* Todos.Todos;
-      const { todos: listed, doneTotal } = yield* todos
-        .list({ doneLimit })
+      return yield* todos
+        .list({ ...filter, doneLimit: Math.min(doneLimit, DONE_LIMIT_MAX) })
         .pipe(Effect.mapError(toFailure));
-      return {
-        todos: listed.filter(
-          (todo) =>
-            (status === undefined || todo.status === status) &&
-            (projectId === undefined || todo.projectId === projectId),
-        ),
-        doneTotal,
-      };
     }),
   ),
   t3_todo_save: McpToolAccess.writes(
     ({ id, title, ...fields }) =>
       Effect.gen(function* () {
+        yield* refuseLinkedWork;
         const todos = yield* Todos.Todos;
         if (id !== undefined) {
           return yield* todos
@@ -52,6 +55,7 @@ export const layer = McpToolAccess.toLayer(TodosToolkit, {
   t3_todo_delete: McpToolAccess.writes(
     (input) =>
       Effect.gen(function* () {
+        yield* refuseLinkedWork;
         const todos = yield* Todos.Todos;
         return yield* todos.remove(input).pipe(Effect.mapError(toFailure));
       }),

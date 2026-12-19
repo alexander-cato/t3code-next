@@ -1,11 +1,15 @@
 import {
   type EnvironmentId,
   type ServerConfig,
+  type ThreadId,
   type Todo,
   type TodoCreateInput,
-  type TodoList,
   type TodoPriority,
+  type TodoStartChatInput,
+  type TodoStartChatResult,
   type TodoStatus,
+  type TodoSummary,
+  type TodoSummaryList,
   TODOS_DONE_LISTED,
   type TodosSubscribeInput,
   WS_METHODS,
@@ -15,7 +19,9 @@ import { msg, type Msg } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
+  type AtomCommandResult,
   createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
@@ -27,6 +33,22 @@ export function createTodosEnvironmentAtoms<R, E>(
     list: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:todos:live",
       tag: WS_METHODS.todosSubscribe,
+    }),
+    /** One to-do with its full notes, for an editor that loads in place. */
+    get: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:todos:get",
+      tag: WS_METHODS.todosGet,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    /** The same read, for an editor that opens once it is loaded. */
+    read: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:todos:read",
+      tag: WS_METHODS.todosGet,
+    }),
+    startChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:todos:start-chat",
+      tag: WS_METHODS.todosStartChat,
     }),
     create: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:todos:create",
@@ -43,7 +65,12 @@ export function createTodosEnvironmentAtoms<R, E>(
   };
 }
 
-export interface EnvironmentTodo extends Todo {
+export interface EnvironmentTodo extends TodoSummary {
+  readonly environmentId: EnvironmentId;
+}
+
+/** A to-do as its editor holds it. */
+export interface OpenedTodo extends Todo {
   readonly environmentId: EnvironmentId;
 }
 
@@ -65,7 +92,7 @@ export function createEnvironmentTodosAtoms<E>(input: {
   readonly list: (target: {
     readonly environmentId: EnvironmentId;
     readonly input: TodosSubscribeInput;
-  }) => Atom.Atom<AsyncResult.AsyncResult<TodoList, E>>;
+  }) => Atom.Atom<AsyncResult.AsyncResult<TodoSummaryList, E>>;
 }) {
   const environmentIdsAtom = Atom.make((get) =>
     get(input.connectedEnvironmentIdsAtom).filter(
@@ -79,7 +106,7 @@ export function createEnvironmentTodosAtoms<E>(input: {
     get: Atom.AtomContext,
     environmentId: EnvironmentId,
     doneLimit: number,
-  ): TodoList | null => {
+  ): TodoSummaryList | null => {
     const first = doneLimit <= TODOS_DONE_LISTED;
     const list = AsyncResult.getOrElse(
       get(input.list({ environmentId, input: first ? {} : { doneLimit } })),
@@ -134,7 +161,7 @@ export const TODO_PRIORITY_LABELS: Record<TodoPriority, string | Msg> = {
 const PRIORITY_RANK: Record<TodoPriority, number> = { high: 0, medium: 1, low: 2, none: 3 };
 
 /** Unfinished by priority, due day, then age. Finished last, newest first. */
-function compareTodos(left: Todo, right: Todo): number {
+function compareTodos(left: TodoSummary, right: TodoSummary): number {
   if (left.status === "done" || right.status === "done") {
     return (
       Number(left.status === "done") - Number(right.status === "done") ||
@@ -158,7 +185,10 @@ export function groupTodosByStatus<T extends Pick<Todo, "status">>(
 }
 
 /** Whether an unfinished to-do is due on or before `today` (`YYYY-MM-DD`, the viewer's day). */
-export function todoDueState(todo: Todo, today: string): "overdue" | "today" | null {
+export function todoDueState(
+  todo: Pick<Todo, "status" | "dueDate">,
+  today: string,
+): "overdue" | "today" | null {
   if (todo.status === "done" || todo.dueDate === null || todo.dueDate > today) return null;
   return todo.dueDate === today ? "today" : "overdue";
 }
@@ -187,4 +217,57 @@ export function changedTodoFields(opened: Todo, fields: TodoFields): Partial<Tod
 export function todoPrompt(todo: Pick<Todo, "title" | "notes">): string {
   const notes = todo.notes.trim();
   return notes === "" ? todo.title : `${todo.title}\n\n${notes}`;
+}
+
+/** Where choosing a to-do's chat leads. */
+export type TodoChat =
+  | { readonly kind: "thread"; readonly threadId: ThreadId }
+  | { readonly kind: "draft"; readonly threadId: ThreadId }
+  /** The to-do now links to `threadId`; the client creates that chat's draft from `todo`. */
+  | { readonly kind: "new"; readonly threadId: ThreadId; readonly todo: Todo }
+  | { readonly kind: "failed"; readonly result: AtomCommandResult<unknown, unknown> };
+
+/**
+ * Finds the chat a to-do was handed to, or claims a new one. A client's lists leave out settled,
+ * archived and hidden chats, and drafts stay on the device that made them, so only the server can
+ * say whether a link is live. Resolves null when the user keeps an unsent chat this device lacks.
+ */
+export async function resolveTodoChat(input: {
+  readonly todo: Pick<Todo, "id" | "threadId">;
+  readonly newThreadId: () => ThreadId;
+  readonly hasThread: (threadId: ThreadId) => boolean;
+  readonly hasDraft: (threadId: ThreadId) => boolean;
+  readonly startChat: (
+    input: TodoStartChatInput,
+  ) => Promise<AtomCommandResult<TodoStartChatResult, unknown>>;
+  readonly confirmReplace: () => Promise<boolean>;
+}): Promise<TodoChat | null> {
+  const local = (threadId: ThreadId): TodoChat | null =>
+    input.hasThread(threadId)
+      ? { kind: "thread", threadId }
+      : input.hasDraft(threadId)
+        ? { kind: "draft", threadId }
+        : null;
+  const known = input.todo.threadId === null ? null : local(input.todo.threadId);
+  if (known !== null) return known;
+
+  const threadId = input.newThreadId();
+  let replaceThreadId: ThreadId | undefined;
+  while (true) {
+    const result = await input.startChat({
+      id: input.todo.id,
+      threadId,
+      ...(replaceThreadId === undefined ? {} : { replaceThreadId }),
+    });
+    if (result._tag === "Failure") return { kind: "failed", result };
+    const { todo, chat } = result.value;
+    if (chat === "claimed") return { kind: "new", threadId, todo };
+    const linked = todo.threadId;
+    if (linked === null) return null;
+    if (chat === "exists") return { kind: "thread", threadId: linked };
+    const draft = local(linked);
+    if (draft !== null) return draft;
+    if (!(await input.confirmReplace())) return null;
+    replaceThreadId = linked;
+  }
 }

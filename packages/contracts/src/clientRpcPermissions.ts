@@ -128,6 +128,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.dailyRecapsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.todosCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.todosUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.todosStartChat]: AuthOrchestrationOperateScope,
   [WS_METHODS.todosDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.designsCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.designsUpdate]: AuthOrchestrationOperateScope,

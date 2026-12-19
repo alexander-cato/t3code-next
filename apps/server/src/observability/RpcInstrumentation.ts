@@ -158,6 +158,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.dailyRecapsSave]: "threadNotes",
   [WS_METHODS.dailyRecapsDelete]: "threadNotes",
   [WS_METHODS.todosSubscribe]: "todos",
+  [WS_METHODS.todosGet]: "todos",
+  [WS_METHODS.todosStartChat]: "todos",
   [WS_METHODS.todosCreate]: "todos",
   [WS_METHODS.todosUpdate]: "todos",
   [WS_METHODS.todosDelete]: "todos",

@@ -65,12 +65,13 @@ export function withoutDelegatedThreads<T extends EnvironmentThreadShell>(
     : threads.filter((thread) => !delegated.has(`${thread.environmentId}:${thread.id}`));
 }
 
-/** What the chat a to-do was delegated to is doing, for its card. */
+/** What the chat a to-do was delegated to is doing, for its card; null when this client can't say. */
 export function delegatedThreadState(
-  thread: EnvironmentThreadShell | undefined,
+  thread: EnvironmentThreadShell | null,
+  hasDraft: boolean,
   now: string,
-): InboxBucket | "settled" | "idle" | "unsent" {
-  if (thread === undefined) return "unsent";
+): InboxBucket | "settled" | "idle" | "unsent" | null {
+  if (thread === null) return hasDraft ? "unsent" : null;
   if (thread.settledOverride === "settled") return "settled";
   return inboxBucket(thread, now) ?? "idle";
 }

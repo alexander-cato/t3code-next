@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   changedTodoFields,
-  type EnvironmentTodo,
+  type OpenedTodo,
   TODO_PRIORITIES,
   TODO_PRIORITY_LABELS,
   TODO_STATUS_LABELS,
@@ -39,7 +39,7 @@ import { Textarea } from "../ui/textarea";
 
 export type TodoDialogTarget =
   | { readonly kind: "create"; readonly status: TodoStatus }
-  | { readonly kind: "edit"; readonly todo: EnvironmentTodo };
+  | { readonly kind: "edit"; readonly todo: OpenedTodo };
 
 const NO_PROJECT = "none";
 
@@ -60,10 +60,13 @@ export function TodoDialog(props: { target: TodoDialogTarget; onClose: () => voi
   const todoEnvironmentIds = useTodoEnvironmentIds();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   // A to-do lives on one server, so an edit offers only that server's projects.
-  const projects = useProjects().filter((project) =>
-    editing === null
-      ? todoEnvironmentIds.includes(project.environmentId)
-      : project.environmentId === editing.environmentId,
+  const allProjects = useProjects();
+  const projects = allProjects.filter(
+    (project) =>
+      project.archivedAt == null &&
+      (editing === null
+        ? todoEnvironmentIds.includes(project.environmentId)
+        : project.environmentId === editing.environmentId),
   );
   const [title, setTitle] = useState(editing?.title ?? "");
   const [notes, setNotes] = useState(editing?.notes ?? "");
@@ -133,8 +136,15 @@ export function TodoDialog(props: { target: TodoDialogTarget; onClose: () => voi
 
   const projectItems: Record<string, string> = {
     [NO_PROJECT]: gt`No project`,
-    // A to-do outlives its project, so a deleted one still needs a name here.
-    ...(project === NO_PROJECT ? {} : { [project]: gt`Unknown project` }),
+    // A to-do outlives its project, so an archived or deleted one still needs a name here.
+    ...(project === NO_PROJECT
+      ? {}
+      : {
+          [project]:
+            allProjects.find(
+              (candidate) => projectKey(candidate.environmentId, candidate.id) === project,
+            )?.title ?? gt`Unknown project`,
+        }),
     ...Object.fromEntries(
       projects.map((candidate) => [
         projectKey(candidate.environmentId, candidate.id),

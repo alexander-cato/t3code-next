@@ -4031,6 +4031,11 @@ const layerWsRpc = (
           [WS_METHODS.dailyRecapsSave]: (input) => threadNotes.saveRecap(input),
           [WS_METHODS.dailyRecapsDelete]: (input) => threadNotes.deleteRecap(input),
           [WS_METHODS.todosSubscribe]: (input) => todos.subscribe(input),
+          [WS_METHODS.todosGet]: (input) => todos.get(input),
+          [WS_METHODS.todosStartChat]: (input) =>
+            Effect.annotateCurrentSpan({ "todo.id": input.id }).pipe(
+              Effect.andThen(todos.startChat(input)),
+            ),
           [WS_METHODS.todosCreate]: (input) => todos.create(input),
           [WS_METHODS.todosUpdate]: (input) =>
             Effect.annotateCurrentSpan({ "todo.id": input.id }).pipe(

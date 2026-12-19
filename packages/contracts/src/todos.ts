@@ -1,4 +1,7 @@
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import {
   IsoDateTime,
@@ -15,6 +18,8 @@ import {
  */
 export const TODO_TITLE_MAX_LENGTH = 500;
 export const TODO_NOTES_MAX_LENGTH = 20_000;
+/** How much of the notes a list carries; opening a to-do reads the rest. */
+export const TODO_NOTES_PREVIEW_LENGTH = 200;
 /** Unfinished to-dos per environment; finished ones do not count. */
 export const TODOS_OPEN_MAX = 500;
 /** Finished to-dos listed unless the reader asks for more, newest first. */
@@ -31,7 +36,16 @@ export const TodoPriority = Schema.Literals(["none", "low", "medium", "high"]);
 export type TodoPriority = typeof TodoPriority.Type;
 
 /** A calendar day, `YYYY-MM-DD`; due and overdue are judged in the viewing client's time zone. */
-export const TodoDueDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
+export const TodoDueDate = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter(
+    (day: string) =>
+      Option.exists(
+        DateTime.make(`${day}T00:00:00Z`),
+        (at) => DateTime.formatIsoDateUtc(at) === day,
+      ) || "Expected a real calendar day",
+  ),
+);
 export type TodoDueDate = typeof TodoDueDate.Type;
 
 export const TodoTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(TODO_TITLE_MAX_LENGTH));
@@ -53,6 +67,13 @@ export const Todo = Schema.Struct({
 });
 export type Todo = typeof Todo.Type;
 
+/** A to-do as lists carry it: every change resends the list, so it leaves the full notes out. */
+export const TodoSummary = Schema.Struct({
+  ...Struct.omit(Todo.fields, ["notes"]),
+  notesPreview: Schema.String,
+});
+export type TodoSummary = typeof TodoSummary.Type;
+
 export const TodoDoneLimit = PositiveInt;
 
 export const TodosSubscribeInput = Schema.Struct({
@@ -67,6 +88,35 @@ export const TodoList = Schema.Struct({
   doneTotal: NonNegativeInt,
 });
 export type TodoList = typeof TodoList.Type;
+
+export const TodoSummaryList = Schema.Struct({
+  ...TodoList.fields,
+  todos: Schema.Array(TodoSummary),
+});
+export type TodoSummaryList = typeof TodoSummaryList.Type;
+
+export const TodoGetInput = Schema.Struct({ id: TodoId });
+export type TodoGetInput = typeof TodoGetInput.Type;
+
+export const TodoStartChatInput = Schema.Struct({
+  id: TodoId,
+  /** The id the client gives the chat if the to-do is free to start one. */
+  threadId: ThreadId,
+  /** An unsent chat the user chose to give up. Any other link the to-do has by now is kept. */
+  replaceThreadId: Schema.optional(ThreadId),
+});
+export type TodoStartChatInput = typeof TodoStartChatInput.Type;
+
+export const TodoStartChatResult = Schema.Struct({
+  todo: Todo,
+  /**
+   * `claimed`: the to-do now links to the given `threadId`, and the client creates its draft.
+   * `exists`: the linked chat is on this server, whether or not any list shows it.
+   * `unsent`: the linked chat never reached this server, so its draft is on some device, or gone.
+   */
+  chat: Schema.Literals(["claimed", "exists", "unsent"]),
+});
+export type TodoStartChatResult = typeof TodoStartChatResult.Type;
 
 export const TodoCreateInput = Schema.Struct({
   title: TodoTitle,

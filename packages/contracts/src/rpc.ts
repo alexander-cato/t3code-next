@@ -565,7 +565,10 @@ import {
   TodoCreateInput,
   TodoDeleteInput,
   TodoDeleteResult,
-  TodoList,
+  TodoGetInput,
+  TodoStartChatInput,
+  TodoStartChatResult,
+  TodoSummaryList,
   TodosError,
   TodosSubscribeInput,
   TodoUpdateInput,
@@ -876,6 +879,8 @@ export const WS_METHODS = {
   dailyRecapsSave: "dailyRecaps.save",
   dailyRecapsDelete: "dailyRecaps.delete",
   todosSubscribe: "todos.subscribe",
+  todosGet: "todos.get",
+  todosStartChat: "todos.startChat",
   todosCreate: "todos.create",
   todosUpdate: "todos.update",
   todosDelete: "todos.delete",
@@ -3140,9 +3145,19 @@ const WsDesignsDeleteRpc = Rpc.make(WS_METHODS.designsDelete, {
 const TodosRpcError = Schema.Union([TodosError, EnvironmentAuthorizationError]);
 const WsTodosSubscribeRpc = Rpc.make(WS_METHODS.todosSubscribe, {
   payload: TodosSubscribeInput,
-  success: TodoList,
+  success: TodoSummaryList,
   error: TodosRpcError,
   stream: true,
+});
+const WsTodosGetRpc = Rpc.make(WS_METHODS.todosGet, {
+  payload: TodoGetInput,
+  success: Todo,
+  error: TodosRpcError,
+});
+const WsTodosStartChatRpc = Rpc.make(WS_METHODS.todosStartChat, {
+  payload: TodoStartChatInput,
+  success: TodoStartChatResult,
+  error: TodosRpcError,
 });
 const WsTodosCreateRpc = Rpc.make(WS_METHODS.todosCreate, {
   payload: TodoCreateInput,
@@ -3408,6 +3423,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsDailyRecapsSaveRpc,
   WsDailyRecapsDeleteRpc,
   WsTodosSubscribeRpc,
+  WsTodosGetRpc,
+  WsTodosStartChatRpc,
   WsTodosCreateRpc,
   WsTodosUpdateRpc,
   WsTodosDeleteRpc,

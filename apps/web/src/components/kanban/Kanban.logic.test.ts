@@ -110,7 +110,8 @@ describe("buildKanbanColumns", () => {
     );
     expect(columns.inProgress).toEqual([]);
     expect(columns.review.map((thread) => thread.id)).toEqual(["other"]);
-    expect(delegatedThreadState(delegated, now)).toBe("waiting");
-    expect(delegatedThreadState(undefined, now)).toBe("unsent");
+    expect(delegatedThreadState(delegated, false, now)).toBe("waiting");
+    expect(delegatedThreadState(null, true, now)).toBe("unsent");
+    expect(delegatedThreadState(null, false, now)).toBeNull();
   });
 });

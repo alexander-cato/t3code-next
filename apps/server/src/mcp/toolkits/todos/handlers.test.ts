@@ -16,21 +16,22 @@ import { TodosToolkit } from "./tools.ts";
 
 const threadId = ThreadId.make("thread:todos");
 
+const agent: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("environment:todos"),
+  requestNamespace: "provider:todos",
+  thread: {
+    threadId,
+    providerSessionId: "provider:todos",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  capabilities: new Set(["orchestration" as const]),
+  issuedAt: 0,
+};
 const layer = McpToolAccess.HandlersLayer.layer(TodosHandlers.layer).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      Layer.succeed(McpInvocationContext.McpInvocationContext, {
-        environmentId: EnvironmentId.make("environment:todos"),
-        requestNamespace: "provider:todos",
-        thread: {
-          threadId,
-          providerSessionId: "provider:todos",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration" as const]),
-        issuedAt: 0,
-      }),
+      Layer.succeed(McpInvocationContext.McpInvocationContext, agent),
       liveThreadsLayer,
       Todos.layer.pipe(
         Layer.provide(ProjectStore.layer),
@@ -52,8 +53,12 @@ const call = <Name extends keyof typeof TodosToolkit.tools>(name: Name, params: 
 
 it.effect("an agent adds, moves, lists and deletes the user's to-dos", () =>
   Effect.gen(function* () {
-    const refused = yield* call("t3_todo_save", { notes: "No title" });
-    expect(refused.isFailure).toBe(true);
+    for (const refused of [
+      { notes: "No title" },
+      { title: "No such day", dueDate: "2026-02-30" },
+    ]) {
+      expect((yield* call("t3_todo_save", refused)).isFailure).toBe(true);
+    }
 
     const created = (yield* call("t3_todo_save", { title: "File the flaky test" })).result as {
       id: string;
@@ -68,4 +73,20 @@ it.effect("an agent adds, moves, lists and deletes the user's to-dos", () =>
     });
     expect((yield* call("t3_todo_delete", { id: created.id })).result).toEqual({ deleted: true });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "work from a linked environment sees none of the user's to-dos, even at full access",
+  () =>
+    Effect.gen(function* () {
+      yield* call("t3_todo_save", { title: "Book the dentist" });
+      const listed = yield* call("t3_todos_list", {}).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...agent,
+          thread: undefined,
+          client: { sessionId: "link", label: "laptop", access: "full-access", linked: true },
+        }),
+      );
+      expect(listed.result).toMatchObject({ code: "capability_denied" });
+    }).pipe(Effect.provide(layer)),
 );

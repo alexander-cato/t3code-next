@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentTodo,
   formatTodoDay,
@@ -7,14 +8,15 @@ import {
   TODO_STATUSES,
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { TodoStatus } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, MessageSquareIcon } from "lucide-react";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
+import { useThreadShell } from "~/state/entities";
 import { todosEnvironment } from "~/state/todos";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -41,7 +43,6 @@ export const TODO_DRAG_TYPE = "application/x-t3-todo";
 export function TodoCard(props: {
   todo: EnvironmentTodo;
   project: EnvironmentProject | null;
-  thread: EnvironmentThreadShell | undefined;
   today: string;
   now: string;
   className: string;
@@ -59,7 +60,13 @@ export function TodoCard(props: {
     status === todo.status
       ? undefined
       : void update({ environmentId: todo.environmentId, input: { id: todo.id, status } });
-  const chatState = todo.threadId === null ? null : delegatedThreadState(props.thread, props.now);
+  const chatRef = todo.threadId === null ? null : scopeThreadRef(todo.environmentId, todo.threadId);
+  // Any listed chat, even one the tag filter hides from the columns.
+  const thread = useThreadShell(chatRef);
+  const hasDraft = useComposerDraftStore(
+    (store) => chatRef !== null && store.getDraftIdByRef(chatRef) !== null,
+  );
+  const chatState = delegatedThreadState(thread, hasDraft, props.now);
   const chatLabel =
     chatState === null
       ? null
@@ -71,7 +78,8 @@ export function TodoCard(props: {
           settled: gt`Chat settled`,
           idle: gt`Chat open`,
         }[chatState];
-  const canStartChat = props.thread !== undefined || (props.project !== null && canWrite);
+  const canOpenChat =
+    thread !== null || (canWrite && (todo.threadId !== null || props.project !== null));
 
   return (
     <li
@@ -91,8 +99,10 @@ export function TodoCard(props: {
         >
           {todo.title}
         </span>
-        {todo.notes.trim() !== "" ? (
-          <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">{todo.notes}</span>
+        {todo.notesPreview.trim() !== "" ? (
+          <span className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+            {todo.notesPreview}
+          </span>
         ) : null}
         <span className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground empty:hidden">
           {props.project ? (
@@ -155,9 +165,9 @@ export function TodoCard(props: {
             <EllipsisIcon aria-hidden />
           </MenuTrigger>
           <MenuPopup align="end">
-            {canStartChat ? (
-              <MenuItem onClick={() => void openChat(todo, props.thread)}>
-                {props.thread !== undefined ? <T>Open chat</T> : <T>Start chat</T>}
+            {canOpenChat ? (
+              <MenuItem onClick={() => void openChat(todo)}>
+                {todo.threadId !== null ? <T>Open chat</T> : <T>Start chat</T>}
               </MenuItem>
             ) : null}
             <MenuItem

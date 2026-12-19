@@ -191,13 +191,13 @@ To-dos are your own list of things to get to. They are separate from the work ag
 
 On web and desktop, to-dos are the cards with a checkbox on **Kanban**, next to your chats. Add one with **New to-do**: a title, and optionally notes, a project, a priority, and a due day. On mobile, open **Settings > Your to-dos**.
 
-Choose **Start chat** from a to-do's menu to open a draft in its project holding the to-do's text. Send the draft to start the agent. The to-do stays linked to that chat, so choosing **Open chat** later returns to it.
+Choose **Start chat** from a to-do's menu to open a draft in its project holding the to-do's text. Send the draft to start the agent. The to-do stays linked to that chat, so choosing **Open chat** later returns to it, even if you archived it. An unsent draft stays on the device where you started it; from another device, CCode asks before starting a new chat instead.
 
 Tick the checkbox to finish a to-do, and clear it to reopen. Drag a card to another column, or use its menu, to move it. Delete a to-do from its menu on mobile, or from its editor on web and desktop. The 50 most recently finished to-dos are listed first; choose **Show older to-dos** for the rest.
 
 On web and desktop, to-dos due today or earlier also appear in **Inbox**.
 
-To-dos are kept on each server you connect to. You can also ask an agent to add, update, or tidy them for you.
+To-dos are kept on each server you connect to. You can also ask an agent to add, update, or tidy them for you. Agents working for another computer through a linked environment can't see them.
 
 ## Export a thread
 

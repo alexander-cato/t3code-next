@@ -22,7 +22,12 @@ import { useThreadActions } from "~/hooks/useThreadActions";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
-import { todosEnvironment, useEnvironmentTodos, useTodoEnvironmentIds } from "~/state/todos";
+import {
+  todosEnvironment,
+  useEnvironmentTodos,
+  useOpenTodo,
+  useTodoEnvironmentIds,
+} from "~/state/todos";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
@@ -88,11 +93,8 @@ export function KanbanPage() {
     setDialog(null);
     if (search.new !== undefined) void navigate({ to: "/kanban", search: {}, replace: true });
   };
+  const openTodo = useOpenTodo();
   const moveTodo = useAtomCommand(todosEnvironment.update, "to-do move");
-  const threadOf = (environmentId: string, threadId: string | null) =>
-    threadId === null
-      ? undefined
-      : threads.find((thread) => thread.environmentId === environmentId && thread.id === threadId);
 
   const dropTarget = (status: TodoStatus) =>
     todosAvailable
@@ -123,11 +125,14 @@ export function KanbanPage() {
         key={`${todo.environmentId}:${todo.id}`}
         todo={todo}
         project={todo.projectId === null ? null : projectOf(todo.environmentId, todo.projectId)}
-        thread={threadOf(todo.environmentId, todo.threadId)}
         today={today}
         now={now}
         className={CARD_CLASS_NAME}
-        onEdit={() => setDialog({ kind: "edit", todo })}
+        onEdit={() =>
+          void openTodo(todo).then((opened) => {
+            if (opened !== null) setDialog({ kind: "edit", todo: opened });
+          })
+        }
       />
     ));
   const addTodo = (status: TodoStatus) =>

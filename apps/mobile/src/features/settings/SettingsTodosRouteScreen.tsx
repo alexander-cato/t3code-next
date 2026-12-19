@@ -17,6 +17,7 @@ import {
   type EnvironmentTodo,
   formatTodoDay,
   groupTodosByStatus,
+  type OpenedTodo,
   TODO_PRIORITIES,
   TODO_PRIORITY_LABELS,
   TODO_STATUS_LABELS,
@@ -172,7 +173,7 @@ function TodoRow(props: {
       await update({ environmentId: todo.environmentId, input: { id: todo.id, status } }),
     );
   const details = [
-    project?.title,
+    todo.projectId === null ? null : (project?.title ?? gt`Unknown project`),
     todo.priority === "none" ? null : m(TODO_PRIORITY_LABELS[todo.priority]),
     todo.dueDate === null
       ? null
@@ -233,8 +234,8 @@ function TodoRow(props: {
       </Pressable>
       <Menu
         actions={[
-          ...(thread !== null || (project !== undefined && canWrite)
-            ? [{ id: "chat", title: thread !== null ? gt`Open chat` : gt`Start chat` }]
+          ...(thread !== null || (canWrite && (todo.threadId !== null || project !== undefined))
+            ? [{ id: "chat", title: todo.threadId !== null ? gt`Open chat` : gt`Start chat` }]
             : []),
           ...TODO_STATUSES.filter((status) => status !== todo.status).map((status) => ({
             id: status,
@@ -250,7 +251,7 @@ function TodoRow(props: {
         onPressAction={({ nativeEvent }) => {
           const action = nativeEvent.event;
           if (action === "chat") {
-            void openChat(todo);
+            void openChat(todo).then((result) => showFailure(gt`Could not start chat`, result));
           } else if (action === "delete") {
             Dialog.alert(gt`Delete to-do?`, todo.title, [
               { text: gt`Cancel`, style: "cancel" },
@@ -294,30 +295,36 @@ type TodoRouteProps = StaticScreenProps<{
 /** Adds a to-do, or edits the one the route names. */
 export function SettingsTodoRouteScreen({ route }: TodoRouteProps) {
   const target = route.params.todo;
-  const { todos, loading } = useAtomValue(todosAtom(TODOS_DONE_LISTED));
-  const gt = useGT();
-  // The editor keeps the to-do as it was opened, so a save can tell what the user changed.
-  const [opened, setOpened] = useState<EnvironmentTodo | null>(null);
-  const found =
-    target === null
-      ? null
-      : (todos.find(
-          (todo) => todo.environmentId === target.environmentId && todo.id === target.id,
-        ) ?? null);
-  if (opened === null && found !== null) setOpened(found);
-  if (target !== null && opened === null) {
-    return (
-      <SettingsScreen title={gt`Edit to-do`}>
-        <Text className="px-7 pt-4 text-base text-foreground-muted">
-          {loading ? gt`Loading to-dos…` : gt`This to-do is not in the list any more.`}
-        </Text>
-      </SettingsScreen>
-    );
-  }
-  return <TodoForm opened={opened} />;
+  return target === null ? (
+    <TodoForm opened={null} />
+  ) : (
+    <OpenTodo environmentId={target.environmentId} id={target.id} />
+  );
 }
 
-function TodoForm({ opened }: { readonly opened: EnvironmentTodo | null }) {
+function OpenTodo(props: { readonly environmentId: EnvironmentId; readonly id: TodoId }) {
+  const { environmentId, id } = props;
+  const result = useAtomValue(todosEnvironment.get({ environmentId, input: { id } }));
+  const gt = useGT();
+  const m = useMessages();
+  // The editor keeps the to-do as it was opened, so a save can tell what the user changed.
+  const [opened, setOpened] = useState<OpenedTodo | null>(null);
+  if (opened === null && result._tag === "Success" && !result.waiting) {
+    setOpened({ ...result.value, environmentId });
+  }
+  if (opened !== null) return <TodoForm opened={opened} />;
+  return (
+    <SettingsScreen title={gt`Edit to-do`}>
+      <Text className="px-7 pt-4 text-base text-foreground-muted">
+        {result._tag === "Failure" && !result.waiting
+          ? atomCommandFailureMessage(result, m)
+          : gt`Loading to-do…`}
+      </Text>
+    </SettingsScreen>
+  );
+}
+
+function TodoForm({ opened }: { readonly opened: OpenedTodo | null }) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -326,10 +333,13 @@ function TodoForm({ opened }: { readonly opened: EnvironmentTodo | null }) {
   const insets = useSafeAreaInsets();
   const todoEnvironmentIds = useAtomValue(todoEnvironmentIdsAtom);
   // A to-do lives on one server, so an edit offers only that server's projects.
-  const projects = useProjects().filter((project) =>
-    opened === null
-      ? todoEnvironmentIds.includes(project.environmentId)
-      : project.environmentId === opened.environmentId,
+  const allProjects = useProjects();
+  const projects = allProjects.filter(
+    (project) =>
+      project.archivedAt == null &&
+      (opened === null
+        ? todoEnvironmentIds.includes(project.environmentId)
+        : project.environmentId === opened.environmentId),
   );
   const [title, setTitle] = useState(opened?.title ?? "");
   const [notes, setNotes] = useState(opened?.notes ?? "");
@@ -351,7 +361,7 @@ function TodoForm({ opened }: { readonly opened: EnvironmentTodo | null }) {
     reportFailure: false,
   });
 
-  const selected = projects.find(
+  const selected = allProjects.find(
     (candidate) => projectKey(candidate.environmentId, candidate.id) === project,
   );
   const environmentId =

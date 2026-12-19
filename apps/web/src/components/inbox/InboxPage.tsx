@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { buildDailyRecap, localDayOf } from "@t3tools/client-runtime/daily-recap";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { orchestratorInbox } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -5,6 +6,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import {
   type EnvironmentTodo,
   formatTodoDay,
+  type OpenedTodo,
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
 import { renderWikiLinks, resolveWikiLink } from "@t3tools/client-runtime/wiki-links";
@@ -30,7 +32,7 @@ import { useEnvironmentsWithScope } from "~/state/session";
 import { useGlobalOrchestrators } from "~/state/orchestrators";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadNotesEnvironment } from "~/state/threadNotes";
-import { todosEnvironment, useEnvironmentTodos } from "~/state/todos";
+import { todosEnvironment, useEnvironmentTodos, useOpenTodo } from "~/state/todos";
 import { useAtomCommand } from "~/state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTime } from "../RelativeTime";
@@ -162,6 +164,25 @@ function InboxWork() {
   );
 }
 
+function CompleteTodoCheckbox({ todo }: { readonly todo: EnvironmentTodo }) {
+  const gt = useGT();
+  const canWrite = useAtomValue(todosEnvironment.update.permissionAtom(todo.environmentId));
+  const complete = useAtomCommand(todosEnvironment.update, "to-do complete");
+  return (
+    <Checkbox
+      checked={false}
+      disabled={!canWrite}
+      aria-label={gt`Mark ${{ title: todo.title }} done`}
+      onCheckedChange={() =>
+        void complete({
+          environmentId: todo.environmentId,
+          input: { id: todo.id, status: "done" },
+        })
+      }
+    />
+  );
+}
+
 /** Unfinished to-dos due today or earlier, from every connected environment. */
 function InboxDueTodos(props: {
   readonly todos: ReadonlyArray<EnvironmentTodo>;
@@ -170,8 +191,8 @@ function InboxDueTodos(props: {
   const gt = useGT();
   const locale = useFormattingLocale();
   const projectName = useProjectName();
-  const complete = useAtomCommand(todosEnvironment.update, "to-do complete");
-  const [editing, setEditing] = useState<EnvironmentTodo | null>(null);
+  const [editing, setEditing] = useState<OpenedTodo | null>(null);
+  const openTodo = useOpenTodo();
   if (props.todos.length === 0) return null;
   return (
     <section className="flex flex-col gap-1">
@@ -185,21 +206,12 @@ function InboxDueTodos(props: {
             className="flex items-center gap-1 rounded-md hover:bg-accent"
           >
             <span className="flex size-8 shrink-0 items-center justify-center">
-              <Checkbox
-                checked={false}
-                aria-label={gt`Mark ${{ title: todo.title }} done`}
-                onCheckedChange={() =>
-                  void complete({
-                    environmentId: todo.environmentId,
-                    input: { id: todo.id, status: "done" },
-                  })
-                }
-              />
+              <CompleteTodoCheckbox todo={todo} />
             </span>
             <button
               type="button"
               className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pe-2 text-left"
-              onClick={() => setEditing(todo)}
+              onClick={() => void openTodo(todo).then(setEditing)}
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{todo.title}</span>

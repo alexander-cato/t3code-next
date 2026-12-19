@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { localDayOf } from "@t3tools/client-runtime/daily-recap";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   changedTodoFields,
   type EnvironmentTodo,
   formatTodoDay,
   groupTodosByStatus,
+  type OpenedTodo,
   TODO_PRIORITIES,
   TODO_PRIORITY_LABELS,
   TODO_STATUS_LABELS,
@@ -13,9 +14,11 @@ import {
   todoDueState,
 } from "@t3tools/client-runtime/state/todos";
 import {
+  type EnvironmentId,
   ProjectId,
   TODO_NOTES_MAX_LENGTH,
   TODO_TITLE_MAX_LENGTH,
+  type TodoId,
   type TodoStatus,
   TODOS_DONE_LISTED,
 } from "@t3tools/contracts";
@@ -122,7 +125,7 @@ function TodoRow(props: { readonly todo: EnvironmentTodo; readonly today: string
   const due = todoDueState(todo, today);
   const day = todo.dueDate === null ? null : formatTodoDay(todo.dueDate, locale, today);
   const details = [
-    project?.title,
+    todo.projectId === null ? null : (project?.title ?? m(msg("Unknown project"))),
     todo.priority === "none" ? null : m(TODO_PRIORITY_LABELS[todo.priority]),
     due === "today"
       ? m(msg("Due today"))
@@ -202,8 +205,13 @@ function TodoRow(props: { readonly todo: EnvironmentTodo; readonly today: string
       <EllipsisMenu
         accessibilityTitle={m(msg`Actions for ${{ title: todo.title }}`)}
         items={[
-          ...(hasThread || (project !== undefined && canWrite)
-            ? [{ id: "chat", title: hasThread ? m(msg("Open chat")) : m(msg("Start chat")) }]
+          ...(hasThread || (canWrite && (threadId !== null || project !== undefined))
+            ? [
+                {
+                  id: "chat",
+                  title: threadId !== null ? m(msg("Open chat")) : m(msg("Start chat")),
+                },
+              ]
             : []),
           ...TODO_STATUSES.filter((status) => status !== todo.status).map((status) => ({
             id: status,
@@ -214,7 +222,9 @@ function TodoRow(props: { readonly todo: EnvironmentTodo; readonly today: string
         ]}
         onSelect={(id) => {
           if (id === "chat") {
-            void openTodoChat(todo);
+            void openTodoChat(todo).then((result) => {
+              if (result !== undefined) alertFailure(m(msg("Could not start chat")), result);
+            });
             return;
           }
           if (id === "delete") {
@@ -231,29 +241,36 @@ function TodoRow(props: { readonly todo: EnvironmentTodo; readonly today: string
 
 /** Adds a to-do, or edits the one the route names. */
 export function TodoScreen() {
-  const m = useMessages();
   const { todo: target } = useRoute().params as SettingsRoutes["Todo"];
-  const { todos, loading } = useAtomValue(todosAtom(TODOS_DONE_LISTED));
-  // The editor keeps the to-do as it was opened, so a save can tell what the user changed.
-  const [opened, setOpened] = useState<EnvironmentTodo | null>(null);
-  const found =
-    target === null
-      ? undefined
-      : todos.find((todo) => todo.environmentId === target.environmentId && todo.id === target.id);
-  if (opened === null && found !== undefined) setOpened(found);
-  if (target !== null && opened === null) {
-    return (
-      <SettingsPage lazy>
-        <Note>
-          {loading ? m(msg("Loading to-dos…")) : m(msg("This to-do is not in the list any more."))}
-        </Note>
-      </SettingsPage>
-    );
-  }
-  return <TodoEditor opened={opened} />;
+  return target === null ? (
+    <TodoEditor opened={null} />
+  ) : (
+    <OpenTodo environmentId={target.environmentId} id={target.id} />
+  );
 }
 
-function TodoEditor({ opened }: { readonly opened: EnvironmentTodo | null }) {
+function OpenTodo(props: { readonly environmentId: EnvironmentId; readonly id: TodoId }) {
+  const { environmentId, id } = props;
+  const m = useMessages();
+  const result = useAtomValue(todosEnvironment.get({ environmentId, input: { id } }));
+  // The editor keeps the to-do as it was opened, so a save can tell what the user changed.
+  const [opened, setOpened] = useState<OpenedTodo | null>(null);
+  if (opened === null && result._tag === "Success" && !result.waiting) {
+    setOpened({ ...result.value, environmentId });
+  }
+  if (opened !== null) return <TodoEditor opened={opened} />;
+  return (
+    <SettingsPage lazy>
+      <Note>
+        {result._tag === "Failure" && !result.waiting
+          ? atomCommandFailureMessage(result, m)
+          : m(msg("Loading to-do…"))}
+      </Note>
+    </SettingsPage>
+  );
+}
+
+function TodoEditor({ opened }: { readonly opened: OpenedTodo | null }) {
   const m = useMessages();
   const locale = useFormattingLocale();
   const today = useToday();
