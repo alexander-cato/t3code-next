@@ -13,6 +13,7 @@ import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/compose
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
   type ComposerContextRecord,
@@ -65,7 +66,7 @@ import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { readPreparedConnection } from "../../state/session";
+import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -198,6 +199,8 @@ async function submitQueuedRunEdit(input: {
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+      return m(msg("Could not save the edited queued message."));
     const result = await input.editQueuedRun({
       environmentId,
       input: {
@@ -318,7 +321,7 @@ export function useQueuedRunEdit(input: {
   const clearEditDraft = (runId: RunId) => {
     const target = queuedRunEditDraftId(routeThreadRef, runId);
     // A save in flight still sends these uploads.
-    if (isSaving) {
+    if (appAtomRegistry.get(queuedRunEdits.savingAtom)[editKey] === true) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
@@ -327,19 +330,27 @@ export function useQueuedRunEdit(input: {
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
   const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null) return;
+    if (
+      activeThreadId === null ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
+    const message = serverProjection?.messages.find((entry) => entry.id === request.messageId);
+    if (!message || message.context?.guest !== undefined) return;
+    const currentEdit = queuedRunEdits.get(editKey);
+    if (currentEdit !== null) {
+      const saveInFlight = appAtomRegistry.get(queuedRunEdits.savingAtom)[editKey] === true;
+      if (resume || currentEdit.runId === request.runId || !saveInFlight) return;
+      clearEditDraft(currentEdit.runId);
+    }
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
-    if (
-      resume &&
-      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
-    )
-      return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
-    const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
-    const message = serverProjection?.messages.find((message) => message.id === request.messageId);
-    const context = message?.context;
+    if (resume && !composerDraftHasUserContent(savedDraft)) return;
+    const sentText = request.attachments.length
+      ? stripAttachmentOnlyBootstrapPrompt(request.text)
+      : request.text;
+    const context = message.context;
     const referenced = new Set(collectInlineContextIds(sentText));
     const records = (context?.records ?? []).filter((record) => referenced.has(record.contextId));
     // A reply shows above the composer while its message is edited, not as a chip in the text.
@@ -356,6 +367,8 @@ export function useQueuedRunEdit(input: {
       : run?.modelSelection;
     if (!resume) {
       const store = useComposerDraftStore.getState();
+      const previous = store.getComposerDraft(target);
+      if (previous?.prompt || composerDraftHasUserContent(previous)) return;
       store.clearComposerContent(target);
       store.clearDraftThread(target);
       store.setPrompt(target, text);
@@ -496,7 +509,7 @@ export function useQueuedRunEdit(input: {
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
-    if (editing === null) return;
+    if (editing === null || queuedRunEdits.get(editKey) !== editing) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
     focusComposerSoon();
@@ -504,7 +517,12 @@ export function useQueuedRunEdit(input: {
   /** Cancels the queued run of an edit already written to the stash. */
   const removeEditedRun = useStableCallback(async (move: QueuedMessageStashMove) => {
     // Keeps the edit open, and out of the run-left-queue recovery, until the cancel settles.
-    const finishRemoval = editing === null ? null : queuedRunEdits.startSave(editKey);
+    const finishRemoval =
+      editing === null ||
+      queuedRunEdits.get(editKey) !== editing ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+        ? null
+        : queuedRunEdits.startSave(editKey);
     if (editing === null || finishRemoval === null) {
       move.unstash();
       return false;
@@ -594,6 +612,7 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     await promoteQueuedRun({
       environmentId,
       input: {
@@ -612,7 +631,13 @@ export function useQueuedRunEdit(input: {
       readonly submissionIntent: ComposerSubmissionIntent;
     },
   ) => {
-    if (editing === null || isSaving) return;
+    if (
+      editing === null ||
+      isSaving ||
+      queuedRunEdits.get(editKey) !== editing ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
     const newAttachments = [...content.images, ...content.files];
     if (
       editing.existingAttachments.length + newAttachments.length >

@@ -1,3 +1,8 @@
+import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
+import {
+  messageActivityLabel,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import {
   StackActions,
   useIsFocused,
@@ -47,6 +52,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { ThreadDisclosureChevron } from "./thread-work-log";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -153,9 +159,12 @@ function ActivityRow(props: {
  * rows are drawn: what needs the thread's environment (files, visuals, apps) is left out.
  */
 function LinkedThreadEntry(props: {
+  readonly onDisclosure: () => void;
   readonly entry: ThreadFeedEntry;
   readonly target: LinkedThreadTarget;
 }) {
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
   const { entry } = props;
   const styles = useMarkdownPreviewStyles();
   if (entry.type === "activity-group") {
@@ -171,15 +180,56 @@ function LinkedThreadEntry(props: {
   if (entry.type === "sent-message") {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
-  if (entry.type !== "message" || entry.message.text.trim() === "") return null;
-  return entry.message.role === "user" ? (
-    <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
-      <Text selectable className="text-sm text-user-bubble-foreground">
-        {entry.message.text}
-      </Text>
+  if (entry.type !== "message") return null;
+  const presentation = resolveUserMessagePresentation(entry.message);
+  const names = entry.message.attachments.map((attachment) => attachment.name).join("\n");
+  const text = presentation.text.trim() ? presentation.text : names;
+  if (!text.trim()) return null;
+  const label = messageActivityLabel(presentation.attribution);
+  return label ? (
+    <View className="gap-1">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        className="min-h-[44px] flex-row items-center gap-1.5"
+        onPress={() => {
+          props.onDisclosure();
+          setExpanded((value) => !value);
+        }}
+      >
+        <Text numberOfLines={1} className="max-w-[50%] font-t3-medium text-sm text-foreground">
+          {entry.message.linkedSender?.title.trim() || m(label)}
+        </Text>
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-secondary">
+          {text.trim().split(/\r?\n/, 1)[0]}
+        </Text>
+        <ThreadDisclosureChevron
+          expanded={expanded}
+          collapsedDirection="down"
+          size={11}
+          tintColor={styles.nativeTextStyle.color}
+        />
+      </Pressable>
+      {expanded ? (
+        <Text selectable className="text-sm text-foreground">
+          {text}
+        </Text>
+      ) : null}
     </View>
+  ) : entry.message.role === "user" ? (
+    <View className="max-w-[88%] self-end">
+      {presentation.guestName ? <GuestMessageName name={presentation.guestName} /> : null}
+      <View className="rounded-2xl bg-user-bubble px-3.5 py-2.5">
+        {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+        <Text selectable className="text-sm text-user-bubble-foreground">
+          {text}
+        </Text>
+      </View>
+    </View>
+  ) : !presentation.text.trim() ? (
+    <Text selectable>{names}</Text>
   ) : (
-    <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />
+    <SelectableMarkdownText markdown={presentation.text} textStyle={styles.nativeTextStyle} />
   );
 }
 
@@ -293,6 +343,7 @@ export function LinkedThreadView(props: {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // Follows new items only while the reader is already at the end.
   const atEnd = useRef(true);
+  const disclosureResize = useRef(false);
   const showHistoryError =
     view !== null && view.thread.historyCursor !== null && view.history.failed;
   const lastLayoutHadHistoryError = useRef(false);
@@ -523,12 +574,17 @@ export function LinkedThreadView(props: {
                 }
               });
             }
+            const disclosed = disclosureResize.current;
+            disclosureResize.current = false;
             if (historyPrepended) {
               atEnd.current = false;
               hasInitializedScrollRef.current = true;
               return;
             }
-            if (
+            if (disclosed) {
+              const { contentSize, viewportSize, scrollOffset } = scrollMetricsRef.current;
+              atEnd.current = contentSize - viewportSize - scrollOffset < 80;
+            } else if (
               atEnd.current &&
               !historyErrorChanged &&
               (historyAutoLoadRef.current.phase === "idle" ||
@@ -582,7 +638,14 @@ export function LinkedThreadView(props: {
                 </Text>
               ) : null}
               {feed.map((entry) => (
-                <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
+                <LinkedThreadEntry
+                  onDisclosure={() => {
+                    disclosureResize.current = true;
+                  }}
+                  key={entry.id}
+                  entry={entry}
+                  target={target}
+                />
               ))}
               {failure === null ? null : <FailureCard failure={failure} stale onRetry={retry} />}
             </>

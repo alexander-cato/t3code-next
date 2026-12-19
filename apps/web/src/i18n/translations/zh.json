@@ -21578,7 +21578,7 @@
   "4c2da7242c3729fc": "给子智能体发消息",
   "746600c1fd8ebd84": "发送给子智能体",
   "fb1a4ff560505f52": "如果此子智能体在读取你的消息之前结束，Claude 会恢复同一个子智能体来回复。",
-  "f03c276bdd8a02a9": "由 CCode 发送",
+  "5c441feca0aee87f": "由 CCode 发送",
   "a4528548253bb9b2": "请更新此环境的 CCode 服务器后再浏览 pull request。",
   "b07b087f2e0e5673": "请更新此环境的 CCode 服务器以浏览 issue。",
   "dfedebf0c1998e27": ["已用 ", ["percent"], "% · ", ["window"]],

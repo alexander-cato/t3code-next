@@ -197,6 +197,11 @@ export function sendNewChat<T>(threadId: ThreadId, run: () => Promise<T>): Promi
   return pending;
 }
 
+/** Whether this draft's send still owns its handoff/reset. */
+export function isNewChatSending(threadId: ThreadId): boolean {
+  return sending.has(threadId);
+}
+
 /** Settles once the draft's send has handed off and reset, or failed. */
 export function newChatSent(threadId: ThreadId): Promise<void> {
   return (sending.get(threadId) ?? Promise.resolve()).then(

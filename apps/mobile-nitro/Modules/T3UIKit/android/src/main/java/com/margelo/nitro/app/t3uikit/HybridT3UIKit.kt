@@ -384,27 +384,34 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       suspendCancellableCoroutine { cont ->
         mainHandler.post {
           val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(-1.0)
+          if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            if (cont.isActive) cont.resume(-2.0)
             return@post
           }
           var resolved = false
+          fun finish(value: Double) {
+            if (resolved || !cont.isActive) return
+            resolved = true
+            cont.resume(value)
+          }
+
           val labels = options.map { it.title }.toTypedArray()
           val checked = options.indexOfFirst { it.selected }
           val builder = MaterialAlertDialogBuilder(activity)
             .setTitle(title)
             .setSingleChoiceItems(labels, checked) { dialog, which ->
-              resolved = true
-              dialog.dismiss()
-              if (cont.isActive) cont.resume(which.toDouble())
-            }
-            .setNegativeButton(cancelTitle) { dialog, _ ->
+              finish(which.toDouble())
               dialog.dismiss()
             }
-            .setOnDismissListener {
-              if (!resolved && cont.isActive) cont.resume(-1.0)
-            }
-          val dialog = builder.show()
+            .setNegativeButton(cancelTitle) { _, _ -> finish(-1.0) }
+            .setOnCancelListener { finish(-1.0) }
+            .setOnDismissListener { finish(-2.0) }
+          val dialog = try {
+            builder.show()
+          } catch (_: android.view.WindowManager.BadTokenException) {
+            finish(-2.0)
+            return@post
+          }
           cont.invokeOnCancellation { mainHandler.post { dialog.dismiss() } }
         }
       }

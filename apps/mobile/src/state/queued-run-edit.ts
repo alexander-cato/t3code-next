@@ -28,7 +28,7 @@ import {
 
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import { appAtomRegistry } from "./atom-registry";
-import { abortComposerDraftOperations } from "./composerDraftOperations";
+import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { queuedEditDraftKey } from "./queued-edit-draft-key";
 import { setThreadComposerError } from "./thread-composer-error";
 import {
@@ -155,14 +155,25 @@ export function beginQueuedRunEdit(
   edit: QueuedRunEdit,
   runs: QueuedRunsAtom,
 ): void {
-  const previous = getQueuedRunEdit(threadKey);
-  if (previous !== null && previous.runId !== edit.runId) {
-    clearComposerDraft(queuedEditDraftKey(threadKey, previous.runId));
-  }
-  // The composer moves off the thread draft, so a paste or pick still running for it is dropped.
-  abortComposerDraftOperations(threadKey);
+  if (edit.context?.guest !== undefined) return;
+  if (
+    getQueuedRunEdit(threadKey) !== null ||
+    isQueuedRunEditSaving(threadKey) ||
+    hasComposerDraftOperations(threadKey)
+  )
+    return;
   const draftKey = queuedEditDraftKey(threadKey, edit.runId);
-  const draftText = stripAttachmentOnlyBootstrapPrompt(edit.originalText);
+  const existing = getComposerDraftSnapshot(draftKey);
+  if (
+    existing.text !== "" ||
+    existing.attachments.length ||
+    existing.context?.records.length ||
+    hasComposerDraftOperations(draftKey)
+  )
+    return;
+  const draftText = edit.existingAttachments.length
+    ? stripAttachmentOnlyBootstrapPrompt(edit.originalText)
+    : edit.originalText;
   const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
   const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
     ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),

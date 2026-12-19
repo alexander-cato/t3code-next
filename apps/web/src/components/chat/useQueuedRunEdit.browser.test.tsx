@@ -34,6 +34,12 @@ import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 
+const permission = vi.hoisted(() => ({ operate: true }));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: (() => permission.operate) as never,
+}));
+
 interface RunStatus {
   readonly id: RunId;
   readonly status: string;
@@ -224,7 +230,9 @@ function view(
         threadRef={threadRef}
         runStatus={runStatus}
         hookRef={hook}
-        messages={messages}
+        messages={
+          messages.length ? messages : [{ id: MessageId.make("message-1"), text: "original" }]
+        }
         composer={composer}
       />
     </AppAtomRegistryProvider>
@@ -232,6 +240,7 @@ function view(
 }
 
 function setup() {
+  permission.operate = true;
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
@@ -277,6 +286,32 @@ const promptOf = (ref: ComposerThreadTarget) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
 describe("useQueuedRunEdit", () => {
+  it("preserves an open edit and restores the ordinary draft on local cancel after revocation", async () => {
+    const { hook } = setup();
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "ordinary");
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RunId.make("other"),
+        messageId: MessageId.make("message-1"),
+        text: "other",
+        attachments: [],
+      }),
+    );
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    permission.operate = false;
+    await act(() => requireHook(hook).saveEdit(savedContent("changed"), () => {}));
+    expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)?.prompt,
+    ).toBe("changed");
+    await act(() => requireHook(hook).cancelEdit());
+    expect(requireHook(hook).editingRunId).toBeNull();
+    expect(promptOf(THREAD_A)).toBe("ordinary");
+    expect(mocks.cancelQueuedRun).not.toHaveBeenCalled();
+  });
+
   it.each([{ navigation: "stays on thread", resets: true, focuses: true }])(
     "finishes a successful queued edit when the user $navigation",
     async (scenario) => {
@@ -331,6 +366,22 @@ describe("useQueuedRunEdit", () => {
       );
     },
   );
+
+  it("preserves a pasted attachment placeholder when there is no file", async () => {
+    const { hook } = setup();
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await act(() =>
+      requireHook(hook).beginEdit({
+        runId: RUN,
+        messageId: MessageId.make("message-1"),
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: [],
+      }),
+    );
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget)?.prompt,
+    ).toBe(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+  });
 
   it("saves an edited code fragment with its first line's indentation", async () => {
     const { hook } = setup();
@@ -508,6 +559,7 @@ describe("useQueuedRunEdit", () => {
         environmentId: THREAD_A.environmentId,
         input: { threadId: THREAD_A.threadId, runId: RUN },
       });
+      await act(() => requireHook(hook).cancelEdit());
     },
   );
 
@@ -736,7 +788,12 @@ describe("useQueuedRunEdit", () => {
         finishSave = resolve;
       }),
     );
-    await using screen = await render(view(THREAD_A, "queued", hook));
+    await using screen = await render(
+      view(THREAD_A, "queued", hook, [
+        { id: MessageId.make("message-1"), text: "original" },
+        { id: MessageId.make("message-2"), text: "second" },
+      ]),
+    );
     await beginChangedEdit(hook);
 
     const setThreadError = vi.fn();
