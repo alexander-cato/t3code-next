@@ -63,7 +63,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
-import { orchestratorEnvironmentIdsAtom, useTasksProjectId } from "../../state/orchestrators.ts";
+import { orchestratorEnvironmentIdsAtom } from "../../state/orchestrators.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -319,7 +319,6 @@ function OpenCommandPaletteContent() {
       ? environmentThreadShells.quietThreadShellAtom(activeThreadRef)
       : NO_THREAD_SHELL,
   );
-  const tasksProjectId = useTasksProjectId(activeThreadRef, activeThread?.projectId ?? null);
   const connectedEnvironments = useMemo(
     () => presentations.filter((entry) => entry.connection.phase === "connected"),
     [presentations],
@@ -546,20 +545,12 @@ function OpenCommandPaletteContent() {
     }
 
     if (activeThreadRef) {
-      if (tasksProjectId !== null) {
-        const { environmentId } = activeThreadRef;
-        actions.push({
-          key: "projectTasks",
-          kind: "action",
-          title: m(msg("Project tasks")),
-          detail: projectByKey.get(scopedKey(environmentId, tasksProjectId))?.title ?? "",
-          searchTerms: ["tasks", "progress", "status", "history"],
-          run: () =>
-            openTabDetail("Chats", "ProjectTasks", { environmentId, projectId: tasksProjectId }),
-        });
-      }
       const threadActions = [
-        ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
+        [
+          "agents",
+          m(msg("Work")),
+          ["agents", "subagents", "workers", "tasks", "progress", "status", "history"],
+        ],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request"]],
@@ -662,7 +653,6 @@ function OpenCommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
-    tasksProjectId,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,

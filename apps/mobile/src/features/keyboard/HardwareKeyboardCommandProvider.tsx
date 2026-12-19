@@ -1,3 +1,4 @@
+import { isOrchestratorThreadId } from "@t3tools/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -184,7 +185,9 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadFiles", thread);
       }
       if (command === "agents") {
-        navigation.navigate("ThreadAgents", thread);
+        if (isOrchestratorThreadId(thread.threadId))
+          navigation.navigate("ThreadOrchestrator", thread);
+        else navigation.navigate("ThreadAgents", thread);
       }
       if (command === "terminal" && !/\/terminal(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadTerminal", thread);

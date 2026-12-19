@@ -339,7 +339,12 @@ function ThreadCard(props: {
         className={CARD_CLASS_NAME}
         onClick={() => void navigate({ to: "/$environmentId/$threadId", params: threadRef })}
       >
-        <span className="line-clamp-2 pr-14 text-compact font-medium text-foreground">
+        <span
+          className={cn(
+            "line-clamp-2 wrap-anywhere text-compact font-medium text-foreground",
+            props.move && "pe-24",
+          )}
+        >
           {thread.title}
         </span>
         <CardProject
@@ -373,7 +378,7 @@ function ThreadCard(props: {
         ) : null}
       </button>
       {props.move ? (
-        <span className="absolute top-2 right-2 opacity-0 group-hover/card:opacity-100 has-focus-visible:opacity-100">
+        <span className="absolute top-2 end-2 opacity-0 group-hover/card:opacity-100 has-focus-visible:opacity-100 pointer-coarse:opacity-100">
           <Button size="xs" variant="ghost" onClick={() => void handleMove()}>
             {props.move === "settle" ? <T>Mark done</T> : <T>Reopen</T>}
           </Button>

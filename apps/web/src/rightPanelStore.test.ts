@@ -324,6 +324,42 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
   });
 
+  it.each(["hub", "subagents", "project-tasks"])(
+    "migrates an active %s after an unrelated tab",
+    (activeSurfaceId) => {
+      const migrated = migratePersistedRightPanelState({
+        byThreadKey: {
+          [scopedThreadKey(refA)]: {
+            isOpen: true,
+            activeSurfaceId,
+            surfaces: ["diff", "hub", "project-tasks", "subagents"].map((kind) => ({
+              id: kind,
+              kind,
+            })),
+          },
+        },
+      });
+      const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+      expect(panel.activeSurfaceId).toBe(activeSurfaceId);
+      expect(panel.surfaces.map((surface) => surface.id)).toEqual(["diff", activeSurfaceId]);
+    },
+  );
+
+  it("keeps one Work slot across entry points and restores the active destination", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "project-tasks");
+    store.open(refA, "diff");
+    store.open(refA, "subagents");
+    store.open(refA, "hub");
+    await reloadRightPanelStore();
+    const byThreadKey = useRightPanelStore.getState().byThreadKey;
+    expect(selectActiveRightPanel(byThreadKey, refA)).toBe("hub");
+    expect(byThreadKey[scopedThreadKey(refA)]?.surfaces.map((surface) => surface.id)).toEqual([
+      "hub",
+      "diff",
+    ]);
+  });
+
   it("opens subagents proactively once per key, preserves dismissal across reload, and allows proactive diff after settle", async () => {
     const store = useRightPanelStore.getState();
     const activePanel = () =>

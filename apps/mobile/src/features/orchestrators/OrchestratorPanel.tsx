@@ -2,8 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   ORCHESTRATOR_WORK_LABELS,
+  projectTaskStateLabel,
   ORCHESTRATOR_WORK_SECTIONS,
   orchestratorNeedsYouRequestCount,
+  orchestratorWorkGroups,
   type OrchestratorWorkItem,
   orchestratorProjectActivityPreview,
   type EnvironmentOrchestrator,
@@ -17,6 +19,7 @@ import {
   type EnvironmentId,
   type OrchestratorBrief,
   type ScopedThreadRef,
+  type ProjectTaskState,
 } from "@t3tools/contracts";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AsyncResult } from "effect/reactivity";
@@ -36,6 +39,7 @@ import {
   orchestratorEnvironment,
   useOrchestrator,
   useOrchestratorWork,
+  useCanReadProjectTasks,
 } from "../../state/orchestrators";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useEnvironmentQuery } from "../../state/query";
@@ -73,6 +77,7 @@ export function OrchestratorPanel(props: {
   const messages = useMessages();
   const { environmentId, projectId, id: threadId } = props.thread;
   const ref = { environmentId, threadId };
+  const projectTasks = useCanReadProjectTasks(environmentId);
   const orchestrator = useOrchestrator(ref);
   const listed = useAtomValue(orchestratorEnvironment.isListedOrchestratorAtom(ref));
   const shellStatus = useAtomValue(environmentShell.statusAtom(environmentId));
@@ -113,12 +118,15 @@ export function OrchestratorPanel(props: {
         )
       : null;
   const inbox = work.filter(({ section }) => section === "inbox");
+  const { progress } = orchestratorWorkGroups(work, queue);
+  const project = projectTasks && !isGlobalOrchestratorThreadId(threadId);
   const counts = {
     inbox: orchestratorNeedsYouRequestCount(inbox.map(({ chat }) => chat)),
-    progress: active.length,
+    progress: progress.working + progress.waiting + progress.blocked + progress.queued,
     ready: work.filter(({ section }) => section === "ready").length,
   };
-  const quiet = counts.inbox + counts.progress + counts.ready + queue.length === 0;
+  const queued = project ? progress.queued : 0;
+  const quiet = counts.inbox + counts.progress + counts.ready === 0;
   return (
     <View
       className={cn(
@@ -147,6 +155,21 @@ export function OrchestratorPanel(props: {
         <View className="flex-row items-center gap-2">
           <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-3">
             {ORCHESTRATOR_WORK_SECTIONS.map((section) => {
+              if (section === "progress" && project) {
+                return (["working", "waiting", "blocked"] as const).map((filter) => {
+                  const count = progress[filter];
+                  if (!count) return null;
+                  return (
+                    <OpenSheetButton
+                      key={filter}
+                      thread={ref}
+                      params={{ tab: "chats", section, filter }}
+                      label={`${projectTaskStateLabel(filter, messages)} · ${count}`}
+                      className="text-foreground-muted"
+                    />
+                  );
+                });
+              }
               if (section === "history" ? !quiet : counts[section] === 0) return null;
               const label = messages(ORCHESTRATOR_WORK_LABELS[section]);
               return (
@@ -165,11 +188,11 @@ export function OrchestratorPanel(props: {
                 />
               );
             })}
-            {queue.length > 0 ? (
+            {queued > 0 ? (
               <OpenSheetButton
                 thread={ref}
-                params={{ tab: "chats", section: "progress" }}
-                label={gt`${{ count: queue.length }} queued`}
+                params={{ tab: "chats", section: "progress", filter: "queued" }}
+                label={gt`${{ count: queued }} queued`}
                 className="text-foreground-muted"
               />
             ) : null}
@@ -311,6 +334,7 @@ function OpenSheetButton(props: {
   readonly params: {
     readonly tab: "chats" | "listening";
     readonly section?: OrchestratorWorkItem["section"];
+    readonly filter?: ProjectTaskState;
   };
   readonly label: string;
   readonly className: string;
@@ -321,7 +345,7 @@ function OpenSheetButton(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.params.section === "inbox" ? props.label : undefined}
-      accessibilityHint={props.params.section ? gt`Open orchestrator hub` : undefined}
+      accessibilityHint={props.params.section ? gt`Open Work` : undefined}
       className="max-w-full min-h-[44px] min-w-[44px] justify-center active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
       onPress={() => {
         Keyboard.dismiss();

@@ -3547,6 +3547,7 @@
   "f5416717675d12c3": "Vinculado",
   "5d012fd36123ffc3": "Se muestra lo que se leyó antes.",
   "91dd9851247de1ac": "este entorno",
+  "3bdec26f25d5fba7": "Volver a Trabajo",
   "7aabe96a369fbcab": ["Leyendo desde ", ["label"], "…"],
   "545c33818b9ffb85": "Cargar anteriores",
   "96049c45cbd5f0e5": "No se pudieron cargar los turnos anteriores. Vuelve a intentarlo.",
@@ -11543,6 +11544,7 @@
       "v": "v"
     }
   ],
+  "406388171e0e3b89": "Sin enviar",
   "624da266e73f125b": "Selecciona una línea actual y elige «Mover el borrador a esta línea» en su menú.",
   "8731a3896978fa9f": "La rama cambió. Recarga antes de añadir comentarios de línea.",
   "099f09dc56979b98": "Cargando más archivos…",
@@ -12540,6 +12542,7 @@
   "1e4799a24780496c": "Copiar enlace del prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pendiente",
+  "cf3ce8f2995aa846": ["Abrir Trabajo · ", ["agents"]],
   "c2cd1abeed1da46d": "Compactación del contexto",
   "c37f986818531665": "Editar mensaje pendiente",
   "de5331276861cb54": "Copiar mensaje",
@@ -12699,7 +12702,6 @@
   "d34728de093178e2": "El servidor no indicó si este proyecto está en la raíz del repositorio, así que no se puede reutilizar este worktree de forma segura. Actualiza el servidor o elige otra rama.",
   "19884bc2089327b0": "Este proyecto es un subdirectorio del repositorio. Elige otra rama o añade la raíz del repositorio como proyecto para reutilizar este worktree.",
   "3d99040e64e890ed": "Muestra el estado completo de Pi",
-  "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
   "da53e8b2e6b0f117": "Abre los subagentes de este turno",
   "f7868e6f4f77c279": [
     [
@@ -14131,18 +14133,17 @@
   "da7a9faf11288a2b": "Ocultar agentes",
   "9f51faa3dba214e3": "Mostrar agentes",
   "3f938e05000a315a": "Abre el orquestador del proyecto",
-  "cc89981ad1f75d0a": "Chats y contexto",
   "518e4030baa69cd2": "Archivar chat",
   "47301727c2b7c663": "Eliminar chat",
   "3cad317327cc8d6c": "Ocultar resumen del proyecto",
   "22f29282b60db2bf": "Mostrar resumen del proyecto",
   "327f4476adca5268": ["Escuchando ", ["count"]],
+  "d5ab66d923736091": "Abrir Trabajo",
   "4d04630f3852805e": "No se pudo escribir el resumen. Se volverá a intentar en unos minutos.",
   "b0e7a052318f39b5": "Leyendo los chats del proyecto…",
   "4c1b8ddfb9254418": "Aún no hay chats. Dile al orquestador qué quieres que se haga.",
   "764dfb165791b02e": "Actualizando…",
   "126cbf095a74fc95": "Orquestador",
-  "4ea55a4b7c0c714f": "Chats",
   "849cb5f34ffccc35": "Escuchando",
   "b0b8205aa2592bd7": "Contexto",
   "ef4e8ef2caca3c9d": "Quitar del orquestador",
@@ -14283,7 +14284,6 @@
       }
     ]
   ],
-  "069c70601b56ee6a": "Abrir el panel del orquestador",
   "6dc9750828d5f55c": ["Orquestador · ", ["phase"]],
   "8ed925e35d24797d": "Solicitudes de incorporación del proyecto",
   "8eb94ba079b2d259": "Conéctate al entorno de este proyecto para ver las solicitudes de incorporación.",
@@ -14446,7 +14446,7 @@
   "6c37db7a7d4a669a": "En espera de cambios",
   "d7fd5405856262ab": "Bandeja de entrada",
   "6c80f27229e67ea1": "Orquestadores",
-  "8dab85e829063e6c": "Tareas del proyecto",
+  "53f9c8e2d790a3a5": "Trabajo",
   "be186309bc160b94": "No hay proyectos",
   "66a03d5ae4d365f3": "Orquestador global",
   "48c690f56a3450e9": "Este orquestador no está disponible. Puede que esté archivado o sin conexión.",
@@ -14480,6 +14480,11 @@
   "7a141dc07b2cdb0a": [["stage"], " · Objetivo: ", ["goal"]],
   "958b3266afb45674": "Completado",
   "626b14833b194710": ["Límite de uso · Se reanudará a partir de las ", ["time"]],
+  "55738a58537a14d1": "En espera de",
+  "44b3b66b58975417": "Dependencia circular",
+  "36ca225e8ca3ab63": "Requisito no disponible",
+  "083d400a186dcb85": ["Ocultar los requisitos de «", ["title"], "»"],
+  "b43d797743cb67f1": ["Mostrar los requisitos de «", ["title"], "»"],
   "116ab6001491b936": [
     "Sin resolver tras ",
     [
@@ -15102,5 +15107,7 @@
     "Mantén pulsado un espacio vacío de la pantalla de inicio, toca Editar y luego Añadir widget. Busca CCode y añade Custom Widget. Después mantenlo pulsado, toca Editar widget y elige «",
     ["title"],
     "»."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Sin enviar · ", ["message"]],
+  "477eeb7b1217b18e": "Restaurar borrador"
 }

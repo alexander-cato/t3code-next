@@ -12,6 +12,7 @@ import {
   projectStandingKey,
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import {
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   isGlobalOrchestratorThreadId,
   type ScopedProjectRef,
@@ -31,8 +32,8 @@ import { useEnvironmentShellStatus } from "../../state/shell";
 import { ComposerActivity, type ComposerActivityItem } from "../chat/ComposerActivity";
 import { useComposerPullRequests } from "../chat/ComposerPullRequests";
 import type { ThreadNowItem } from "../chat/ThreadNow";
-import { OrchestratorActivity } from "./OrchestratorActivity";
 import { OrchestratorSubscriptionList, useOrchestratorListening } from "./OrchestratorListening";
+import { openWork } from "./orchestratorPanelStore";
 
 export function OrchestratorComposerActivity({
   threadRef,
@@ -49,6 +50,7 @@ export function OrchestratorComposerActivity({
   const host = useQuietThreadShell(threadRef);
   const listed = useAtomValue(orchestratorEnvironment.isListedOrchestratorAtom(threadRef));
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
+  const read = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const canWriteSourceControl = useEnvironmentScope(
     threadRef.environmentId,
     AuthSourceControlWriteScope,
@@ -91,18 +93,18 @@ export function OrchestratorComposerActivity({
     linked,
     hostHasPullRequestGate ? hostLabel : undefined,
   );
+  if (!read) return null;
   const entries: ComposerActivityItem[] = [];
   if (preview && (preview.entries.length > 0 || hostStatus?.phase === "agent-wait")) {
     const count = preview.entries.length;
     entries.push({
       id: "agents",
-      label: gt`Agents`,
+      label: gt({ context: "current orchestrator tasks" })`Work`,
       count: count > 0 ? count : undefined,
       icon: working.some(isChatRunning) ? <NetworkIcon /> : <HourglassIcon />,
       title: count > 0 ? orchestratorHubChatCount("working", count, messages) : hostLabel,
       summary: count > 0 && !hostHasPullRequestGate ? ownLabel : undefined,
-      details:
-        count > 0 ? <OrchestratorActivity hostRef={threadRef} entries={preview.entries} /> : null,
+      onOpen: () => openWork(threadRef, "hub"),
     });
   }
   if (prs) entries.push(prs);

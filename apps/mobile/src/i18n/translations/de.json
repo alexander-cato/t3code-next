@@ -3521,6 +3521,7 @@
   "f5416717675d12c3": "Verknüpft",
   "5d012fd36123ffc3": "Angezeigt wird, was zuvor gelesen wurde.",
   "91dd9851247de1ac": "diese Umgebung",
+  "3bdec26f25d5fba7": "Zurück zu den Aufgaben",
   "7aabe96a369fbcab": ["Wird von ", ["label"], " gelesen …"],
   "545c33818b9ffb85": "Frühere laden",
   "96049c45cbd5f0e5": "Frühere Runden konnten nicht geladen werden. Versuche es erneut.",
@@ -11559,6 +11560,7 @@
       "v": "v"
     }
   ],
+  "406388171e0e3b89": "Nicht gesendet",
   "624da266e73f125b": "Wähle eine aktuelle Zeile und dann „Entwurf in diese Zeile verschieben“ in ihrem Menü.",
   "8731a3896978fa9f": "Der Branch hat sich geändert. Lade neu, bevor du Zeilenkommentare hinzufügst.",
   "099f09dc56979b98": "Weitere Dateien werden geladen…",
@@ -12577,6 +12579,7 @@
   "1e4799a24780496c": "Prompt-Link kopieren",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
   "a2195e7a986c1341": "Ausstehend",
+  "cf3ce8f2995aa846": ["Aufgaben öffnen · ", ["agents"]],
   "c2cd1abeed1da46d": "Kontextkomprimierung",
   "c37f986818531665": "Ausstehende Nachricht bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
@@ -12736,7 +12739,6 @@
   "d34728de093178e2": "Der Server hat nicht gemeldet, ob dieses Projekt im Repository-Stammverzeichnis liegt, daher kann dieser Worktree nicht sicher wiederverwendet werden. Aktualisiere den Server oder wähle einen anderen Branch.",
   "19884bc2089327b0": "Dieses Projekt ist ein Unterverzeichnis eines Repositorys. Wähle einen anderen Branch oder füge das Repository-Stammverzeichnis als Projekt hinzu, um diesen Worktree wiederzuverwenden.",
   "3d99040e64e890ed": "Zeigt den vollständigen Pi-Status",
-  "fb9c21fffbf9a7a4": ["Agenten öffnen, ", ["agents"]],
   "da53e8b2e6b0f117": "Öffnet die Subagenten dieser Runde",
   "f7868e6f4f77c279": [
     [
@@ -14159,18 +14161,17 @@
   "da7a9faf11288a2b": "Agenten ausblenden",
   "9f51faa3dba214e3": "Agenten anzeigen",
   "3f938e05000a315a": "Öffnet den Orchestrator des Projekts",
-  "cc89981ad1f75d0a": "Chats und Kontext",
   "518e4030baa69cd2": "Chat archivieren",
   "47301727c2b7c663": "Chat löschen",
   "3cad317327cc8d6c": "Projektübersicht ausblenden",
   "22f29282b60db2bf": "Projektübersicht anzeigen",
   "327f4476adca5268": ["Hört auf ", ["count"]],
+  "d5ab66d923736091": "Aufgaben öffnen",
   "4d04630f3852805e": "Die Übersicht konnte nicht geschrieben werden. In ein paar Minuten wird es erneut versucht.",
   "b0e7a052318f39b5": "Chats des Projekts werden gelesen…",
   "4c1b8ddfb9254418": "Noch keine Chats. Sag dem Orchestrator, was erledigt werden soll.",
   "764dfb165791b02e": "Wird aktualisiert…",
   "126cbf095a74fc95": "Orchestrator",
-  "4ea55a4b7c0c714f": "Chats",
   "849cb5f34ffccc35": "Hört auf",
   "b0b8205aa2592bd7": "Kontext",
   "ef4e8ef2caca3c9d": "Aus dem Orchestrator entfernen",
@@ -14311,7 +14312,6 @@
       }
     ]
   ],
-  "069c70601b56ee6a": "Orchestrator-Hub öffnen",
   "6dc9750828d5f55c": ["Orchestrator · ", ["phase"]],
   "8ed925e35d24797d": "Pull Requests des Projekts",
   "8eb94ba079b2d259": "Verbinde dich mit der Umgebung dieses Projekts, um Pull Requests anzusehen.",
@@ -14474,7 +14474,7 @@
   "6c37db7a7d4a669a": "Änderungen werden beobachtet",
   "d7fd5405856262ab": "Posteingang",
   "6c80f27229e67ea1": "Orchestratoren",
-  "8dab85e829063e6c": "Projektaufgaben",
+  "53f9c8e2d790a3a5": "Aufgaben",
   "be186309bc160b94": "Keine Projekte",
   "66a03d5ae4d365f3": "Globaler Orchestrator",
   "48c690f56a3450e9": "Dieser Orchestrator ist nicht verfügbar. Er ist vielleicht archiviert oder offline.",
@@ -14508,6 +14508,11 @@
   "7a141dc07b2cdb0a": [["stage"], " · Ziel: ", ["goal"]],
   "958b3266afb45674": "Abgeschlossen",
   "626b14833b194710": ["Nutzungslimit · Weiter ab ", ["time"]],
+  "55738a58537a14d1": "Wartet auf",
+  "44b3b66b58975417": "Zirkuläre Abhängigkeit",
+  "36ca225e8ca3ab63": "Voraussetzung nicht verfügbar",
+  "083d400a186dcb85": ["Voraussetzungen für „", ["title"], "“ ausblenden"],
+  "b43d797743cb67f1": ["Voraussetzungen für „", ["title"], "“ anzeigen"],
   "116ab6001491b936": [
     "Nach ",
     [
@@ -15132,5 +15137,7 @@
     "Halte eine freie Stelle auf deinem Home-Bildschirm gedrückt, tippe auf „Bearbeiten“ und dann auf „Widget hinzufügen“. Suche nach CCode und füge „Custom Widget“ hinzu. Halte es dann gedrückt, tippe auf „Widget bearbeiten“ und wähle „",
     ["title"],
     "“."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Nicht gesendet · ", ["message"]],
+  "477eeb7b1217b18e": "Entwurf wiederherstellen"
 }

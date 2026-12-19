@@ -191,6 +191,7 @@ export interface OrchestratorHeaderControls {
   readonly subtitle?: string;
   readonly action?: AppBarAction;
   readonly tasksAction?: AppBarAction;
+  readonly tasksProject?: ScopedProjectRef;
   readonly pullRequestsAction?: AppBarAction;
   readonly menu?: AppBarMenu;
 }
@@ -216,27 +217,25 @@ export function useOrchestratorHeaderControls(
   if (thread === null || !supported) return {};
   const { environmentId, id: threadId } = thread;
   const shared = { icon: ORCHESTRATOR_SYMBOL, separateBackground: false };
+  const tasksProject = { environmentId, projectId: owner?.projectId ?? thread.projectId };
   const tasks =
     canReadTasks && !isGlobalOrchestratorThreadId(threadId)
       ? {
+          tasksProject,
           tasksAction: {
             icon: "checklist" as const,
             separateBackground: false,
-            accessibilityLabel: gt`Project tasks`,
-            onPress: () =>
-              navigation.navigate("ProjectTasks", {
-                environmentId,
-                projectId: owner?.projectId ?? thread.projectId,
-              }),
+            accessibilityLabel: gt`Work`,
+            onPress: () => navigation.navigate("ProjectTasks", tasksProject),
           },
         }
       : {};
   if (isOrchestratorThreadId(threadId)) {
     const global = isGlobalOrchestratorThreadId(threadId);
     return {
-      ...tasks,
       title: global ? gt`Global orchestrator` : (project?.title ?? thread.title),
       subtitle: global ? gt`All projects` : gt`Orchestrator`,
+      ...(canReadTasks && !global ? { tasksProject } : {}),
       ...(!global
         ? {
             pullRequestsAction: {
@@ -252,7 +251,7 @@ export function useOrchestratorHeaderControls(
         ? {
             action: {
               ...shared,
-              accessibilityLabel: gt`Chats and context`,
+              accessibilityLabel: gt`Work`,
               onPress: () => navigation.navigate("ThreadOrchestrator", { environmentId, threadId }),
             },
           }

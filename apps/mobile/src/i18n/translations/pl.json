@@ -3662,6 +3662,7 @@
   "f5416717675d12c3": "Połączono",
   "5d012fd36123ffc3": "Wyświetlanie tego, co odczytano wcześniej.",
   "91dd9851247de1ac": "to środowisko",
+  "3bdec26f25d5fba7": "Wróć do widoku „Praca”",
   "7aabe96a369fbcab": ["Odczytywanie z ", ["label"], "…"],
   "545c33818b9ffb85": "Wczytaj wcześniejsze",
   "96049c45cbd5f0e5": "Nie udało się wczytać wcześniejszych wymian. Spróbuj ponownie.",
@@ -12539,6 +12540,7 @@
     " ",
     "temu"
   ],
+  "406388171e0e3b89": "Niewysłane",
   "624da266e73f125b": "Wybierz bieżący wiersz, a następnie wybierz z jego menu “Przenieś szkic do tego wiersza”.",
   "8731a3896978fa9f": "Gałąź się zmieniła. Przeładuj przed dodaniem komentarzy w wierszach.",
   "099f09dc56979b98": "Wczytywanie kolejnych plików…",
@@ -13569,6 +13571,7 @@
   "1e4799a24780496c": "Kopiuj link do promptu",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokenów"],
   "a2195e7a986c1341": "Oczekujące",
+  "cf3ce8f2995aa846": ["Otwórz widok „Praca” · ", ["agents"]],
   "c2cd1abeed1da46d": "Kompaktowanie kontekstu",
   "c37f986818531665": "Edytuj oczekującą wiadomość",
   "de5331276861cb54": "Kopiuj wiadomość",
@@ -13730,7 +13733,6 @@
   "d34728de093178e2": "Serwer nie zgłosił, czy ten projekt znajduje się w katalogu głównym repozytorium, więc tego worktree nie można bezpiecznie użyć ponownie. Zaktualizuj serwer lub wybierz inną gałąź.",
   "19884bc2089327b0": "Ten projekt jest podkatalogiem repozytorium. Wybierz inną gałąź albo dodaj katalog główny repozytorium jako projekt, aby użyć tego worktree ponownie.",
   "3d99040e64e890ed": "Pokazuje pełny status Pi",
-  "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],
   "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
   "f7868e6f4f77c279": [
     [
@@ -15226,18 +15228,17 @@
   "da7a9faf11288a2b": "Ukryj agentów",
   "9f51faa3dba214e3": "Pokaż agentów",
   "3f938e05000a315a": "Otwiera orkiestratora projektu",
-  "cc89981ad1f75d0a": "Czaty i kontekst",
   "518e4030baa69cd2": "Archiwizuj czat",
   "47301727c2b7c663": "Usuń czat",
   "3cad317327cc8d6c": "Ukryj podsumowanie projektu",
   "22f29282b60db2bf": "Pokaż podsumowanie projektu",
   "327f4476adca5268": ["Nasłuchuje: ", ["count"]],
+  "d5ab66d923736091": "Otwórz widok „Praca”",
   "4d04630f3852805e": "Nie udało się napisać podsumowania. Kolejna próba za kilka minut.",
   "b0e7a052318f39b5": "Czytanie czatów projektu…",
   "4c1b8ddfb9254418": "Nie ma jeszcze czatów. Powiedz orkiestratorowi, co ma zostać zrobione.",
   "764dfb165791b02e": "Aktualizowanie…",
   "126cbf095a74fc95": "Orkiestrator",
-  "4ea55a4b7c0c714f": "Czaty",
   "849cb5f34ffccc35": "Nasłuchuje",
   "b0b8205aa2592bd7": "Kontekst",
   "ef4e8ef2caca3c9d": "Usuń z orkiestratora",
@@ -15382,7 +15383,6 @@
       }
     ]
   ],
-  "069c70601b56ee6a": "Otwórz centrum koordynatora",
   "6dc9750828d5f55c": ["Orkiestrator · ", ["phase"]],
   "8ed925e35d24797d": "Pull requesty projektu",
   "8eb94ba079b2d259": "Połącz się ze środowiskiem tego projektu, aby przeglądać pull requesty.",
@@ -15547,7 +15547,7 @@
   "6c37db7a7d4a669a": "Obserwowanie zmian",
   "d7fd5405856262ab": "Skrzynka odbiorcza",
   "6c80f27229e67ea1": "Orkiestratory",
-  "8dab85e829063e6c": "Zadania projektu",
+  "53f9c8e2d790a3a5": "Praca",
   "be186309bc160b94": "Brak projektów",
   "66a03d5ae4d365f3": "Globalny orkiestrator",
   "48c690f56a3450e9": "Ten orkiestrator jest niedostępny. Może być zarchiwizowany lub offline.",
@@ -15581,6 +15581,11 @@
   "7a141dc07b2cdb0a": [["stage"], " · Cel: ", ["goal"]],
   "958b3266afb45674": "Ukończone",
   "626b14833b194710": ["Limit użycia · Wznowienie po ", ["time"]],
+  "55738a58537a14d1": "Czeka na",
+  "44b3b66b58975417": "Zależność cykliczna",
+  "36ca225e8ca3ab63": "Wymagane zadanie niedostępne",
+  "083d400a186dcb85": ["Ukryj zadania wymagane przez „", ["title"], "”"],
+  "b43d797743cb67f1": ["Pokaż zadania wymagane przez „", ["title"], "”"],
   "116ab6001491b936": [
     "Nie rozwiązano po ",
     [
@@ -16245,5 +16250,7 @@
     "Przytrzymaj puste miejsce na ekranie głównym, stuknij Edytuj, a potem Dodaj widżet. Wyszukaj CCode i dodaj Custom Widget. Następnie przytrzymaj go, stuknij Edytuj widżet i wybierz „",
     ["title"],
     "”."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Nie wysłano · ", ["message"]],
+  "477eeb7b1217b18e": "Przywróć wersję roboczą"
 }

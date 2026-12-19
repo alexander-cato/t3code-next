@@ -1,7 +1,10 @@
+import { useGT } from "gt-react";
+import { XIcon } from "lucide-react";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
+import { Button } from "~/components/ui/button";
 import { Input, type InputProps } from "~/components/ui/input";
 
 const inputGroupVariants = cva(
@@ -117,4 +120,25 @@ function InputGroupInput({ className, ...props }: InputProps) {
   return <Input className={className} unstyled {...props} />;
 }
 
-export { InputGroup, InputGroupAddon, InputGroupInput };
+function InputGroupClearSearch({ onClear }: { onClear: () => void }) {
+  const gt = useGT();
+  return (
+    <InputGroupAddon align="inline-end">
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost-muted"
+        aria-label={gt`Clear search`}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.currentTarget.closest('[data-slot="input-group"]')?.querySelector("input")?.focus();
+          onClear();
+        }}
+      >
+        <XIcon />
+      </Button>
+    </InputGroupAddon>
+  );
+}
+
+export { InputGroup, InputGroupAddon, InputGroupClearSearch, InputGroupInput };

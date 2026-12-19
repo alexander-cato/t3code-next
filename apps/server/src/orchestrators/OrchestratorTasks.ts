@@ -17,6 +17,10 @@ import {
   taskPullRequests,
   taskStagePosition,
 } from "@t3tools/shared/taskStages";
+import {
+  hasCurrentWorkflowApproval,
+  hasUnresolvedPullRequestChecks,
+} from "@t3tools/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -217,7 +221,10 @@ export function taskStatus(
   const open = links.filter((link) => link.snapshot === null || link.snapshot.state === "open");
   const holds = open.filter((pr) => pr.watch?.awaitingApproval?.length);
   if (holds.length)
-    return canWriteSourceControl && holds.some((pr) => pr.watch?.viewerCanApproveWorkflows)
+    return canWriteSourceControl &&
+      holds.some(
+        ({ watch }) => watch?.viewerCanApproveWorkflows && hasCurrentWorkflowApproval(watch),
+      )
       ? { state: "needs-you", reason: "workflow", nextAction: "Approve the pending workflow." }
       : { state: "waiting", reason: "approval", nextAction: "Waiting for workflow approval." };
   if (
@@ -244,6 +251,19 @@ export function taskStatus(
         : open.some(({ snapshot }) => snapshot?.reviewDecision === "changes-requested")
           ? "changes-requested"
           : undefined;
+  // Neither an old pass nor a missing CI result resolves a hold. After Stop,
+  // verification requires an explicit rewatch.
+  if (!problem) {
+    const unresolved = open.find(hasUnresolvedPullRequestChecks);
+    if (unresolved)
+      return {
+        state: unresolved.watch ? "waiting" : "blocked",
+        reason: "checks",
+        nextAction: unresolved.watch
+          ? "Waiting for checks."
+          : "Use Watch for changes on the linked pull request to verify checks before merging.",
+      };
+  }
   if (!problem && open.some((pr) => pr.snapshot?.reviewDecision === "review-required"))
     return { state: "ready", reason: "review", nextAction: "Waiting for review." };
   const green =

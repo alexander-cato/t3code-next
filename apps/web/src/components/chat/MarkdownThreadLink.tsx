@@ -152,8 +152,8 @@ export function MarkdownThreadLink(props: {
   const title = resolved?.metadata.title.trim() || props.label || gt`Thread`;
   return (
     <ThreadContextChip
-      record={{ ...ref, title }}
       panelRef={panelRef}
+      record={{ ...ref, title }}
       projectId={resolved?.metadata.projectId ?? null}
       copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
       live={props.live === true}

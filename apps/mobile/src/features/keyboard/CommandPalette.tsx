@@ -86,11 +86,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
-import {
-  globalOrchestratorHostsAtom,
-  useCanReadProjectTasks,
-  useOrchestratorOwner,
-} from "../../state/orchestrators";
+import { globalOrchestratorHostsAtom } from "../../state/orchestrators";
 import { useOpenOrchestrator } from "../orchestrators/useOrchestratorActions";
 import { ORCHESTRATOR_SYMBOL } from "../orchestrators/projectStatus";
 import { useOrchestratorList } from "../orchestrators/useOrchestratorList";
@@ -266,8 +262,6 @@ export function CommandPalette(props: {
   const threads = usePaletteThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
   const activeThread = useQuietThreadShell(activeThreadRef);
-  const canReadTasks = useCanReadProjectTasks(activeThreadRef?.environmentId ?? null);
-  const taskOwner = useOrchestratorOwner(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -476,23 +470,9 @@ export function CommandPalette(props: {
       });
     }
     if (activeThreadRef) {
-      if (activeProject && canReadTasks) {
-        actions.push({
-          key: "projectTasks",
-          kind: "action",
-          title: gt`Project tasks`,
-          detail: taskOwner?.title ?? activeProject.title,
-          searchTerms: ["tasks", "progress", "status", "history"],
-          run: () =>
-            navigation.navigate("ProjectTasks", {
-              environmentId: activeProject.environmentId,
-              projectId: taskOwner?.projectId ?? activeProject.id,
-            }),
-        });
-      }
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
-        ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
+        ["agents", gt`Work`, ["subagents", "agents", "workers", "tasks", "progress", "history"]],
         ["terminal", gt`Open terminal`, ["shell", "console"]],
         ["review", gt`Review changes`, ["diff", "git", "pull request"]],
         ["copyThreadReference", gt`Copy PR link or thread`, ["reference", "clipboard"]],
@@ -642,8 +622,6 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
-    canReadTasks,
-    taskOwner,
     environments.length,
     canTriage,
     canShareWithGuest,

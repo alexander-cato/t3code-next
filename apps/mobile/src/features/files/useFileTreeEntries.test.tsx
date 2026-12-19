@@ -67,6 +67,11 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
     new Promise<Result>((resolve) =>
       mocks.state.requests.push({ query, signal: options.signal, resolve }),
     ),
+  selectEnvironmentQueryTimestamp: (result: AsyncResult.AsyncResult<unknown, unknown>) => {
+    const success =
+      result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
+    return success?._tag === "Success" ? success.timestamp : undefined;
+  },
 }));
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
 vi.mock("../../state/projects", () => ({

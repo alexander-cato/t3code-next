@@ -1,3 +1,11 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { useThreadActions } from "../../hooks/useThreadActions";
+import { setOrchestratorAgents } from "../../orchestratorActions";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { canBeOrchestratorAgent } from "../threadOrchestratorMenu.logic";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isChatRunning,
@@ -24,7 +32,11 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, openSideThreadLink } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
 import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
-import { readOrchestratorArrangement, useOrchestratorArrangement } from "../../state/orchestrators";
+import {
+  orchestratorEnvironment,
+  readOrchestratorArrangement,
+  useOrchestratorArrangement,
+} from "../../state/orchestrators";
 import { orchestratorRequestRowsAtom } from "../../state/threads";
 import { revealThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -200,7 +212,7 @@ export function ChatPullRequestChip({
   );
 }
 
-export function useOrchestratorChatTrigger(
+function useOrchestratorChatTrigger(
   hostRef: ScopedThreadRef,
   threadRef: ScopedThreadRef,
   onOpen?: () => void,
@@ -289,7 +301,7 @@ export function OrchestratorChatPopoverRow({
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <RequestChatTitle title={chat.title} />
         </div>
-        {isAgent ? <ChatTaskStage chat={chat} compact className="text-xs" /> : null}
+        {isAgent || chat.stage ? <ChatTaskStage chat={chat} compact className="text-xs" /> : null}
         <OrchestratorRequestDetails hostRef={hostRef} chat={chat} onOpen={onOpen} />
         {ownChat ? null : (
           <SharedTooltipTrigger
@@ -329,7 +341,7 @@ export function OrchestratorChatPopoverRow({
           </span>
         </span>
         <span className="flex flex-wrap items-center gap-1.5 pl-3.5 text-2xs text-muted-foreground">
-          {isAgent ? <ChatTaskStage chat={chat} compact /> : null}
+          {isAgent || chat.stage ? <ChatTaskStage chat={chat} compact /> : null}
           <span>{orchestratorChatStatusLabel(status, messages)}</span>
           {chat.branch !== null ? (
             <span className="inline-flex max-w-28 items-center gap-0.5 truncate font-mono">
@@ -411,8 +423,89 @@ export function PeekChatButton({
   );
 }
 
-/** Mission-control triage card inside OrchestratorPanel's Chats tab. */
-export function OrchestratorChatCard({
+export function useManagedChatActions(
+  environmentId: ScopedThreadRef["environmentId"],
+  live: boolean,
+) {
+  const gt = useGT();
+  const messages = useMessages();
+
+  const { ownerByThreadKey, ownedThreadTitleByKey } = useOrchestratorArrangement();
+  const { settleThread } = useThreadActions();
+  const canSetAgent = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
+  const canSettle = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const handleSettle = async (ref: ScopedThreadRef) => {
+    const result = await settleThread(ref);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to settle thread`,
+          description: formatEnvironmentQueryError(result.cause, messages),
+        }),
+      );
+    }
+  };
+
+  return {
+    ownerByThreadKey,
+    ownedThreadTitleByKey,
+    canSetAgent: live && canSetAgent,
+    canSettle: live && canSettle,
+    handleSettle,
+  };
+}
+
+export function ManagedChat({
+  actions,
+  threadRef,
+  leadRef,
+  chat,
+  state,
+  children,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly actions: ReturnType<typeof useManagedChatActions>;
+  readonly leadRef: ScopedThreadRef | undefined;
+  readonly chat: EnvironmentThreadShell;
+  readonly state: OpenChatState;
+  readonly children?: ReactNode;
+}) {
+  const { environmentId } = threadRef;
+  const { ownerByThreadKey, ownedThreadTitleByKey, canSetAgent, canSettle, handleSettle } = actions;
+  const ref = scopeThreadRef(environmentId, chat.id);
+  const ownChat = chat.id === threadRef.threadId || chat.id === leadRef?.threadId;
+  const owner = ownerByThreadKey.get(threadKey(ref));
+  const isAgent = owner !== undefined && owner.threadId === leadRef?.threadId;
+  const eligible =
+    !!leadRef &&
+    chat.id !== leadRef.threadId &&
+    canSetAgent &&
+    (isAgent || (!owner && canBeOrchestratorAgent(chat)));
+  return (
+    <OrchestratorChatCard
+      hostRef={threadRef}
+      chat={chat}
+      state={state}
+      isAgent={isAgent}
+      ownerTitle={ownedThreadTitleByKey.get(threadKey(ref)) ?? null}
+
+      canSettle={canSettle && !ownChat}
+      canToggleAgent={eligible}
+      onSettle={() => void handleSettle(ref)}
+      onToggleAgent={() =>
+        void setOrchestratorAgents([
+          { ref, orchestratorThreadId: isAgent ? null : leadRef!.threadId },
+        ])
+      }
+    >
+      {children}
+    </OrchestratorChatCard>
+  );
+}
+
+function OrchestratorChatCard({
+  children,
   hostRef,
   chat,
   state,
@@ -430,6 +523,7 @@ export function OrchestratorChatCard({
   readonly isAgent: boolean;
   readonly ownerTitle: string | null;
   readonly otherProjectTitle?: string | undefined;
+  readonly children?: ReactNode;
   readonly canSettle: boolean;
   readonly canToggleAgent: boolean;
   readonly onSettle?: (() => void) | undefined;
@@ -458,7 +552,9 @@ export function OrchestratorChatCard({
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <OpenChatButton hostRef={hostRef} chatId={chat.id}>
-          {state === "needs-you" ? null : <ChatStateDot state={state} chat={chat} label />}
+          {children || state === "needs-you" ? null : (
+            <ChatStateDot state={state} chat={chat} label />
+          )}
           {ownership === null ? null : <OrchestratorOwnershipMark ownership={ownership} />}
           <span
             dir="auto"
@@ -531,9 +627,16 @@ export function OrchestratorChatCard({
         ) : null}
       </div>
 
-      {state === "needs-you" ? (
+      {children ? (
+        <>
+          {children}
+          {state === "needs-you" ? (
+            <OrchestratorRequestDetails hostRef={hostRef} chat={chat} primary />
+          ) : null}
+        </>
+      ) : state === "needs-you" ? (
         <div className="mt-2 grid min-w-0 gap-1.5">
-          {isAgent ? <ChatTaskStage chat={chat} className="text-xs" /> : null}
+          {isAgent || chat.stage ? <ChatTaskStage chat={chat} className="text-xs" /> : null}
           {otherProjectTitle && (
             <p className="wrap-anywhere text-muted-foreground text-xs">{otherProjectTitle}</p>
           )}
@@ -542,7 +645,7 @@ export function OrchestratorChatCard({
       ) : (
         <>
           <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 ps-3.5">
-            {isAgent ? <ChatTaskStage chat={chat} className="text-xs" /> : null}
+            {isAgent || chat.stage ? <ChatTaskStage chat={chat} className="text-xs" /> : null}
             <Badge size="sm" variant={state === "failed" ? "error" : "secondary"}>
               {orchestratorChatStatusLabel(status, messages)}
             </Badge>

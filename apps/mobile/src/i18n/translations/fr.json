@@ -3564,6 +3564,7 @@
   "f5416717675d12c3": "Associé",
   "5d012fd36123ffc3": "Affichage de ce qui a été lu auparavant.",
   "91dd9851247de1ac": "cet environnement",
+  "3bdec26f25d5fba7": "Retour à la vue Travail",
   "7aabe96a369fbcab": ["Lecture depuis ", ["label"], "…"],
   "545c33818b9ffb85": "Charger les précédents",
   "96049c45cbd5f0e5": "Impossible de charger les tours précédents. Réessayez.",
@@ -11597,6 +11598,7 @@
       "v": "v"
     }
   ],
+  "406388171e0e3b89": "Non envoyées",
   "624da266e73f125b": "Sélectionnez une ligne actuelle, puis choisissez « Déplacer le brouillon sur cette ligne » dans son menu.",
   "8731a3896978fa9f": "La branche a changé. Rechargez avant d’ajouter des commentaires de ligne.",
   "099f09dc56979b98": "Chargement d’autres fichiers…",
@@ -12591,6 +12593,7 @@
   "1e4799a24780496c": "Copier le lien du prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
   "a2195e7a986c1341": "En attente",
+  "cf3ce8f2995aa846": ["Ouvrir la vue Travail · ", ["agents"]],
   "c2cd1abeed1da46d": "Compactage du contexte",
   "c37f986818531665": "Modifier le message en attente",
   "de5331276861cb54": "Copier le message",
@@ -12750,7 +12753,6 @@
   "d34728de093178e2": "Le serveur n’a pas indiqué si ce projet est à la racine du dépôt, ce worktree ne peut donc pas être réutilisé en toute sécurité. Mettez à jour le serveur ou choisissez une autre branche.",
   "19884bc2089327b0": "Ce projet est un sous-répertoire du dépôt. Choisissez une autre branche ou ajoutez la racine du dépôt comme projet pour réutiliser ce worktree.",
   "3d99040e64e890ed": "Affiche le statut complet de Pi",
-  "fb9c21fffbf9a7a4": ["Ouvrir les agents, ", ["agents"]],
   "da53e8b2e6b0f117": "Ouvre les sous-agents de ce tour",
   "f7868e6f4f77c279": [
     [
@@ -14172,18 +14174,17 @@
   "da7a9faf11288a2b": "Masquer les agents",
   "9f51faa3dba214e3": "Afficher les agents",
   "3f938e05000a315a": "Ouvre l’orchestrateur du projet",
-  "cc89981ad1f75d0a": "Discussions et contexte",
   "518e4030baa69cd2": "Archiver la discussion",
   "47301727c2b7c663": "Supprimer la discussion",
   "3cad317327cc8d6c": "Masquer le résumé du projet",
   "22f29282b60db2bf": "Afficher le résumé du projet",
   "327f4476adca5268": ["À l’écoute de ", ["count"]],
+  "d5ab66d923736091": "Ouvrir la vue Travail",
   "4d04630f3852805e": "Impossible de rédiger le résumé. Nouvelle tentative dans quelques minutes.",
   "b0e7a052318f39b5": "Lecture des discussions du projet…",
   "4c1b8ddfb9254418": "Aucune discussion pour l’instant. Dites à l’orchestrateur ce que vous voulez faire.",
   "764dfb165791b02e": "Mise à jour…",
   "126cbf095a74fc95": "Orchestrateur",
-  "4ea55a4b7c0c714f": "Discussions",
   "849cb5f34ffccc35": "À l’écoute",
   "b0b8205aa2592bd7": "Contexte",
   "ef4e8ef2caca3c9d": "Retirer de l’orchestrateur",
@@ -14324,7 +14325,6 @@
       }
     ]
   ],
-  "069c70601b56ee6a": "Ouvrir le panneau de l’orchestrateur",
   "6dc9750828d5f55c": ["Orchestrateur · ", ["phase"]],
   "8ed925e35d24797d": "Demandes de fusion du projet",
   "8eb94ba079b2d259": "Connectez-vous à l’environnement de ce projet pour consulter les demandes de fusion.",
@@ -14481,7 +14481,7 @@
   "6c37db7a7d4a669a": "Surveillance des changements",
   "d7fd5405856262ab": "Boîte de réception",
   "6c80f27229e67ea1": "Orchestrateurs",
-  "8dab85e829063e6c": "Tâches du projet",
+  "53f9c8e2d790a3a5": "Travail",
   "be186309bc160b94": "Aucun projet",
   "66a03d5ae4d365f3": "Orchestrateur global",
   "48c690f56a3450e9": "Cet orchestrateur n’est pas disponible. Il est peut-être archivé ou hors ligne.",
@@ -14515,6 +14515,11 @@
   "7a141dc07b2cdb0a": [["stage"], " · Objectif : ", ["goal"]],
   "958b3266afb45674": "Terminé",
   "626b14833b194710": ["Limite d’utilisation · Reprise à partir de ", ["time"]],
+  "55738a58537a14d1": "En attente de",
+  "44b3b66b58975417": "Dépendance circulaire",
+  "36ca225e8ca3ab63": "Prérequis indisponible",
+  "083d400a186dcb85": ["Masquer les prérequis de « ", ["title"], " »"],
+  "b43d797743cb67f1": ["Afficher les prérequis de « ", ["title"], " »"],
   "116ab6001491b936": [
     "Non résolu après ",
     [
@@ -15141,5 +15146,7 @@
     "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez CCode et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
     ["title"],
     " »."
-  ]
+  ],
+  "43c53ff07d8ffa3e": ["Non envoyé · ", ["message"]],
+  "477eeb7b1217b18e": "Restaurer le brouillon"
 }
