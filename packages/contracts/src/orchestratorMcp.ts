@@ -301,7 +301,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   resultContextTransferId: Schema.NullOr(ContextTransferId),
   hasPendingQuestion: Schema.Boolean.annotate({
     description:
-      "A question blocks the child and ends a wait. Read it via `t3_pending_request` on `childThreadId`. Answer when the user's instructions already cover it. Otherwise direct the user to the original prompt in the child's chat without opening a second prompt.",
+      "A question blocks the child and ends a wait. Read it via `t3_pending_request` on `childThreadId`. Answer if the user's instructions cover it; else point the user to the prompt in the child's chat. Never open a second one.",
   }),
   pendingApproval: Schema.NullOr(
     Schema.Struct({ requestId: RuntimeRequestId, kind: ProviderRequestKind, runId: RunId }),

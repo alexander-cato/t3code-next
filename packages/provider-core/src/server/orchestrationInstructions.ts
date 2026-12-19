@@ -49,7 +49,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
     themeRouting
       ? `Asked by name to change what CCode's own sidebar thread rows show: \`t3_theme_set\` does that too`
       : `\`t3_theme_set\` also arranges CCode's own sidebar thread rows. Asked by name to change what they show: use it`
-  }, never settings.json, and CCode's source only when asked to edit it. Any other sidebar is the project's: edit its files.
+  }, never settings.json, and its source only when asked to edit it. Any other sidebar is the project's: edit its files.
 - CCode tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 

@@ -53,7 +53,7 @@ const AttachmentSendTool = Tool.make("t3_thread_send_attachments", {
   ...shared,
   dependencies: [...shared.dependencies, DocumentText.DocumentText, Digest.Digest],
   description:
-    "Send files in a new message within your mode limits. Copy within this environment with {id, sourceThreadId}. Omit sourceThreadId to look in the target, then your thread. Uploads need metadata. Retry with the same `clientRequestId`. Success confirms CCode accepted it.",
+    "Send files in a new message within your mode limits. Copy within this environment: {id, sourceThreadId}; default: the target, then your thread. Uploads need metadata. Retry with the same `clientRequestId`. Success confirms CCode accepted it.",
   parameters: Schema.Struct({
     threadId: Schema.optional(ThreadId),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

@@ -62,7 +62,7 @@ const remove = Tool.make("vm_delete", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const exec = Tool.make("vm_exec", {
   description:
-    "Run a guest shell command in a VM opened here with device_open, with access to the logged-in GUI. Returns stdout, stderr and exitCode. Use background for long builds or tests. No host mounts. Transfer files with vm_upload and vm_download.",
+    "Run a guest shell command in a VM opened here with device_open, with access to the logged-in GUI. Use background for long builds or tests. No host mounts: use vm_upload and vm_download.",
   parameters: VirtualMachineExecInput,
   success: VirtualMachineExecResult,
   failure,
@@ -82,7 +82,7 @@ const job = Tool.make("vm_job", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const tools = Tool.make("vm_tools", {
   description:
-    "Discover Cua tools for guest windows, accessibility and input. Request the needed schemas before vm_control. Prefer element references.",
+    "Discover Cua tools for guest windows, accessibility and input. Get the needed schemas before vm_control. Prefer element references.",
   parameters: VirtualMachineToolsInput,
   success: Schema.Union([
     Schema.Array(McpSchema.Tool),
@@ -109,7 +109,7 @@ export const VmControlTool = Tool.make("vm_control", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const upload = Tool.make("vm_upload", {
   description:
-    "Copy one workspace file to an absolute guestPath. Keep relativePath inside the workspace even through symlinks. Archive directories and app bundles first, then unpack with vm_exec.",
+    "Copy one workspace file to an absolute guestPath. relativePath must resolve inside the workspace. Archive directories and app bundles first; unpack with vm_exec.",
   parameters: VirtualMachineUploadInput,
   success: done,
   failure,
