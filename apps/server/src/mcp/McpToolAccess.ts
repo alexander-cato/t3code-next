@@ -344,9 +344,10 @@ export interface StartedModes {
 }
 
 /**
- * Starts threads in the modes `modes` requests, within the caller's unless a person allows one
- * call through `allowedOnce`. The caller's limits stay, so later calls to that thread ask again.
- * `linked`: threads carry a linked caller's `linkOrigin`, or a refusal where the tool cannot.
+ * Starts threads in the modes `modes` requests, within the caller's. Never through
+ * `allowedOnce`: a started thread acts on its own in its modes, past the one call a person
+ * allowed. `linked`: threads carry a linked caller's `linkOrigin`, or a refusal where the
+ * tool cannot.
  */
 export const startsThreads = <P extends object, A, E, R, R2 = never>(
   modes: (params: P) => {

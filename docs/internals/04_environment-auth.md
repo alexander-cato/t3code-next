@@ -147,7 +147,8 @@ model.
   session (`PersonScopes` is unset), so `t3_pending_request` can decline but never allow.
   Leave a tool out of `allowedOnce` when one call has lasting reach: it adds credentials or a link,
   stores work that later runs in broader modes, or gives the caller a broader chat to go on
-  directing, as `delegate_task`, orchestrator tracking and an orchestrator's launches do. A pull
+  directing, as `delegate_task` and orchestrator tracking do. A launched chat is the same even
+  when the caller cannot direct it, because it acts on its own at the broader mode. A pull
   request watch and a project script that runs by itself are the same: later turns or file edits
   would act through the one approval. Plan mode, an administrator's ceiling, outside clients, linked
   work and scheduled runs, with what those runs delegate, are refused without asking, the last

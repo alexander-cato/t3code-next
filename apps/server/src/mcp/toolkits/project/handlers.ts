@@ -975,37 +975,9 @@ const launchesThread = McpToolAccess.startsThreads(
       };
     }).pipe(Effect.scoped),
   // The launched thread carries the caller's link, if it has one.
+  // No one-time approval: the launched chat acts on its own at the broader mode, long past the
+  // one call a person allowed.
   "stamped",
-  {
-    action: "thread-launch",
-    // An orchestrator's launch may wait in its queue and stays its agent to direct and recover.
-    refuses: (input, { caller }) =>
-      caller === undefined || isOrchestratorThreadId(caller.id) || input.plan !== undefined,
-    describe: Effect.fn("mcp.launchRequest")(function* (input, context) {
-      const project =
-        input.scratch === true
-          ? undefined
-          : yield* savedProject(yield* resolveProjectId(context, input.projectId));
-      const { caller } = context;
-      const files = yield* AttachmentHandlers.describeAttachments({
-        requested: input.attachments ?? [],
-        targetThreadId: undefined,
-        callerThreadId: caller?.id,
-        threads: context.threads,
-      });
-      return {
-        values: [
-          ...(project?.values ?? []),
-          ...accessValues(input, ["projectId", "attachments", "clientRequestId"]),
-          ...files.values,
-          ...(input.modelSelection === undefined && caller !== undefined
-            ? accessValues({ modelSelection: caller.modelSelection })
-            : []),
-        ],
-        bound: [project?.bound, files.bound],
-      };
-    }),
-  },
 );
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {

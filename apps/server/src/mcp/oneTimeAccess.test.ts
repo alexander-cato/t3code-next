@@ -704,13 +704,16 @@ it.effect("stays refused, without asking, where no person may lift it for one ca
     refused(yield* plan.call("t3_thread_send", send), "escalation_denied");
     const scheduled = yield* makeChat({ id: "thread:scheduled", scheduled: true });
     refused(yield* scheduled.call("t3_thread_send", send), "scheduled run does not wait");
-    const lead = yield* makeChat({ id: makeOrchestratorThreadId("garden") });
     const launch = {
       title: "Deploy",
       message: "Deploy it.",
       runtimeMode: "full-access",
       projectId,
     };
+    // A launched chat acts on its own at the broader mode, which one approval cannot cover.
+    const launcher = yield* makeChat({ id: "thread:launcher" });
+    refused(yield* launcher.call("t3_thread_launch", launch), "escalation_denied");
+    const lead = yield* makeChat({ id: makeOrchestratorThreadId("garden") });
     refused(yield* lead.call("t3_thread_launch", launch), "escalation_denied");
     assert.deepEqual(yield* targetMessages, []);
   }).pipe(Effect.provide(layerServer())),
