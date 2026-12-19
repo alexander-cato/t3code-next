@@ -4,6 +4,8 @@ import {
   type CodexSteerState,
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Recovery identities require a synchronous SHA-256 digest.
+import * as NodeCrypto from "node:crypto";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -1505,9 +1507,23 @@ function failureResetAt(
   );
 }
 
+function restartPromptDigest(items: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>) {
+  const hash = NodeCrypto.createHash("sha256");
+  for (const item of items) {
+    // Native history supplies empty text spans and default image detail even when omitted.
+    if (item.type === "text")
+      hash.update(JSON.stringify(["text", item.text, item.text_elements ?? []]));
+    else if (item.type === "image" && "url" in item)
+      hash.update(JSON.stringify(["image", item.url, item.detail ?? null]));
+    else hash.update(JSON.stringify(item));
+  }
+  return hash.digest("hex");
+}
+
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
+  readonly restartPromptDigest?: string;
   hookStopReason?: string;
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
@@ -2582,19 +2598,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Failing the event stream makes the session manager release this app-server.
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
+        const publication = yield* Semaphore.make(1);
         let retired = false;
         const retireAppServer = (cause: unknown) =>
-          Effect.suspend(() => {
-            retired = true;
-            return Queue.fail(
-              events,
-              new ProviderAdapter.ProviderAdapterEventStreamError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
-            );
-          });
+          publication.withPermits(1)(
+            Effect.suspend(() => {
+              retired = true;
+              return Queue.fail(
+                events,
+                new ProviderAdapter.ProviderAdapterEventStreamError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+              );
+            }),
+          );
         const rejectIfRetired = Effect.suspend(() =>
           retired ? Effect.fail(new CodexAppServerRetiredError()) : Effect.void,
         );
@@ -2679,7 +2698,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             {
               readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
               readonly hasPrompt?: boolean;
+              readonly restartPromptDigest?: string | undefined;
               readonly startSent?: boolean;
+              readonly acceptance?: { published: boolean };
             }
           >(),
         );
@@ -3187,9 +3208,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.withSpan("CodexAdapter.completeProviderRetry"));
         });
 
-        const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
+        const publishRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
           readonly hasPrompt?: boolean;
+          readonly restartPromptDigest?: string | undefined;
+          readonly acceptance?: { published: boolean };
           readonly nativeTurnId: string;
           readonly startedAt: DateTime.Utc;
           readonly waitForNativeStart?: boolean;
@@ -3209,6 +3232,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
             ...(input.hasPrompt ? { promptPending: true } : {}),
+            ...(input.restartPromptDigest
+              ? { restartPromptDigest: input.restartPromptDigest }
+              : {}),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -3276,7 +3302,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* Deferred.succeed(continuation.context.turnRetryPending, context);
             }
           }
-          yield* emitProviderEvent({
+          const published = yield* Queue.offer(events, {
             type: "provider_turn.updated",
             driver: CODEX_PROVIDER,
             threadId: input.turnInput.threadId,
@@ -3291,18 +3317,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 strength: "strong",
               },
               ordinal: input.turnInput.providerTurnOrdinal,
+              ...(input.restartPromptDigest
+                ? { restartPromptDigest: input.restartPromptDigest }
+                : {}),
               status: "running",
               startedAt: input.startedAt,
               completedAt: null,
             },
           });
+          if (input.acceptance) input.acceptance.published = published;
           if (continuation !== undefined) {
             yield* watchProviderRetry(context, continuation.retry);
           }
-          yield* rememberRootProviderThread(input.turnInput.providerThread);
-          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId);
           return context;
         });
+        const registerRootTurn = (input: Parameters<typeof publishRootTurn>[0]) =>
+          publication
+            .withPermits(1)(publishRootTurn(input))
+            .pipe(
+              Effect.tap((context) => rememberRootProviderThread(context.providerThread)),
+              Effect.tap((context) => {
+                const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+                return nativeThreadId == null ? Effect.void : reportMcpStartup(nativeThreadId);
+              }),
+            );
 
         const findActiveTurnByNativeThreadId =
           /* Provider events include streaming deltas; avoid a span for each update. */
@@ -6039,6 +6077,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
                 ordinal: context.providerTurnOrdinal,
                 status: "running",
+                ...(context.restartPromptDigest
+                  ? { restartPromptDigest: context.restartPromptDigest }
+                  : {}),
                 startedAt: context.startedAt,
                 completedAt: null,
                 tokenUsage: codexProviderTurnTokenUsage(
@@ -9091,7 +9132,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
-            const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
+            const pendingTurn = {
+              turnInput,
+              hasPrompt: codexInput.length > 0,
+              startSent: false,
+              acceptance: { published: false },
+              restartPromptDigest: undefined as string | undefined,
+            };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
               updated.set(threadId, pendingTurn);
@@ -9120,6 +9167,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
             // The turn continues the goal for a run a restart cut off, when the goal is still active.
             continuesRestartGoal = false,
+            onDispatch?: () => void,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             const { pendingTurn, turnStartParams, previousTurns } = yield* prepareNativeTurn(
@@ -9167,23 +9215,59 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
+            pendingTurn.restartPromptDigest =
+              turnInput.beforePrompt && input.length ? restartPromptDigest(input) : undefined;
+            const clientUserMessageId =
+              turnInput.beforePrompt && pendingTurn.restartPromptDigest
+                ? `t3-start:${turnInput.attemptId}`
+                : turnInput.message.carriedSteerMessageIds !== undefined && input.length > 0
+                  ? turnInput.message.messageId
+                  : undefined;
+            if (turnInput.beforePrompt) {
+              yield* turnInput.beforePrompt(threadId, pendingTurn.restartPromptDigest);
+              // A native turn may have started during the durable write.
+              if (
+                orphanTurns.has(threadId) ||
+                retired ||
+                (yield* Ref.get(pendingRootTurns)).get(threadId) !== pendingTurn
+              )
+                return yield* toProtocolError("The native thread changed before delivery.");
+            }
             pendingTurn.startSent = true;
+            onDispatch?.();
             const turnTrigger = pendingTurn.hasPrompt ? codexTurnTrigger(turnInput) : undefined;
             const started = yield* client
               .request("turn/start", {
                 ...turnStartParams,
                 input,
                 ...(turnTrigger === undefined ? {} : { turnTrigger }),
-                // Retries and continuations resend no prompt, so they carry no steers to confirm.
-                ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
-                  ? {}
-                  : { clientUserMessageId: turnInput.message.messageId }),
+                ...(clientUserMessageId ? { clientUserMessageId } : {}),
               })
-              .pipe(withAppServerDeadline("turn/start"), (request) =>
-                continuation === undefined
-                  ? request
-                  : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
+              .pipe(
+                withAppServerDeadline("turn/start"),
+                (request) =>
+                  continuation === undefined
+                    ? request
+                    : Effect.raceFirst(request, Deferred.await(continuation.unloaded)),
+                Effect.catchIf(
+                  (error) =>
+                    error._tag === "CodexAppServerProcessExitedError" ||
+                    error._tag === "CodexAppServerInputStreamEndedError" ||
+                    error._tag === "CodexAppServerTransportError" ||
+                    error._tag === "CodexAppServerUnresponsiveError",
+                  (error) =>
+                    Effect.gen(function* () {
+                      // Serialize retirement with publication, including a native start
+                      // still emitting startup metadata for this particular attempt.
+                      if (!retired) yield* retireAppServer(error);
+                      if (!pendingTurn.acceptance.published) return yield* error;
+                      return null;
+                    }),
+                ),
               );
+            // A native turn/started can precede the lost reply. Drain the retired
+            // stream so its accepted turn or terminal event owns finalization.
+            if (started === null) return;
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -9230,6 +9314,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           threadId: string,
           codexInput: ReturnType<typeof toCodexInput>,
+          onDispatch?: () => void,
         ) {
           // Hold fast first turns until activation.
           const activation = {
@@ -9242,7 +9327,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* Effect.gen(function* () {
             const goalBeforeStart = goalsByNativeThread.get(threadId);
             yield* applyThreadName(threadId, turnInput.appThread.title);
-            yield* startNativeTurn(turnInput, yield* codexInput);
+            yield* startNativeTurn(turnInput, yield* codexInput, false, onDispatch);
             if (activation.stopped) return;
             // A blocked update can land while the first turn starts; do not force active.
             // A goal already blocked before `/goal resume` is the one the user asked to reactivate.
@@ -9965,14 +10050,75 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 restartLoads.set(nativeThreadId, { ...load, runId: retryRunId });
               }
             }),
+          verifyRestartPrompt: Effect.fn("CodexAdapter.verifyRestartPrompt")(
+            function* (thread, source, pendingAttempt) {
+              const threadId = thread.nativeThreadRef?.nativeId;
+              const turnId = source.nativeTurnRef?.nativeId;
+              if (
+                !threadId ||
+                thread.nativeThreadRef?.strength !== "strong" ||
+                thread.nativeThreadRef.driver !== CODEX_PROVIDER ||
+                source.providerThreadId !== thread.id ||
+                (pendingAttempt === undefined
+                  ? !turnId ||
+                    source.nativeTurnRef?.strength !== "strong" ||
+                    source.nativeTurnRef.driver !== CODEX_PROVIDER
+                  : (pendingAttempt.promptDelivery !== "sending" &&
+                      pendingAttempt.promptDelivery !== "confirmed") ||
+                    pendingAttempt.nativeThreadId !== threadId ||
+                    pendingAttempt.providerThreadId !== thread.id ||
+                    pendingAttempt.id !== source.runAttemptId ||
+                    !source.restartPromptDigest ||
+                    pendingAttempt.restartPromptDigest !== source.restartPromptDigest)
+              )
+                return "unknown" as const;
+              const latest = yield* ensureInitialized.pipe(
+                Effect.andThen(
+                  client.request("thread/turns/list", {
+                    threadId,
+                    cursor: null,
+                    limit: 1,
+                    sortDirection: "desc",
+                    itemsView: "full",
+                  }),
+                ),
+                withAppServerDeadline("thread/turns/list"),
+              );
+              const turn = latest.data[0];
+              if (!turn || (turnId !== undefined && turn.id !== turnId)) return "unknown" as const;
+              const finished = turn.status === "completed" || turn.status === "failed";
+              if (!finished && turn.status !== "interrupted") return "unknown" as const;
+              const clientId = `t3-start:${source.runAttemptId}`;
+              const messages = turn.items.filter((item) => item.type === "userMessage");
+              const opening = messages[0];
+              if (
+                messages.filter((item) => item.clientId == null || item.clientId === clientId)
+                  .length !== 1 ||
+                opening?.type !== "userMessage" ||
+                (opening.clientId !== clientId &&
+                  (pendingAttempt !== undefined || opening.clientId != null)) ||
+                source.restartPromptDigest !== restartPromptDigest(opening.content)
+              )
+                return "unknown" as const;
+              return finished ? ("finished" as const) : ("confirmed" as const);
+            },
+            Effect.orElseSucceed(() => "unknown" as const),
+          ),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
-          startTurn: (turnInput) => {
+          startTurn: Effect.fn("CodexAdapter.startTurn")((turnInput) => {
             const continuation =
               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
             const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
             if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
+            const persist = turnInput.beforePrompt;
+            let reachedTransport = false;
+            // Persisting the receipt can yield to retirement or an orphan turn.
+            // Only crossing the final native guard makes delivery uncertain.
+            const onDispatch = () => {
+              reachedTransport = true;
+            };
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
@@ -10005,6 +10151,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   turnInput,
                   nativeThreadId,
                   toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  onDispatch,
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10017,6 +10164,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
+                onDispatch,
               );
             }).pipe(
               // Kept until the turn starts: Codex can report the turn it started on load until then.
@@ -10032,11 +10180,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadId: turnInput.threadId,
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
+                    ...(persist && !reachedTransport ? { refusedBeforePrompt: true } : {}),
+                    // Crossing the final native guard is the only point delivery becomes
+                    // uncertain; every earlier failure is provably before the prompt.
+                    ...(!reachedTransport ? { promptNotOffered: true } : {}),
                     cause,
                   }),
               ),
             );
-          },
+          }),
           steerTurn: Effect.fn("CodexAdapter.steerTurn")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);

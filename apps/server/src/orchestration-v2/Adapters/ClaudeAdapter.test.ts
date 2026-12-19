@@ -1135,6 +1135,38 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      name: "pre-offer failure is marked not offered",
+      failOpen: true,
+      failOffer: false,
+      notOffered: true,
+    },
+    {
+      name: "offer failure stays uncertain",
+      failOpen: false,
+      failOffer: true,
+      notOffered: false,
+    },
+  ] as const)("marks delivery of a start failure: $name", ({ failOpen, failOffer, notOffered }) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          onOpen: () =>
+            failOpen ? Effect.fail(claudeRunnerError("open", "rejected open")) : Effect.void,
+          onOffer: () =>
+            failOffer ? Effect.fail(claudeRunnerError("offer", "rejected offer")) : Effect.void,
+        },
+      });
+      const error = yield* Effect.flip(h.startTurn("Hello"));
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.equal(
+        (error as ProviderAdapter.ProviderAdapterTurnStartError).promptNotOffered === true,
+        notOffered,
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "opens each turn's Claude process inside the installation gate and emits startup phases",
     () =>
