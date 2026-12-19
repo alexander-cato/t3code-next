@@ -13295,6 +13295,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     cause,
                     // The prompt is sent from a forked fiber, and its failures settle the turn
                     // instead of reaching here, so no prompt was sent when this fails.
+                    promptNotOffered: true,
                     ...(refusedWithSessionIntact(cause) ? { refusedBeforePrompt: true } : {}),
                   }),
               ),
