@@ -15122,5 +15122,7 @@
   "f0f9bf28f32fb14b": "No se completó el inicio de sesión en CCloud.",
   "695854720c3635c5": "No se pudo iniciar sesión en CCloud",
   "43c53ff07d8ffa3e": ["Sin enviar · ", ["message"]],
-  "477eeb7b1217b18e": "Restaurar borrador"
+  "477eeb7b1217b18e": "Restaurar borrador",
+  "70803bde1b4037bd": "Se enviarán los mensajes en cola sin reiniciar el turno cancelado.",
+  "dee5e88e16d38c55": "Reintentar envío"
 }
