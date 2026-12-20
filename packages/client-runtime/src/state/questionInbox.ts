@@ -1,0 +1,361 @@
+import {
+  AuthOrchestrationOperateScope,
+  type ScopedThreadRef,
+  type ModelSelection,
+  type ProviderUserInputAnswers,
+  type UserInputAttachments,
+} from "@t3tools/contracts";
+import { Atom, type AtomRegistry } from "effect/reactivity";
+import { minuteTick } from "../clock.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import {
+  buildPendingUserInputAnswers,
+  type PendingUserInputDraftAnswer,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+} from "./pendingUserInput.ts";
+import {
+  onThreadRequestsResolved,
+  pruneResolvedUserInputDrafts,
+  seedUserInputDraftAnswers,
+  type ThreadPendingUserInput,
+  type ThreadUserInputQuestion,
+  userInputDraftKey,
+} from "./threadRequests.ts";
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import type { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
+import type { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+
+export function questionKey(ref: ScopedThreadRef, request: ThreadPendingUserInput) {
+  return userInputDraftKey(ref.environmentId, ref.threadId, request.requestId);
+}
+
+export function isDirectChoice(request: Pick<ThreadPendingUserInput, "questions">) {
+  const [question] = request.questions;
+  return (
+    request.questions.length === 1 &&
+    question !== undefined &&
+    !question.multiSelect &&
+    question.options.length > 0
+  );
+}
+
+export interface InboxQuestion {
+  readonly key: string;
+  readonly source: EnvironmentThreadShell;
+  readonly ref: ScopedThreadRef;
+  readonly request: ThreadPendingUserInput;
+}
+
+export function reconcileQuestionQueue(
+  previous: { readonly keys: readonly string[]; readonly current: string | null },
+  incoming: readonly string[],
+) {
+  const available = new Set(incoming);
+  const remaining = new Set(available);
+  const keys = previous.keys.filter((key) => remaining.delete(key));
+  keys.push(...remaining);
+  const index =
+    previous.current === null ? 0 : Math.max(0, previous.keys.indexOf(previous.current));
+  const current = previous.keys.slice(index).find((key) => available.has(key)) ?? keys[0] ?? null;
+  if (
+    current === previous.current &&
+    keys.length === previous.keys.length &&
+    keys.every((key, i) => previous.keys[i] === key)
+  )
+    return previous;
+  return { keys, current };
+}
+
+export type QuestionDrafts = Record<string, Record<string, PendingUserInputDraftAnswer>>;
+interface PreparedAnswer {
+  readonly model?: { readonly modelSelection?: ModelSelection } | undefined;
+  readonly answers: ProviderUserInputAnswers;
+  readonly attachments?: UserInputAttachments | undefined;
+}
+
+interface QuestionEditing {
+  readonly model?: (
+    ref: ScopedThreadRef,
+    request: ThreadPendingUserInput,
+  ) => ModelSelection | undefined;
+  readonly reconcileModel?: (ref: ScopedThreadRef, pick: ModelSelection, sequence: number) => void;
+  readonly drafts?: Atom.Writable<QuestionDrafts>;
+  readonly recoverText?: (ref: ScopedThreadRef, text: string) => void;
+  readonly setAside?: (
+    ref: ScopedThreadRef,
+    request: ThreadPendingUserInput,
+    question: ThreadUserInputQuestion,
+    text: string | undefined,
+  ) => boolean;
+  readonly prepare?: (
+    ref: ScopedThreadRef,
+    request: ThreadPendingUserInput,
+    answers: ProviderUserInputAnswers,
+  ) => PreparedAnswer | null | Promise<PreparedAnswer | null>;
+}
+
+interface AnswerState {
+  readonly drafts: Record<string, PendingUserInputDraftAnswer>;
+  readonly status: "ready" | "sending" | "failed";
+}
+
+const empty: AnswerState["drafts"] = {};
+
+export function createQuestionInbox(
+  registry: AtomRegistry.AtomRegistry,
+  shells: Pick<ReturnType<typeof createEnvironmentThreadShellAtoms>, "quietThreadShellsAtom">,
+  details: Pick<
+    ReturnType<typeof createEnvironmentThreadDetailAtoms>,
+    "pendingRequestsAtom" | "statusAtom"
+  >,
+  commands: Pick<
+    ReturnType<typeof createThreadEnvironmentAtoms>,
+    "respondToUserInput" | "dismissUserInput"
+  >,
+  canOperate: (
+    environmentId: ScopedThreadRef["environmentId"],
+    scope: typeof AuthOrchestrationOperateScope,
+  ) => boolean,
+  editing: QuestionEditing = {},
+) {
+  const draftsAtom = editing.drafts ?? Atom.make<QuestionDrafts>({}).pipe(Atom.keepAlive);
+  const states = Atom.make<Record<string, Pick<AnswerState, "status">>>({}).pipe(Atom.keepAlive);
+  const answerAtom = Atom.family((key: string) => {
+    const draft = Atom.map(draftsAtom, (all) => all[key] ?? empty);
+    const status = Atom.map(states, (all) => all[key]?.status ?? "ready");
+    return Atom.make((get): AnswerState => ({ drafts: get(draft), status: get(status) }));
+  });
+  const dispose = onThreadRequestsResolved(
+    ({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+      if (!editing.drafts) {
+        const drafts = registry.get(draftsAtom);
+        for (const id of unansweredRequestIds) {
+          const stored = drafts[userInputDraftKey(environmentId, threadId, id)];
+          if (!stored) continue;
+          for (const { customAnswer } of Object.values(stored)) {
+            if (customAnswer?.trim())
+              editing.recoverText?.({ environmentId, threadId }, customAnswer);
+          }
+        }
+        registry.set(
+          draftsAtom,
+          pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds),
+        );
+      }
+      registry.update(states, (all) =>
+        pruneResolvedUserInputDrafts(all, environmentId, threadId, pendingRequestIds),
+      );
+    },
+  );
+
+  // Keep the subscription stable while the clock iterates its live listener set.
+  const minute = Atom.make((get) => {
+    get.addFinalizer(minuteTick.subscribe(() => get.setSelf(minuteTick.getSnapshot())));
+    return minuteTick.getSnapshot();
+  });
+
+  // Read owners directly, including delegated children. Parent roll-ups are not extra requests.
+  const candidates = Atom.make((get) => {
+    const now = `${get(minute)}:00.000Z`;
+    return get(shells.quietThreadShellsAtom).filter(
+      (source) =>
+        source.deletedAt === null &&
+        source.archivedAt === null &&
+        (source.pendingDecisionCount || source.hasPendingApprovals || source.hasPendingUserInput) &&
+        !effectiveSnoozed(source, { now }),
+    );
+  });
+  const queue = Atom.make((get) => {
+    const entries: InboxQuestion[] = [];
+    let loading = false;
+    for (const source of get(candidates)) {
+      const ref = { environmentId: source.environmentId, threadId: source.id };
+      const pending = get(details.pendingRequestsAtom(ref));
+      if (!pending) loading = true;
+      for (const request of pending?.userInputs ?? []) {
+        if (!request.questions.length || request.responseCapability === "not_resumable") continue;
+        entries.push({ key: questionKey(ref, request), source, ref, request });
+      }
+    }
+    return {
+      entries: entries.sort(
+        (a, b) =>
+          a.request.createdAt.localeCompare(b.request.createdAt) || a.key.localeCompare(b.key),
+      ),
+      loading,
+    };
+  }).pipe(Atom.setIdleTTL(0));
+
+  const count = Atom.make((get) => get(queue).entries.length);
+  const sources = Atom.make((get) => get(queue).entries.map((entry) => entry.source));
+
+  // Do not retarget the second tap of a double tap when the next card moves under it.
+  let lastTap: { key: string; at: number } | undefined;
+  function actions(
+    ref: ScopedThreadRef,
+    request: ThreadPendingUserInput,
+    state: AnswerState = registry.get(answerAtom(questionKey(ref, request))),
+    drafts: AnswerState["drafts"] = seedUserInputDraftAnswers(request.questions, state.drafts),
+  ) {
+    const key = questionKey(ref, request);
+    const answers = buildPendingUserInputAnswers(request.questions, drafts);
+    const direct = isDirectChoice(request);
+    const current = (expected = state) =>
+      (registry.get(draftsAtom)[key] ?? empty) === expected.drafts &&
+      (registry.get(states)[key]?.status ?? "ready") === expected.status &&
+      expected.status !== "sending" &&
+      live();
+    const live = () =>
+      registry.get(details.statusAtom(ref)) === "live" &&
+      canOperate(ref.environmentId, AuthOrchestrationOperateScope) &&
+      registry
+        .get(details.pendingRequestsAtom(ref))
+        ?.userInputs.some(
+          (pending) =>
+            pending.requestId === request.requestId &&
+            pending.createdAt === request.createdAt &&
+            pending.responseCapability !== "not_resumable" &&
+            (pending === request || JSON.stringify(pending) === JSON.stringify(request)),
+        );
+    const status = (next: AnswerState["status"]) => {
+      const token = { status: next };
+      registry.update(states, (all) => ({ ...all, [key]: token }));
+      return token;
+    };
+    const edit = (question: ThreadUserInputQuestion, draft: PendingUserInputDraftAnswer) => {
+      registry.update(draftsAtom, (all) => ({
+        ...all,
+        [key]: { ...all[key], [question.id]: draft },
+      }));
+      status("ready");
+    };
+    const select = (question: ThreadUserInputQuestion, selected: PendingUserInputDraftAnswer) => {
+      const text = state.drafts[question.id]?.customAnswer;
+      if (editing.setAside?.(ref, request, question, text) === false) {
+        status("failed");
+        return false;
+      }
+      if (text?.trim()) editing.recoverText?.(ref, text);
+      edit(question, selected);
+      return true;
+    };
+    const submit = async (
+      answer: ProviderUserInputAnswers | null | undefined,
+      tap: boolean,
+      prepared?: PreparedAnswer,
+      choice?: { question: ThreadUserInputQuestion; selected: PendingUserInputDraftAnswer },
+    ) => {
+      if (!current() || answer === null || (answer === undefined && !request.dismissible)) return;
+      if (tap && lastTap && lastTap.key !== key && performance.now() - lastTap.at < 350) return;
+      if (
+        choice &&
+        (editing.setAside || editing.recoverText) &&
+        !select(choice.question, choice.selected)
+      )
+        return;
+      if (tap) lastTap = { key, at: performance.now() };
+      const modelSelection =
+        answer !== undefined && request.responseCapability === "message"
+          ? prepared?.model
+            ? prepared.model.modelSelection
+            : editing.model?.(ref, request)
+          : undefined;
+      const sending = status("sending");
+      const fail = () => {
+        if (registry.get(states)[key] === sending) status("failed");
+      };
+      if (answer !== undefined && !prepared && !choice && editing.prepare) {
+        try {
+          const ready = await editing.prepare(ref, request, answer);
+          if (
+            !ready ||
+            request.questions.some(
+              ({ id }) =>
+                (drafts[id]?.attachmentCount ?? 0) !== (ready.attachments?.[id]?.length ?? 0),
+            ) ||
+            !live() ||
+            registry.get(states)[key] !== sending ||
+            (registry.get(draftsAtom)[key] ?? empty) !== state.drafts
+          )
+            return fail();
+          prepared = ready;
+        } catch {
+          return fail();
+        }
+      }
+      const attachments = prepared?.attachments;
+      const input = { threadId: ref.threadId, requestId: request.requestId };
+      const environmentId = ref.environmentId;
+      const result =
+        answer === undefined
+          ? await runAtomCommand(registry, commands.dismissUserInput, { environmentId, input })
+          : await runAtomCommand(registry, commands.respondToUserInput, {
+              environmentId,
+              input: {
+                ...input,
+                answers: prepared?.answers ?? answer,
+                ...(modelSelection ? { modelSelection } : {}),
+                ...(attachments ? { attachmentsByQuestionId: attachments } : {}),
+              },
+            });
+      if (result._tag === "Failure") fail();
+      else if (modelSelection) editing.reconcileModel?.(ref, modelSelection, result.value.sequence);
+      return result;
+    };
+    return {
+      drafts,
+      answers,
+      direct,
+      canSendCustom:
+        answers !== null &&
+        request.questions.some(
+          ({ id }) => drafts[id]?.customAnswer?.trim() || (drafts[id]?.attachmentCount ?? 0) > 0,
+        ),
+      choose(question: ThreadUserInputQuestion, value: string, tap = true) {
+        if (
+          !request.questions.includes(question) ||
+          !question.options.some((option) => (option.value ?? option.label) === value)
+        )
+          return;
+        const selected = togglePendingUserInputOptionSelection(
+          question,
+          drafts[question.id],
+          value,
+        );
+        if (direct) {
+          if (!selected.selectedOptionValues?.includes(value)) return;
+          return submit(
+            buildPendingUserInputAnswers(request.questions, { [question.id]: selected }),
+            tap,
+            undefined,
+            { question, selected },
+          );
+        }
+        if (!current()) return;
+        select(question, selected);
+      },
+      edit(question: ThreadUserInputQuestion, text: string) {
+        const latest = registry.get(answerAtom(key));
+        if (
+          !current(latest) ||
+          !request.questions.includes(question) ||
+          question.allowCustomAnswer === false
+        )
+          return;
+        const draft = setPendingUserInputCustomAnswer(question, latest.drafts[question.id], text);
+        edit(question, draft);
+      },
+      send: (tap = true) => submit(answers, tap),
+      sendPrepared: (
+        prepared: ProviderUserInputAnswers,
+        attachments?: UserInputAttachments,
+        model?: PreparedAnswer["model"],
+      ) => submit(prepared, false, { answers: prepared, attachments, model }),
+      dismiss: (tap = true) => submit(undefined, tap),
+    };
+  }
+  return { sources, count, queue, answerAtom, actions, dispose, draftsAtom };
+}

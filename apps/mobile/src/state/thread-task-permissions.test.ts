@@ -23,7 +23,10 @@ import {
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import type { QueuedRunEdit } from "./queued-run-edit";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  makeThreadRequestsResolvedAnnouncer,
+  sendApprovalFeedback,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -157,7 +160,7 @@ vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
-vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => state.serverConfig }));
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./session", () => ({
@@ -185,9 +188,13 @@ vi.mock("./use-thread-detail", () => ({
 }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
 vi.mock("./threads", async () => {
+  const Effect = await import("effect/Effect");
   const { Atom } = await import("effect/reactivity");
   return {
+    environmentThreadShells: { quietThreadShellsAtom: Atom.make([]) },
     environmentThreadDetails: {
+      threadAtom: () => Atom.make(null),
+      statusAtom: () => Atom.make("live"),
       conversationItemsAtom: () => Atom.make([]),
       backgroundRunIdAtom: () => Atom.make(null),
       queueWorkflowAtom: () => Atom.make(null),
@@ -197,7 +204,14 @@ vi.mock("./threads", async () => {
     },
     threadEnvironment: {
       respondToApproval: state.approve,
-      respondToUserInput: state.answer,
+      respondToUserInput: {
+        label: "answer",
+        run: (_registry: unknown, payload: unknown) =>
+          Effect.sync(() => {
+            state.answer(payload);
+            return { sequence: 1 };
+          }),
+      },
       uploadFeedback: state.feedback,
       editQueuedRun: state.editQueuedRun,
     },
@@ -272,11 +286,12 @@ import {
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
 import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+import { questionInbox, useQuestionDrafts } from "./questionInbox";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
 beforeEach(() => {
+  makeThreadRequestsResolvedAnnouncer(EnvironmentId.make("secondary"), ThreadId.make("thread"))([]);
   state.queuedEdit = null;
   state.grantedEnvironments = new Set(["primary"]);
   state.connectionState = "connected";
@@ -791,6 +806,114 @@ describe("mobile task permissions", () => {
       expect(threadDraftWrites).not.toEqual([]);
     },
   );
+  it("sends a prepared image as the entire inline answer only to its source", async () => {
+    state.grantedEnvironments.add("secondary");
+    const ref = {
+      environmentId: EnvironmentId.make("secondary"),
+      threadId: ThreadId.make("worker"),
+    };
+    const requestId = RuntimeRequestId.make("image-only");
+    const request = {
+      requestId,
+      createdAt: "2026-09-05T00:00:00.000Z",
+      responseCapability: "live" as const,
+      dismissible: false,
+      questions: [state.question],
+    };
+    state.pendingRequests = { approvals: [], userInputs: [request] };
+    const key = questionAttachmentDraftKey(
+      ref.environmentId,
+      ref.threadId,
+      requestId,
+      state.question.id,
+    );
+    const attachment: DraftComposerImageAttachment = {
+      type: "image",
+      id: "shade",
+      name: "shade.png",
+      mimeType: "image/png",
+      sizeBytes: 5,
+      previewUri: "file:///shade.png",
+      fileUri: "file:///shade.png",
+      uploadedAttachmentId: "uploaded-shade",
+      uploadEnvironmentId: ref.environmentId,
+    };
+    state.questionDrafts = { [key]: { text: "", attachments: [attachment] } };
+    appAtomRegistry.set(composerDraftsAtom, state.questionDrafts);
+    const action = () =>
+      questionInbox.actions(ref, request, undefined, useQuestionDrafts(ref, request, {}));
+    appAtomRegistry.set(questionAttachmentPreparationAtom, { [key]: 1 });
+    expect(action().canSendCustom).toBe(false);
+    await action().send(false);
+    expect(state.answer).not.toHaveBeenCalled();
+    appAtomRegistry.set(questionAttachmentPreparationAtom, {});
+    expect(action().canSendCustom).toBe(true);
+    await action().send(false);
+    expect(state.answer).toHaveBeenCalledExactlyOnceWith({
+      environmentId: ref.environmentId,
+      input: {
+        threadId: ref.threadId,
+        requestId,
+        answers: { language: "" },
+        attachmentsByQuestionId: {
+          language: [
+            {
+              type: "image",
+              id: "uploaded-shade",
+              name: "shade.png",
+              mimeType: "image/png",
+              sizeBytes: 5,
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("shares inline edits with the composer and recovers them only to their owner on expiry", async () => {
+    state.grantedEnvironments.add("secondary");
+    const ref = {
+      environmentId: EnvironmentId.make("secondary"),
+      threadId: ThreadId.make("thread"),
+    };
+    const requestId = RuntimeRequestId.make("shared");
+    const request = {
+      requestId,
+      createdAt: "2026-09-05T00:00:00.000Z",
+      responseCapability: "live" as const,
+      dismissible: false,
+      questions: [state.question],
+    };
+    state.pendingRequests = { approvals: [], userInputs: [request] };
+    const action = () => questionInbox.actions(ref, request);
+    const announce = makeThreadRequestsResolvedAnnouncer(ref.environmentId, ref.threadId);
+    announce([{ id: requestId, status: "pending" }]);
+    useSelectedThreadRequests().onChangeUserInputCustomAnswer(
+      requestId,
+      state.question.id,
+      "From chat",
+    );
+    expect(action().drafts.language?.customAnswer).toBe("From chat");
+    action().edit(state.question, "Keep this");
+    expect(useSelectedThreadRequests().activePendingUserInputAnswers).toEqual({
+      language: "Keep this",
+    });
+    const key = questionAttachmentDraftKey(
+      ref.environmentId,
+      ref.threadId,
+      requestId,
+      state.question.id,
+    );
+    appAtomRegistry.set(questionAttachmentPreparationAtom, { [key]: 1 });
+    await action().choose(state.question, "TypeScript", false);
+    await action().send(false);
+    expect(state.answer).not.toHaveBeenCalled();
+    expect(appendComposerDraftText).not.toHaveBeenCalled();
+    expect(action().drafts.language?.customAnswer).toBe("Keep this");
+    announce([{ id: requestId, status: "expired" }]);
+    expect(state.draft.text).toBe("Keep my draft\n\nKeep this");
+    expect(action().drafts).toEqual({});
+  });
 
   it("keeps answer drafts editable after revocation while blocking their submission", async () => {
     state.pendingRequests = {

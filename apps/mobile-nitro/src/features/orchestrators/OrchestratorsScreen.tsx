@@ -1,3 +1,4 @@
+import { QuestionAnswer } from "../thread/NextActions.tsx";
 import { pendingTasksAtom, launchingChatsAtom, sendingWorkAtom } from "../../state/threadOutbox.ts";
 import { PendingTaskRow } from "../home/PendingTaskRow.tsx";
 import { useThreadInspectorPreviewOpener } from "../thread/threadInspectorContext.ts";
@@ -415,7 +416,7 @@ function Work({ thread }: { readonly thread: ScopedThreadRef }) {
           tabs={tabs}
         />
       ) : (
-        <ScrollPage paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
+        <ScrollPage lazy paddingTop={12} paddingHorizontal={16} paddingBottom={24} gap={12}>
           {tabs}
           {section === "progress" && <ThreadAgentFamily inspector={thread} embedded />}
           {!connected ? <Note text={m(msg("Environment offline"))} /> : null}
@@ -776,23 +777,38 @@ function Requests({
         const copy = orchestratorRequestRowCopy(request, m);
         const { environmentId, projectId } = source;
         return (
-          <GroupedRow
-            key={threadKey({ environmentId: source.environmentId, threadId: source.id })}
-            title={description(copy.action, source.title)}
-            subtitle={description(project, copy.kind, copy.count, request.detail)}
-            chevron
-            onPress={() => {
-              if (status.phase === "ci-approval")
-                openThreadPullRequest(navigation, { environmentId, projectId }, status.pr.url);
-              else
-                openThread({
-                  environmentId,
-                  threadId: source.id,
-                  title: source.title,
-                  subtitle: project,
-                });
-            }}
-          />
+          <View key={threadKey({ environmentId, threadId: source.id })}>
+            <GroupedRow
+              title={description(copy.action, source.title)}
+              subtitle={description(
+                project,
+                copy.kind,
+                copy.count,
+                status.phase === "question" && !request.userOnly && request.questions.length
+                  ? undefined
+                  : request.detail,
+              )}
+              chevron
+              onPress={() => {
+                if (status.phase === "ci-approval")
+                  openThreadPullRequest(navigation, { environmentId, projectId }, status.pr.url);
+                else
+                  openThread({
+                    environmentId,
+                    threadId: source.id,
+                    title: source.title,
+                    subtitle: project,
+                  });
+              }}
+            />
+            {request.questions.map((prompt) => (
+              <QuestionAnswer
+                key={prompt.requestId}
+                threadRef={{ environmentId, threadId: source.id }}
+                request={prompt}
+              />
+            ))}
+          </View>
         );
       })}
     </>
@@ -1196,6 +1212,7 @@ function TaskPages({
   return (
     <ScrollPage
       key={JSON.stringify([filterKey, cursors.length])}
+      lazy
       paddingTop={12}
       paddingHorizontal={16}
       paddingBottom={24}

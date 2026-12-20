@@ -7,3 +7,14 @@ const inherited = unsetInheritedGitRepositoryEnv(process.env, process.platform);
 for (const name of Object.keys(inherited)) {
   delete process.env[name];
 }
+
+// A contributor's global config may sign commits with a key that is locked or prompts, which fails
+// or hangs every fixture commit. Environment config outranks the config files without editing them.
+const unsigned = ["commit.gpgsign", "tag.gpgsign"];
+const env = process.env;
+const existing = Number(env.GIT_CONFIG_COUNT ?? "0");
+env.GIT_CONFIG_COUNT = String(existing + unsigned.length);
+unsigned.forEach((key, index) => {
+  env[`GIT_CONFIG_KEY_${existing + index}`] = key;
+  env[`GIT_CONFIG_VALUE_${existing + index}`] = "false";
+});

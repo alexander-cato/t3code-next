@@ -167,6 +167,7 @@ export function ThreadOrchestratorSheet({
           </ProjectWork>
         ) : (
           <ScrollView
+            automaticallyAdjustKeyboardInsets
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
             className="flex-1"

@@ -1,6 +1,7 @@
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Menu } from "../../components/ui/Menu";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { QuestionAnswer } from "../threads/NextActions";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -472,37 +473,47 @@ export function RequestChatRows({
         const copy = orchestratorRequestRowCopy(request, m);
         const sourceIsChat = source.id === chat.id && source.environmentId === chat.environmentId;
         return (
-          <ActionRow
-            key={threadKey(ref)}
-            icon={
-              status.phase === "question" && !request.userOnly
-                ? "questionmark.bubble"
-                : "exclamationmark.circle"
-            }
-            label={source.title}
-            ownerTitle={ownerTitle}
-            description={chatDescription(
-              sourceIsChat ? taskStage : null,
-              copy.kind,
-              copy.count,
-              projectTitle,
-            )}
-            request={{ action: copy.action, detail }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              if (status.phase === "ci-approval") {
-                void openPullRequest(status.pr.url, {
-                  environmentId: source.environmentId,
-                  projectId: source.projectId,
-                });
-              } else {
-                if (timelineItemId !== null)
-                  requestThreadMessageJump(threadKey(ref), timelineItemId);
-                returnToThread(ref);
+          <View key={threadKey(ref)}>
+            <ActionRow
+              icon={
+                status.phase === "question" && !request.userOnly
+                  ? "questionmark.bubble"
+                  : "exclamationmark.circle"
               }
-            }}
-            action={index === 0 && action !== null ? { ...action, chatTitle: chat.title } : null}
-          />
+              label={source.title}
+              ownerTitle={ownerTitle}
+              description={chatDescription(
+                sourceIsChat ? taskStage : null,
+                copy.kind,
+                copy.count,
+                projectTitle,
+              )}
+              request={{
+                action: copy.action,
+                detail:
+                  status.phase === "question" && !request.userOnly && request.questions.length
+                    ? undefined
+                    : detail,
+              }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                if (status.phase === "ci-approval") {
+                  void openPullRequest(status.pr.url, {
+                    environmentId: source.environmentId,
+                    projectId: source.projectId,
+                  });
+                } else {
+                  if (timelineItemId !== null)
+                    requestThreadMessageJump(threadKey(ref), timelineItemId);
+                  returnToThread(ref);
+                }
+              }}
+              action={index === 0 && action !== null ? { ...action, chatTitle: chat.title } : null}
+            />
+            {request.questions.map((prompt) => (
+              <QuestionAnswer key={prompt.requestId} threadRef={ref} request={prompt} />
+            ))}
+          </View>
         );
       })}
     </View>

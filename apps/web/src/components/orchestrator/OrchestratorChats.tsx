@@ -50,6 +50,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrchestratorOwnershipMark, useOrchestratorOwnership } from "./OrchestratorOwnershipMark";
+import { QuestionAnswer } from "./NextActions";
 import { ChatTaskStage } from "./TaskStage";
 import {
   type ChatPullRequestPill,
@@ -735,14 +736,18 @@ export function OrchestratorRequestDetails({
               <span className="font-medium text-warning-foreground">{kind}</span>
               {count && <span className="text-muted-foreground">{count}</span>}
             </div>
-            {detail && (
-              <p dir="auto" className="wrap-anywhere text-muted-foreground text-xs">
-                {detail}
-              </p>
-            )}
+            {request.questions.map((prompt) => (
+              <QuestionAnswer key={prompt.requestId} threadRef={ref} request={prompt} />
+            ))}
+            {detail &&
+              (status.phase !== "question" || request.userOnly || !request.questions.length) && (
+                <p dir="auto" className="wrap-anywhere text-muted-foreground text-xs">
+                  {detail}
+                </p>
+              )}
             <Button
               size="sm-multiline"
-              variant={primary && index === 0 ? "default" : "outline"}
+              variant={primary && index === 0 && !request.questions.length ? "default" : "outline"}
               className="max-w-full justify-self-start"
               aria-label={gt`${{ action }} in ${{ chat: source.title }}`}
               {...(pullRequest !== null

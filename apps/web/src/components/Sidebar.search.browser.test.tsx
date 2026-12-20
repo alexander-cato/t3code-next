@@ -160,8 +160,12 @@ it("widens the header icon buttons' touch targets without covering each other", 
   };
   await touch(true);
   await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
-  const { app } = await openSearchApp();
+  const { app, search } = await openSearchApp();
   await using _app = app;
+  await userEvent.fill(search, "search-");
+  const input = search.element();
+  const field = input.getBoundingClientRect();
+  expect(document.elementFromPoint(field.right - 2, field.top + field.height / 2)).toBe(input);
   const projectsLocator = page.getByRole("combobox", { name: "Projects" });
   await expect.element(projectsLocator).toBeVisible();
   const projects = projectsLocator.element();
