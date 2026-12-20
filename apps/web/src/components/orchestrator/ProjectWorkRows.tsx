@@ -65,7 +65,7 @@ const FILL = { 1: 0.25, 2: 0.5, 3: 0.75 } as const;
 const INNER = 2.5;
 
 /** A quarter per stage up to testing, a full disc in review, and a tick once done. */
-export function StageMark({
+function StageMark({
   mark,
   tone,
   label,
