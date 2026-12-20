@@ -1,5 +1,6 @@
 import {
   McpMigrationError,
+  isSuggestedMcpServerName,
   mcpGatewayMigrationOrigin,
   suggestMcpServerName,
   type AgentMcpServer,
@@ -244,16 +245,38 @@ const make = Effect.gen(function* () {
     if (transport.headers.some(({ name }) => forbiddenHeaders.has(name.toLowerCase()))) {
       return yield* fail("This server uses a connection header the gateway cannot forward.");
     }
+    // A previous Add to CCode or a different provider's migration has no matching source key.
+    const matches =
+      native === undefined || prior !== undefined
+        ? []
+        : Object.entries(configs).filter(
+            ([name, entry]) =>
+              isSuggestedMcpServerName(native.name, name) &&
+              entry.transport?.type === "http" &&
+              entry.transport.url === transport.url &&
+              matchesMigratedHeaders(transport.headers, entry.transport.headers),
+          );
+    if (
+      matches.length > 1 ||
+      (matches.length === 1 && transport.headers.some((h) => h.sensitive))
+    ) {
+      return yield* fail(
+        "A matching server already exists in CCode. Choose Use gateway on the saved CCode copy you want to use.",
+      );
+    }
+    const [match] = matches;
+    const existing = configured ?? match?.[1];
+    const destination = match?.[1].transport ?? transport;
+    if (destination.type !== "http") return yield* fail("The saved server is no longer HTTP.");
+    const importing = existing === undefined;
     const name =
       input.source.kind === "configured"
         ? input.source.name
-        : (prior?.[0] ?? suggestMcpServerName(input.source.name, taken));
-    const enabled = configured?.enabled ?? source.nativeSource?.disabled !== true;
-    const applied =
-      prior !== undefined ||
-      (configured?.transport?.type === "http" && configured.transport.gateway !== undefined);
-    const headers = transport.headers.map(({ name, value, sensitive }) => {
-      if (native === undefined) return { name, action: "keep" as const };
+        : (prior?.[0] ?? match?.[0] ?? suggestMcpServerName(input.source.name, taken));
+    const enabled = existing?.enabled ?? source.nativeSource?.disabled !== true;
+    const applied = prior !== undefined || destination.gateway !== undefined;
+    const headers = destination.headers.map(({ name, value, sensitive }) => {
+      if (!importing) return { name, action: "keep" as const };
       if (sensitive) return { name, action: "enter" as const };
       return { name, action: "reference" as const, reference: value };
     });
@@ -262,13 +285,14 @@ const make = Effect.gen(function* () {
       input.source.kind,
       input.source.name,
       source.sourceKey ?? null,
+      importing,
       name,
-      transport,
+      destination,
       current.mcpGatewayEnabled,
       enabled,
       headers,
       native?.dropped ?? null,
-      transport.oauth !== undefined,
+      destination.oauth !== undefined,
     ]).pipe(
       Effect.flatMap((bytes) => mac.sign(signingKey, bytes)),
       Effect.map(Hex.encode),
@@ -277,26 +301,24 @@ const make = Effect.gen(function* () {
       }),
     );
     return {
-      transport,
+      transport: destination,
       preview: {
         revision,
         name,
-        ...(native !== undefined && !applied && name !== base && taken.has(base)
-          ? { conflict: base }
-          : {}),
+        ...(importing && !applied && name !== base && taken.has(base) ? { conflict: base } : {}),
         ...(source.project === undefined ? {} : { project: source.project.title }),
         origin,
         enabled,
         gatewayEnabled: current.mcpGatewayEnabled,
         applied,
-        ...(source.nativeSource === undefined
+        ...(!importing || source.nativeSource === undefined
           ? {}
           : {
               native: { source: source.nativeSource, cutover: "unavailable" as const },
             }),
         headers,
-        omitted: native?.dropped ?? [],
-        usesCustomOAuth: transport.oauth !== undefined,
+        omitted: importing ? (native?.dropped ?? []) : [],
+        usesCustomOAuth: destination.oauth !== undefined,
       } satisfies McpMigrationPreview,
     };
   });
@@ -339,9 +361,7 @@ const make = Effect.gen(function* () {
               ? stored.mcpServers
               : (stored.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
           const transportToSave =
-            input.source.kind === "native"
-              ? transport
-              : own(storedConfigs, preview.name)?.transport;
+            preview.native !== undefined ? transport : own(storedConfigs, preview.name)?.transport;
           if (transportToSave?.type !== "http") {
             return yield* fail("An administrator manages the destination MCP settings.");
           }
@@ -350,14 +370,14 @@ const make = Effect.gen(function* () {
               ? { name: header.name, value: supplied[header.name]!, sensitive: true }
               : header,
           );
-          if (source.sourceKey !== undefined) {
+          if (preview.native !== undefined) {
             yield* Effect.try({
               try: () => new Headers(headers.map(({ name, value }) => [name, value])),
               catch: () => fail("A header name or value is invalid."),
             });
           }
           const gateway: McpHttpTransport["gateway"] =
-            source.sourceKey === undefined
+            preview.native === undefined || source.sourceKey === undefined
               ? {}
               : { native: { source: source.sourceKey, grant: yield* random.uuidV4() } };
           result = { name: preview.name, applied: true };
