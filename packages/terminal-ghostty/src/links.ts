@@ -352,7 +352,14 @@ const ROLLUP_POSITION_AFTER_PATH_PATTERN = /^ \((\d+):\d+\)(?=: |\s*$)/u;
 const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 // Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
 // filesystem can tell that from a name such as `draft—final.md`.
-const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
+const FILE_END_BEFORE_DASH_PATTERN = /(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?)(?=[\u2013\u2014])/u;
+// Only a dash after the last separator counts, so the search starts there: testing the rest of the
+// text for separators at every dash is quadratic.
+function fileBeforeDash(text: string): string | undefined {
+  const from = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"), 0) + 1;
+  const match = FILE_END_BEFORE_DASH_PATTERN.exec(text.slice(from));
+  return match ? text.slice(0, from + match.index + match[0].length) : undefined;
+}
 // A trailing colon goes too: compilers end `file:line:col:` with one, and logs `GET <url>: 404`.
 const TRAILING_PUNCTUATION_PATTERN = /(?<![.,;:!?…])[.,;:!?…]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
@@ -647,9 +654,7 @@ function collectMatches(
         : undefined;
     // What follows `main.c:10` in `main.c:10:5` is its column; after `:line:col`, digits are text.
     const fallback =
-      (kind === "path" && quotedPath === undefined
-        ? FILE_BEFORE_DASH_PATTERN.exec(trimmed)?.[1]
-        : undefined) ??
+      (kind === "path" && quotedPath === undefined ? fileBeforeDash(trimmed) : undefined) ??
       (cut !== undefined &&
       (!POSITIONS_ONLY_PATTERN.test(trimmed.slice(cut.length)) ||
         LINE_AND_COLUMN_END_PATTERN.test(cut))
