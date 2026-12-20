@@ -2664,6 +2664,9 @@
   "b069ded57ef01684": "Relire les textes d'accueil",
   "01f591cca48d38b4": "Passer l'éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "d6064ab3de2ceb9b": "Oublier cette tentative d’envoi ?",
+  "95f6e6eb39eb739a": "La remise n’est pas confirmée. Le message d’origine peut encore arriver.",
+  "5862b59a59f2ffb3": "Votre brouillon restera ici. Si vous oubliez cette tentative, un nouvel envoi ouvrira une autre discussion parallèle.",
   "df4fdf30955a7955": "Compactage avant l’expiration du cache…",
   "01072a167f10eb08": "Compactage…",
   "cd7b04b6cf312a8e": "Compacté automatiquement avant l’expiration du cache",
@@ -3617,27 +3620,6 @@
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
-  "a17a90a9256d1f21": "Autorisation unique",
-  "339df04c0dd33e6a": "Cela autorise un seul appel avec exactement ces valeurs. L’accès de la discussion reste le même.",
-  "6fa16111fda3eead": "Cette connexion n’a pas les autorisations nécessaires à cette modification, elle peut donc seulement refuser.",
-  "33a1efb43e00abf1": "Autoriser l’agent à ajouter un projet, une fois ?",
-  "f56d056df667d273": "Autoriser l’agent à modifier les paramètres d’un projet, une fois ?",
-  "e0093d28f0edb6f5": "Autoriser l’agent à supprimer un projet, une fois ?",
-  "7eff05989538428f": "Autoriser l’agent à cloner un dépôt, une fois ?",
-  "87ab54cfbd21a95d": "Autoriser l’agent à modifier les préférences de cet environnement, une fois ?",
-  "abaf34b2a1ead270": "Autoriser l’agent à changer le thème de l’application, une fois ?",
-  "1d4a5c8a839c5818": "Autoriser l’agent à exécuter une tâche planifiée maintenant, une fois ?",
-  "d6c52ff73b5616fd": "Autoriser l’agent à envoyer un message à une discussion disposant d’un accès plus large, une fois ?",
-  "e395c32ac5a762b7": "Autoriser l’agent à arrêter le travail dans une discussion disposant d’un accès plus large, une fois ?",
-  "bf4cffa6e70ec4ac": "Autoriser l’agent à modifier une discussion disposant d’un accès plus large, une fois ?",
-  "46b161034cca1729": "Autoriser l’agent à associer des pull requests à une discussion disposant d’un accès plus large, une fois ?",
-  "a8210d1517d2d4f6": "Autoriser l’agent à retirer des pull requests associées à une discussion disposant d’un accès plus large, une fois ?",
-  "bbefe337624e3abb": "Autoriser l’agent à arrêter le suivi d’une pull request dans une discussion disposant d’un accès plus large, une fois ?",
-  "9e8223109bf9f2b0": "Autoriser l’agent à associer un ticket à une discussion disposant d’un accès plus large, une fois ?",
-  "6fc00cff0b4354af": "Autoriser l’agent à retirer un ticket associé à une discussion disposant d’un accès plus large, une fois ?",
-  "8b71106c07edcdea": "Discussion",
-  "0afaacb0c08733da": "Mode d’accès",
-  "f377a52eb8e1b360": "Message",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
   "1c7d050a23500052": [
@@ -3786,29 +3768,6 @@
     ]
   ],
   "7ac271fd763812bc": "Message en file d’attente",
-  "014f7c1d5e2cbe47": "Pièce jointe",
-  "c95e7665e410a702": "Projet",
-  "1e7429f7b4ba8b15": "Dossier",
-  "f7737852a860a543": "Titre",
-  "1bb39cec324fc2c1": "Commande du script",
-  "67ccbaf51924678d": "Commande actuelle",
-  "b647f53a6b1b9128": "Icône",
-  "19292547deb97c08": "Exécuter automatiquement à la création d’un worktree",
-  "5394b736c959d6e5": "Exécuter dans le worktree du fil quand le fil est clos",
-  "c6db75dcbabdac56": "Arrêter cette action quand le fil est clos",
-  "ca9b71962a574e12": "URL d’aperçu",
-  "be050596e874ffe0": "Ouvrir l’aperçu automatiquement quand cette action s’exécute",
-  "5d9700d96abbdf84": "Script supprimé",
-  "ad8989ac0d35423a": "Scripts inchangés",
-  "b1c3ee1efc6143bb": "Nouvel ordre des scripts",
-  "ee29350f4a94b158": "Dossiers supplémentaires",
-  "e9500a8df9584e76": "Dossier actuel",
-  "e78f6662a386b2a1": "Dossiers supplémentaires actuels",
-  "c1a03b6545bfc78f": "Outil CCode",
-  "7fb67bd2033ffe8f": "Tâche planifiée",
-  "e5f55561537afc9c": "Prompt",
-  "836dd3ca2841684c": "Script de vérification",
-  "e91223a9622abd0b": "Modèle",
   "45fefda8ed839d5d": "Impossible de synchroniser le fil.",
   "da591440b6b0d949": "Impossible de charger l’activité antérieure.",
   "716d2957c562c136": "L’historique de travail a changé. Réessayez de le charger.",
@@ -8217,11 +8176,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "demande de modification",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -8230,11 +8185,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "demandes de modification",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
+            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
           ]
         ]
       }
@@ -9193,6 +9144,11 @@
   "984c25ffcae69300": "Ajouter le backend",
   "08570ee0982df89d": "Appairage...",
   "3bbae7c96b6cbfc3": "Ouvrir l’app",
+  "b2df1f5aabfaddb7": "Ajouter au message",
+  "27418c5d14b935cf": "Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.",
+  "706af922fb7e59d9": "Ce message contient déjà une clé portant ce nom.",
+  "cabc718fa1a5c436": "Valeur",
+  "34aabf4a37fed1e5": "Ajouter un secret",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9415,11 +9371,13 @@
   ],
   "a13e3bbafd7c8946": "Joindre des fichiers",
   "0ebf9046d78c81e0": "Joindre des fichiers ou un dossier",
+  "6b9a9acebe42c1e4": "Joindre",
+  "e5c66582b2bd9e12": "Joindre des fichiers ou un secret",
   "3e04fb123bbf31b4": "La pièce jointe du brouillon n’a pas pu être enregistrée localement et risque d’être perdue en changeant de page.",
   "81709882b9996586": "Joindre des fichiers",
-  "4b560e8031503fc3": "Joindre des fichiers ou un dossier",
   "5f1018e6ac1d0b37": "Fichiers…",
   "5170ee5a3814cc69": "Dossier…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Détails de l’avis",
   "40a8b4e2270637a2": ["Afficher le titre complet : ", ["title"]],
   "2deeb2e7526036bb": "Afficher les détails du titre",
@@ -9484,7 +9442,6 @@
   "1ed68d1bf9db2d7a": "Aucun niveau d’effort",
   "c4a614427d045f96": "Annuler",
   "b4707ca271ed6492": "Refuser",
-  "47e42d183b693f86": "Autoriser une fois",
   "bf587ec07350b1ba": "Toujours autoriser pour cette session",
   "a33947f17a81a235": "Approuver",
   "a8175464e9a87042": "Plus d’options d’approbation",
@@ -10753,7 +10710,6 @@
   "bec2ae5558e973aa": "depuis une autre machine",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "L’instantané est trop volumineux pour être copié.",
-  "bc05b8fa4eaa2e7a": "Modifiez le texte dans un nouveau message. Le fournisseur a déjà reçu le message initial.",
   "dfcaa7a8efd41b6e": "Vous",
   "62ded9fcbceb5b7b": [["name"], " (invité)"],
   "2f61fd8d7d7dc60d": "En attente de lecture par l’agent. Il lit les réorientations entre deux étapes, une fois la commande en cours terminée.",
@@ -10770,8 +10726,6 @@
       "v": "v"
     }
   ],
-  "c043b8ed7a28592a": "Préparer une correction",
-  "804ff86210c69a63": "Ce message sera remplacé et les messages suivants seront supprimés de la conversation. Vos fichiers resteront inchangés.",
   "31c5a7eb89641aba": "Modifier à partir d’ici",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "b11d48e47593e6a3": ["Entrée de l’outil\n", ["input"]],
@@ -11164,9 +11118,6 @@
   "575aecafdb7dbe30": "Auto",
   "9fcf43f2644e7fe9": "Les fournisseurs compatibles approuvent les actions courantes ; les autres demandent toujours.",
   "782f53e41d8cb118": "Accès complet",
-  "1576ca9943828f5c": "Oui",
-  "8d237c21512045de": "Non",
-  "8f5ac59ba1494839": "Valeur actuelle",
   "6420d1b544e25bc0": "Autoriser les commandes et les modifications sans demander.",
   "f3e628efe079a3fc": [["organization"], " limite les fils au mode ", ["mode"], "."],
   "d7cb45af5c78b157": "Checkout local ou worktree",
@@ -11290,6 +11241,7 @@
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
+  "d081e3732b61a373": "Ajouter une clé ou un mot de passe, gardé hors du chat",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "18617c48ad63b6fb": "Créer un fork depuis la dernière réponse",
@@ -11789,7 +11741,6 @@
   "074ed33cf9045725": "Appareils Android",
   "e24d919461c4febd": "Simulateurs iOS",
   "64d6b4cc5c1ce06f": "Émulateurs Android",
-  "5b91d58c0854795a": ["Temporaire · ", ["id"]],
   "7a4354c674940f5d": "Physique",
   "a61dc7b731090016": "En cours",
   "dea79f0b74adaf77": "Arrêté",
@@ -13256,17 +13207,7 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " veut fusionner dans ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -14924,14 +14865,7 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": [
-    "associée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -14964,24 +14898,10 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " associée"],
-        "other": [["count"], " associées"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
   ],
   "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ouverte"],
-        "other": [["count"], " ouvertes"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
   ],
   "15a560968264b0ed": "Ouvrir",
   "a4e0e1e0bad3dcd8": "Aucune pull request associée",
@@ -15673,16 +15593,7 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "seconde",
-        "other": "secondes"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -18608,6 +18519,7 @@
   "8093a166374c3111": "Animations des panneaux",
   "4289aa2fe13992f5": "Langue",
   "3ac964c639e5b2de": "Format de l’heure",
+  "652e3e4292197762": "Seulement quand un fil a besoin de vous",
   "6a994710fa6038b8": "Notifications dans l’app",
   "34e6a30e96e3a25c": "Regroupement des projets",
   "c1ad7ceaf68ebad5": "Ordre des projets",
@@ -18784,6 +18696,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Dernière",
+  "80a5a5cada75eaa6": "Approbations, questions et échecs. Les tours terminés restent silencieux.",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
@@ -20720,6 +20633,7 @@
   "6481013eafb34fdb": "pull request inactivité clôture automatique fusion fermeture barre latérale",
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
+  "0aa70bdc67e51816": "notification son silencieux fin terminé approbation saisie échec",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
   "5ac8ffe5a0115823": "langue traduction locale english anglais deutsch allemand español espagnol français french português portugais brasil brésilien chinois 中文 japonais 日本語 coréen 한국어 russe русский suédois swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "horodatage horloge locale système navigateur os 12 heures 24 heures",
@@ -22985,21 +22899,8 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " via ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
@@ -23023,21 +22924,11 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Par défaut (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",
@@ -23055,6 +22946,59 @@
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
   "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "8d152cc8a5489b5d": "Valeur",
+  "a17a90a9256d1f21": "Autorisation unique",
+  "339df04c0dd33e6a": "Cela autorise un seul appel avec exactement ces valeurs. L’accès de la discussion reste le même.",
+  "6fa16111fda3eead": "Cette connexion n’a pas les autorisations nécessaires à cette modification, elle peut donc seulement refuser.",
+  "33a1efb43e00abf1": "Autoriser l’agent à ajouter un projet, une fois ?",
+  "f56d056df667d273": "Autoriser l’agent à modifier les paramètres d’un projet, une fois ?",
+  "e0093d28f0edb6f5": "Autoriser l’agent à supprimer un projet, une fois ?",
+  "7eff05989538428f": "Autoriser l’agent à cloner un dépôt, une fois ?",
+  "87ab54cfbd21a95d": "Autoriser l’agent à modifier les préférences de cet environnement, une fois ?",
+  "abaf34b2a1ead270": "Autoriser l’agent à changer le thème de l’application, une fois ?",
+  "1d4a5c8a839c5818": "Autoriser l’agent à exécuter une tâche planifiée maintenant, une fois ?",
+  "d6c52ff73b5616fd": "Autoriser l’agent à envoyer un message à une discussion disposant d’un accès plus large, une fois ?",
+  "e395c32ac5a762b7": "Autoriser l’agent à arrêter le travail dans une discussion disposant d’un accès plus large, une fois ?",
+  "bf4cffa6e70ec4ac": "Autoriser l’agent à modifier une discussion disposant d’un accès plus large, une fois ?",
+  "46b161034cca1729": "Autoriser l’agent à associer des pull requests à une discussion disposant d’un accès plus large, une fois ?",
+  "a8210d1517d2d4f6": "Autoriser l’agent à retirer des pull requests associées à une discussion disposant d’un accès plus large, une fois ?",
+  "bbefe337624e3abb": "Autoriser l’agent à arrêter le suivi d’une pull request dans une discussion disposant d’un accès plus large, une fois ?",
+  "9e8223109bf9f2b0": "Autoriser l’agent à associer un ticket à une discussion disposant d’un accès plus large, une fois ?",
+  "6fc00cff0b4354af": "Autoriser l’agent à retirer un ticket associé à une discussion disposant d’un accès plus large, une fois ?",
+  "8b71106c07edcdea": "Discussion",
+  "0afaacb0c08733da": "Mode d’accès",
+  "f377a52eb8e1b360": "Message",
+  "014f7c1d5e2cbe47": "Pièce jointe",
+  "c95e7665e410a702": "Projet",
+  "1e7429f7b4ba8b15": "Dossier",
+  "f7737852a860a543": "Titre",
+  "1bb39cec324fc2c1": "Commande du script",
+  "67ccbaf51924678d": "Commande actuelle",
+  "b647f53a6b1b9128": "Icône",
+  "19292547deb97c08": "Exécuter automatiquement à la création d’un worktree",
+  "5394b736c959d6e5": "Exécuter dans le worktree du fil quand le fil est clos",
+  "c6db75dcbabdac56": "Arrêter cette action quand le fil est clos",
+  "ca9b71962a574e12": "URL d’aperçu",
+  "be050596e874ffe0": "Ouvrir l’aperçu automatiquement quand cette action s’exécute",
+  "5d9700d96abbdf84": "Script supprimé",
+  "ad8989ac0d35423a": "Scripts inchangés",
+  "b1c3ee1efc6143bb": "Nouvel ordre des scripts",
+  "ee29350f4a94b158": "Dossiers supplémentaires",
+  "e9500a8df9584e76": "Dossier actuel",
+  "e78f6662a386b2a1": "Dossiers supplémentaires actuels",
+  "c1a03b6545bfc78f": "Outil CCode",
+  "7fb67bd2033ffe8f": "Tâche planifiée",
+  "e5f55561537afc9c": "Prompt",
+  "836dd3ca2841684c": "Script de vérification",
+  "e91223a9622abd0b": "Modèle",
+  "47e42d183b693f86": "Autoriser une fois",
+  "bc05b8fa4eaa2e7a": "Modifiez le texte dans un nouveau message. Le fournisseur a déjà reçu le message initial.",
+  "c043b8ed7a28592a": "Préparer une correction",
+  "804ff86210c69a63": "Ce message sera remplacé et les messages suivants seront supprimés de la conversation. Vos fichiers resteront inchangés.",
+  "1576ca9943828f5c": "Oui",
+  "8d237c21512045de": "Non",
+  "8f5ac59ba1494839": "Valeur actuelle",
+  "5b91d58c0854795a": ["Temporaire · ", ["id"]],
   "daeb9e344c62786a": "Le serveur CCode de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
   "82f0239eea08ef07": [
     [

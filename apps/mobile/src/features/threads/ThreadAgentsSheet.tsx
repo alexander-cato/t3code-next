@@ -3,6 +3,7 @@ import { ProjectWork, type WorkPosition } from "../orchestrators/ProjectTasksShe
 import { AuthOrchestrationReadScope, isGlobalOrchestratorThreadId } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -796,6 +797,7 @@ export function useSubagentElapsed(
     tickSeconds && running && timing.startedAt ? DateTime.toEpochMillis(timing.startedAt) : null,
   );
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(
     {
       status: timing.status,
@@ -805,5 +807,7 @@ export function useSubagentElapsed(
     nowMs,
   );
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
-  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
+  return running
+    ? formatLiveDuration(elapsedMs, messages, locale)
+    : formatDuration(elapsedMs, messages);
 }

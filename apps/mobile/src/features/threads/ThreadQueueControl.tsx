@@ -57,7 +57,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
+  isQueuedRunEditSaving,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
 } from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -166,7 +168,8 @@ function openQueuedEdit(target: QueueTarget, runId: RunId) {
     !entry.message ||
     entry.context?.guest !== undefined ||
     entry.message.context?.guest !== undefined ||
-    getQueuedRunEdit(threadKey) !== null
+    getQueuedRunEdit(threadKey) !== null ||
+    isQueuedRunEditSaving(threadKey)
   )
     return false;
   beginQueuedRunEdit(
@@ -233,6 +236,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
+  const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editBlockedReason = queuedRunEditBlockedReason(
     {
@@ -271,6 +275,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const entry = current?.queuedRuns.find(({ run }) => run.id === runId);
     if (!current || !entry) return;
     if (action === "edit") {
+      if (isSavingEdit) return;
       if (openQueuedEdit(target, runId)) navigation.goBack();
       return;
     }
@@ -396,6 +401,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           attachmentCount: attachments.length,
           editBlocked: !message || editing !== null || editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
+          isSavingEdit,
           isGuestMessage: context?.guest !== undefined || message?.context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });

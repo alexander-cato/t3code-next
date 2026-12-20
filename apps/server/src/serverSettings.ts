@@ -414,6 +414,8 @@ export class ServerSettingsService extends Context.Service<
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       hooks?: SettingsWriteHooks,
+      /** Skips the write, returning the current settings, unless it holds for them. */
+      guard?: (current: ServerSettings) => boolean,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
@@ -503,10 +505,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
     hooks?: SettingsWriteHooks,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* Ref.get(currentSettingsRef);
+        if (guard && !guard(current)) return resolveTextGenerationProvider(current);
         const next = yield* update(current).pipe(Effect.flatMap(normalizeServerSettings));
         if (hooks !== undefined) yield* hooks.beforeSave(current, next, "test settings");
         return yield* Effect.gen(function* () {
@@ -526,11 +530,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch, hooks) =>
+    updateSettings: (patch, hooks, guard) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
         undefined,
         hooks,
+        guard,
       ),
     updateProviderInstance: (mutation, patch = {}, hooks) =>
       updateTestSettings(
@@ -1633,6 +1638,7 @@ const make = Effect.gen(function* () {
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     afterSave?: (saved: ServerSettings) => Effect.Effect<void, EAfter>,
     hooks?: SettingsWriteHooks,
+    guard?: (current: ServerSettings) => boolean,
   ): Effect.Effect<ServerSettings, ServerSettingsError | E | EAfter> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1643,6 +1649,11 @@ const make = Effect.gen(function* () {
             operation: "read-file",
             cause: parseFailure.value,
           });
+        }
+        if (guard) {
+          // Stored settings contain redaction markers in place of the credentials being compared.
+          const snapshot = yield* getMaterializedSettings;
+          if (!guard(snapshot)) return snapshot;
         }
         const replacement = yield* update(current);
         if (replacement === current) return yield* getMaterializedSettings;
@@ -1890,7 +1901,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch, hooks) =>
+    updateSettings: (patch, hooks, guard) =>
       updateAndPersistSettings(
         patch,
         (current) =>
@@ -1899,6 +1910,7 @@ const make = Effect.gen(function* () {
           ),
         undefined,
         hooks,
+        guard,
       ),
     updateProviderInstance: (mutation, patch = {}, hooks) =>
       updateAndPersistSettings(

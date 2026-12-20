@@ -308,21 +308,19 @@ export function useQueuedRunEdit(input: {
     } else discardQueuedEditDraft(target);
   };
 
+  const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
+
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
   const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
     if (
       activeThreadId === null ||
+      isSaveInFlight() ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )
       return;
     const message = serverProjection?.messages.find((entry) => entry.id === request.messageId);
     if (!message || message.context?.guest !== undefined) return;
-    const currentEdit = queuedRunEdits.get(editKey);
-    if (currentEdit !== null) {
-      const saveInFlight = appAtomRegistry.get(queuedRunEdits.savingAtom)[editKey] === true;
-      if (resume || currentEdit.runId === request.runId || !saveInFlight) return;
-      clearEditDraft(currentEdit.runId);
-    }
+    if (queuedRunEdits.get(editKey) !== null) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
@@ -489,7 +487,7 @@ export function useQueuedRunEdit(input: {
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
   const cancelEdit = useStableCallback(() => {
-    if (editing === null || queuedRunEdits.get(editKey) !== editing) return;
+    if (editing === null || isSaveInFlight() || queuedRunEdits.get(editKey) !== editing) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
     focusComposerSoon();
@@ -667,8 +665,11 @@ export function useQueuedRunEdit(input: {
     });
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
+    const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
+    const replacedByAnotherEdit = activeEdit !== undefined && activeEdit !== editing;
     // Once the edit has closed, there are no newer changes left to save again.
-    if (current || !changedAfterSave) {
+    // Nor should a settled save overwrite a different edit's error state.
+    if (!replacedByAnotherEdit && (current || !changedAfterSave)) {
       setThreadError(
         editing.threadId,
         changedAfterSave

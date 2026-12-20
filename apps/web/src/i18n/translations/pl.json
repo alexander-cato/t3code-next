@@ -3303,6 +3303,9 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
+  "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
+  "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",
   "df4fdf30955a7955": "Kompaktowanie przed wygaśnięciem cache…",
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
@@ -4272,27 +4275,6 @@
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
-  "a17a90a9256d1f21": "Jednorazowe zezwolenie",
-  "339df04c0dd33e6a": "Zezwala to na jedno wywołanie z dokładnie tymi wartościami. Dostęp czatu pozostaje bez zmian.",
-  "6fa16111fda3eead": "To połączenie nie ma uprawnień wymaganych do tej zmiany, więc może ją tylko odrzucić.",
-  "33a1efb43e00abf1": "Zezwolić agentowi jednorazowo na dodanie projektu?",
-  "f56d056df667d273": "Zezwolić agentowi jednorazowo na zmianę ustawień projektu?",
-  "e0093d28f0edb6f5": "Zezwolić agentowi jednorazowo na usunięcie projektu?",
-  "7eff05989538428f": "Zezwolić agentowi jednorazowo na sklonowanie repozytorium?",
-  "87ab54cfbd21a95d": "Zezwolić agentowi jednorazowo na zmianę preferencji tego środowiska?",
-  "abaf34b2a1ead270": "Zezwolić agentowi jednorazowo na zmianę motywu aplikacji?",
-  "1d4a5c8a839c5818": "Zezwolić agentowi jednorazowo na uruchomienie teraz zaplanowanego zadania?",
-  "d6c52ff73b5616fd": "Zezwolić agentowi jednorazowo na wysłanie wiadomości do czatu z szerszym dostępem?",
-  "e395c32ac5a762b7": "Zezwolić agentowi jednorazowo na zatrzymanie pracy w czacie z szerszym dostępem?",
-  "bf4cffa6e70ec4ac": "Zezwolić agentowi jednorazowo na zmianę czatu z szerszym dostępem?",
-  "46b161034cca1729": "Zezwolić agentowi jednorazowo na powiązanie pull requestów z czatem z szerszym dostępem?",
-  "a8210d1517d2d4f6": "Zezwolić agentowi jednorazowo na usunięcie powiązań pull requestów z czatu z szerszym dostępem?",
-  "bbefe337624e3abb": "Zezwolić agentowi jednorazowo na zatrzymanie obserwowania pull requestu w czacie z szerszym dostępem?",
-  "9e8223109bf9f2b0": "Zezwolić agentowi jednorazowo na powiązanie zgłoszenia z czatem z szerszym dostępem?",
-  "6fc00cff0b4354af": "Zezwolić agentowi jednorazowo na usunięcie powiązania zgłoszenia z czatu z szerszym dostępem?",
-  "8b71106c07edcdea": "Czat",
-  "0afaacb0c08733da": "Tryb dostępu",
-  "f377a52eb8e1b360": "Wiadomość",
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
   "1c7d050a23500052": [
@@ -4451,29 +4433,6 @@
     ]
   ],
   "7ac271fd763812bc": "Wiadomość w kolejce",
-  "014f7c1d5e2cbe47": "Załącznik",
-  "c95e7665e410a702": "Projekt",
-  "1e7429f7b4ba8b15": "Folder",
-  "f7737852a860a543": "Tytuł",
-  "1bb39cec324fc2c1": "Polecenie skryptu",
-  "67ccbaf51924678d": "Obecne polecenie",
-  "b647f53a6b1b9128": "Ikona",
-  "19292547deb97c08": "Uruchamiaj automatycznie po utworzeniu worktree",
-  "5394b736c959d6e5": "Uruchom w worktree wątku, gdy wątek zostanie dokończony",
-  "c6db75dcbabdac56": "Zatrzymaj to działanie, gdy wątek zostanie dokończony",
-  "ca9b71962a574e12": "Adres URL podglądu",
-  "be050596e874ffe0": "Otwieraj podgląd automatycznie, gdy to działanie się uruchamia",
-  "5d9700d96abbdf84": "Usuwany skrypt",
-  "ad8989ac0d35423a": "Skrypty bez zmian",
-  "b1c3ee1efc6143bb": "Nowa kolejność skryptów",
-  "ee29350f4a94b158": "Dodatkowe foldery",
-  "e9500a8df9584e76": "Bieżący folder",
-  "e78f6662a386b2a1": "Bieżące dodatkowe foldery",
-  "c1a03b6545bfc78f": "Narzędzie CCode",
-  "7fb67bd2033ffe8f": "Zaplanowane zadanie",
-  "e5f55561537afc9c": "Prompt",
-  "836dd3ca2841684c": "Skrypt sprawdzający",
-  "e91223a9622abd0b": "Model",
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy się zmieniła. Spróbuj ją wczytać ponownie.",
@@ -9068,11 +9027,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requesty",
-              "mr": "merge requesty",
-              "other": "pull requesty"
-            }
+            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
           ]
         ],
         "many": [
@@ -9081,11 +9036,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requestów",
-              "mr": "merge requestów",
-              "other": "pull requestów"
-            }
+            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
           ]
         ],
         "one": [
@@ -9094,11 +9045,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "change request", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -9107,11 +9054,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requesta",
-              "mr": "merge requesta",
-              "other": "pull requesta"
-            }
+            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
           ]
         ]
       }
@@ -10119,6 +10062,11 @@
   "984c25ffcae69300": "Dodaj backend",
   "08570ee0982df89d": "Parowanie...",
   "3bbae7c96b6cbfc3": "Otwórz aplikację",
+  "b2df1f5aabfaddb7": "Dodaj do wiadomości",
+  "27418c5d14b935cf": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "706af922fb7e59d9": "Ta wiadomość ma już klucz o tej nazwie.",
+  "cabc718fa1a5c436": "Wartość",
+  "34aabf4a37fed1e5": "Dodaj sekret",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -10347,11 +10295,13 @@
   ],
   "a13e3bbafd7c8946": "Załącz pliki",
   "0ebf9046d78c81e0": "Załącz pliki lub folder",
+  "6b9a9acebe42c1e4": "Załącz",
+  "e5c66582b2bd9e12": "Załącz pliki lub sekret",
   "3e04fb123bbf31b4": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
   "81709882b9996586": "Załącz pliki",
-  "4b560e8031503fc3": "Załącz pliki lub folder",
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
+  "faa1b39d65f7cb62": "Sekret…",
   "7f8baa751c911108": "Szczegóły informacji",
   "40a8b4e2270637a2": ["Pokaż pełny tytuł: ", ["title"]],
   "2deeb2e7526036bb": "Pokaż szczegóły tytułu",
@@ -10418,7 +10368,6 @@
   "1ed68d1bf9db2d7a": "Brak poziomów wysiłku",
   "c4a614427d045f96": "Anuluj",
   "b4707ca271ed6492": "Odrzuć",
-  "47e42d183b693f86": "Zezwól raz",
   "bf587ec07350b1ba": "Zawsze zezwalaj w tej sesji",
   "a33947f17a81a235": "Zatwierdź",
   "a8175464e9a87042": "Więcej opcji zatwierdzenia",
@@ -11708,7 +11657,6 @@
   "bec2ae5558e973aa": "z innego komputera",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Migawka jest za duża, aby ją skopiować.",
-  "bc05b8fa4eaa2e7a": "Edytuj tekst jako kolejną wiadomość. Dostawca otrzymał już pierwotną wiadomość.",
   "dfcaa7a8efd41b6e": "Ty",
   "62ded9fcbceb5b7b": [["name"], " (gość)"],
   "2f61fd8d7d7dc60d": "Czeka na odczytanie przez agenta. Agent czyta sterowania między krokami, po zakończeniu działającego polecenia.",
@@ -11725,8 +11673,6 @@
       "v": "v"
     }
   ],
-  "c043b8ed7a28592a": "Przygotuj sprostowanie",
-  "804ff86210c69a63": "Ta wiadomość zostanie zastąpiona, a późniejsze wiadomości usunięte z rozmowy. Pliki pozostaną bez zmian.",
   "31c5a7eb89641aba": "Edytuj od tego miejsca",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "b11d48e47593e6a3": ["Wejście narzędzia\n", ["input"]],
@@ -12143,9 +12089,6 @@
   "575aecafdb7dbe30": "Auto",
   "9fcf43f2644e7fe9": "Przy obsługiwanych dostawcach rutynowe akcje są zatwierdzane; przy pozostałych nadal zapyta.",
   "782f53e41d8cb118": "Pełny dostęp",
-  "1576ca9943828f5c": "Tak",
-  "8d237c21512045de": "Nie",
-  "8f5ac59ba1494839": "Bieżąca wartość",
   "6420d1b544e25bc0": "Zezwalaj na polecenia i edycje bez pytań.",
   "f3e628efe079a3fc": [["organization"], " ogranicza wątki do trybu ", ["mode"], "."],
   "d7cb45af5c78b157": "Lokalny checkout lub worktree",
@@ -12276,6 +12219,7 @@
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",
@@ -12793,7 +12737,6 @@
   "074ed33cf9045725": "Urządzenia Android",
   "e24d919461c4febd": "Symulatory iOS",
   "64d6b4cc5c1ce06f": "Emulatory Android",
-  "5b91d58c0854795a": ["Tymczasowy · ", ["id"]],
   "7a4354c674940f5d": "Fizyczne",
   "a61dc7b731090016": "Uruchomione",
   "dea79f0b74adaf77": "Zatrzymane",
@@ -14332,17 +14275,7 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " chce scalić do ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16194,14 +16127,7 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": [
-    "powiązano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -16976,12 +16902,7 @@
     [
       "count",
       "plural",
-      {
-        "few": "sekundy",
-        "many": "sekund",
-        "one": "sekunda",
-        "other": "sekundy"
-      }
+      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -19987,6 +19908,7 @@
   "8093a166374c3111": "Animacje paneli",
   "4289aa2fe13992f5": "Język",
   "3ac964c639e5b2de": "Format czasu",
+  "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
   "6a994710fa6038b8": "Powiadomienia w aplikacji",
   "34e6a30e96e3a25c": "Grupowanie projektów",
   "c1ad7ceaf68ebad5": "Kolejność projektów",
@@ -20163,6 +20085,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Najnowsza",
+  "80a5a5cada75eaa6": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
   "cbf6a6bbc17e75e1": "Pokazuj powiadomienie, gdy inny wątek kończy się, kończy się niepowodzeniem lub wymaga danych wejściowych lub zatwierdzenia, gdy ta aplikacja ma fokus.",
   "83ca942c7163904f": "Łącz pasujące repozytoria między środowiskami.",
   "609da998ca13521e": "Kolejność projektów w selektorze projektów na pasku bocznym i palecie poleceń.",
@@ -22142,6 +22065,7 @@
   "6481013eafb34fdb": "pull request bezczynność automatyczne dokończenie scal zamknij panel boczny",
   "f1c5283ef348ebb4": "wątek limit czasu aktywność panel boczny",
   "06fc34ffaa476b64": "powiadomienie dźwięk alert zakończenie wejście zatwierdzenie pulpit",
+  "0aa70bdc67e51816": "powiadomienie dźwięk cisza zakończenie zakończone zatwierdzenie wejście niepowodzenie",
   "e53926e46882fb86": "powiadomienie toast wyskakujące zakończenie wejście zatwierdzenie niepowodzenie",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "znacznik czasu zegar ustawienia regionalne system przeglądarka system operacyjny 12 godzinny 24 godzinny",
@@ -24566,21 +24490,8 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " przez ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -24604,21 +24515,11 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Domyślne (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",
@@ -24636,6 +24537,59 @@
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "8d152cc8a5489b5d": "Wartość",
+  "a17a90a9256d1f21": "Jednorazowe zezwolenie",
+  "339df04c0dd33e6a": "Zezwala to na jedno wywołanie z dokładnie tymi wartościami. Dostęp czatu pozostaje bez zmian.",
+  "6fa16111fda3eead": "To połączenie nie ma uprawnień wymaganych do tej zmiany, więc może ją tylko odrzucić.",
+  "33a1efb43e00abf1": "Zezwolić agentowi jednorazowo na dodanie projektu?",
+  "f56d056df667d273": "Zezwolić agentowi jednorazowo na zmianę ustawień projektu?",
+  "e0093d28f0edb6f5": "Zezwolić agentowi jednorazowo na usunięcie projektu?",
+  "7eff05989538428f": "Zezwolić agentowi jednorazowo na sklonowanie repozytorium?",
+  "87ab54cfbd21a95d": "Zezwolić agentowi jednorazowo na zmianę preferencji tego środowiska?",
+  "abaf34b2a1ead270": "Zezwolić agentowi jednorazowo na zmianę motywu aplikacji?",
+  "1d4a5c8a839c5818": "Zezwolić agentowi jednorazowo na uruchomienie teraz zaplanowanego zadania?",
+  "d6c52ff73b5616fd": "Zezwolić agentowi jednorazowo na wysłanie wiadomości do czatu z szerszym dostępem?",
+  "e395c32ac5a762b7": "Zezwolić agentowi jednorazowo na zatrzymanie pracy w czacie z szerszym dostępem?",
+  "bf4cffa6e70ec4ac": "Zezwolić agentowi jednorazowo na zmianę czatu z szerszym dostępem?",
+  "46b161034cca1729": "Zezwolić agentowi jednorazowo na powiązanie pull requestów z czatem z szerszym dostępem?",
+  "a8210d1517d2d4f6": "Zezwolić agentowi jednorazowo na usunięcie powiązań pull requestów z czatu z szerszym dostępem?",
+  "bbefe337624e3abb": "Zezwolić agentowi jednorazowo na zatrzymanie obserwowania pull requestu w czacie z szerszym dostępem?",
+  "9e8223109bf9f2b0": "Zezwolić agentowi jednorazowo na powiązanie zgłoszenia z czatem z szerszym dostępem?",
+  "6fc00cff0b4354af": "Zezwolić agentowi jednorazowo na usunięcie powiązania zgłoszenia z czatu z szerszym dostępem?",
+  "8b71106c07edcdea": "Czat",
+  "0afaacb0c08733da": "Tryb dostępu",
+  "f377a52eb8e1b360": "Wiadomość",
+  "014f7c1d5e2cbe47": "Załącznik",
+  "c95e7665e410a702": "Projekt",
+  "1e7429f7b4ba8b15": "Folder",
+  "f7737852a860a543": "Tytuł",
+  "1bb39cec324fc2c1": "Polecenie skryptu",
+  "67ccbaf51924678d": "Obecne polecenie",
+  "b647f53a6b1b9128": "Ikona",
+  "19292547deb97c08": "Uruchamiaj automatycznie po utworzeniu worktree",
+  "5394b736c959d6e5": "Uruchom w worktree wątku, gdy wątek zostanie dokończony",
+  "c6db75dcbabdac56": "Zatrzymaj to działanie, gdy wątek zostanie dokończony",
+  "ca9b71962a574e12": "Adres URL podglądu",
+  "be050596e874ffe0": "Otwieraj podgląd automatycznie, gdy to działanie się uruchamia",
+  "5d9700d96abbdf84": "Usuwany skrypt",
+  "ad8989ac0d35423a": "Skrypty bez zmian",
+  "b1c3ee1efc6143bb": "Nowa kolejność skryptów",
+  "ee29350f4a94b158": "Dodatkowe foldery",
+  "e9500a8df9584e76": "Bieżący folder",
+  "e78f6662a386b2a1": "Bieżące dodatkowe foldery",
+  "c1a03b6545bfc78f": "Narzędzie CCode",
+  "7fb67bd2033ffe8f": "Zaplanowane zadanie",
+  "e5f55561537afc9c": "Prompt",
+  "836dd3ca2841684c": "Skrypt sprawdzający",
+  "e91223a9622abd0b": "Model",
+  "47e42d183b693f86": "Zezwól raz",
+  "bc05b8fa4eaa2e7a": "Edytuj tekst jako kolejną wiadomość. Dostawca otrzymał już pierwotną wiadomość.",
+  "c043b8ed7a28592a": "Przygotuj sprostowanie",
+  "804ff86210c69a63": "Ta wiadomość zostanie zastąpiona, a późniejsze wiadomości usunięte z rozmowy. Pliki pozostaną bez zmian.",
+  "1576ca9943828f5c": "Tak",
+  "8d237c21512045de": "Nie",
+  "8f5ac59ba1494839": "Bieżąca wartość",
+  "5b91d58c0854795a": ["Tymczasowy · ", ["id"]],
   "daeb9e344c62786a": "Serwer CCode tego środowiska sam wybiera wersje narzędzi urządzenia dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
   "82f0239eea08ef07": [
     [
