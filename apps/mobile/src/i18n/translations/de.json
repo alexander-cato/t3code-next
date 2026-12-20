@@ -14856,7 +14856,6 @@
   "3f9f972921a304c0": "Wartet auf CI",
   "5837c2b881a7ea69": "Nächste Schritte",
   "2a19390d9a37dec4": [["option"], " (empfohlen)"],
-  "1794190073d02474": "Sonstiges…",
   "3c6f974e1c974ded": "Eigene Antwort",
   "e72fde0355deef79": "Antwort senden",
   "ba4268e3d2a7a9ad": "Neu seit dem letzten Lesen",
@@ -15203,5 +15202,11 @@
   "f0f9bf28f32fb14b": "Die Anmeldung bei CCloud wurde nicht abgeschlossen.",
   "695854720c3635c5": "Anmeldung bei CCloud fehlgeschlagen",
   "43c53ff07d8ffa3e": ["Nicht gesendet · ", ["message"]],
-  "477eeb7b1217b18e": "Entwurf wiederherstellen"
+  "477eeb7b1217b18e": "Entwurf wiederherstellen",
+  "76761b7ac7ebd970": "Entscheidungen",
+  "b81daff902d87761": "Vorherige Frage",
+  "cf08e690c050c0af": "Antwort konnte nicht gesendet werden.",
+  "47707c446d5d4f6b": "Vorerst überspringen",
+  "da0e7cbfee22caf0": "Keine offenen Fragen.",
+  "293778836801c92a": "Frage überspringen"
 }
