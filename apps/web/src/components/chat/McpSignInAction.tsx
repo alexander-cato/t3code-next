@@ -17,7 +17,11 @@ import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
-import { useMcpSignInDialog } from "./McpSignInDialog";
+import { type McpSignInFlow, useMcpSignInDialog } from "./McpSignInDialog";
+
+// Never a URL. The environment looks for a finished sign-in before it reads the address, so this
+// asks whether the browser finished one and otherwise changes nothing.
+const NO_ADDRESS = "?";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
@@ -113,7 +117,34 @@ export function McpSignInAction({
   );
 }
 
-export function McpSessionSignIn({
+/** The sign-in an agent's own session runs. */
+export function useMcpSessionSignInFlow(environmentId: EnvironmentId) {
+  const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
+  const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
+  return (server: string, target: NonNullable<McpStartupFailure["signIn"]>): McpSignInFlow => {
+    const input = { ...target, server };
+    return {
+      server,
+      start: async () => {
+        const result = await start({ environmentId, input });
+        return result._tag === "Failure"
+          ? { ok: false, message: formatEnvironmentQueryError(result.cause, await getMessages()) }
+          : { ok: true, value: result.value.authorizationUrl };
+      },
+      complete: async (callbackUrl) => {
+        const result = await complete({ environmentId, input: { ...input, callbackUrl } });
+        return result._tag === "Failure"
+          ? { ok: false, message: formatEnvironmentQueryError(result.cause, await getMessages()) }
+          : { ok: true, value: result.value };
+      },
+      finishedInBrowser: async () =>
+        (await complete({ environmentId, input: { ...input, callbackUrl: NO_ADDRESS } }))._tag ===
+        "Success",
+    };
+  };
+}
+
+function McpSessionSignIn({
   environmentId,
   target,
   server,
@@ -123,34 +154,8 @@ export function McpSessionSignIn({
   readonly server: string;
 }) {
   const gt = useGT();
-  const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
-  const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
-  const input = target && { ...target, server };
-  const { begin, dialog } = useMcpSignInDialog(
-    input
-      ? {
-          server,
-          start: async () => {
-            const result = await start({ environmentId, input });
-            return result._tag === "Failure"
-              ? {
-                  ok: false,
-                  message: formatEnvironmentQueryError(result.cause, await getMessages()),
-                }
-              : { ok: true, value: result.value.authorizationUrl };
-          },
-          complete: async (callbackUrl) => {
-            const result = await complete({ environmentId, input: { ...input, callbackUrl } });
-            return result._tag === "Failure"
-              ? {
-                  ok: false,
-                  message: formatEnvironmentQueryError(result.cause, await getMessages()),
-                }
-              : { ok: true, value: result.value };
-          },
-        }
-      : null,
-  );
+  const flow = useMcpSessionSignInFlow(environmentId);
+  const { begin, dialog } = useMcpSignInDialog(target ? flow(server, target) : null);
   return (
     <>
       {target ? (

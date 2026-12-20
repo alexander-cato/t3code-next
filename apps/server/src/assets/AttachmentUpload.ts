@@ -166,13 +166,11 @@ const largeUploadClaimedBytes = new Map<string, number>();
 const largeUploadCumulativeClaimedBytes = new Map<string, number>();
 
 /**
- * Holds disk room for a large upload until the scope closes, or gives false when there is none.
- * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
+ * Holds disk room until the scope closes, or gives false when there is none beyond the reserve.
  * The free space is sampled before the check, so each upload in progress keeps its whole claim.
  * The check and the claim are one synchronous step, so two requests cannot take the same room.
  */
-const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
-  const claimBytes = sizeBytes * 2;
+export const reserveDiskSpace = (directory: string, claimBytes: number) => {
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
   const cumulativeClaimedBytes = () => largeUploadCumulativeClaimedBytes.get(directory) ?? 0;
   return Effect.acquireRelease(
@@ -243,7 +241,8 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     yield* fileSystem.makeDirectory(directory, { recursive: true });
     if (
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
-      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
+      // A send copies the upload into its thread, so a file needs its size twice.
+      !(yield* reserveDiskSpace(directory, claims.sizeBytes * 2))
     ) {
       return {
         ok: false,

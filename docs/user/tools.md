@@ -7,18 +7,28 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 (`~/.t3/userdata/settings.json` by default) yourself. CCode reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
-**Native configurations** shows entries from Claude, Codex, Grok Build, Kiro, Antigravity and fx
-on the selected environment. Choose the matching project to manage its project-scoped entries.
-**Add directly** copies a server into CCode for the selected scope. CCode preserves
-environment variable references and asks you to re-enter values written in the provider's config.
+The page also lists the servers Claude, Codex, Grok Build, Kiro, Antigravity and fx load from their
+own configs. A server that several agents have at the same address is one row, with each copy inside
+it. Two servers that share a name but not an address stay separate. Choose a project to see the
+servers its own configs add.
+
+When a server needs a sign-in, its row says so and names the agent if there is more than one. A
+server Claude loads in every project needs one sign-in per Claude account, not one per project. A
+Claude chat that is already open picks it up after its next reply.
+
+Open a row to change one copy. **Turn off** keeps a server out of CCode's sessions, and its row then
+offers **Turn on**. For a server from an agent's own config, it is in that copy's menu. It works for
+Claude and Codex, goes by name, and leaves the agent's config as it is. **Add to CCode**, in a copy's menu, gives the server to
+every agent. CCode preserves environment variable references and asks you to re-enter values written
+in the agent's config.
 
 ### Move a server to the gateway
 
-Open **Preview migration** on a native server, or **Preview gateway migration** in a configured
-server's menu. The preview shows where CCode will save it, whether the name is already in use,
-and which credentials you need to enter. Apply the preview after enabling **MCP gateway** in
-**Settings → Labs**. The gateway can relay Streamable HTTP over HTTPS or loopback HTTP. Providers
-continue to start local command servers directly.
+Open a row and choose **Use gateway…** in the menu of the copy you want to move. The preview shows
+where CCode will save it, whether the name is already in use, and which credentials you need to
+enter. Apply the preview after enabling **MCP gateway** in **Settings → Labs**. The gateway can relay
+Streamable HTTP over HTTPS or loopback HTTP. Providers continue to start local command servers
+directly.
 
 Use the new CCode server's row to sign in if it offers OAuth. CCode keeps its own sign-in and uses
 the secret store for header values you re-enter. Your provider's native entry and sign-in stay

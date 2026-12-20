@@ -57,6 +57,7 @@ import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts"
 import * as ProjectCloneTracker from "../src/project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
+import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
@@ -171,7 +172,10 @@ const layerLaunch = ThreadLaunch.layer.pipe(Layer.provideMerge(layerProjectOrche
  * Tests that customize a service can provide their override before providing this layer.
  */
 export const layerMcpToolkitSupport = Layer.mergeAll(
-  Layer.fresh(OrchestratorService.layer).pipe(Layer.provide(OrchestratorStore.layer)),
+  Layer.fresh(OrchestratorService.layer).pipe(
+    Layer.provide(OrchestratorStore.layer),
+    Layer.provide(DocumentText.layer),
+  ),
   Layer.fresh(McpServerMigration.layer).pipe(Layer.provide(AgentMcpServers.layer)),
   // A Linux host cannot run VMs, so tests never reach Lume on a developer's Mac.
   Layer.fresh(VirtualMachineService.layer).pipe(

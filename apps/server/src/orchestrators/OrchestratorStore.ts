@@ -1,4 +1,5 @@
 import {
+  ChatAttachment,
   CommandId,
   isOrchestratorThreadId,
   isGlobalOrchestratorThreadId,
@@ -88,11 +89,13 @@ const QueuedLaunch = Schema.Struct({
     messageId: Schema.optionalKey(MessageId),
     senderThreadId: Schema.optionalKey(ThreadId),
     text: Schema.String,
-    attachments: Schema.Tuple([]),
+    attachments: Schema.Array(ChatAttachment),
     outputSchema: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
   }),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  /** The chats its attachments are copied from, checked again when it starts. */
+  sourceThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
 });
 export type QueuedLaunch = typeof QueuedLaunch.Type;
 const QueuedLaunchJson = Schema.fromJsonString(QueuedLaunch);
@@ -102,12 +105,16 @@ const writeQueuedLaunch = Schema.encodeEffect(QueuedLaunchJson);
 
 /**
  * The launch as it can wait in a queue, or undefined when it holds something only valid now, such
- * as uploaded attachments or a linked environment's word.
+ * as a linked environment's word. Attachments wait as the records they resolved to and are copied
+ * when the launch starts. An upload can expire or be discarded first, which fails that start.
  */
 const definedOnly = (value: object) =>
   Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
 
-export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefined => {
+export const queueableLaunch = (
+  input: ThreadLaunchInput,
+  sourceThreadIds: ReadonlyArray<ThreadId> = [],
+): QueuedLaunch | undefined => {
   const {
     commandId,
     threadId,
@@ -129,7 +136,6 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
   if (
     threadId === undefined ||
     initialMessage === undefined ||
-    initialMessage.attachments.length > 0 ||
     initialMessage.context !== undefined ||
     initialMessage.scheduledTaskId !== undefined ||
     Object.values(rest).some((value) => value !== undefined)
@@ -154,11 +160,12 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
         messageId: initialMessage.messageId,
         senderThreadId: initialMessage.senderThreadId,
         text: initialMessage.text,
-        attachments: [],
+        attachments: initialMessage.attachments,
         outputSchema: initialMessage.outputSchema,
       }),
       createdBy,
       creationSource,
+      sourceThreadIds: sourceThreadIds.length === 0 ? undefined : sourceThreadIds,
     }),
   );
   return decoded._tag === "Some" ? decoded.value : undefined;

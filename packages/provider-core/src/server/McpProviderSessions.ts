@@ -6,6 +6,7 @@ import type {
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
   ProviderInstanceId,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -104,6 +105,11 @@ export class McpProviderSessions extends Context.Service<
       instanceId: ProviderInstanceId,
       name: string,
       failure: Pick<McpStartupFailure, "canDisable" | "signIn"> | null,
+      /**
+       * Which config of the agent's own defines the server, when the agent says. One sign-in to a
+       * "user" server serves every project, so it is reported once for the environment.
+       */
+      origin?: "user" | "project",
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
@@ -331,7 +337,7 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status) {
+      function* (threadId, instanceId, name, status, origin) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId);
         if (session?.subagent) return;
@@ -341,21 +347,47 @@ const make = Effect.gen(function* () {
           : session?.mcpProject?.servers.has(name)
             ? "project"
             : "settings";
-        const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
+        const ownProjectId = session?.mcpProject?.id ?? null;
+        const userWide = definedBy === "agent" && origin === "user";
+        // A failed start can depend on the project's folder; a missing sign-in can't.
+        const projectId =
+          definedBy === "settings" || (userWide && (status === null || status.signIn !== undefined))
+            ? null
+            : ownProjectId;
+        const reports =
+          (project: ProjectId | null) =>
+          (entry: StartupFailure): boolean =>
+            entry.instanceId === instanceId &&
+            entry.name === name &&
+            entry.definedBy === definedBy &&
+            entry.projectId === project;
         yield* SubscriptionRef.updateSome(failures, (current) => {
-          const index = current.findIndex(
-            (entry) =>
-              entry.instanceId === instanceId &&
-              entry.name === name &&
-              entry.definedBy === definedBy &&
-              entry.projectId === projectId,
-          );
+          // A project's failed start gives way once the same server connects or asks for a sign-in.
+          if (userWide && projectId !== ownProjectId && current.some(reports(ownProjectId))) {
+            const rest = current.filter(
+              (entry) => !reports(ownProjectId)(entry) && !reports(projectId)(entry),
+            );
+            return Option.some(
+              status === null
+                ? rest
+                : [...rest, { instanceId, name, definedBy, projectId, ...status }],
+            );
+          }
+          const index = current.findIndex(reports(projectId));
           if (status === null)
             return index < 0 ? Option.none() : Option.some(current.toSpliced(index, 1));
-          const failure: StartupFailure = { instanceId, name, definedBy, projectId, ...status };
+          const failure: StartupFailure = {
+            instanceId,
+            name,
+            definedBy,
+            projectId,
+            ...(definedBy === "agent" && origin === "project" ? { projectDefined: true } : {}),
+            ...status,
+          };
           if (index < 0) return Option.some([...current, failure]);
           const previous = current[index]!;
           return previous.canDisable === failure.canDisable &&
+            previous.projectDefined === failure.projectDefined &&
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
             ? Option.none()
             : Option.some(current.with(index, failure));

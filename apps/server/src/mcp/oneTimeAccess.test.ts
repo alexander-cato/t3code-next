@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
+  ChatImageAttachment,
   CommandId,
   EventId,
   MessageId,
@@ -23,6 +24,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpBody from "effect/http/HttpBody";
@@ -31,6 +33,9 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as AssetSigner from "../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as IssueService from "../issue/IssueService.ts";
@@ -115,10 +120,13 @@ const layerServer = (maxRuntimeMode?: RuntimeMode) =>
         McpHttpServer.layerThreadToolkit,
         McpHttpServer.layerPullRequestsToolkit,
         McpHttpServer.layerIssuesToolkit,
+        McpHttpServer.layerAttachmentToolkit,
       ).pipe(Layer.provide(layerPullRequestsAndIssues)),
     ),
     { disableListenLog: true, disableLogger: true },
   ).pipe(
+    Layer.provide(AssetSigner.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
       ServerSettings.layerTest(
         {},
@@ -428,6 +436,62 @@ it.effect("an approval ends with its turn, with the target's state, and after it
     );
     assert.notEqual(other.requestState, stopped.requestState);
     assert.deepEqual(yield* targetMessages, []);
+  }).pipe(Effect.provide(layerServer())),
+);
+
+it.effect("a send's files are listed before a person allows it, and copied only after", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const image = (id: string, name: string) =>
+      ChatImageAttachment.make({ type: "image", id, name, mimeType: "image/png", sizeBytes: 4 });
+    const stored = image("thread-garden-0f8fad5b-d9cb-469f-a165-70867728950e", "stored.png");
+    const upload = image("pending-6ba7b810-9dad-41d1-80b4-00c04fd430c8", "upload.png");
+    const write = (id: string, byte: number) =>
+      fs.writeFile(`${attachmentsDir}/${id}.png`, new Uint8Array(4).fill(byte));
+    const read = (id: string) =>
+      Effect.map(fs.readFile(`${attachmentsDir}/${id}.png`), (bytes) => Array.from(bytes));
+    const files = Effect.map(fs.readDirectory(attachmentsDir), (names) => names.toSorted());
+    yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+    yield* write(stored.id, 1);
+    yield* write(upload.id, 2);
+    const before = yield* files;
+    yield* createThread(targetThreadId, "Garden release", "full-access");
+    const chat = yield* makeChat({ id: "thread:garden", message: { attachments: [stored] } });
+    const tool = "t3_thread_send_attachments";
+    // The card shows the stored file's own name, not one the call gives it.
+    const args = { ...send, attachments: [{ id: stored.id, name: "other.png" }, upload] };
+
+    const declined = yield* chat.ask(tool, args);
+    assert.deepEqual(
+      declined.card.values.filter(({ field }) => field === "attachment"),
+      [stored, upload].map(({ id, name }) => ({
+        field: "attachment",
+        name,
+        value: `image/png, 4 bytes, ${id}`,
+      })),
+    );
+    refused(yield* chat.answer(declined, false, tool, args), "did not allow");
+
+    const swapped = yield* chat.ask(tool, args);
+    yield* write(upload.id, 3);
+    refused(yield* chat.answer(swapped, true, tool, args), "not what the user was");
+    assert.deepEqual(yield* files, before);
+    assert.deepEqual(yield* targetMessages, []);
+
+    const allowed = yield* chat.ask(tool, args);
+    ran(yield* chat.answer(allowed, true, tool, args));
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { messages } = yield* orchestrator.getThreadProjection(targetThreadId);
+    const sent = messages.flatMap((message) => message.attachments);
+    assert.deepEqual(
+      sent.map(({ name }) => name),
+      [stored.name, upload.name],
+    );
+    assert.deepEqual(yield* Effect.forEach(sent, ({ id }) => read(id)), [
+      [1, 1, 1, 1],
+      [3, 3, 3, 3],
+    ]);
   }).pipe(Effect.provide(layerServer())),
 );
 
