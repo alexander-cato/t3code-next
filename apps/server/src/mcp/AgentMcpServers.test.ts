@@ -264,9 +264,10 @@ it.effect("previews a project migration, rejects scope and stale names, then app
       const wrongScope = yield* service.preview({ source }).pipe(Effect.flip);
       assert.include(wrongScope.message, "native scope");
       const input = { source, projectId };
-      const globalReview = yield* service.preview({
+      const fromAgent = {
         source: { kind: "native", name: global!.name, source: global!.sources[0]! },
-      });
+      } as const;
+      const globalReview = yield* service.preview(fromAgent);
       assert.equal(globalReview.name, "global-docs-3");
       const longNameReview = yield* service.preview({
         source: { kind: "native", name: long!.name, source: long!.sources[0]! },
@@ -331,6 +332,38 @@ it.effect("previews a project migration, rejects scope and stale names, then app
       );
       const changedSource = yield* service.preview(input).pipe(Effect.flip);
       assert.include(changedSource.message, "docs-3");
+
+      const beforeAdd = yield* service.preview(fromAgent);
+      const existing = {
+        enabled: false,
+        transport: {
+          type: "http",
+          url: "https://global.example/mcp",
+          headers: [],
+          oauth: { clientId: "existing-client" },
+        },
+      } as const;
+      yield* settings.updateSettings({ mcpServers: { "global-docs-3": existing } });
+      const staleImport = yield* service
+        .apply({ ...fromAgent, revision: beforeAdd.revision })
+        .pipe(Effect.flip);
+      assert.include(staleImport.message, "preview changed");
+      const reuse = yield* service.preview(fromAgent);
+      assert.equal(reuse.name, "global-docs-3");
+      assert.isUndefined(reuse.native);
+      assert.isFalse(reuse.enabled);
+      assert.isTrue(reuse.usesCustomOAuth);
+      yield* service.apply({ ...fromAgent, revision: reuse.revision });
+      assert.deepStrictEqual((yield* settings.getSettings).mcpServers, {
+        "docs-2": direct,
+        "global-docs-3": { ...existing, transport: { ...existing.transport, gateway: {} } },
+      });
+      assert.isTrue((yield* service.preview(fromAgent)).applied);
+      yield* settings.updateSettings({
+        mcpServers: { "global-docs": existing },
+      });
+      const ambiguous = yield* service.preview(fromAgent).pipe(Effect.flip);
+      assert.include(ambiguous.message, "saved CCode copy");
 
       const configure = (clientId: string) =>
         settings.updateSettings({

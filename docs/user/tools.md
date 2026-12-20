@@ -30,7 +30,12 @@ enter. Apply the preview after enabling **MCP gateway** in **Settings → Labs**
 Streamable HTTP over HTTPS or loopback HTTP. Providers continue to start local command servers
 directly.
 
-Use the new CCode server's row to sign in if it offers OAuth. CCode keeps its own sign-in and uses
+If you already added the agent's server to CCode, check the destination in the preview. CCode
+reuses a matching server in the same scope and keeps its sign-in and enabled state. If several
+copies match or CCode can't compare private header values, choose **Use gateway…** on the
+specific CCode copy instead.
+
+Use the CCode server's row to sign in if it offers OAuth. CCode keeps its own sign-in and uses
 the secret store for header values you re-enter. Your provider's native entry and sign-in stay
 under the provider's control. If the original entry is enabled, the provider can still load it.
 Restart an open agent session to pick up the gateway configuration.
