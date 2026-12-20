@@ -1694,7 +1694,11 @@ export function launchState(entry: OrchestratorQueuedAgent): "blocked" | "queued
   return entry.task?.missingDependency ? "blocked" : "queued";
 }
 
-function assignmentChat(chat: EnvironmentThreadShell, task: OrchestratorTask | null | undefined) {
+/** The chat without what it delivered for an earlier assignment. */
+export function assignmentChat(
+  chat: EnvironmentThreadShell,
+  task: OrchestratorTask | null | undefined,
+) {
   return task?.priorDelivery
     ? {
         ...chat,

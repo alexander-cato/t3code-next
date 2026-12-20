@@ -462,7 +462,7 @@ function TaskPages({
       ) : (
         <Pager page={current} />
       )}
-      {sections.finished.length || closed.error || closed.cursors.length ? (
+      {sections.finished.length || closed.error || closed.next || closed.cursors.length ? (
         <FoldGroup
           label={gt`Finished`}
           finished

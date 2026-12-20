@@ -1,5 +1,6 @@
 import {
   orchestratorRequestRowCopy,
+  assignmentChat,
   ownThreadPullRequests,
   projectTaskDetails,
   projectTaskReasonLabel,
@@ -291,7 +292,9 @@ function RowDetails({
   const action = useTaskAction(environmentId, row, shell, context.connected);
   const unarchive = useUnarchiveTask(environmentId, context.connected);
   const openPullRequest = useNavigateToPullRequest({ replace: false });
-  const pr = shell ? resolveThreadCurrentPullRequestLink(ownThreadPullRequests(shell)) : null;
+  const pr = shell
+    ? resolveThreadCurrentPullRequestLink(ownThreadPullRequests(assignmentChat(shell, row.task)))
+    : null;
   const earlier = (row.agents ?? []).filter((agent) => agent !== current);
   const owner =
     !row.userStarted && row.ownerTitle && row.ownerThreadId !== row.threadId
@@ -380,7 +383,7 @@ function Prompt({
   const openRequest = useOpenRequest((target) => context.onOpen(target, ref.threadId));
   const elsewhere =
     ref.threadId !== context.leadThreadId &&
-    !answer.tasks.some((task) => task.threadId === ref.threadId);
+    !answer.tasks.every((task) => task.threadId === ref.threadId);
   return (
     <View className="gap-2 pb-3 pe-4 ps-12">
       {elsewhere ? (

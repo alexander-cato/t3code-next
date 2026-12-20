@@ -132,7 +132,7 @@ export function QuestionAnswer({
     supportsQuestionAttachments: environment?.serverConfig != null,
   });
   const action = questionInbox.actions(threadRef, request, state, activePendingDraftAnswers);
-  const [expanded, setExpanded] = useState(false);
+  const [replying, setReplying] = useState<string | null>(null);
   const sending = state.status === "sending";
   const disabled = !canOperate || !live || request.responseCapability === "not_resumable";
   const pendingProps = {
@@ -156,7 +156,7 @@ export function QuestionAnswer({
         const header = !card && question.header !== question.question ? question.header : "";
         const replyLabel = work ? gt`Your reply` : gt`Custom answer`;
         const inputProps = {
-          autoFocus: (composer || work) && expanded,
+          autoFocus: replying === question.id,
           "aria-label": [header, replyLabel].filter(Boolean).join(" · "),
           placeholder: replyLabel,
           readOnly: sending || disabled,
@@ -165,7 +165,10 @@ export function QuestionAnswer({
             action.edit(question, event.target.value),
         };
         const showInput =
-          !(composer || work) || expanded || custom.length > 0 || (draft?.attachmentCount ?? 0) > 0;
+          !(composer || work) ||
+          replying === question.id ||
+          custom.length > 0 ||
+          (draft?.attachmentCount ?? 0) > 0;
         const asked = work ? questionEmphasis(question.question) : null;
         return (
           <div key={question.id} className="grid min-w-0 gap-2">
@@ -250,7 +253,7 @@ export function QuestionAnswer({
                   variant="ghost"
                   size="sm"
                   disabled={disabled || sending}
-                  onClick={() => setExpanded(true)}
+                  onClick={() => setReplying(question.id)}
                 >
                   {work ? gt`Write a reply` : gt`Other…`}
                 </Button>

@@ -196,7 +196,7 @@ export function QuestionAnswer({
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const [replying, setReplying] = useState(false);
+  const [replying, setReplying] = useState<string | null>(null);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
   const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
@@ -215,7 +215,7 @@ export function QuestionAnswer({
         const custom = draft?.customAnswer ?? "";
         const header = !card && question.header !== question.question ? question.header : "";
         const multiline = question.initialAnswer !== undefined;
-        const showInput = !work || replying || custom.length > 0;
+        const showInput = !work || replying === question.id || custom.length > 0;
         const asked = work ? questionEmphasis(question.question) : null;
         return (
           <View key={question.id} layout={{ gap: 6 }}>
@@ -275,7 +275,7 @@ export function QuestionAnswer({
                   tone="text"
                   label={m(msg("Write a reply"))}
                   disabled={disabled}
-                  onPress={() => setReplying(true)}
+                  onPress={() => setReplying(question.id)}
                 />
               ) : null}
             </View>

@@ -263,16 +263,23 @@ export function projectWorkSections(
       )
         continue;
       asking.add(prompt.chat.id);
-      const key = JSON.stringify(prompt.tasks.map((task) => task.id));
-      const block = answers.get(key);
-      if (block) block.prompts.push(prompt);
-      else {
-        answers.set(key, {
-          tasks: prompt.tasks.map((task) => promptTask(task, byId)),
-          prompts: [prompt],
-        });
-        for (const task of prompt.tasks) asked.add(task.id);
+      // Requests that share a task share a block, so the task has one row.
+      const ids = new Set(prompt.tasks.map((task) => task.id));
+      const shared = [...answers].filter(([, { tasks }]) =>
+        tasks.some(({ threadId }) => ids.has(threadId)),
+      );
+      const [key, block] = shared[0] ?? [JSON.stringify([...ids]), { tasks: [], prompts: [] }];
+      for (const [other, { tasks, prompts: earlier }] of shared.slice(1)) {
+        block.tasks.push(...tasks);
+        block.prompts.push(...earlier);
+        answers.delete(other);
       }
+      for (const task of prompt.tasks) {
+        if (!asked.has(task.id)) block.tasks.push(promptTask(task, byId));
+        asked.add(task.id);
+      }
+      block.prompts.push(prompt);
+      answers.set(key, block);
     }
   }
   const blocked: ProjectWorkRow[] = [];

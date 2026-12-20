@@ -216,7 +216,7 @@ export function QuestionAnswer({
 }) {
   const gt = useGT();
   const openThread = useOpenLinkedThread();
-  const [replying, setReplying] = useState(false);
+  const [replying, setReplying] = useState<string | null>(null);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
   const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
@@ -238,7 +238,10 @@ export function QuestionAnswer({
         const multiline = question.initialAnswer !== undefined;
         const replyLabel = work ? gt`Your reply` : gt`Custom answer`;
         const showInput =
-          !work || replying || custom.length > 0 || (draft?.attachmentCount ?? 0) > 0;
+          !work ||
+          replying === question.id ||
+          custom.length > 0 ||
+          (draft?.attachmentCount ?? 0) > 0;
         const asked = work ? questionEmphasis(question.question) : null;
         return (
           <View key={question.id} className="gap-1.5">
@@ -301,7 +304,7 @@ export function QuestionAnswer({
                   tone="text"
                   label={gt`Write a reply`}
                   disabled={disabled}
-                  onPress={() => setReplying(true)}
+                  onPress={() => setReplying(question.id)}
                 />
               ) : null}
             </View>
@@ -318,7 +321,7 @@ export function QuestionAnswer({
                 <TextInput
                   accessibilityLabel={[header, replyLabel].filter(Boolean).join(" · ")}
                   multiline={multiline}
-                  autoFocus={replying}
+                  autoFocus={replying === question.id}
                   placeholder={replyLabel}
                   className="min-h-11 min-w-32 flex-1 rounded-md border border-border px-2 text-foreground"
                   value={custom}

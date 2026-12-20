@@ -360,7 +360,8 @@ function TaskResults({
       ) : open.next || open.pages.length ? (
         <Pager page={open} />
       ) : null}
-      {closed.enabled && (sections.finished.length || closed.error || closed.pages.length) ? (
+      {closed.enabled &&
+      (sections.finished.length || closed.error || closed.next || closed.pages.length) ? (
         <FoldGroup
           label={gt`Finished`}
           icon={<CheckIcon aria-hidden className="size-3" />}

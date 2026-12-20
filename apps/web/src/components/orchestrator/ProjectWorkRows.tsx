@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  assignmentChat,
   projectTaskDetails,
   projectTaskReasonLabel,
   projectWorkStateLabel,
@@ -300,7 +301,8 @@ export function WorkRow({
       ? gt`Managed by ${{ orchestrator: row.ownerTitle }}`
       : null;
   const details = projectTaskDetails(row, m).filter((part) => part !== stage);
-  const pr = context.threadRef && shell ? chatPullRequestPill(shell) : null;
+  const pr =
+    context.threadRef && shell ? chatPullRequestPill(assignmentChat(shell, row.task)) : null;
   return (
     <li className="min-w-0">
       <div className="flex min-w-0 items-start rounded-md hover:bg-accent/50">
@@ -421,9 +423,9 @@ function Prompt({
 }) {
   const gt = useGT();
   const { request, ref } = prompt;
-  const fromElsewhere = !tasks.some((task) => task.threadId === ref.threadId);
+  const unclear = !tasks.every((task) => task.threadId === ref.threadId);
   const from =
-    fromElsewhere && prompt.request.source.id !== context.leadRef?.threadId ? (
+    unclear && prompt.request.source.id !== context.leadRef?.threadId ? (
       <p dir="auto" className="wrap-anywhere text-muted-foreground text-xs">
         {gt`From ${{ title: request.source.title }}`}
       </p>

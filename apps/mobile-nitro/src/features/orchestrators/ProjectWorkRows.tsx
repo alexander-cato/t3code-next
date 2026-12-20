@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   orchestratorRequestRowCopy,
+  assignmentChat,
   ownThreadPullRequests,
   projectTaskDetails,
   projectTaskReasonLabel,
@@ -312,7 +313,9 @@ function RowDetails({
   const shell = useAtomValue(
     environmentThreadShells.quietThreadShellAtom({ environmentId, threadId: row.threadId }),
   );
-  const pr = shell ? resolveThreadCurrentPullRequestLink(ownThreadPullRequests(shell)) : null;
+  const pr = shell
+    ? resolveThreadCurrentPullRequestLink(ownThreadPullRequests(assignmentChat(shell, row.task)))
+    : null;
   const earlier = (row.agents ?? []).filter((agent) => agent !== current);
   const details = description(
     stage,
@@ -393,7 +396,7 @@ function Prompt({
   const canOperate = useEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope);
   const elsewhere =
     ref.threadId !== context.leadThreadId &&
-    !answer.tasks.some((task) => task.threadId === ref.threadId);
+    !answer.tasks.every((task) => task.threadId === ref.threadId);
   return (
     <View layout={{ gap: 8, paddingLeft: INDENT, paddingRight: 16, paddingBottom: 12 }}>
       {elsewhere ? (
