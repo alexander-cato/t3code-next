@@ -56,6 +56,7 @@ const THREAD_KEYBINDING_COMMANDS = [
   "thread.markUnread",
   "thread.split",
   "thread.toggleSideChat",
+  "workspace.decisions",
   "thread.nextNeedsYou",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ] as const;

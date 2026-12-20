@@ -29,17 +29,21 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
+function panel(
+  onToggleOption: (questionId: string, optionValue: string) => boolean,
+  input = prompt,
+  onAdvance = vi.fn(),
+) {
   return (
     <ComposerPendingUserInputPanel
-      pendingUserInputs={[prompt]}
+      pendingUserInputs={[input]}
       cwd={undefined}
       threadRef={threadRef}
       respondingRequestIds={[]}
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
-      onAdvance={vi.fn()}
+      onAdvance={onAdvance}
       onDismiss={vi.fn()}
     />
   );
@@ -74,6 +78,35 @@ it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
     expect(onToggleOption.mock.calls).toEqual(toggles ? [["question", "Incremental"]] : []);
   },
 );
+
+it("only sends a direct choice when the digit belongs to this composer", async () => {
+  const toggle = vi.fn(() => true);
+  const advance = vi.fn();
+  const input = {
+    ...prompt,
+    questions: prompt.questions.map((question) => ({ ...question, multiSelect: false })),
+  };
+  await using screen = await render(
+    <>
+      <div data-decision-answers>
+        <button type="button">Another thread's choice</button>
+      </div>
+      <button type="button">Current thread</button>
+      {panel(toggle, input, advance)}
+    </>,
+  );
+  screen.getByRole("button", { name: "Another thread's choice" }).element().focus();
+  await userEvent.keyboard("1");
+  expect(toggle).not.toHaveBeenCalled();
+  expect(advance).not.toHaveBeenCalled();
+  screen.getByRole("button", { name: "Current thread" }).element().focus();
+  await userEvent.keyboard("1");
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "1", repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(toggle).toHaveBeenCalledExactlyOnceWith("question", "Incremental");
+  expect(advance).toHaveBeenCalledTimes(1);
+});
 
 it("picks an option with Alt+1 from the answer box while keeping bare digits typing", async () => {
   const onToggleOption = vi.fn(() => true);

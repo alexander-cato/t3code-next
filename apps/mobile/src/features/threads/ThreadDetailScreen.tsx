@@ -279,6 +279,7 @@ import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { NextActions } from "./NextActions";
+import { questionInbox } from "../../state/questionInbox";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
@@ -1315,6 +1316,15 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
+  const [decisionsThreadKey, setDecisionsThreadKey] = useState<string | null>(null);
+  // Sending a message declines this chat's approval, so its card must never be hidden.
+  const decisionsOpen =
+    props.selectedThreadDetailRef !== null &&
+    props.activePendingApproval === null &&
+    decisionsThreadKey === selectedThreadKey;
+  const decisionCount = useAtomValue(questionInbox.count);
+  // The panel and a waiting question together are taller than the screen, so the panel takes its place.
+  const decisionsReplaceCards = decisionsOpen && decisionCount > 0;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
@@ -1530,7 +1540,8 @@ function ThreadDetailBody(
     () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
     [floatingCoverageTarget],
   );
-  const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
+  const userInputCoverageApplies =
+    Platform.OS === "ios" && activeUserInputRequestId !== null && !decisionsReplaceCards;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
   const combinedContentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
   useAnimatedReaction(
@@ -2215,10 +2226,12 @@ function ThreadDetailBody(
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
                     />
-                    <ChildThreadApprovals
-                      threadRef={props.selectedThreadDetailRef}
-                      maxHeight={pendingUserInputMaxHeight}
-                    />
+                    {decisionsReplaceCards ? null : (
+                      <ChildThreadApprovals
+                        threadRef={props.selectedThreadDetailRef}
+                        maxHeight={pendingUserInputMaxHeight}
+                      />
+                    )}
                     <ThreadGuestShareBar
                       threadRef={props.selectedThreadDetailRef}
                       canOperateThread={props.canOperateThread}
@@ -2311,10 +2324,23 @@ function ThreadDetailBody(
                         shell={props.selectedThread}
                         previousVisit={readWindow.since}
                         canOperate={props.canOperateThread}
+                        open={decisionsOpen}
+                        onOpenChange={
+                          props.activePendingApproval === null
+                            ? (open) => setDecisionsThreadKey(open ? selectedThreadKey : null)
+                            : null
+                        }
                         onInputFocusChange={handleOwnedInputFocusChange}
                       />
                     )}
-                    {props.activePendingApproval || props.activePendingUserInput ? (
+                    {decisionsReplaceCards ? (
+                      // An open question hides the composer, which otherwise clears the bottom edge.
+                      <View
+                        style={{
+                          height: activeUserInputRequestId !== null ? composerBottomInset : 0,
+                        }}
+                      />
+                    ) : props.activePendingApproval || props.activePendingUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
                         style={

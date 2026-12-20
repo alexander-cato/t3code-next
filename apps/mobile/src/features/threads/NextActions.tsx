@@ -1,9 +1,16 @@
+import { useProjects } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { questionKey, reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
+import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import { questionAttachmentDraftKey } from "../../state/question-attachments";
+import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { questionInbox, useQuestionDrafts } from "../../state/questionInbox";
 import { useAtomValue } from "@effect/atom-react";
 import { orchestratorCatchUpLabel } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadPendingUserInput } from "@t3tools/client-runtime/state/thread-requests";
-import { useEnvironmentScope } from "../../state/session";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   isOrchestratorThreadId,
   type ScopedThreadRef,
@@ -17,12 +24,8 @@ import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useOrchestratorArrangement } from "../../state/orchestrators";
-import {
-  environmentThreadDetails,
-  environmentThreadShells,
-  threadEnvironment,
-} from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { useEnvironmentScope } from "../../state/session";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 export function NextActions({
@@ -30,33 +33,55 @@ export function NextActions({
   shell,
   previousVisit,
   canOperate,
+  open,
+  onOpenChange,
   onInputFocusChange,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly shell: EnvironmentThreadShell;
   readonly previousVisit: string | null | undefined;
   readonly canOperate: boolean;
+  readonly open: boolean;
+  /** Null while this chat's own permission card comes first. */
+  readonly onOpenChange: ((open: boolean) => void) | null;
   readonly onInputFocusChange: (focused: boolean) => void;
 }) {
   const gt = useGT();
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const decisions = pending?.userInputs.filter((request) => request.decisionCard);
+  const sources = useAtomValue(questionInbox.sources);
+  const count = useAtomValue(questionInbox.count);
+  const other = sources.some(
+    (source) =>
+      source.id !== threadRef.threadId || source.environmentId !== threadRef.environmentId,
+  );
   const isHost = isOrchestratorThreadId(threadRef.threadId);
-  if (!isHost && !decisions?.length) return null;
+  const showsToggle = onOpenChange !== null && (other || open);
+  if (!isHost && !decisions?.length && !showsToggle) return null;
   return (
     <View className="shrink-0 gap-1 px-4 pb-2">
       {isHost ? <CatchUp shell={shell} previousVisit={previousVisit} /> : null}
-      {decisions?.length ? (
+      {showsToggle ? (
+        <Button
+          size="compact"
+          tone="text"
+          label={open ? gt`Close` : `${gt`Decisions`} · ${count}`}
+          onPress={() => onOpenChange(!open)}
+        />
+      ) : null}
+      {open ? (
+        <DecisionQueue onInputFocusChange={onInputFocusChange} />
+      ) : decisions?.length ? (
         <>
-          <AppText className="font-t3-medium text-foreground-muted text-xs">{gt`Next actions`}</AppText>
+          <AppText className="text-xs text-foreground-muted">{gt`Next actions`}</AppText>
           <ScrollView
             style={{ maxHeight: 250 }}
-            keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
             contentContainerClassName="gap-2"
           >
             {decisions.map((request) => (
-              <Decision
+              <QuestionAnswer
                 key={request.requestId}
                 threadRef={threadRef}
                 request={request}
@@ -87,108 +112,230 @@ function CatchUp({
   return label ? <AppText className="text-foreground-muted text-xs">{label}</AppText> : null;
 }
 
-function Decision({
+function DecisionQueue({
+  onInputFocusChange,
+}: {
+  readonly onInputFocusChange?: ((focused: boolean) => void) | undefined;
+}) {
+  const gt = useGT();
+  const projects = useProjects();
+  const { environments } = useEnvironments();
+  const { entries, loading } = useAtomValue(questionInbox.queue);
+  const [previous, setPrevious] = useState<{ keys: readonly string[]; current: string | null }>({
+    keys: [],
+    current: null,
+  });
+  const queue = reconcileQuestionQueue(
+    previous,
+    entries.map((entry) => entry.key),
+  );
+  if (queue !== previous) setPrevious(queue);
+  const current = entries.find((entry) => entry.key === queue.current);
+  if (!current)
+    return (
+      <AppText className="text-xs text-foreground-muted">
+        {loading ? gt`Loading…` : gt`No pending questions.`}
+      </AppText>
+    );
+  const environment = environments.find(
+    (entry) => entry.environmentId === current.source.environmentId,
+  )?.label;
+  const project = projects.find(
+    (item) =>
+      item.environmentId === current.source.environmentId && item.id === current.source.projectId,
+  );
+  const index = queue.keys.indexOf(current.key);
+  const move = (delta: number) =>
+    setPrevious({
+      keys: queue.keys,
+      current: queue.keys[(index + delta + entries.length) % entries.length]!,
+    });
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row flex-wrap items-center gap-1">
+        <Button
+          size="compact"
+          tone="text"
+          label={gt`Previous question`}
+          disabled={entries.length < 2}
+          onPress={() => move(-1)}
+        />
+        <AppText className="text-xs text-foreground-muted">{`${index + 1} / ${entries.length}`}</AppText>
+        <Button
+          size="compact"
+          tone="text"
+          label={gt`Skip for now`}
+          disabled={entries.length < 2}
+          onPress={() => move(1)}
+        />
+      </View>
+      <ScrollView
+        key={current.key}
+        style={{ maxHeight: 250 }}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        contentContainerClassName="gap-2"
+      >
+        <AppText className="text-xs text-foreground-muted">
+          {[
+            environment ?? current.source.environmentId,
+            project?.title ?? current.source.projectId,
+            current.source.title,
+          ].join(" · ")}
+        </AppText>
+        <QuestionAnswer
+          threadRef={current.ref}
+          request={current.request}
+          onInputFocusChange={onInputFocusChange}
+        />
+      </ScrollView>
+    </View>
+  );
+}
+
+function AnswerAttachments({ target }: { target: string }) {
+  const names = useAtomValue(composerDraftsAtom, (all) =>
+    all[target]?.attachments.map((item) => item.name).join(" · "),
+  );
+  return names ? <AppText className="text-xs text-foreground-muted">{names}</AppText> : null;
+}
+export function QuestionAnswer({
   threadRef,
   request,
-  canOperate,
+  canOperate = true,
   onInputFocusChange,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
-  readonly canOperate: boolean;
-  readonly onInputFocusChange: (focused: boolean) => void;
+  readonly canOperate?: boolean;
+  readonly onInputFocusChange?: ((focused: boolean) => void) | undefined;
 }) {
   const gt = useGT();
-  const [custom, setCustom] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const respond = useAtomCommand(threadEnvironment.respondToUserInput);
-  const dismiss = useAtomCommand(threadEnvironment.dismissUserInput);
   const openThread = useOpenLinkedThread();
-  const question = request.questions[0];
+  const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
+  const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
+  const drafts = useQuestionDrafts(threadRef, request, state.drafts);
+  const action = questionInbox.actions(threadRef, request, state, drafts);
   const card = request.decisionCard;
-  if (!question || !card) return null;
-  const target = {
-    environmentId: threadRef.environmentId,
-    input: { threadId: threadRef.threadId, requestId: request.requestId },
-  };
-  const send = async (answer?: string) => {
-    if (!canOperate || sending) return;
-    setSending(true);
-    const result =
-      answer === undefined
-        ? await dismiss(target)
-        : await respond({
-            ...target,
-            input: { ...target.input, answers: { [question.id]: answer } },
-          });
-    if (result._tag === "Failure") setSending(false);
-  };
-  const disabled = sending || !canOperate;
+  const disabled =
+    !allowed ||
+    !canOperate ||
+    !live ||
+    state.status === "sending" ||
+    request.responseCapability === "not_resumable";
   return (
     <View className="gap-1 rounded-xl border border-border bg-card p-2">
-      <AppText className="font-t3-medium text-foreground">{question.question}</AppText>
-      {card.links?.map(({ label, url }) => (
-        <AppText
-          key={url}
-          accessibilityRole="link"
-          className="text-primary-text"
-          onPress={() => {
-            const link = parseThreadLinkHref(url);
-            if (link)
-              openThread({
-                environmentId: link.environmentId ?? threadRef.environmentId,
-                threadId: link.threadId,
-              });
-            else void tryOpenExternalUrl(url);
-          }}
-        >
-          {label}
-        </AppText>
-      ))}
-      <View className="flex-row flex-wrap gap-1">
-        {question.options.map(({ label }) => (
+      {request.questions.map((question) => {
+        const draft = action.drafts[question.id];
+        const custom = draft?.customAnswer ?? "";
+        const header = !card && question.header !== question.question ? question.header : "";
+        const multiline = question.initialAnswer !== undefined;
+        return (
+          <View key={question.id} className="gap-1.5">
+            {header ? <AppText className="text-xs text-foreground-muted">{header}</AppText> : null}
+            <AppText className="text-foreground font-t3-medium">{question.question}</AppText>
+            {card?.links?.map(({ label, url }) => (
+              <AppText
+                key={url}
+                accessibilityRole="link"
+                className="text-primary-text"
+                onPress={() => {
+                  const link = parseThreadLinkHref(url);
+                  if (link)
+                    openThread({
+                      environmentId: link.environmentId ?? threadRef.environmentId,
+                      threadId: link.threadId,
+                    });
+                  else void tryOpenExternalUrl(url);
+                }}
+              >
+                {label}
+              </AppText>
+            ))}
+            <View className="flex-row flex-wrap items-center gap-1">
+              {question.options.map(({ label, value = label, description, preview }) => {
+                const selected = isPendingUserInputOptionSelected(question, draft, value);
+                const title =
+                  label === card?.recommended ? gt`${{ option: label }} (recommended)` : label;
+                return (
+                  <View key={value} className="gap-1.5">
+                    <Button
+                      size="compact"
+                      tone={selected || label === card?.recommended ? "primary" : "secondary"}
+                      label={selected ? `✓ ${title}` : title}
+                      disabled={disabled}
+                      onPress={() => void action.choose(question, value)}
+                    />
+                    {description && description !== label ? (
+                      <AppText className="text-xs text-foreground-muted">{description}</AppText>
+                    ) : null}
+                    {preview ? (
+                      <AppText className="text-xs text-foreground-muted">{preview}</AppText>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+            <AnswerAttachments
+              target={questionAttachmentDraftKey(
+                threadRef.environmentId,
+                threadRef.threadId,
+                request.requestId,
+                question.id,
+              )}
+            />
+            {question.allowCustomAnswer !== false ? (
+              <View className="flex-row flex-wrap items-center gap-1">
+                <TextInput
+                  accessibilityLabel={[header, gt`Custom answer`].filter(Boolean).join(" · ")}
+                  multiline={multiline}
+                  placeholder={gt`Custom answer`}
+                  className="min-h-11 min-w-32 flex-1 rounded-md border border-border px-2 text-foreground"
+                  value={custom}
+                  onChangeText={(text) => action.edit(question, text)}
+                  onFocus={() => onInputFocusChange?.(true)}
+                  onBlur={() => onInputFocusChange?.(false)}
+                  editable={!disabled}
+                  onSubmitEditing={() => {
+                    if (!multiline && action.direct && action.canSendCustom)
+                      void action.send(false);
+                  }}
+                />
+                {action.direct ? (
+                  <Button
+                    size="compact"
+                    label={gt`Send answer`}
+                    disabled={disabled || !action.canSendCustom}
+                    onPress={() => void action.send()}
+                  />
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+      <View className="flex-row flex-wrap items-center gap-1">
+        {!action.direct ? (
           <Button
-            key={label}
             size="compact"
-            tone={label === card.recommended ? "primary" : "secondary"}
-            label={label === card.recommended ? gt`${{ option: label }} (recommended)` : label}
+            label={gt`Submit answers`}
+            disabled={disabled || !action.answers}
+            onPress={() => void action.send()}
+          />
+        ) : null}
+        {request.dismissible ? (
+          <Button
+            size="compact"
+            tone="text"
+            label={gt`Dismiss`}
             disabled={disabled}
-            onPress={() => void send(label)}
+            onPress={() => void action.dismiss()}
           />
-        ))}
-        <Button
-          size="compact"
-          tone="text"
-          disabled={disabled}
-          onPress={() => setCustom(custom === null ? "" : null)}
-          label={gt`Other…`}
-        />
-        <Button
-          size="compact"
-          tone="text"
-          disabled={disabled}
-          onPress={() => void send()}
-          label={gt`Dismiss`}
-        />
+        ) : null}
       </View>
-      {custom !== null ? (
-        <View className="gap-1">
-          <TextInput
-            accessibilityLabel={gt`Custom answer`}
-            className="min-h-10 rounded-md border border-border px-2 text-foreground"
-            value={custom}
-            onChangeText={setCustom}
-            onFocus={() => onInputFocusChange(true)}
-            onBlur={() => onInputFocusChange(false)}
-            editable={!disabled}
-          />
-          <Button
-            size="compact"
-            disabled={disabled || !custom.trim()}
-            onPress={() => void send(custom.trim())}
-            label={gt`Send answer`}
-          />
-        </View>
+      {state.status === "failed" ? (
+        <AppText className="text-foreground font-t3-medium">{gt`Failed to submit user input.`}</AppText>
       ) : null}
     </View>
   );
