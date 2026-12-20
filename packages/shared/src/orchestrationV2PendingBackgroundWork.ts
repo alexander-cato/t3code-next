@@ -474,6 +474,7 @@ export function pullRequestMonitorProgress(
   return {
     ...common,
     status: state,
+    ...(state === "pending" && { startedAt: watch.startedAt, total: watch.totalCheckCount }),
     ...(watch.pendingCheckCount !== undefined && { pending: watch.pendingCheckCount }),
     ...(checks?.length && { checks }),
   };

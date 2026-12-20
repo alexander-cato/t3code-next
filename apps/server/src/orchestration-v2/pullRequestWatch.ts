@@ -331,6 +331,7 @@ export function evaluatePullRequestWatch(
         detail.headSha != null &&
         pending.length > 0 && {
           pendingCheckCount: pending.length,
+          totalCheckCount: checks.length,
           pendingCheckNames: pending
             .map((check) => check.name)
             .sort()

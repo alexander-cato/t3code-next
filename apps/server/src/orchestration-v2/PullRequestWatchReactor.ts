@@ -283,6 +283,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
     left.pendingCheckCount === right.pendingCheckCount &&
+    left.totalCheckCount === right.totalCheckCount &&
     left.readIssue === right.readIssue &&
     (left.pendingCheckNames ?? []).join("\n") === (right.pendingCheckNames ?? []).join("\n") &&
     left.viewerCanApproveWorkflows === right.viewerCanApproveWorkflows &&

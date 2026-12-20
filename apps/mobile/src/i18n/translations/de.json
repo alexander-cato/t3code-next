@@ -14899,6 +14899,7 @@
   "4b2597080f549879": ["Ausstehende Prüfungen · ", ["count"]],
   "ae94084802fea4a0": "Beobachtung bis zum Merge oder Schließen",
   "7c412a0a5dcdd772": "Warten auf Abschluss der Prüfungen",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " Prüfungen abgeschlossen"],
   "6c37db7a7d4a669a": "Änderungen werden beobachtet",
   "d7fd5405856262ab": "Posteingang",
   "6c80f27229e67ea1": "Orchestratoren",

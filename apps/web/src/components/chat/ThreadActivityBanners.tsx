@@ -322,10 +322,32 @@ function backgroundWorkNowItem(
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
   const startedAtMs = only?.startedAtMs ?? null;
+  const progress = only?.task.pullRequest?.progress;
+  const watching = !forUser && progress?.status === "pending" ? progress : undefined;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
     icon: forUser ? (
       <UserExclamationIcon className="text-info-foreground" />
+    ) : watching?.total && watching.pending && watching.pending <= watching.total ? (
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        className="text-info-foreground"
+      >
+        <circle cx="8" cy="8" r="6" opacity="0.25" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          pathLength="1"
+          strokeDasharray="1"
+          strokeDashoffset={watching.pending / watching.total}
+          transform="rotate(-90 8 8)"
+        />
+        <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
     ) : rows.every((row) => row.task.kind === "monitor") ? (
       <EyeIcon />
     ) : rows.every(isCommand) ? (
@@ -335,6 +357,16 @@ function backgroundWorkNowItem(
     ),
     title: forUser ? (
       <T>Waiting on you</T>
+    ) : watching?.startedAt ? (
+      <>
+        <span className="text-info-foreground">{resolve(msg("Watching"))}</span>{" "}
+        <span
+          className="tabular-nums"
+          ref={tickLiveDuration(Date.parse(watching.startedAt), resolve)}
+        />
+        {" · "}
+        {presentation.title}
+      </>
     ) : only &&
       only.task.pullRequest === undefined &&
       typeof only.label !== "string" &&

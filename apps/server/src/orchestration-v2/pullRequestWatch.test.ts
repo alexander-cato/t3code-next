@@ -93,6 +93,7 @@ const noRemarks: ReadonlyArray<PullRequestComment> = [];
 it("publishes the count of pending checks only from a complete read of the watched head", () => {
   const counted = evaluatePullRequestWatch(watch(), detail(), noRemarks).next;
   assert.equal(counted.pendingCheckCount, 1);
+  assert.equal(counted.totalCheckCount, 2);
   const incomplete = detail({
     checks: [...detail().checks, { ...check("unknown", "pending"), placeholder: true }],
   });

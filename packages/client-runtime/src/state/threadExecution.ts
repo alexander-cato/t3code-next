@@ -891,7 +891,13 @@ export function presentPullRequestMonitor(
     progress.status === "starting" ||
     progress.status === "pending" ||
     progress.pending !== undefined;
-  const summary = progress.status === "pending" && pending ? pending : state;
+  const { total } = progress;
+  const summary =
+    progress.status !== "pending" || progress.pending === undefined
+      ? state
+      : total !== undefined && total >= progress.pending
+        ? resolve(msg`${{ done: total - progress.pending }}/${{ total }} checks complete`)
+        : (pending ?? state);
   const detail = [
     summary,
     progress.status === "pending" ? undefined : pending,
