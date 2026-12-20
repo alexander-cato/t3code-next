@@ -18,7 +18,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, GlobeIcon, ListChecksIcon } from "lucide-react";
+import { ChevronDownIcon, EllipsisIcon, GlobeIcon, LinkIcon, ListChecksIcon } from "lucide-react";
 import {
   memo,
   useRef,
@@ -59,6 +59,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { ThreadTaskStageMenu } from "../orchestrator/TaskStage";
 import { ThreadOrchestratorButton } from "../orchestrator/ThreadOrchestratorButton";
+import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -87,13 +88,13 @@ function GlobalEnvironmentBreadcrumb({ environmentId }: { readonly environmentId
   if (!label) return null;
   return (
     <>
-      <WorkspaceBreadcrumbItem className="max-w-56 min-w-0 shrink gap-1.5 font-normal">
+      <WorkspaceBreadcrumbItem className="max-w-56 min-w-5 shrink gap-1.5 font-normal @max-[17rem]/breadcrumb:max-w-[35%]">
         <GlobeIcon aria-hidden className="size-3.5 shrink-0" />
         <WorkspaceBreadcrumbText dir="auto" title={label}>
           {label}
         </WorkspaceBreadcrumbText>
       </WorkspaceBreadcrumbItem>
-      <WorkspaceBreadcrumbSeparator />
+      <WorkspaceBreadcrumbSeparator className="@max-[17rem]/breadcrumb:hidden" />
     </>
   );
 }
@@ -283,6 +284,7 @@ export const ChatHeader = memo(function ChatHeader({
       />
       <MiddleTruncate
         data-slot="workspace-breadcrumb-text"
+        className="@max-[17rem]/breadcrumb:sr-only"
         value={activeProjectName ?? ""}
         showTitle={false}
         variant="cap-aligned"
@@ -299,14 +301,16 @@ export const ChatHeader = memo(function ChatHeader({
     >
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
-        className="min-w-0 flex-1 overflow-clip [overflow-clip-margin:4px]"
+        className={cn(
+          "@container/breadcrumb flex-1 overflow-clip [overflow-clip-margin:4px] @max-[17rem]/breadcrumb:[&>ol]:gap-1",
+          parentThreadLink ? "min-w-[min(14rem,75%)]" : "min-w-[min(12rem,60%)]",
+        )}
       >
         {isGlobal ? (
           <GlobalEnvironmentBreadcrumb environmentId={activeThreadEnvironmentId} />
         ) : activeProject ? (
           <>
-            {/* The open thread keeps a readable floor; the project name yields first. */}
-            <WorkspaceBreadcrumbItem className="max-w-56 min-w-0 shrink font-normal">
+            <WorkspaceBreadcrumbItem className="max-w-56 min-w-8 shrink font-normal">
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={
@@ -341,14 +345,14 @@ export const ChatHeader = memo(function ChatHeader({
                 </SharedTooltipTrigger>
               )}
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className="@max-[17rem]/breadcrumb:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
         {parentThreadLink ? (
           <>
-            <WorkspaceBreadcrumbItem className="max-w-48 min-w-0 shrink font-normal">
+            <WorkspaceBreadcrumbItem className="max-w-48 min-w-8 shrink font-normal">
               <SharedTooltipTrigger
                 render={
                   <button
@@ -363,17 +367,25 @@ export const ChatHeader = memo(function ChatHeader({
                 }
                 label={parentThreadLink.title}
               >
-                <WorkspaceBreadcrumbText aria-hidden>
+                <EllipsisIcon aria-hidden className="size-3.5 @min-[17rem]/breadcrumb:hidden" />
+                <WorkspaceBreadcrumbText
+                  aria-hidden
+                  dir="auto"
+                  className="@max-[17rem]/breadcrumb:hidden"
+                >
                   {parentThreadLink.title}
                 </WorkspaceBreadcrumbText>
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className="@max-[17rem]/breadcrumb:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-32 flex-1 gap-2 font-semibold">
+        <WorkspaceBreadcrumbItem
+          current
+          className="@container/current min-w-0 flex-1 gap-2 font-semibold @min-[17rem]/breadcrumb:min-w-32"
+        >
           {renamingTitle !== null ? (
             <input
               autoFocus
@@ -403,6 +415,9 @@ export const ChatHeader = memo(function ChatHeader({
                   type="button"
                   aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
                   aria-haspopup="menu"
+                  onKeyDown={(event) => {
+                    if (event.repeat && event.key === "Enter") event.preventDefault();
+                  }}
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
                   className={cn(breadcrumbControlClass, "group/thread-title gap-1.5")}
@@ -435,7 +450,13 @@ export const ChatHeader = memo(function ChatHeader({
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
-              render={<Badge variant="info" size="sm" />}
+              render={
+                <Badge
+                  variant="info"
+                  size="sm"
+                  className="max-w-[min(40%,12rem)] @max-[7rem]/current:sr-only"
+                />
+              }
               label={
                 <>
                   <T>
@@ -445,48 +466,76 @@ export const ChatHeader = memo(function ChatHeader({
                 </>
               }
             >
-              <T>
-                From <Var>{activeThreadLinkOrigin}</Var>
-              </T>
+              <LinkIcon aria-hidden className="@min-[14rem]/current:hidden" />
+              <span className="truncate @max-[14rem]/current:sr-only">
+                <T>
+                  From <Var>{activeThreadLinkOrigin}</Var>
+                </T>
+              </span>
             </SharedTooltipTrigger>
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      <div className="flex min-w-0 shrink items-center gap-1 empty:hidden">
-        {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-        {isServerThread && !isOrchestrator ? (
-          <ThreadTaskStageMenu threadRef={activeThreadRef} />
-        ) : null}
-        {projectTasksOpen !== undefined ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="xs"
-                variant={projectTasksOpen ? "secondary" : "ghost-muted"}
-                aria-pressed={projectTasksOpen}
-                aria-label={gt({ context: "current orchestrator tasks" })`Work`}
-                onClick={() =>
-                  useRightPanelStore.getState().toggle(activeThreadRef, "project-tasks")
-                }
-              />
+      <ScrollArea
+        radius="none"
+        hideScrollbars
+        scrollFade
+        scrollFadePadding={false}
+        focusRing={false}
+        data-drag-region-clipped-no-drag=""
+        className="h-10 w-auto min-w-0 has-[[data-chat-header-actions]:empty]:hidden pointer-coarse:h-11"
+      >
+        <div
+          data-chat-header-actions=""
+          className="flex h-full w-max items-center gap-1"
+          // Browsers leave a partly clipped control as it is when Tab reaches it.
+          onFocus={({ currentTarget, target }) => {
+            if (currentTarget.contains(target) && target.matches(":focus-visible")) {
+              target.scrollIntoView({ block: "nearest", inline: "nearest" });
             }
-            label={gt({ context: "current orchestrator tasks" })`Work`}
-          >
-            <ListChecksIcon aria-hidden />
-            <span className="hidden @min-[38rem]/chat-header:inline">{gt({
-              context: "current orchestrator tasks",
-            })`Work`}</span>
-          </SharedTooltipTrigger>
-        ) : null}
-        {isServerThread && !isOrchestrator && activeProject && !activeProject.isScratch ? (
-          <ThreadOrchestratorButton
-            threadRef={activeThreadRef}
-            projectRef={scopeProjectRef(activeProject.environmentId, activeProject.id)}
-          />
-        ) : null}
-        {cliAgentControl}
-        {accountControl}
-      </div>
+          }}
+        >
+          {isServerThread ? (
+            <GuestShareIndicator
+              threadRef={activeThreadRef}
+              canOperate={canOperateThread}
+              titleButtonRef={titleButtonRef}
+            />
+          ) : null}
+          {isServerThread && !isOrchestrator ? (
+            <ThreadTaskStageMenu threadRef={activeThreadRef} />
+          ) : null}
+          {projectTasksOpen !== undefined ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant={projectTasksOpen ? "secondary" : "ghost-muted"}
+                  aria-pressed={projectTasksOpen}
+                  aria-label={gt({ context: "current orchestrator tasks" })`Work`}
+                  onClick={() =>
+                    useRightPanelStore.getState().toggle(activeThreadRef, "project-tasks")
+                  }
+                />
+              }
+              label={gt({ context: "current orchestrator tasks" })`Work`}
+            >
+              <ListChecksIcon aria-hidden />
+              <span className="hidden @min-[38rem]/chat-header:inline">{gt({
+                context: "current orchestrator tasks",
+              })`Work`}</span>
+            </SharedTooltipTrigger>
+          ) : null}
+          {isServerThread && !isOrchestrator && activeProject && !activeProject.isScratch ? (
+            <ThreadOrchestratorButton
+              threadRef={activeThreadRef}
+              projectRef={scopeProjectRef(activeProject.environmentId, activeProject.id)}
+            />
+          ) : null}
+          {cliAgentControl}
+          {accountControl}
+        </div>
+      </ScrollArea>
     </div>
   );
 });
