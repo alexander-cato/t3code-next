@@ -18207,6 +18207,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               server,
             }) {
               const liveQuery = yield* liveQueryForThread(providerThread);
+              yield* mcpStartup.signInStarting(liveQuery.query, server);
               const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
                 Effect.mapError(
                   () =>
@@ -18219,8 +18220,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
               if (authorizationUrl === null) {
                 yield* mcpStartup.signedIn(liveQuery.query, server);
-              } else {
-                mcpStartup.signInStarted(liveQuery.query, server);
               }
               return { authorizationUrl };
             }),

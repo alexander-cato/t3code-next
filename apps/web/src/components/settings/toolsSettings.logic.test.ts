@@ -227,6 +227,10 @@ describe("mcpServerAddress", () => {
     [["--env=API_KEY=abc"], "--env=API_KEY=…"],
     [["--authtoken", "abc", "--secretkey", "-abc"], "--authtoken … --secretkey …"],
     [["-c", "export API_KEY=abc; run"], "-c …"],
+    [["-c", "run postgres://me:abc@db.example/app"], "-c …"],
+    [["postgres://me:abc@db.example/app other"], "…"],
+    [["--db=postgres://me:abc@db.example/app"], "--db=postgres://…@db.example/app"],
+    [["-c", "run https://x.example/mcp"], "-c run https://x.example/mcp"],
     [["Server=db;Password=abc"], "Server=db;Password=…"],
     [["-y", "@example/token-server"], "-y @example/token-server"],
   ])("hides the secret in %j", (args, shown) => {

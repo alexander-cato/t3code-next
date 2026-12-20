@@ -106,12 +106,17 @@ export const makeClaudeMcpStartup = (options: {
       Effect.orElseSucceed((): ReadonlyArray<McpServerStatus> => []),
     );
 
-  /** A browser on this machine can finish this sign-in without CCode hearing of it. */
-  const signInStarted = (query: Query, server: string) => {
-    const connection = connectionOf(query, server);
-    if (connection.brokenAt === undefined) connection.openedAt = ++count;
-    else connection.brokenAt = ++count;
-  };
+  /**
+   * Before a sign-in, which a browser on this machine can finish without CCode hearing of it:
+   * dates the need for one, so a connection seen afterwards counts as reopened.
+   */
+  const signInStarting = Effect.fn("ClaudeMcpStartup.signInStarting")(function* (
+    query: Query,
+    server: string,
+  ) {
+    const status = (yield* readStatuses(query)).find(({ name }) => name === server);
+    if (status?.status === "needs-auth" && originOf(status) === "user") sawFailure(query, server);
+  });
 
   /** After a sign-in through this process: one to a user-wide server serves every project. */
   const signedIn = Effect.fn("ClaudeMcpStartup.signedIn")(function* (query: Query, server: string) {
@@ -212,5 +217,5 @@ export const makeClaudeMcpStartup = (options: {
     return statuses.some((status) => status.status === "pending");
   });
 
-  return { needsCheck, report, signInStarted, signedIn };
+  return { needsCheck, report, signInStarting, signedIn };
 };

@@ -40,8 +40,8 @@ const harness = Effect.gen(function* () {
         return startup.signedIn(query, "docs");
       }),
       /** Claude's own page on this machine finished the sign-in, so CCode heard only its start. */
-      finishInBrowser: Effect.sync(() => {
-        startup.signInStarted(query, "docs");
+      finishInBrowser: Effect.gen(function* () {
+        yield* startup.signInStarting(query, "docs");
         account.valid = true;
         status = "connected";
       }),

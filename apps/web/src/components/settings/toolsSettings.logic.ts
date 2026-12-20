@@ -128,13 +128,14 @@ function safeUrl(url: string): string {
 
 function safeArgument(arg: string): string {
   if (isUrl(arg)) return safeUrl(arg);
-  const [, name, separator, value] = /^([^=:\s]+)(=|:\s*)(.+)$/s.exec(arg) ?? [];
+  const [, name, separator, value] = /^([^=:\s]+)(=|:(?!\/\/)\s*)(.+)$/s.exec(arg) ?? [];
   if (name !== undefined && separator !== undefined && value !== undefined) {
     if (!namesASecret(name)) return `${name}${separator}${safeArgument(value)}`;
     return isReference(value) ? arg : `${name}${separator}${HIDDEN}`;
   }
   // A script or a connection string: where its secret ends is anyone's guess.
-  return /[\s;=]/.test(arg) && namesASecret(arg) ? HIDDEN : arg;
+  const mayHoldSecret = (/[\s;=]/.test(arg) && namesASecret(arg)) || /:\/\/\S*[@?#]/.test(arg);
+  return mayHoldSecret ? HIDDEN : arg;
 }
 
 const safeArguments = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
