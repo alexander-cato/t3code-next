@@ -55,6 +55,7 @@ import { ServerConfig } from "../config.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   OrchestratorCommandRejectedError,
+  OrchestratorProjectionError,
   WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
 import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
@@ -206,10 +207,12 @@ const setup = Effect.gen(function* () {
     return yield* Orchestrators.make({
       threads: {
         ...threads,
-        getMessagesById: (_threadId, ids) =>
+        getMessagesById: (threadId, ids) =>
           queuedLaunch.readable
             ? Effect.sync(() => new Map([...messages].filter(([id]) => ids.includes(id))))
-            : Effect.die("The database is busy"),
+            : Effect.fail(
+                new OrchestratorProjectionError({ threadId, cause: "The database is busy" }),
+              ),
         streamDomainEvents: Stream.fromQueue(events),
         getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
         getThreadRecords: (id, _records, options) =>
