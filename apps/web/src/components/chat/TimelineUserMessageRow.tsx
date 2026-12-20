@@ -742,6 +742,10 @@ function UserTimelineRow({
     resolvedContext.text,
     (reference) => reference.label,
   );
+  const pendingSteer =
+    (row.message.inputIntent === "steer" ||
+      row.message.inputIntent === "promoted_queued_to_steer") &&
+    row.projectedItem?.item.status === "pending";
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -1102,12 +1106,29 @@ function UserTimelineRow({
       {!folded &&
       (row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
-      (!row.continuesSteer || (conversation && row.projectedItem?.item.status === "pending")) ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
-          conversation={conversation}
-        />
+      ((!conversation && !row.continuesSteer) || pendingSteer) ? (
+        <div className="flex flex-wrap items-center justify-end gap-1 text-xs">
+          <UserMessageIntentMarker
+            intent={row.message.inputIntent}
+            unread={pendingSteer}
+            conversation={conversation}
+          />
+          {pendingSteer &&
+          userMessage.attribution === null &&
+          ctx.onDraftCorrection &&
+          plainText.trim() ? (
+            <SharedTooltipTrigger
+              label={gt`Edit the text as a follow-up. The original message is already with the provider.`}
+              render={
+                <InlineButton
+                  onClick={() => ctx.onDraftCorrection?.(composerFileLinksToPlainText(plainText))}
+                />
+              }
+            >
+              <T>Draft correction</T>
+            </SharedTooltipTrigger>
+          ) : null}
+        </div>
       ) : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">

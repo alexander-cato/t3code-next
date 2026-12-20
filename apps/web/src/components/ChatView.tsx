@@ -3226,6 +3226,18 @@ export default function ChatView(props: ChatViewProps) {
   // While a question, approval or queued edit owns the composer, its text belongs to that, not the next send.
   const canRunThreadCommand =
     activePendingApproval === null && pendingUserInputs.length === 0 && !queuedRunEdit.isEditing;
+  const draftCorrection = useStableCallback((text: string) => {
+    const composer = composerRef.current;
+    if (!composer || !canRunThreadCommand || !canOperateThread) return;
+    const separator = composer.getSendContext().prompt.length ? "\n\n" : "";
+    if (!composer.insertTextAtEnd(`${separator}Correction to my earlier message: ${text}`)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to add to chat`,
+        description: gt`The composer is busy; try again once it is ready.`,
+      });
+    }
+  });
   const freshSessionCommandAvailable = freshSessionAvailable && canRunThreadCommand;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
@@ -4636,6 +4648,9 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   onNewChatWithAssistantText={newChatSelection}
                   onReplyToResponse={replyToResponseStable}
+                  onDraftCorrection={
+                    canRunThreadCommand && canOperateThread ? draftCorrection : undefined
+                  }
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}

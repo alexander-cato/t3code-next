@@ -11708,6 +11708,7 @@
   "bec2ae5558e973aa": "z innego komputera",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Migawka jest za duża, aby ją skopiować.",
+  "bc05b8fa4eaa2e7a": "Edytuj tekst jako kolejną wiadomość. Dostawca otrzymał już pierwotną wiadomość.",
   "dfcaa7a8efd41b6e": "Ty",
   "62ded9fcbceb5b7b": [["name"], " (gość)"],
   "2f61fd8d7d7dc60d": "Czeka na odczytanie przez agenta. Agent czyta sterowania między krokami, po zakończeniu działającego polecenia.",
@@ -11724,6 +11725,7 @@
       "v": "v"
     }
   ],
+  "c043b8ed7a28592a": "Przygotuj sprostowanie",
   "31c5a7eb89641aba": "Edytuj od tego miejsca",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "b11d48e47593e6a3": ["Wejście narzędzia\n", ["input"]],

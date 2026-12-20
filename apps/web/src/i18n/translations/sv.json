@@ -10641,6 +10641,7 @@
   "bec2ae5558e973aa": "från en annan dator",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Ögonblicksbilden är för stor för att kopieras.",
+  "bc05b8fa4eaa2e7a": "Redigera texten som ett uppföljande meddelande. Leverantören har redan fått originalet.",
   "dfcaa7a8efd41b6e": "Du",
   "62ded9fcbceb5b7b": [["name"], " (gäst)"],
   "2f61fd8d7d7dc60d": "Väntar på att agenten ska läsa det här. Den läser omstyrningar mellan stegen, efter att ett körande kommando är klart.",
@@ -10657,6 +10658,7 @@
       "v": "v"
     }
   ],
+  "c043b8ed7a28592a": "Skriv en rättelse",
   "31c5a7eb89641aba": "Redigera härifrån",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
   "b11d48e47593e6a3": ["Verktygsindata\n", ["input"]],
