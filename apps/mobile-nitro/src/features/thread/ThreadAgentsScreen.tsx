@@ -595,7 +595,7 @@ export function ThreadAgentFamily(props: {
       )}
     </>
   );
-  if (props.embedded) return sections.length ? family : null;
+  if (props.embedded) return sections.length ? <View layout={{ gap: 12 }}>{family}</View> : null;
   const running = overview.liveCount;
 
   return (

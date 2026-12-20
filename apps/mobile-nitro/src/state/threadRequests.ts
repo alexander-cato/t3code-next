@@ -1,23 +1,12 @@
-import {
-  buildPendingUserInputAnswers,
-  type PendingUserInputDraftAnswer,
-  setPendingUserInputCustomAnswer,
-  togglePendingUserInputOptionSelection,
-} from "@t3tools/client-runtime/state/pending-user-input";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
-  questionAnswerModel,
   sendApprovalFeedback,
-  seedUserInputDraftAnswers,
   type ThreadPendingApproval,
-  type ThreadPendingUserInput,
-  type ThreadUserInputQuestion,
   unsentCustomAnswers,
-  userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type {
   EnvironmentId,
@@ -27,22 +16,16 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { questionInbox } from "./questionInbox.ts";
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
-import {
-  composerSettingsAtom,
-  environmentThreadDetails,
-  reconcileAnswerModel,
-  threadEnvironment,
-} from "./threads.ts";
+import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 /** Edited answers per request; suggested answers show until the user changes them. */
-export const userInputDraftsAtom = Atom.make<
-  Record<string, Record<string, PendingUserInputDraftAnswer>>
->({}).pipe(Atom.keepAlive);
+const userInputDraftsAtom = questionInbox.draftsAtom;
 
 /** The request a response is in flight for, so its buttons disable until the server answers. */
 export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>({}).pipe(
@@ -67,55 +50,6 @@ onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unanswer
   const pruned = pruneResolvedUserInputDrafts(drafts, environmentId, threadId, pendingRequestIds);
   if (pruned !== drafts) appAtomRegistry.set(userInputDraftsAtom, pruned);
 });
-
-/** The question drafts the card shows: edits over the provider's suggested answers. */
-export function userInputDrafts(
-  drafts: Record<string, Record<string, PendingUserInputDraftAnswer>>,
-  ref: ThreadRef,
-  request: ThreadPendingUserInput,
-): Record<string, PendingUserInputDraftAnswer> {
-  return seedUserInputDraftAnswers(
-    request.questions,
-    drafts[userInputDraftKey(ref.environmentId, ref.threadId, request.requestId)] ?? {},
-  );
-}
-
-function updateDraft(
-  ref: ThreadRef,
-  request: ThreadPendingUserInput,
-  question: ThreadUserInputQuestion,
-  change: (draft: PendingUserInputDraftAnswer | undefined) => PendingUserInputDraftAnswer,
-) {
-  const all = appAtomRegistry.get(userInputDraftsAtom);
-  const key = userInputDraftKey(ref.environmentId, ref.threadId, request.requestId);
-  const seeded = userInputDrafts(all, ref, request)[question.id];
-  appAtomRegistry.set(userInputDraftsAtom, {
-    ...all,
-    [key]: { ...all[key], [question.id]: change(seeded) },
-  });
-}
-
-export function selectUserInputOption(
-  ref: ThreadRef,
-  request: ThreadPendingUserInput,
-  question: ThreadUserInputQuestion,
-  value: string,
-) {
-  updateDraft(ref, request, question, (draft) =>
-    togglePendingUserInputOptionSelection(question, draft, value),
-  );
-}
-
-export function setUserInputCustomAnswer(
-  ref: ThreadRef,
-  request: ThreadPendingUserInput,
-  question: ThreadUserInputQuestion,
-  text: string,
-) {
-  updateDraft(ref, request, question, (draft) =>
-    setPendingUserInputCustomAnswer(question, draft, text),
-  );
-}
 
 async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promise<A>) {
   const current = appAtomRegistry.get(respondingRequestsAtom);
@@ -172,47 +106,4 @@ export async function declineForSend(
     return (await sendApprovalFeedback(first, text, respond)) ? "responded" : false;
   }
   return declinePendingApprovals(approvals, respond);
-}
-
-export function submitUserInput(
-  ref: ThreadRef,
-  request: ThreadPendingUserInput,
-  directAnswers?: import("@t3tools/contracts").ProviderUserInputAnswers,
-) {
-  const answers =
-    directAnswers ??
-    buildPendingUserInputAnswers(
-      request.questions,
-      userInputDrafts(appAtomRegistry.get(userInputDraftsAtom), ref, request),
-    );
-  if (answers === null || request.responseCapability === "not_resumable") {
-    return Promise.resolve(undefined);
-  }
-  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
-  const pick = appAtomRegistry.get(composerSettingsAtom(ref)).modelSelection;
-  const selection = questionAnswerModel(request, thread?.projection.thread.modelSelection, pick);
-  return whileResponding(request.requestId, async () => {
-    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
-      environmentId: ref.environmentId,
-      input: {
-        threadId: ref.threadId,
-        requestId: request.requestId,
-        answers,
-        ...selection,
-      },
-    });
-    if (result._tag === "Success" && selection.modelSelection) {
-      reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
-    }
-    return result;
-  });
-}
-
-export function dismissUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {
-  return whileResponding(request.requestId, () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.dismissUserInput, {
-      environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, requestId: request.requestId },
-    }),
-  );
 }
