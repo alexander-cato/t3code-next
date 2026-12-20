@@ -1,7 +1,7 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
 import { useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { isEditableFocused } from "../../lib/editableFocus";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -46,6 +46,13 @@ function retainInboxFocus(node: HTMLDivElement | null) {
 function DecisionQueue() {
   const gt = useGT();
   const { entries, loading } = useAtomValue(questionInbox.queue);
+  const setOpen = useAtomSet(decisionInboxOpen);
+  const hadQuestions = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- close the global dialog before the empty state paints
+  useLayoutEffect(() => {
+    if (entries.length > 0) hadQuestions.current = true;
+    else if (hadQuestions.current && !loading) setOpen(false);
+  }, [entries.length, loading, setOpen]);
   const projects = useProjects();
   const { environments } = useEnvironments();
   const [previous, setPrevious] = useState<{ keys: readonly string[]; current: string | null }>({
