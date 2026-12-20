@@ -8,6 +8,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as ProcessRunner from "../processRunner.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -35,6 +37,7 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
 function project(input: {
@@ -111,6 +114,64 @@ function hostedChangeRequest(body: string) {
     },
   };
 }
+
+it.effect("lists and updates only the origin copy of a PR number shared with upstream", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const git = (...args: string[]) => runner.run({ command: "git", cwd, args });
+    yield* git("init");
+    yield* git("remote", "add", "upstream", "https://github.com/parent/web.git");
+    yield* git("remote", "add", "origin", "https://github.com/team/fork.git");
+    yield* git("config", "remote.upstream.gh-resolved", "base");
+    const resolver = yield* RepositoryIdentityResolver.make();
+    const calls: string[] = [];
+    const rows = new Map(
+      ["team/fork", "parent/web"].map((repository) => [
+        repository,
+        {
+          ...changeRequest(42, "2026-07-02T00:00:00Z"),
+          url: `https://github.com/${repository}/pull/42`,
+        },
+      ]),
+    );
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      listChangeRequests: ({ repository }) =>
+        Effect.sync(() => {
+          calls.push(`list ${repository}`);
+          return { items: [rows.get(repository)!], truncated: false, continues: false };
+        }),
+      updateChangeRequest: ({ repository, number }) =>
+        Effect.sync(() => {
+          calls.push(`update ${repository}#${number}`);
+        }),
+    });
+    const projectId = ProjectId.make("fork");
+    const service = yield* makeService({
+      projects: [project({ id: projectId, title: "Fork", workspaceRoot: cwd })],
+      providers: [
+        {
+          ...provider,
+          capabilities: { ...provider.capabilities, edit: { changeRequest: true, comment: true } },
+        },
+      ],
+      resolveRepositoryIdentity: resolver.resolve,
+    });
+    const page = yield* service.list({ projectId, state: "open", involvement: "all" });
+    assert.deepStrictEqual(
+      page.entries.map((entry) => entry.url),
+      ["https://github.com/team/fork/pull/42"],
+    );
+    const own = yield* service.addressedProject(projectId);
+    const target = yield* resolveTarget(
+      { number: 42, repository: own?.repositoryIdentity?.displayName },
+      own,
+    );
+    yield* service.update({ projectId, ...target, title: "Updated" });
+    assert.deepStrictEqual(calls, ["list team/fork", "update team/fork#42"]);
+  }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
 
 it.effect("reads maintainer edits and changes them through the update command", () =>
   Effect.gen(function* () {

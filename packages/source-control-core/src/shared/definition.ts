@@ -658,6 +658,44 @@ export function parseGitRemoteHost(remoteUrl: string): GitRemoteHost | null {
   return { remoteUrl: trimmed, host, hostname };
 }
 
+export interface GitRemoteUrl {
+  readonly name: string;
+  readonly url: string;
+}
+
+/** The URLs `git remote -v` lists for one direction, in order. */
+export function parseGitRemotes(
+  output: string,
+  direction: "fetch" | "push",
+): ReadonlyArray<GitRemoteUrl> {
+  return output.split("\n").flatMap((line) => {
+    // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
+    const match = /^(\S+)\s+(.+?)\s+\((fetch|push)\)(?:\s+\[[^\]]+\])?$/u.exec(line.trim());
+    return match?.[3] === direction ? [{ name: match[1]!, url: match[2]! }] : [];
+  });
+}
+
+/** Tells the user how to make `selectProjectRemote` answer, when it returned null. */
+export function ambiguousProjectRemoteDetail(remoteNames: ReadonlyArray<string>): string {
+  return remoteNames.length === 0
+    ? "This checkout has no Git remote. Add one named origin, then try again."
+    : `This checkout has several remotes (${remoteNames.join(", ")}) and none is named origin, so CCode cannot tell which repository it belongs to. Rename the right one with: git remote rename <name> origin`;
+}
+
+/** Project identity and implicit PR operations must agree, including in linked worktrees. */
+export function selectProjectRemote(
+  remotes: ReadonlyMap<string, string>,
+): { readonly remoteName: string; readonly remoteUrl: string } | null {
+  if (remotes.size === 1) {
+    const [remoteName, remoteUrl] = remotes.entries().next().value!;
+    return { remoteName, remoteUrl };
+  }
+  const origins = [...remotes.keys()].filter((name) => name.toLowerCase() === "origin");
+  if (origins.length !== 1) return null;
+  const remoteName = origins[0]!;
+  return { remoteName, remoteUrl: remotes.get(remoteName)! };
+}
+
 /** What a remote on a host no definition claims reads as. */
 export function unknownRemoteProvider(remote: GitRemoteHost): SourceControlProviderInfo {
   return {
