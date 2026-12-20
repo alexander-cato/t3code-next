@@ -19,6 +19,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
 import { type McpSignInFlow, useMcpSignInDialog } from "./McpSignInDialog";
 
+// Never a URL. The environment looks for a finished sign-in before it reads the address, so this
+// asks whether the browser finished one and otherwise changes nothing.
+const NO_ADDRESS = "?";
+
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
 /**
@@ -133,6 +137,9 @@ export function useMcpSessionSignInFlow(environmentId: EnvironmentId) {
           ? { ok: false, message: formatEnvironmentQueryError(result.cause, await getMessages()) }
           : { ok: true, value: result.value };
       },
+      finishedInBrowser: async () =>
+        (await complete({ environmentId, input: { ...input, callbackUrl: NO_ADDRESS } }))._tag ===
+        "Success",
     };
   };
 }

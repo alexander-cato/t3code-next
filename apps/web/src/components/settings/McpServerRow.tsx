@@ -483,7 +483,6 @@ function McpServerDetails({
   const told = (failure: McpServerFailure) =>
     failure.definedBy === "agent" &&
     failure.projectId === null &&
-    targets.length < 2 &&
     copies.some((server) => loadsShared(server, failure));
   return (
     <div className="space-y-2 pr-3 pb-3 pl-9 sm:pr-4 sm:pl-10">
@@ -540,6 +539,16 @@ function McpServerDetails({
                 : titles[index]!
             }
             differs={differs(server.transport)}
+            target={
+              targets.length > 1
+                ? targets.find(
+                    (target) =>
+                      target.kind === "agent" &&
+                      told(target.failure) &&
+                      loadsShared(server, target.failure),
+                  )
+                : undefined
+            }
             nativeSwitch={switches(server) ? { entry, agents } : undefined}
             controls={controls}
           />
@@ -833,6 +842,7 @@ function NativeLine({
   title,
   differs,
   failures,
+  target,
   nativeSwitch,
   controls,
 }: {
@@ -842,6 +852,7 @@ function NativeLine({
   readonly title: string;
   readonly differs: boolean;
   readonly failures: ReadonlyArray<McpServerFailure>;
+  readonly target: McpSignInTarget | undefined;
   readonly nativeSwitch: NativeSwitchScope | undefined;
   readonly controls: McpServerControls;
 }) {
@@ -859,6 +870,11 @@ function NativeLine({
     server.transport?.type === "http" &&
     mcpGatewayMigrationOrigin(server.transport.url) !== undefined;
   const signIn = failures.find((failure) => failure.signIn !== undefined)?.signIn;
+  // Failures in single projects have lines of their own, which this one sums up.
+  const reported = entry.failures.filter(
+    (failure) =>
+      failure.definedBy === "agent" && source !== undefined && reportedFrom(source, failure),
+  );
   const turnOff = offersTurnOff(nativeSwitch, controls);
   const addable = controls.canManage && server.transport !== undefined && !copied;
   const relayable =
@@ -877,14 +893,11 @@ function NativeLine({
           ? gt`Off in the agent's own config`
           : source !== undefined && !nativeSourceOn(settings, server.name, source)
             ? gt`Off in CCode`
-            : // Another line tells this agent's failure.
-              entry.failures.some(
-                  (failure) =>
-                    failure.definedBy === "agent" &&
-                    source !== undefined &&
-                    reportedFrom(source, failure),
+            : reported.length > 0
+              ? entryStateLabel(
+                  mcpEntryState({ saved: [], native: [], failures: reported }, settings),
+                  gt,
                 )
-              ? undefined
               : gt({ context: "MCP server status" })`On`,
     // Only Claude says a server is the same for every project.
     signIn !== undefined && source?.driver === "claudeAgent"
@@ -917,6 +930,7 @@ function NativeLine({
       }
       detail={detail.join(" · ")}
     >
+      {target ? <SignInButton target={target} label={gt`Sign in`} controls={controls} /> : null}
       <NativeTurnOn scope={nativeSwitch} controls={controls} />
       {addable || relayable || turnOff || signIn !== undefined ? (
         <LineMenu
