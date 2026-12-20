@@ -329,6 +329,27 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
   );
 });
 
+/** The bytes a pending upload holds now; its sender can discard it and post others in its place. */
+export const pendingAttachmentDigest = Effect.fn("AttachmentUpload.pendingDigest")(function* (
+  attachmentId: string,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const attachmentPath = resolveAttachmentPathById({
+    attachmentsDir: config.attachmentsDir,
+    attachmentId,
+  });
+  if (!attachmentPath) return undefined;
+  return yield* fileSystem.stream(attachmentPath).pipe(
+    Stream.runFold(
+      () => NodeCrypto.createHash("sha256"),
+      (hash, chunk) => hash.update(chunk),
+    ),
+    Effect.map((hash) => hash.digest("hex")),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
+
 export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending")(function* (
   attachmentId: string,
 ) {

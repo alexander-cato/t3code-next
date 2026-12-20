@@ -1,4 +1,6 @@
 import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   CommandId,
   type EnvironmentId,
   GitRefName,
@@ -13,6 +15,8 @@ import {
   ProjectId,
   type TaskFolderError,
   type Project as ProjectRecord,
+  ProjectScript,
+  requiredScopesForProjectMutation,
   type RunId,
   type ServerProvider,
   T3_PROJECT_FILE_NAME,
@@ -49,7 +53,11 @@ import {
   resolveProjectFileBackedSetting,
   resolveProjectSettings,
 } from "@t3tools/shared/projectSettings";
-import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import {
+  resolveProjectScripts,
+  settleProjectScript,
+  setupProjectScript,
+} from "@t3tools/shared/projectScripts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
@@ -59,6 +67,7 @@ import {
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
+import { type AccessValue, accessValues } from "../../oneTimeAccess.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
@@ -293,6 +302,118 @@ const withSavedProjectSettings = Effect.gen(function* () {
 const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
+
+const sameScript = Schema.toEquivalence(ProjectScript);
+const runsItself = (script: ProjectScript) =>
+  script.runOnWorktreeCreate || script.runOnSettle === true;
+
+/**
+ * Refuses a call after which CCode would run a script on its own that it does not run today. The
+ * agent can edit the files such a script uses, so one approval would cover every later run.
+ */
+const refuseNewAutomaticScript = (
+  scripts: ReadonlyArray<ProjectScript>,
+  saved: ReadonlyArray<ProjectScript>,
+) => {
+  const isSaved = (script: ProjectScript) => saved.some((before) => sameScript(before, script));
+  // Only the first of each kind runs, so an order or a removal can start one that never ran.
+  const starts = [setupProjectScript, settleProjectScript].some((first) => {
+    const next = first(scripts);
+    const before = first(saved);
+    return next !== null && (before === null || !sameScript(before, next));
+  });
+  return starts || scripts.some((script) => runsItself(script) && !isSaved(script))
+    ? Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "A script that runs by itself (runOnWorktreeCreate or runOnSettle) cannot be allowed for one call. Save it with both off, which the user can allow, or ask the user to add it in the project's settings.",
+        }),
+      )
+    : Effect.void;
+};
+
+/** The saved value of each field a call replaces, where it differs. */
+const replacedValues = (
+  given: Readonly<Record<string, unknown>>,
+  saved: Readonly<Record<string, unknown>>,
+): ReadonlyArray<AccessValue> =>
+  Object.keys(given).flatMap((field) =>
+    given[field] === undefined || JSON.stringify(given[field]) === JSON.stringify(saved[field])
+      ? []
+      : accessValues({ current: { [field]: saved[field] } }),
+  );
+
+const scriptSettings = ({ id: _id, name: _name, command: _command, ...settings }: ProjectScript) =>
+  accessValues({ script: settings });
+
+/** A call replaces every script, so what it adds, changes and drops is told apart here. */
+const scriptValues = (
+  scripts: ReadonlyArray<ProjectScript> | undefined,
+  saved: ReadonlyArray<ProjectScript>,
+): ReadonlyArray<AccessValue> => {
+  if (scripts === undefined) return [];
+  const kept: Array<string> = [];
+  const given = scripts.flatMap((script): ReadonlyArray<AccessValue> => {
+    const before = saved.find((candidate) => candidate.id === script.id);
+    const settings = scriptSettings(script);
+    const settingsBefore = before === undefined ? [] : scriptSettings(before);
+    if (
+      before?.name === script.name &&
+      before.command === script.command &&
+      JSON.stringify(settingsBefore) === JSON.stringify(settings)
+    ) {
+      kept.push(script.name);
+      return [];
+    }
+    return [
+      ...(before === undefined
+        ? []
+        : [{ field: "scriptBefore", name: before.name, value: before.command }]),
+      { field: "script", name: script.name, value: script.command },
+      ...settingsBefore
+        .filter(
+          (old) => !settings.some(({ field, value }) => field === old.field && value === old.value),
+        )
+        .map(({ field, value }) => ({ field: `current.${field}`, name: script.name, value })),
+      ...settings.map((setting) => ({ ...setting, name: script.name })),
+    ];
+  });
+  const savedOrder = saved.filter(({ id }) => scripts.some((script) => script.id === id));
+  const givenOrder = scripts.filter(({ id }) => saved.some((script) => script.id === id));
+  const reordered = givenOrder.some(({ id }, index) => id !== savedOrder[index]?.id);
+  return [
+    ...given,
+    ...saved
+      .filter((script) => !scripts.some(({ id }) => id === script.id))
+      .map(({ name, command }) => ({ field: "scriptRemoved", name, value: command })),
+    ...(kept.length === 0 ? [] : [{ field: "scriptsKept", value: kept.join(", ") }]),
+    ...(reordered
+      ? [{ field: "scriptOrder", value: scripts.map(({ name }) => name).join(", ") }]
+      : []),
+  ];
+};
+
+const savedProject = Effect.fn("mcp.savedProject")(function* (projectId: ProjectId) {
+  const projects = yield* Project.ProjectService;
+  const project = yield* projects.getById(projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project))
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "The project was not found.",
+    });
+  const saved = (yield* withSavedProjectSettings)(project.value);
+  const { id, title, workspaceRoot, scripts } = saved;
+  return {
+    saved,
+    values: [
+      { field: "project", name: title, value: id },
+      { field: "workspaceRoot", value: workspaceRoot },
+    ],
+    scripts,
+    bound: { workspaceRoot, scripts },
+  };
+});
 
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
@@ -872,6 +993,8 @@ const launchesThread = McpToolAccess.startsThreads(
       };
     }).pipe(Effect.scoped),
   // The launched thread carries the caller's link, if it has one.
+  // No one-time approval: the launched chat acts on its own at the broader mode, long past the
+  // one call a person allowed.
   "stamped",
 );
 
@@ -1109,36 +1232,106 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),
-    // Linked work may bring the repository it works in; an existing
-    // registered workspace is still refused.
-    { linkedCallers: "allowed" },
+    {
+      // Linked work may bring the repository it works in; an existing
+      // registered workspace is still refused.
+      linkedCallers: "allowed",
+      allowedOnce: ({ scripts, ...input }) =>
+        Effect.as(refuseNewAutomaticScript(scripts ?? [], []), {
+          action: "project-create",
+          scopes: requiredScopesForProjectMutation({
+            ...input,
+            type: "project.create",
+            commandId: CommandId.make("access-request"),
+            projectId: ProjectId.make("access-request"),
+            workspaceRoot: input.workspaceRoot ?? input.title,
+            scripts,
+          }),
+          values: [...accessValues(input), ...scriptValues(scripts, [])],
+        }),
+    },
   ),
-  t3_project_update: McpToolAccess.writesEnvironment((input) =>
-    Effect.gen(function* () {
-      const projects = yield* Project.ProjectService;
-      const updated = yield* projects
-        .update({ ...input, commandId: yield* newCommandId() })
-        .pipe(Effect.mapError(projectFailure));
-      return (yield* withSavedProjectSettings)(updated);
-    }),
+  t3_project_update: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const projects = yield* Project.ProjectService;
+        const updated = yield* projects
+          .update({ ...input, commandId: yield* newCommandId() })
+          .pipe(Effect.mapError(projectFailure));
+        return (yield* withSavedProjectSettings)(updated);
+      }),
+    {
+      allowedOnce: Effect.fn("mcp.updateRequest")(function* (input) {
+        const { saved, scripts, values, bound } = yield* savedProject(input.projectId);
+        const moved =
+          input.workspaceRoot !== undefined && input.workspaceRoot !== saved.workspaceRoot;
+        // In another folder, a script that runs by itself runs other files.
+        yield* refuseNewAutomaticScript(input.scripts ?? scripts, moved ? [] : scripts);
+        const trackedFolders = (saved.trackedFolders ?? [])
+          .filter(({ discovered }) => discovered !== true)
+          .map(({ path, name }) => ({ path, name }));
+        const { projectId: _projectId, title: _title, scripts: _scripts, ...replaced } = input;
+        return {
+          action: "project-update",
+          scopes: requiredScopesForProjectMutation({
+            ...input,
+            type: "project.update",
+            commandId: CommandId.make("access-request"),
+          }),
+          values: [
+            ...values.filter(
+              ({ field }) => field !== "workspaceRoot" || input.workspaceRoot === undefined,
+            ),
+            ...replacedValues(replaced, {
+              ...saved,
+              trackedFolders,
+              pinned: saved.pinnedAt != null,
+              archived: saved.archivedAt != null,
+            }),
+            ...accessValues(input, ["projectId", "scripts"]),
+            ...scriptValues(input.scripts, scripts),
+          ],
+          bound: [bound, trackedFolders],
+        };
+      }),
+    },
   ),
-  t3_project_delete: McpToolAccess.writesEnvironment((input) =>
-    Effect.gen(function* () {
-      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      if (yield* folders.isScratchProject(input.projectId))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
-        });
-      const projects = yield* Project.ProjectService;
-      const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
-      return yield* mutateProjectWithClone(projects, clones, {
-        ...input,
-        type: "project.delete",
-        commandId: yield* newCommandId(),
-      }).pipe(Effect.mapError(projectFailure));
-    }),
+  t3_project_delete: McpToolAccess.writesEnvironment(
+    (input) =>
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        if (yield* folders.isScratchProject(input.projectId))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+          });
+        const projects = yield* Project.ProjectService;
+        const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
+        return yield* mutateProjectWithClone(projects, clones, {
+          ...input,
+          type: "project.delete",
+          commandId: yield* newCommandId(),
+        }).pipe(Effect.mapError(projectFailure));
+      }),
+    {
+      allowedOnce: Effect.fn("mcp.deleteRequest")(function* (input) {
+        // A forced delete takes every chat with it, including ones made while the card waits.
+        if (input.force === true)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "Deleting a project together with its threads cannot be allowed for one call. Ask the user to remove it, or omit force for an empty project.",
+          });
+        const { values, bound } = yield* savedProject(input.projectId);
+        return {
+          action: "project-delete",
+          scopes: [AuthOrchestrationOperateScope],
+          values: [...values, ...accessValues(input, ["projectId"])],
+          bound,
+        };
+      }),
+    },
   ),
   t3_project_clone: McpToolAccess.writesEnvironment(
     (input) =>
@@ -1155,7 +1348,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ),
         );
       }),
-    // An existing destination is never adopted.
-    { linkedCallers: "allowed" },
+    {
+      // An existing destination is never adopted.
+      linkedCallers: "allowed",
+      allowedOnce: (input) =>
+        Effect.succeed({
+          action: "project-clone",
+          scopes: [AuthSourceControlWriteScope],
+          values: accessValues(input),
+        }),
+    },
   ),
 });

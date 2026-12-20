@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  accessRequestView,
   fullAccessOverrideExplanation,
   providerApprovalRows,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -12,9 +13,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopes } from "../../state/session";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { AccessRequestDetails } from "./AccessRequestDetails";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
@@ -28,7 +30,10 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { approval } = entry;
-  const providerDetails = approval.pushHooks ? undefined : providerApprovalRows(approval, messages);
+  const canAllow = useEnvironmentScopes(entry.thread.environmentId, approval.accessRequest?.scopes);
+  const access = accessRequestView(approval, canAllow, messages);
+  const providerDetails =
+    approval.pushHooks || access ? undefined : providerApprovalRows(approval, messages);
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
@@ -39,7 +44,9 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
-      {approval.pushHooks ? (
+      {access ? (
+        <AccessRequestDetails view={access} />
+      ) : approval.pushHooks ? (
         <>
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
@@ -68,7 +75,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
           disabled={!canRespond}
-          options={approval.options}
+          options={access?.options ?? approval.options}
           onRespondToApproval={async (requestId, decision) => {
             if (!canRespond || responding) return;
             setResponding(true);

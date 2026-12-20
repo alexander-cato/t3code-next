@@ -5,6 +5,7 @@ import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { resolveSourceRepository } from "../../scripts/lib/source-repository.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
@@ -91,12 +92,17 @@ export default mergeConfig(
     pack: {
       plugins: [
         {
-          // Every server module reads its version from this manifest import.
+          // Every server module reads its version and source repository from this manifest import.
           name: "t3code:build-version",
           load(id) {
             if (NodePath.resolve(id) !== serverManifestPath) return;
             return {
-              code: JSON.stringify({ ...packageJson, version: buildVersion }),
+              code: JSON.stringify({
+                ...packageJson,
+                version: buildVersion,
+                // Null, not the manifest's own: that names the repository a fork came from.
+                repository: { url: resolveSourceRepository(process.env) ?? null },
+              }),
               moduleType: "json",
             };
           },

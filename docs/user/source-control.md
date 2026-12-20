@@ -57,6 +57,9 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 ## Create, review, and merge pull requests
 
 - **Create**: Commit, push, and open PRs from a thread's [Git actions](#show-git-actions). Configure AI-generated commit/PR writing style in **Settings → Source control & issues → Commits & pull requests** (**Repository conventions** or **Custom instructions**).
+  - CCode opens a PR in the repository your checkout's `origin` remote names (or its only remote), and only if the branch pushes there too. It ignores the default repository saved by `gh` or `glab`. If the target isn't clear, nothing is pushed and the message says what to change.
+  - If `origin` is the original project and your branch pushes to your own fork, CCode doesn't create the PR. Point `origin` at your fork to open PRs there.
+  - To send a PR from your fork to the original project, push the branch and run `gh pr create --repo <owner/name>` (or `glab mr create --repo <group/project>`) in a terminal. Agents that run `gh` or `glab` themselves should always pass `--repo`.
 - **Review**: Open **Pull requests** to inspect diffs, comments, checks, commits, and request reviewers. Draft line comments stay local until submitted. If new commits are pushed while you review, click **Load new commits** before merging or submitting.
 - **Saved views**: Save and update filter/sort setups under **Views → Save current view** (stored per device).
 - **Mark files viewed**: Check off files in the **Code** tab to collapse them (reopens as **Changed** on new pushes). Syncs natively with GitHub; stored on your CCode server for other hosts.

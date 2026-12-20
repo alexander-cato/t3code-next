@@ -3,11 +3,8 @@ import {
   SourceControlFailureReason,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import {
   GraphQL,
@@ -45,10 +42,10 @@ import {
 } from "./gitHubPullRequests.ts";
 import {
   gitHubApiHostForRemote,
-  parseFetchRemotes,
   parseGitHubRepositorySelector,
   parsePullRequestReference,
   resolveGitHubRepository,
+  remoteRepository,
   type GitHubRepositoryLocator,
 } from "./gitHubRepositoryResolution.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -71,6 +68,7 @@ import {
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
   parseGitRemoteHost,
+  parseGitRemotes,
   readSourceControlHostSettings,
   unknownRemoteProvider,
 } from "@t3tools/source-control-core/shared/definition";
@@ -465,7 +463,6 @@ const RawRepositorySchema = Schema.Struct({
   default_branch: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const decodeRawRepository = decodeJsonResult(RawRepositorySchema);
-const decodeRepositoryId = decodeJsonResult(Schema.Struct({ id: Schema.Number }));
 
 function repositoryCloneUrls(
   raw: typeof RawRepositorySchema.Type,
@@ -540,8 +537,6 @@ const GRAPHQL_STATES: Record<
   merged: ["MERGED"],
   all: ["OPEN", "CLOSED", "MERGED"],
 };
-const REPOSITORY_ID_TTL = Duration.minutes(10);
-const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
 
 /** 50 lookups keeps responses near 0.5s at the same one-point cost as 100. */
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
@@ -613,49 +608,48 @@ export const make = Effect.gen(function* () {
     });
 
   const readRemotes = (cwd: string) =>
-    Effect.all([
-      gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-    ]).pipe(
-      Effect.orElseSucceed(() => [null, null] as const),
-      Effect.map(([remotes, resolved]) => ({
-        remotes: remotes?.exitCode === 0 ? remotes.stdout : "",
-        resolved: resolved?.exitCode === 0 ? resolved.stdout : "",
-      })),
+    gitRead(cwd, ["remote", "-v"]).pipe(
+      Effect.mapError((cause) => failure("Could not read GitHub remotes.", cause)),
+      Effect.flatMap((remotes) =>
+        remotes.exitCode !== 0 || remotes.stdoutTruncated
+          ? Effect.fail(failure("Could not read GitHub remotes."))
+          : Effect.succeed(remotes.stdout),
+      ),
     );
 
-  const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
-    function* (input: {
+  const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(function* (
+    input: {
       readonly cwd: string;
       readonly host?: string | undefined;
       readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
-    }) {
-      const envRepository = environment.GH_REPO?.trim();
-      const hostHint = input.host ?? contextHost(input.context);
-      const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
-      if (envRepository) {
-        const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
-        if (locator !== null) return locator;
-      }
-      const { host, locator } = resolveGitHubRepository({
-        ...(yield* readRemotes(input.cwd)),
-        hostHint,
-        defaultHost,
-      });
-      if (locator !== null) return locator;
-      if (input.context) {
-        const remote = normalizeGitRemoteUrl(input.context.remoteUrl);
-        const fallback = parseGitHubRepositorySelector(
-          `${host}/${remote.slice(remote.indexOf("/") + 1)}`,
-          host,
-        );
-        if (fallback !== null) return fallback;
-      }
-      return yield* failure(
-        `No GitHub repository on ${host} was found among this checkout's git remotes.`,
-      );
     },
-  );
+    remotes?: string,
+  ) {
+    const hostHint = input.host ?? contextHost(input.context);
+    const { host, locator, problem } = resolveGitHubRepository({
+      remotes: remotes ?? (yield* readRemotes(input.cwd)),
+      hostHint,
+      defaultHost: (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase(),
+    });
+    if (!locator) {
+      return yield* failure(problem ?? `This checkout has no GitHub repository on ${host}.`);
+    }
+    const override = environment.GH_REPO?.trim();
+    if (override) {
+      const selected = parseGitHubRepositorySelector(override, host);
+      if (
+        !selected ||
+        selected.host !== host ||
+        selected.owner.toLowerCase() !== locator.owner ||
+        selected.name.toLowerCase() !== locator.name
+      ) {
+        return yield* failure(
+          `GH_REPO is set to ${override}, but this checkout's repository is ${locator.owner}/${locator.name}. Unset GH_REPO where CCode starts, or change it to ${locator.owner}/${locator.name}.`,
+        );
+      }
+    }
+    return locator;
+  });
 
   const client = yield* GraphQLClient.make(
     GraphQLGroup.make(LenientPullRequestsByHead, PullRequestByNumber).middleware(
@@ -713,11 +707,13 @@ export const make = Effect.gen(function* () {
     readonly repository?: string | undefined;
     readonly allowReserve: boolean;
   }) {
-    const base = yield* resolveRepository(input);
     const locator =
       input.repository === undefined
-        ? base
-        : parseGitHubRepositorySelector(input.repository, base.host);
+        ? yield* resolveRepository(input)
+        : parseGitHubRepositorySelector(
+            input.repository,
+            input.host ?? contextHost(input.context) ?? environment.GH_HOST ?? "github.com",
+          );
     if (locator === null) return yield* failure(`${input.repository} is not a GitHub repository.`);
     const limit = Math.min(Math.max(Math.trunc(input.limit), 1), 100);
     const ownerMatch = /^([^:/\s]+):(.+)$/u.exec(input.headSelector.trim());
@@ -866,38 +862,6 @@ export const make = Effect.gen(function* () {
     return decoded.success;
   });
 
-  // GitHub serves a renamed repository under its old name too, with the same id.
-  const repositoryIds = yield* Cache.makeWith(
-    (key: string) => {
-      const [host = "", owner = "", name = ""] = key.split("/");
-      return rest({
-        host,
-        operation: "getRepository",
-        path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
-        allowReserve: true,
-      }).pipe(
-        Effect.flatMap((response) => {
-          const decoded = decodeRepositoryId(response.body);
-          return Result.isSuccess(decoded)
-            ? Effect.succeed(decoded.success.id)
-            : Effect.fail(failure("GitHub returned an invalid repository.", decoded.failure));
-        }),
-      );
-    },
-    {
-      capacity: 64,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? REPOSITORY_ID_TTL : REPOSITORY_ID_FAILURE_TTL),
-    },
-  );
-  const sameRepository = (host: string, left: string, right: string) =>
-    Effect.all([
-      Cache.get(repositoryIds, `${host}/${left}`),
-      Cache.get(repositoryIds, `${host}/${right}`),
-    ]).pipe(
-      Effect.map(([a, b]) => a === b),
-      Effect.orElseSucceed(() => false),
-    );
-
   const readViewerLogin = Effect.fn("GitHubSourceControlProvider.readViewerLogin")(function* (
     host: string,
   ) {
@@ -948,7 +912,7 @@ export const make = Effect.gen(function* () {
         Effect.mapError(gitFailure),
       );
       const remoteFor = (nameWithOwner: string) =>
-        parseFetchRemotes(remotes).find(
+        parseGitRemotes(remotes, "fetch").find(
           (remote) =>
             (gitHubApiHostForRemote(remote.url) ??
               normalizeGitRemoteUrl(remote.url).split("/")[0]) === base.host &&
@@ -1152,39 +1116,60 @@ export const make = Effect.gen(function* () {
         return GitHubChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    // `createChangeRequest` targets what `resolveRepository` picks: GH_REPO when it parses, else
-    // gh's pick among the checkout's remotes, led by the one `gh repo set-default` marked
-    // (`gh-resolved`). An HTTPS remote keeps a non-default port in the context's host, and the
-    // mark is then ignored.
-    createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, context, repository }) {
-        const host = URL.canParse(context.provider.baseUrl)
-          ? new URL(context.provider.baseUrl).host
-          : null;
-        const target = repository?.toLowerCase();
-        const fromEnvironment = parseGitHubRepositorySelector(
-          environment.GH_REPO ?? "",
-          host ?? "",
-        );
-        if (fromEnvironment !== null) {
-          const { host: targetHost, owner, name } = fromEnvironment;
-          if (
-            host === null ||
-            target === undefined ||
-            !URL.canParse(`https://${targetHost}`) ||
-            new URL(`https://${targetHost}`).host !== host
-          ) {
-            return false;
-          }
-          const selected = `${owner}/${name}`.toLowerCase();
-          return selected === target || (yield* sameRepository(host, selected, target));
+    prepareChangeRequest: Effect.fn("GitHubSourceControlProvider.prepareChangeRequest")(
+      function* (input) {
+        const remotes = yield* readRemotes(input.cwd);
+        const base = yield* resolveRepository(input, remotes);
+        const named = `${base.host}/${base.owner}/${base.name}`;
+        const refuse = (reason: string) =>
+          failure(
+            `${reason} Nothing was pushed. To open a pull request in another repository yourself, push the branch and run: gh pr create --repo <owner/name>`,
+          );
+        if (input.projectRemoteUrl && remoteRepository(input.projectRemoteUrl) !== named) {
+          return yield* refuse(
+            `This checkout's repository is ${named}, but its project's is ${normalizeGitRemoteUrl(input.projectRemoteUrl)}. Point both at the same repository with git remote set-url origin <url>.`,
+          );
         }
-        const { locator } = resolveGitHubRepository({
-          ...(yield* readRemotes(cwd)),
-          hostHint: host ?? undefined,
-          defaultHost: host ?? "github.com",
-        });
-        return locator === null || `${locator.owner}/${locator.name}`.toLowerCase() === target;
+        const pushUrls = parseGitRemotes(remotes, "push")
+          .filter(({ name }) => name === input.pushRemote)
+          .map(({ url }) => url);
+        if (pushUrls.length !== 1 || remoteRepository(pushUrls[0]!) !== named) {
+          const destination =
+            pushUrls.length === 0
+              ? "no remote"
+              : pushUrls.map((url) => normalizeGitRemoteUrl(url)).join(" and ");
+          return yield* refuse(
+            `This branch pushes to ${destination}, but the pull request would open in ${named}. Make the branch push to ${named}: check git remote -v and the branch's pushRemote setting.`,
+          );
+        }
+        // A renamed repository still answers to its old name, but returns pull requests under the
+        // new one, so settle the name before anything is pushed.
+        const current = yield* readRepository(base).pipe(
+          Effect.mapError((error) =>
+            failure(
+              `GitHub did not return ${named}: ${error.detail} Nothing was pushed.`,
+              error.cause,
+              error.reason,
+            ),
+          ),
+        );
+        const repository = `${base.host}/${current.full_name}`;
+        return repository;
+      },
+      (effect, input) =>
+        effect.pipe(Effect.mapError(providerError("prepareChangeRequest", input.cwd))),
+    ),
+    createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn")(
+      function ({ cwd, context, repository }) {
+        return resolveRepository({ cwd, context }).pipe(
+          Effect.map(
+            (locator) =>
+              `${locator.owner}/${locator.name}` === repository?.toLowerCase() &&
+              remoteRepository(context.remoteUrl) ===
+                `${locator.host}/${locator.owner}/${locator.name}`,
+          ),
+          Effect.orElseSucceed(() => false),
+        );
       },
     ),
     // `gh pr create` run in the checkout, as an agent in a T3 worktree often does, takes its base
@@ -1231,7 +1216,25 @@ export const make = Effect.gen(function* () {
               allowReserve,
             }),
           ),
-          Effect.map((records) => records.map(toChangeRequest)),
+          Effect.flatMap((records) => {
+            // A returned URL drives subsequent draft, label and link operations.
+            if (input.repository?.split("/").length === 3) {
+              for (const record of records) {
+                const ref = parsePullRequestReference(record.url);
+                if (
+                  ref.kind !== "url" ||
+                  ref.number !== record.number ||
+                  `${ref.locator.host}/${ref.locator.owner}/${ref.locator.name}`.toLowerCase() !==
+                    input.repository.toLowerCase()
+                ) {
+                  return Effect.fail(
+                    failure("GitHub returned a pull request outside the selected repository."),
+                  );
+                }
+              }
+            }
+            return Effect.succeed(records.map(toChangeRequest));
+          }),
           Effect.mapError(
             providerError("listChangeRequests", input.cwd, { reference: input.headSelector }),
           ),
@@ -1249,7 +1252,14 @@ export const make = Effect.gen(function* () {
     createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const locator = yield* resolveRepository(input);
+        const locator =
+          input.target?.repository === undefined
+            ? yield* resolveRepository(input)
+            : parseGitHubRepositorySelector(
+                input.target.repository,
+                contextHost(input.context) ?? "github.com",
+              );
+        if (!locator) return yield* failure("Invalid GitHub pull request target.");
         const body = yield* fileSystem
           .readFileString(input.bodyFile)
           .pipe(
@@ -1293,7 +1303,9 @@ export const make = Effect.gen(function* () {
           input.host ??
           (yield* resolveRepository(input).pipe(
             Effect.map((locator) => locator.host),
-            Effect.orElseSucceed(() => environment.GH_HOST ?? "github.com"),
+            Effect.orElseSucceed(
+              () => contextHost(input.context) ?? environment.GH_HOST ?? "github.com",
+            ),
           ))
         ).toLowerCase();
         const bareName = input.repository.trim().replace(/\.git$/i, "");

@@ -212,6 +212,12 @@ function bindProviderContext(
 
   return SourceControlProvider.SourceControlProvider.of({
     ...provider,
+    ...(provider.prepareChangeRequest === undefined
+      ? {}
+      : {
+          prepareChangeRequest: (input) =>
+            provider.prepareChangeRequest!({ ...input, context: input.context ?? context }),
+        }),
     listChangeRequests: Effect.fnUntraced(function* (input) {
       return yield* provider.listChangeRequests({
         ...input,

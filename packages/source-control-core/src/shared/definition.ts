@@ -658,6 +658,58 @@ export function parseGitRemoteHost(remoteUrl: string): GitRemoteHost | null {
   return { remoteUrl: trimmed, host, hostname };
 }
 
+export interface GitRemoteUrl {
+  readonly name: string;
+  readonly url: string;
+}
+
+/** The URLs `git remote -v` lists for one direction, in order. */
+export function parseGitRemotes(
+  output: string,
+  direction: "fetch" | "push",
+): ReadonlyArray<GitRemoteUrl> {
+  const marker = `(${direction})`;
+  return output.split("\n").flatMap((raw) => {
+    const line = raw.trim();
+    const nameEnd = line.search(/\s/u);
+    if (nameEnd === -1) return [];
+    let rest = line.slice(nameEnd).trimStart();
+    // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
+    if (rest.endsWith("]")) {
+      const open = rest.lastIndexOf("[");
+      const filter = rest.slice(open + 1, -1);
+      const beforeFilter = rest.slice(0, Math.max(open, 0));
+      rest = beforeFilter.trimEnd();
+      if (filter === "" || filter.includes("]") || rest === beforeFilter) return [];
+    }
+    if (!rest.endsWith(marker)) return [];
+    const beforeMarker = rest.slice(0, -marker.length);
+    const url = beforeMarker.trimEnd();
+    return url === "" || url === beforeMarker ? [] : [{ name: line.slice(0, nameEnd), url }];
+  });
+}
+
+/** Tells the user how to make `selectProjectRemote` answer, when it returned null. */
+export function ambiguousProjectRemoteDetail(remoteNames: ReadonlyArray<string>): string {
+  return remoteNames.length === 0
+    ? "This checkout has no Git remote. Add one named origin, then try again."
+    : `This checkout has several remotes (${remoteNames.join(", ")}) and none is named origin, so CCode cannot tell which repository it belongs to. Rename the right one with: git remote rename <name> origin`;
+}
+
+/** Project identity and implicit PR operations must agree, including in linked worktrees. */
+export function selectProjectRemote(
+  remotes: ReadonlyMap<string, string>,
+): { readonly remoteName: string; readonly remoteUrl: string } | null {
+  if (remotes.size === 1) {
+    const [remoteName, remoteUrl] = remotes.entries().next().value!;
+    return { remoteName, remoteUrl };
+  }
+  const origins = [...remotes.keys()].filter((name) => name.toLowerCase() === "origin");
+  if (origins.length !== 1) return null;
+  const remoteName = origins[0]!;
+  return { remoteName, remoteUrl: remotes.get(remoteName)! };
+}
+
 /** What a remote on a host no definition claims reads as. */
 export function unknownRemoteProvider(remote: GitRemoteHost): SourceControlProviderInfo {
   return {

@@ -1,4 +1,4 @@
-import type { ProviderApprovalPushHooks } from "@t3tools/contracts";
+import type { ProviderApprovalAccessRequest, ProviderApprovalPushHooks } from "@t3tools/contracts";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -53,6 +53,15 @@ const threadRequests = Effect.gen(function* () {
   return sessions === undefined || thread === undefined ? undefined : { sessions, thread };
 });
 
+/** Whether an approval for this call can only be the person's own answer in the app. */
+export const personAnswers = Effect.fn("McpClientInput.personAnswers")(function* () {
+  const requests = yield* threadRequests;
+  return (
+    requests !== undefined &&
+    (yield* requests.sessions.areApprovalRequestsShown(requests.thread.providerInstanceId))
+  );
+});
+
 /**
  * Ends the request `id` and reads the client's "accept" for it. Where the thread's adapter shows
  * T3 Code's own requests, only the person's answer in the app, for this request and `state`, is
@@ -101,6 +110,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
   readonly state: string;
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks;
+  readonly accessRequest?: ProviderApprovalAccessRequest;
 }): Effect.fn.Return<Approval> {
   const context = Option.getOrUndefined(yield* Effect.serviceOption(McpSchema.McpRequestContext));
   const elicitation = context?.clientCapabilities.elicitation;
@@ -124,6 +134,7 @@ export const askApproval = Effect.fn("McpClientInput.askApproval")(function* (in
       : requests.sessions.recordApprovalRequest(requests.thread.threadId, {
           message: input.message,
           pushHooks: input.pushHooks,
+          accessRequest: input.accessRequest,
           state: input.state,
         });
 

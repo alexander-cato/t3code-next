@@ -11,6 +11,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TriageService from "./TriageService.ts";
@@ -29,7 +30,18 @@ it("clones the server's release tag, peeling annotated tags to their commit", ()
   );
 });
 
+const FORK = "github.com/someone/app-fork";
+
 const TestLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(
+    Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      resolve: () =>
+        Effect.succeed({
+          canonicalKey: FORK,
+          locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${FORK}.git` },
+        }),
+    }),
+  ),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-triage-service-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -54,6 +66,7 @@ const makeTriage = (
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
     const commands: string[] = [];
+    const remotes: string[] = [];
     const triage = yield* Layer.build(TriageService.layer).pipe(
       Effect.map(Context.get(TriageService.TriageService)),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -61,6 +74,7 @@ const makeTriage = (
         execute: (input) => {
           const command = input.args[0] ?? "";
           commands.push(command);
+          if (command === "ls-remote") remotes.push(input.args[1] ?? "");
           return answer(command, input).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
@@ -73,7 +87,7 @@ const makeTriage = (
         },
       }),
     );
-    return { triage, commands };
+    return { triage, commands, remotes };
   });
 
 const readContext = Effect.gen(function* () {
@@ -91,12 +105,15 @@ it.effect("reuses a finished clone without fetching", () =>
     yield* fs.makeDirectory(`${config.baseDir}/source/${RELEASE_COMMIT}/.git`, {
       recursive: true,
     });
-    const { triage, commands } = yield* makeTriage();
+    const { triage, commands, remotes } = yield* makeTriage();
 
     yield* triage.prepare({ client: {} });
 
     assert.deepEqual(commands, ["ls-remote", "rev-parse"]);
-    assert.include(yield* readContext, "The server cloned the source for its own version");
+    assert.deepEqual(remotes, [`https://${FORK}`]);
+    const context = yield* readContext;
+    assert.include(context, "The server cloned the source for its own version");
+    assert.include(context, `- Repo: https://${FORK}\n`);
   }).pipe(Effect.provide(TestLayer)),
 );
 

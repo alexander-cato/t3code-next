@@ -18,6 +18,7 @@ import {
   type TriageEntry,
   type TriageSourceClone,
 } from "./triagePrompt.ts";
+import { resolveTriageRepositoryUrl } from "./triageRepository.ts";
 
 export const describeServerProcess = Effect.fn("triage.describeServerProcess")(function* (
   serverRuntimeStatePath: string,
@@ -67,6 +68,7 @@ export const writeTriageSession = Effect.fn("triage.writeTriageSession")(functio
   yield* fs.writeFileString(
     contextFilePath,
     buildTriageContext({
+      repositoryUrl: yield* resolveTriageRepositoryUrl(),
       generatedAt: DateTime.formatIso(now),
       entry: input.entry,
       os: `${yield* HostProcess.Platform} ${yield* HostProcess.Architecture} (${NodeOS.release()})`,

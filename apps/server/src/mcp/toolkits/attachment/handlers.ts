@@ -18,6 +18,7 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { accessValues } from "../../oneTimeAccess.ts";
 import {
   isThreadManagementError,
   stableCommandId,
@@ -28,6 +29,7 @@ import {
   type Caller,
   dispatchFailure,
   newCommandId,
+  readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
@@ -77,6 +79,32 @@ const notStored = (id: string, source: ThreadId | undefined) =>
         ? `Attachment '${id}' is not a pending upload or a file in the target thread or yours. Pass sourceThreadId for another thread here, or prepare and POST the upload through the destination environment's MCP connection.`
         : `Attachment '${id}' is not in thread ${source}. t3_thread_read lists each message's attachments.`,
   });
+
+/** What a person is shown of a call's files. `bound` ends an approval when an upload is replaced. */
+const describeAttachments = Effect.fn("mcp.describeAttachments")(function* (
+  input: Parameters<typeof resolveRequestedSources>[0],
+) {
+  if (input.requested.length === 0) return { values: [], bound: [] };
+  const files = (yield* resolveRequestedSources(input)).map(({ attachment }) => attachment);
+  return {
+    values: files.map(({ id, name, mimeType, sizeBytes }) => ({
+      field: "attachment",
+      name,
+      value: `${mimeType}, ${sizeBytes} bytes, ${id}`,
+    })),
+    bound: yield* Effect.forEach(
+      files.filter(Claims.attachmentIsPendingUpload),
+      Effect.fnUntraced(function* ({ id, name }) {
+        const digest = yield* Upload.pendingAttachmentDigest(id);
+        if (digest !== undefined) return digest;
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Attachment '${name}' has not been uploaded. POST its bytes first.`,
+        });
+      }),
+    ),
+  };
+});
 
 /**
  * The record each requested id names, and the thread that holds it. A pending upload passes
@@ -311,6 +339,25 @@ export const layer = McpToolAccess.toLayer(
               status: result.run.status,
             };
           }).pipe(Effect.scoped),
+        {
+          action: "thread-send",
+          describe: Effect.fn("mcp.sendRequest")(function* (input, target) {
+            const { scope, threads } = yield* readCaller();
+            const files = yield* describeAttachments({
+              requested: input.attachments,
+              targetThreadId: target.id,
+              callerThreadId: scope.thread?.threadId,
+              threads,
+            });
+            return {
+              values: [
+                ...accessValues(input, ["threadId", "attachments", "clientRequestId"]),
+                ...files.values,
+              ],
+              bound: files.bound,
+            };
+          }),
+        },
       ),
     };
   }),
