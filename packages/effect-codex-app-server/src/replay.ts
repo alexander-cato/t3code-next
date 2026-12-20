@@ -318,7 +318,12 @@ function sameFrame(
     Predicate.isObject(actual.params)
   ) {
     if (!("turnTrigger" in expected.params)) delete actual.params.turnTrigger;
-    if (!("clientUserMessageId" in expected.params)) delete actual.params.clientUserMessageId;
+    if (
+      !("clientUserMessageId" in expected.params) &&
+      actual.params.clientUserMessageId === "<t3-start>"
+    ) {
+      delete actual.params.clientUserMessageId;
+    }
   }
   return stableStringify(expected) === stableStringify(actual);
 }

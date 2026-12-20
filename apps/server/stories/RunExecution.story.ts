@@ -589,29 +589,39 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
-  it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
-    const t1 = Thread.ref("stream-eof");
-    const noResume = Story.make({
-      name: "run-execution-stream-eof",
-      continueThreadsAfterServerUpdate: false,
-    });
-    return noResume(
-      Story.runningTurn(t1, "work"),
-      Story.emit(Provider.turnRunning(t1, 100)),
-      Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
-      Story.emit(Provider.streamEnded(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
-      Story.runs(t1, ["failed"]),
-      Story.projection(t1, (p) => {
-        assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
-        assert.equal(p.providerTurns[0]?.status, "interrupted");
-        assert.isTrue(
-          p.providerThreads.every((providerThread) => providerThread.status === "idle"),
-        );
-      }),
-    );
-  });
+  it.effect.each([true, false] as const)(
+    "[#19127] fails the run when its event stream ends without a terminal and continues once only when enabled (%s)",
+    (continues) => {
+      const t1 = Thread.ref(`stream-eof-${String(continues)}`);
+      const streamEndStory = Story.make({
+        name: `run-execution-stream-eof-${String(continues)}`,
+        continueThreadsAfterServerUpdate: continues,
+      });
+      return streamEndStory(
+        Story.runningTurn(t1, "work"),
+        Story.emit(Provider.turnRunning(t1, 100)),
+        Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
+        Story.emit(Provider.streamEnded(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        ...(continues
+          ? [
+              Story.turnStarts(t1, /Continue where you left off/),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "completed"]),
+            ]
+          : [Story.runs(t1, ["failed"])]),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
+          assert.equal(p.providerTurns[0]?.status, continues ? "cancelled" : "interrupted");
+          assert.isTrue(
+            p.providerThreads.every((providerThread) => providerThread.status === "idle"),
+          );
+          assert.equal(p.messages.filter((message) => message.createdBy === "user").length, 1);
+        }),
+      );
+    },
+  );
 
   it.effect(
     "[#19127] cancels an in-flight run on shutdown without recording a provider failure",
