@@ -10519,6 +10519,7 @@
   "bec2ae5558e973aa": "from another machine",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "The snapshot is too large to copy.",
+  "bc05b8fa4eaa2e7a": "Edit the text as a follow-up. The original message is already with the provider.",
   "dfcaa7a8efd41b6e": "You",
   "62ded9fcbceb5b7b": [["name"], " (guest)"],
   "2f61fd8d7d7dc60d": "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
@@ -10535,6 +10536,8 @@
       "v": "v"
     }
   ],
+  "c043b8ed7a28592a": "Draft correction",
+  "804ff86210c69a63": "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
   "31c5a7eb89641aba": "Edit from here",
   "918cd5477d0c0e9b": "Show full message",
   "b11d48e47593e6a3": ["Tool input\n", ["input"]],
@@ -23046,7 +23049,6 @@
   "37655a7d6c3db84c": "Version mismatch. Try syncing the client and server to the same CCode version.",
   "c78f680d9465bbd2": "Nothing to open beside this thread",
   "87d7acf2eb20999a": "Open another thread first, or drag one from the sidebar to the edge of the chat.",
-  "1ff1dbbca28b1ac7": "Nothing else needs you right now",
   "bee872de5b16ed9e": [
     "CCode cannot install the relay client automatically on ",
     ["platform"],
@@ -23059,7 +23061,6 @@
   "e82b612db91c1066": "Could not switch provider account.",
   "c1a6af5f7c59912c": "An agent investigates a CCode problem and helps file an issue",
   "c9e4b26ba09f7b68": "Open another thread beside this one",
-  "66b4a06b5d7d319d": "Jump to the next thread that needs you",
   "b7caf326e72be1c6": "Open thread notes",
   "0693d8d83d5e54c2": "Export thread as ZIP",
   "bb7c93b7fcc76e3e": "Open inbox",
@@ -23728,7 +23729,6 @@
   "ad5625251cf56473": "Thread: Mark Unread",
   "87a42c16685874f5": "Thread: Open Beside in Split View",
   "3a05d0a1dec18187": "Thread: Toggle Side Chat",
-  "52db12de7bf2f4e0": "Thread: Jump to Next That Needs You",
   "a5f92717eb78d3cb": "Tabs: Next Tab",
   "4cbc68822cd4c780": "Tabs: Previous Tab",
   "83827b19c8919bef": "CCode does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
@@ -24094,7 +24094,6 @@
     ["free"],
     " left where CCode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
-  "bda8b13c39d90c0c": "Jump to the next one",
   "08c76d4c09eae370": "Needs you",
   "992964b05d7e0781": "update CCode on that machine",
   "bbfdd26ab5bc84dd": [
@@ -24726,6 +24725,7 @@
   "4b2597080f549879": ["Pending checks · ", ["count"]],
   "ae94084802fea4a0": "Watching until merge or close",
   "7c412a0a5dcdd772": "Waiting for checks to finish",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " checks complete"],
   "6c37db7a7d4a669a": "Watching for changes",
   "d7fd5405856262ab": "Inbox",
   "102b9b80aea4d98b": "Chats",
@@ -25238,7 +25238,5 @@
   "653d37f12f74b1d1": "One sign-in covers every project",
   "241f1d4988498f9c": "Different headers",
   "fa90ef8b42535af9": "Different environment values",
-  "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."],
-  "da0e7cbfee22caf0": "No pending questions.",
-  "76761b7ac7ebd970": "Decisions"
+  "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."]
 }

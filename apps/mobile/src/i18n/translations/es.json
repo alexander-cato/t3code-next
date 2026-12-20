@@ -14872,6 +14872,7 @@
   "4b2597080f549879": ["Comprobaciones pendientes · ", ["count"]],
   "ae94084802fea4a0": "En seguimiento hasta la fusión o el cierre",
   "7c412a0a5dcdd772": "Esperando a que terminen las comprobaciones",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " comprobaciones completadas"],
   "6c37db7a7d4a669a": "En espera de cambios",
   "d7fd5405856262ab": "Bandeja de entrada",
   "6c80f27229e67ea1": "Orquestadores",

@@ -153,6 +153,71 @@ function QueuedRunSender(props: {
   );
 }
 
+function openQueuedEdit(target: QueueTarget, runId: RunId) {
+  if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) return false;
+  if (appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target))?.userInputs.length)
+    return false;
+  const entry = appAtomRegistry
+    .get(environmentThreadDetails.queueWorkflowAtom(target))
+    ?.queuedRuns.find(({ run }) => run.id === runId);
+  if (!entry) return false;
+  const threadKey = scopedThreadKey(target.environmentId, target.threadId);
+  if (
+    !entry.message ||
+    entry.context?.guest !== undefined ||
+    entry.message.context?.guest !== undefined ||
+    getQueuedRunEdit(threadKey) !== null
+  )
+    return false;
+  beginQueuedRunEdit(
+    threadKey,
+    {
+      runId,
+      messageId: entry.messageId,
+      originalText: entry.text,
+      modelSelection: entry.message?.followsThreadSelection
+        ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread
+            .modelSelection ?? entry.run.modelSelection)
+        : entry.run.modelSelection,
+      followsThreadSelection: entry.message?.followsThreadSelection === true,
+      existingAttachments: entry.attachments,
+      ...(entry.context ? { context: entry.context } : {}),
+    },
+    makeQueuedRunsAtom({
+      threadId: target.threadId,
+      snapshot: threadEnvironment.snapshotAtom(target.environmentId),
+      detailStatus: environmentThreadDetails.statusAtom(target),
+      runs: Atom.make(
+        (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
+      ),
+    }),
+  );
+  if (getQueuedRunEdit(threadKey)?.runId !== runId) return false;
+  void Haptics.selectionAsync();
+
+  return true;
+}
+
+export function QueueEditButton({ target }: { readonly target: QueueTarget }) {
+  const m = useMessages();
+  const gt = useGT();
+  const runs = useThreadQueueWorkflow(target)?.queuedRuns;
+  const entry = runs?.length === 1 ? runs[0] : undefined;
+  if (!entry?.message || entry.context?.guest || entry.message.context?.guest) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={m(msg("Edit pending message"))}
+      accessibilityHint={gt`Opens this message in the composer for editing`}
+      onPress={() => openQueuedEdit(target, entry.run.id)}
+      className="size-[44px] items-center justify-center active:opacity-70"
+    >
+      <View className="absolute left-0 h-4 w-px bg-border" />
+      <SymbolView name="pencil" size={16} tintColorClassName="accent-foreground" />
+    </Pressable>
+  );
+}
+
 export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const theme = useUniwindTheme();
   const target = route.params;
@@ -206,40 +271,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const entry = current?.queuedRuns.find(({ run }) => run.id === runId);
     if (!current || !entry) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
-      if (
-        !entry.message ||
-        entry.context?.guest !== undefined ||
-        entry.message.context?.guest !== undefined ||
-        getQueuedRunEdit(threadKey) !== null
-      )
-        return;
-      beginQueuedRunEdit(
-        threadKey,
-        {
-          runId,
-          messageId: entry.messageId,
-          originalText: entry.text,
-          modelSelection: entry.message?.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
-            : entry.run.modelSelection,
-          followsThreadSelection: entry.message?.followsThreadSelection === true,
-          existingAttachments: entry.attachments,
-          ...(entry.context ? { context: entry.context } : {}),
-        },
-        makeQueuedRunsAtom({
-          threadId: target.threadId,
-          snapshot: threadEnvironment.snapshotAtom(target.environmentId),
-          detailStatus: environmentThreadDetails.statusAtom(target),
-          runs: Atom.make(
-            (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
-          ),
-        }),
-      );
-      if (getQueuedRunEdit(threadKey)?.runId !== runId) return;
-      void Haptics.selectionAsync();
-      navigation.goBack();
+      if (openQueuedEdit(target, runId)) navigation.goBack();
       return;
     }
     const index = current.queuedRuns.findIndex((queued) => queued.run.id === runId);
@@ -450,7 +482,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                                 ? "text-sm text-foreground-muted"
                                 : "text-sm text-foreground"
                             }
-                            numberOfLines={1}
+                            numberOfLines={3}
                           >
                             {context?.guest === undefined ? null : (
                               <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
@@ -460,6 +492,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             {title}
                           </Text>
                         </View>
+                        {controls.canEdit ? (
+                          <SymbolView
+                            name="pencil"
+                            size={15}
+                            tintColorClassName="accent-foreground-muted"
+                          />
+                        ) : null}
                         {controls.isEditing ? (
                           <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
                             {gt({

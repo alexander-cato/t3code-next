@@ -1,23 +1,17 @@
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import {
-  delegatedWorkerAttentionByParent,
-  type DelegatedWorkerAttention,
-} from "@t3tools/client-runtime/state/delegated-worker-attention";
+import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { DelegatedWorkerAttention } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "./components/ui/toast";
-import { nextNeedsYou, rankNeedsYou, type NeedsYouEntry } from "./needsYou";
+import type { NeedsYouEntry } from "./needsYou";
 import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
-import { readDelegatedUnderParent, readThreadShell, readThreadShells } from "./state/entities";
+import { readThreadShell } from "./state/entities";
 import { environmentThreadShells } from "./state/threads";
+import { isThreadPoppedOut, revealThreadPopout } from "./threadPopoutStore";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "./threadRoutes";
 import {
   adjacentTab,
@@ -51,6 +45,11 @@ export function navigateToThreadKey(router: AnyRouter, key: string): void {
   const ref = parseScopedThreadKey(key);
   if (ref === null) return;
   void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+}
+
+/** Shows a thread where it lives: its own window if it has one, else the main area. */
+export function openThread(router: AnyRouter, ref: ScopedThreadRef): void {
+  if (!revealThreadPopout(ref)) navigateToThreadKey(router, scopedThreadKey(ref));
 }
 
 /** A thread the main area can show: listed, not archived, deleted or hidden by a tag filter. */
@@ -182,22 +181,13 @@ export function cycleWorkspaceTab(router: AnyRouter, direction: 1 | -1): boolean
   return true;
 }
 
-function readNeedsYouQueue(): NeedsYouEntry[] {
-  const hidden = appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom);
-  return rankNeedsYou(
-    readThreadShells().filter(
-      (shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id))),
-    ),
-    {
-      now: new Date().toISOString(),
-      delegatedUnderParent: readDelegatedUnderParent(),
-      workerAttention: delegatedWorkerAttentionByParent(readThreadShells()),
-    },
-  );
-}
-
 /** Shows a stuck worker as a tab beside its parent, the way its parent's Agents list opens it. */
 function openDelegatedWorker(router: AnyRouter, attention: DelegatedWorkerAttention): void {
+  // A pop-out has no tabs, and a popped-out worker's tab is only a placeholder.
+  if (isThreadPoppedOut(attention.parent) || isThreadPoppedOut(attention.worker)) {
+    openThread(router, attention.worker);
+    return;
+  }
   useRightPanelStore.getState().openThread(attention.parent, attention.worker.threadId);
   if (routeThreadKey(router) !== scopedThreadKey(attention.parent)) {
     navigateToThreadKey(router, scopedThreadKey(attention.parent));
@@ -210,21 +200,5 @@ export function openNeedsYouEntry(router: AnyRouter, entry: NeedsYouEntry): void
     openDelegatedWorker(router, entry.worker);
     return;
   }
-  navigateToThreadKey(router, entry.key);
-}
-
-export function jumpToNextNeedsYou(router: AnyRouter): void {
-  const target = nextNeedsYou(readNeedsYouQueue(), routeThreadKey(router));
-  if (target === null) {
-    void getMessages().then((m) =>
-      toastManager.add({
-        id: "needs-you-empty",
-        type: "info",
-        title: m(msg("Nothing else needs you right now")),
-        timeout: 2000,
-      }),
-    );
-    return;
-  }
-  openNeedsYouEntry(router, target);
+  openThread(router, entry.ref);
 }

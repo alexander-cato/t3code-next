@@ -307,7 +307,7 @@ import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
-import { jumpToNextNeedsYou, splitWithNextThread } from "../workspaceActions";
+import { splitWithNextThread } from "../workspaceActions";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -1774,20 +1774,11 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:decisions",
-    title: gt`Decisions`,
-    searchTerms: ["needs you", "answer", "question", "inbox"],
+    title: gt({ context: "list of threads waiting on the user" })`Needs you`,
+    searchTerms: ["decisions", "answer", "question", "approval", "approve", "waiting", "inbox"],
     icon: <BellDotIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "workspace.decisions",
     run: async () => openDecisionInbox(),
-  });
-  actionItems.push({
-    kind: "action",
-    value: "action:next-needs-you",
-    title: gt`Jump to the next thread that needs you`,
-    searchTerms: ["needs you", "attention", "approval", "question", "waiting", "next"],
-    icon: <BellDotIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "thread.nextNeedsYou",
-    run: async () => jumpToNextNeedsYou(router),
   });
 
   const promptLinkTarget = paletteRouteTarget

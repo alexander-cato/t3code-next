@@ -70,13 +70,17 @@ export const secondTick: ClockStore<number> = makeTickStore(
 );
 
 /** Live durations show tenths for the first ten seconds, then share the second tick. */
-export function durationClock(startedAtMs: number): ClockStore<number> {
+export function durationClock(
+  startedAtMs: number,
+  environmentId?: EnvironmentId,
+): ClockStore<number> {
   if (!Number.isFinite(startedAtMs)) return secondTick;
   const switchAt = startedAtMs + 10_000;
   const getSnapshot = () => {
-    const second = secondTick.getSnapshot();
+    const offset = environmentId === undefined ? 0 : toServerClock(environmentId, 0);
+    const second = secondTick.getSnapshot() + offset;
     // Between the cutoff and the next whole second, never step back into tenths.
-    return second >= switchAt ? second : Math.min(tenthSecondTick.getSnapshot(), switchAt);
+    return second >= switchAt ? second : Math.min(tenthSecondTick.getSnapshot() + offset, switchAt);
   };
   return {
     getSnapshot,

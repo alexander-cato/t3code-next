@@ -1,5 +1,4 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { chatNeedsYouRequestCount } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   effectiveSnoozed,
@@ -33,8 +32,6 @@ export interface NeedsYouEntry {
   readonly reason: NeedsYouReason;
   /** When it started waiting, as near as the shell tells; older waits rank first. */
   readonly since: string;
-  /** How many requests it holds for the user; see `chatNeedsYouRequestCount`. */
-  readonly requestCount: number;
   /** The longest-stuck delegated worker under this thread, which opening the entry shows. */
   readonly worker?: DelegatedWorkerAttention;
 }
@@ -49,7 +46,6 @@ type NeedsYouShell = Pick<
   | "lineage"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
-  | "pendingDecisionCount"
   | "pendingUserInputAt"
   | "pendingSubagentRequest"
   | "pendingGuestMessageCount"
@@ -61,8 +57,7 @@ type NeedsYouShell = Pick<
   | "snoozedAt"
   | "lastVisitedAt"
   | "updatedAt"
-> &
-  Partial<Pick<EnvironmentThreadShell, "source">>;
+>;
 
 function needsYouReason(thread: NeedsYouShell): NeedsYouReason | null {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") return "approval";
@@ -84,9 +79,6 @@ function needsYouReason(thread: NeedsYouShell): NeedsYouReason | null {
  * thread stays parked until it raises its hand, and a subagent's ask is listed once, on the
  * parent that shows it.
  */
-export const needsYouRequestCount = (queue: ReadonlyArray<NeedsYouEntry>) =>
-  queue.reduce((total, entry) => total + entry.requestCount, 0);
-
 export function rankNeedsYou(
   threads: ReadonlyArray<NeedsYouShell>,
   options: {
@@ -119,7 +111,6 @@ export function rankNeedsYou(
       title: thread.title,
       reason,
       since,
-      requestCount: chatNeedsYouRequestCount(thread),
       ...(worker ? { worker } : {}),
     });
   }
@@ -129,14 +120,4 @@ export function rankNeedsYou(
       left.since.localeCompare(right.since) ||
       left.key.localeCompare(right.key),
   );
-}
-
-/** The entry after the current thread's, wrapping; the first one when the current thread waits on nothing. */
-export function nextNeedsYou(
-  queue: ReadonlyArray<NeedsYouEntry>,
-  currentKey: string | null,
-): NeedsYouEntry | null {
-  const index = currentKey === null ? -1 : queue.findIndex((entry) => entry.key === currentKey);
-  const next = queue[(index + 1) % Math.max(queue.length, 1)] ?? null;
-  return next?.key === currentKey ? null : next;
 }

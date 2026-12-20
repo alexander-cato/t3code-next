@@ -4073,7 +4073,7 @@ export default function Sidebar({
                   activeSearchResultIndex={activeSearchResultIndex}
                   onClearSearch={clearThreadSearch}
                 />
-                {!showThreadList ? null : <SidebarNeedsYou routeThreadKey={routeThreadKey} />}
+                {!showThreadList ? null : <SidebarNeedsYou />}
               </SidebarGroup>
             }
           >

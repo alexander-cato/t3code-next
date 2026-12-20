@@ -36,6 +36,8 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
+import { useSyncExternalStore } from "react";
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { inlineReferencedAttachmentIds } from "../features/thread/userMessageText.ts";
@@ -257,6 +259,16 @@ const savingAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => key in get(queuedRunEdits.savingAtom)),
 );
 
+function voiceBlocksQueuedEdit(key: string) {
+  const { ownerKey, pendingSend, state } = globalVoiceSession.getSnapshot();
+  return pendingSend?.ownerKey === key || (ownerKey === key && voiceInputBlocksSubmission(state));
+}
+
+export function useVoiceBlocksQueuedEdit(ref: ThreadRef) {
+  const key = threadKey(ref);
+  return useSyncExternalStore(globalVoiceSession.subscribe, () => voiceBlocksQueuedEdit(key));
+}
+
 export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
@@ -407,8 +419,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const key = threadKey(ref);
   const previous = queuedRunEdits.get(key);
   // The queue's row for the open edit asks again; that edit keeps what was typed and attached.
-  if (previous?.runId === edit.runId) return;
-  globalVoiceSession.cancel(key);
+  if (previous?.runId === edit.runId || voiceBlocksQueuedEdit(key)) return;
   if (previous !== null) discardEditDraft(ref, previous.runId);
   discardEditDraft(ref, edit.runId);
   const referenced = new Set(

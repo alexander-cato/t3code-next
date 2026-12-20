@@ -10716,6 +10716,7 @@
   "bec2ae5558e973aa": "de outra máquina",
   "071df873d735b899": "Agente",
   "a15d535be88d2ed9": "O snapshot é grande demais para copiar.",
+  "bc05b8fa4eaa2e7a": "Edite o texto como uma nova mensagem. O provedor já recebeu a mensagem original.",
   "dfcaa7a8efd41b6e": "Você",
   "62ded9fcbceb5b7b": [["name"], " (convidado)"],
   "2f61fd8d7d7dc60d": "Aguardando o agente ler isto. Ele lê os direcionamentos entre as etapas, depois que um comando em execução termina.",
@@ -10732,6 +10733,8 @@
       "v": "v"
     }
   ],
+  "c043b8ed7a28592a": "Redigir correção",
+  "804ff86210c69a63": "Esta mensagem será substituída e as mensagens seguintes serão removidas da conversa. Seus arquivos permanecerão inalterados.",
   "31c5a7eb89641aba": "Editar a partir daqui",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
   "b11d48e47593e6a3": ["Entrada da ferramenta\n", ["input"]],
@@ -23359,7 +23362,6 @@
   "37655a7d6c3db84c": "Versões incompatíveis. Tente sincronizar o cliente e o servidor na mesma versão do CCode.",
   "c78f680d9465bbd2": "Nada para abrir ao lado desta thread",
   "87d7acf2eb20999a": "Abra outra thread primeiro ou arraste uma da barra lateral até a borda do chat.",
-  "1ff1dbbca28b1ac7": "Nada mais precisa de você agora",
   "bee872de5b16ed9e": [
     "O CCode não consegue instalar o cliente do relay automaticamente em ",
     ["platform"],
@@ -23372,7 +23374,6 @@
   "e82b612db91c1066": "Não foi possível trocar a conta do provedor.",
   "c1a6af5f7c59912c": "Um agente investiga um problema do CCode e ajuda a abrir uma issue",
   "c9e4b26ba09f7b68": "Abrir outra thread ao lado desta",
-  "66b4a06b5d7d319d": "Ir para a próxima thread que precisa de você",
   "b7caf326e72be1c6": "Abrir notas da thread",
   "0693d8d83d5e54c2": "Exportar thread como ZIP",
   "bb7c93b7fcc76e3e": "Abrir caixa de entrada",
@@ -24055,7 +24056,6 @@
   "ad5625251cf56473": "Thread: marcar como não lida",
   "87a42c16685874f5": "Thread: abrir ao lado em visualização dividida",
   "3a05d0a1dec18187": "Thread: alternar chat paralelo",
-  "52db12de7bf2f4e0": "Thread: ir para a próxima que precisa de você",
   "a5f92717eb78d3cb": "Abas: próxima aba",
   "4cbc68822cd4c780": "Abas: aba anterior",
   "83827b19c8919bef": "O CCode ainda não reconhece esta condição. Ela pode ser salva, mas talvez não corresponda a menos que o runtime a forneça.",
@@ -24426,7 +24426,6 @@
     ["free"],
     " onde o CCode guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
   ],
-  "bda8b13c39d90c0c": "Ir para o próximo",
   "08c76d4c09eae370": "Precisam de você",
   "992964b05d7e0781": "atualize o CCode nessa máquina",
   "bbfdd26ab5bc84dd": [
@@ -25056,6 +25055,7 @@
   "4b2597080f549879": ["Verificações pendentes · ", ["count"]],
   "ae94084802fea4a0": "Monitorando até a mesclagem ou o fechamento",
   "7c412a0a5dcdd772": "Aguardando o fim das verificações",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " verificações concluídas"],
   "6c37db7a7d4a669a": "Monitorando alterações",
   "d7fd5405856262ab": "Caixa de entrada",
   "102b9b80aea4d98b": "Conversas",
@@ -25589,7 +25589,5 @@
     "Inclui todos os servidores ",
     ["server"],
     " que esses agentes carregam, em qualquer projeto."
-  ],
-  "da0e7cbfee22caf0": "Nenhuma pergunta pendente.",
-  "76761b7ac7ebd970": "Decisões"
+  ]
 }

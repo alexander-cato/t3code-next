@@ -116,6 +116,7 @@ export function QueuedRunsControl({
   readonly optimisticMessages: ReadonlyArray<
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
+  readonly editorSlot?: ReactNode;
   readonly editingRunId: RunId | null;
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
@@ -382,6 +383,24 @@ export function QueuedRunsControl({
             messageActivityLabel(resolveUserMessagePresentation(item.message).attribution);
           const lastCollapsedRow = collapsible && !showAll && index === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const edit =
+            canOperate &&
+            item.editable &&
+            props.editingRunId === null &&
+            busyRunId === null &&
+            props.editBlockedReason === null &&
+            item.runId !== null &&
+            item.messageId !== null
+              ? () => {
+                  if (!mayMutate() || item.runId === null || item.messageId === null) return;
+                  props.onEditQueuedRun({
+                    runId: item.runId,
+                    messageId: item.messageId,
+                    text: item.text,
+                    attachments: item.attachments,
+                  });
+                }
+              : undefined;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -403,6 +422,8 @@ export function QueuedRunsControl({
                 unresolved={!item.message && !item.pending}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
+                onEdit={edit}
+                editorSlot={isEditing ? props.editorSlot : undefined}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
@@ -500,9 +521,11 @@ export function QueuedRunsControl({
                 ) : null}
                 {isEditing ? (
                   <>
-                    <span className="px-1 text-foreground">
-                      <T>Editing in the composer</T>
-                    </span>
+                    {!props.editorSlot ? (
+                      <span className="px-1 text-foreground">
+                        <T>Editing in the composer</T>
+                      </span>
+                    ) : null}
                     <Button
                       size="xs"
                       variant="ghost"
@@ -525,34 +548,14 @@ export function QueuedRunsControl({
                       }
                     >
                       <Button
-                        size="icon-xs"
+                        size="xs"
                         variant="ghost-muted"
                         aria-label={gt`Edit queued message`}
-                        disabled={
-                          item.runId === null ||
-                          !item.editable ||
-                          props.editingRunId !== null ||
-                          busyRunId !== null ||
-                          props.editBlockedReason !== null
-                        }
-                        onClick={() => {
-                          if (
-                            mayMutate() &&
-                            item.editable &&
-                            props.editingRunId === null &&
-                            item.runId !== null &&
-                            item.messageId !== null
-                          ) {
-                            props.onEditQueuedRun({
-                              runId: item.runId,
-                              messageId: item.messageId,
-                              text: item.text,
-                              attachments: item.attachments,
-                            });
-                          }
-                        }}
+                        disabled={!edit}
+                        onClick={edit}
                       >
                         <PencilIcon />
+                        <T>Edit</T>
                       </Button>
                     </SharedTooltipTrigger>
                     <SharedTooltipTrigger
@@ -617,7 +620,14 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
-function QueuedMessageText({ text }: { readonly text: string }) {
+function QueuedMessageText({
+  text,
+  onEdit,
+}: {
+  readonly text: string;
+  readonly onEdit: (() => void) | undefined;
+}) {
+  const gt = useGT();
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const { citation, start, end } of collectAssistantCitations(text)) {
@@ -626,6 +636,23 @@ function QueuedMessageText({ text }: { readonly text: string }) {
       <AssistantCitationChip key={start} citation={citation} />,
     );
     cursor = end;
+  }
+  if (onEdit && cursor === 0) {
+    return (
+      <button
+        type="button"
+        aria-description={gt`Edit in the composer`}
+        className="cursor-pointer select-text text-start whitespace-pre-wrap wrap-anywhere"
+        dir={markdownProseDirection(text)}
+        onClick={(event) => {
+          if (event.detail && event.currentTarget.ownerDocument.getSelection()?.type === "Range")
+            return;
+          onEdit();
+        }}
+      >
+        {text}
+      </button>
+    );
   }
   parts.push(text.slice(cursor));
   const prose = parts.filter((part) => typeof part === "string").join(" ");
@@ -643,6 +670,8 @@ function QueuedMessage(props: {
   readonly unresolved: boolean;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
+  readonly onEdit: (() => void) | undefined;
+  readonly editorSlot: ReactNode;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (
@@ -697,6 +726,15 @@ function QueuedMessage(props: {
           }
         : null;
   const bodyVisible = fold === null || expanded;
+
+  if (props.editorSlot) {
+    return (
+      <>
+        {props.editorSlot}
+        <div className="flex items-center pe-1">{props.children}</div>
+      </>
+    );
+  }
 
   return (
     <>
@@ -765,11 +803,13 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.previewText ? (
+              <QueuedMessageText text={props.previewText} onEdit={props.onEdit} />
+            ) : null}
           </div>
         ) : null}
       </div>
-      <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-end gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
             {attribution === "agent" &&

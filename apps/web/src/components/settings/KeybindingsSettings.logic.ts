@@ -637,8 +637,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.markUnread": msg("Thread: Mark Unread"),
   "thread.split": msg("Thread: Open Beside in Split View"),
   "thread.toggleSideChat": msg("Thread: Toggle Side Chat"),
-  "workspace.decisions": msg("Decisions"),
-  "thread.nextNeedsYou": msg("Thread: Jump to Next That Needs You"),
+  "workspace.decisions": msg("Needs you"),
+  "thread.nextNeedsYou": msg("Needs you"),
   "workspace.nextTab": msg("Tabs: Next Tab"),
   "workspace.previousTab": msg("Tabs: Previous Tab"),
 };
