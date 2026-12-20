@@ -10,6 +10,7 @@ import {
   MessageId,
   NodeId,
   PlanId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -298,6 +299,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
   const entries = runs.map((runId) => message(runId, { runId, inputIntent: "turn_start" }, runId));
   const onConfirm = vi.fn();
+  const resend = vi.fn(async () => {});
   const capturedAt = DateTime.makeUnsafe(CREATED_AT);
   const projection = {
     checkpointScopes: [],
@@ -325,6 +327,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         {...props}
         timelineEntries={entries}
         supportsConversationRollback
+        onEditAndResend={resend}
         availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
         onRevertToTurnCount={(turnCount, messageId) =>
           openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
@@ -340,6 +343,29 @@ it("opens Edit on the first destination prompt and only offers a conversation re
       />
     </RegistryContext>,
   );
+  await screen.getByText("destination", { exact: true }).click();
+  const editor = screen.getByRole("textbox", { name: "Edit and resend" });
+  await expect.element(editor).toHaveFocus();
+  await editor.fill("/side investigate");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveAttribute("aria-invalid", "true");
+  await editor.fill("x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveAttribute("aria-invalid", "true");
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  expect(resend).not.toHaveBeenCalled();
+  await editor.fill("destination");
+  await userEvent.keyboard(" revised{Enter}");
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toBeVisible();
+  expect(resend).not.toHaveBeenCalled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(editor).toHaveValue("destination revised");
+  const atLimit = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+  await editor.fill(`${atLimit}\n`);
+  await userEvent.keyboard("{Enter}");
+  await dialog.getByRole("button", { name: "Edit and resend" }).click();
+  expect(resend).toHaveBeenCalledExactlyOnceWith(1, MessageId.make("destination"), atLimit);
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();
   await edits.first().click();

@@ -819,7 +819,8 @@ export const Composer = memo(function Composer(props: {
     if (shownDraftKey.current === draftKey) return;
     shownDraftKey.current = draftKey;
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
-  }, [draftKey]);
+    if (queuedEdit !== null) editor.current?.focus();
+  }, [draftKey, queuedEdit]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));

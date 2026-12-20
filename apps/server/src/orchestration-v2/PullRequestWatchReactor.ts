@@ -212,7 +212,9 @@ const snapshotFingerprint = ({ link }: WatchTarget) => {
 
 const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
   checks
-    .map(({ name, status, required }) => JSON.stringify([name, status, required]))
+    .map(({ name, status, required, workflowRunOnly }) =>
+      JSON.stringify([name, status, required, workflowRunOnly]),
+    )
     .sort()
     .join("\n");
 
@@ -283,6 +285,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
     left.pendingCheckCount === right.pendingCheckCount &&
+    left.totalCheckCount === right.totalCheckCount &&
     left.readIssue === right.readIssue &&
     (left.pendingCheckNames ?? []).join("\n") === (right.pendingCheckNames ?? []).join("\n") &&
     left.viewerCanApproveWorkflows === right.viewerCanApproveWorkflows &&

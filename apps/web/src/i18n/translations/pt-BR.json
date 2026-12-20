@@ -10716,6 +10716,7 @@
   "bec2ae5558e973aa": "de outra máquina",
   "071df873d735b899": "Agente",
   "a15d535be88d2ed9": "O snapshot é grande demais para copiar.",
+  "bc05b8fa4eaa2e7a": "Edite o texto como uma nova mensagem. O provedor já recebeu a mensagem original.",
   "dfcaa7a8efd41b6e": "Você",
   "62ded9fcbceb5b7b": [["name"], " (convidado)"],
   "2f61fd8d7d7dc60d": "Aguardando o agente ler isto. Ele lê os direcionamentos entre as etapas, depois que um comando em execução termina.",
@@ -10732,6 +10733,8 @@
       "v": "v"
     }
   ],
+  "c043b8ed7a28592a": "Redigir correção",
+  "804ff86210c69a63": "Esta mensagem será substituída e as mensagens seguintes serão removidas da conversa. Seus arquivos permanecerão inalterados.",
   "31c5a7eb89641aba": "Editar a partir daqui",
   "918cd5477d0c0e9b": "Mostrar mensagem completa",
   "b11d48e47593e6a3": ["Entrada da ferramenta\n", ["input"]],
@@ -25052,6 +25055,7 @@
   "4b2597080f549879": ["Verificações pendentes · ", ["count"]],
   "ae94084802fea4a0": "Monitorando até a mesclagem ou o fechamento",
   "7c412a0a5dcdd772": "Aguardando o fim das verificações",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " verificações concluídas"],
   "6c37db7a7d4a669a": "Monitorando alterações",
   "d7fd5405856262ab": "Caixa de entrada",
   "102b9b80aea4d98b": "Conversas",

@@ -37,6 +37,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { rewindToMessage } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
+  readonly resend?: ((text: string) => Promise<void>) | undefined;
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
   readonly routeThreadKey: string;
@@ -99,6 +100,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     turnCount: number,
     messageId: MessageId,
     restoreFiles?: boolean,
+    editedText?: string,
   ) => {
     const localApi = readLocalApi();
     if (
@@ -111,6 +113,14 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     const message = timelineMessages.find((message) => message.id === messageId);
     if (!message || message.role !== "user") return;
 
+    if (
+      editedText !== undefined &&
+      (!input.resend ||
+        !editedText.trim() ||
+        message.attachments?.length ||
+        message.context?.records.length)
+    )
+      return;
     if (!supportsConversationRollback) {
       setThreadError(
         activeThread.id,
@@ -148,7 +158,8 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }));
     setThreadError(activeThread.id, null);
     const rewind = await rewindToMessage({
-      message,
+      message: editedText === undefined ? message : { ...message, text: editedText },
+      ...(editedText !== undefined && input.resend ? { resend: input.resend } : {}),
       environmentId,
       routeThreadRef,
       threadId: activeThread.id,
@@ -170,7 +181,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       setThreadError(activeThread.id, rewind.error);
       return;
     }
-    if (currentRouteThreadKeyRef.current === routeThreadKey) {
+    if (rewind.prompt !== null && currentRouteThreadKeyRef.current === routeThreadKey) {
       const nextPrompt = rewind.prompt;
       promptRef.current = nextPrompt;
       composerRef.current?.resetCursorState({ prompt: nextPrompt, cursor: nextPrompt.length });
@@ -179,6 +190,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       });
     }
   };
+  const editAndResend = useStableCallback((turnCount: number, messageId: MessageId, text: string) =>
+    onRevertToTurnCount(turnCount, messageId, false, text),
+  );
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
   const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
     void onRevertToTurnCount(turnCount, messageId, restoreFiles);
@@ -237,6 +251,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   };
   const onRevertTimelineTurnStable = useStableCallback(onRevertTimelineTurn);
   return {
+    editAndResend: input.resend ? editAndResend : undefined,
     onConfirmRevertStable,
     onForkFromRunStable,
     onRevertTimelineTurnStable,

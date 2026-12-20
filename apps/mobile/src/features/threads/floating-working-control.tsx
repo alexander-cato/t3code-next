@@ -71,6 +71,7 @@ export function FloatingWorkingControl(props: {
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
+  readonly queueEdit: ReactNode;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
 }) {
@@ -281,34 +282,39 @@ export function FloatingWorkingControl(props: {
         </Pressable>
       ) : null}
       {hasQueue ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`${plural(
-            { count: props.queuedCount },
-            {
-              one: part`Open queue, ${{ count: props.queuedCount }} message`,
-              other: part`Open queue, ${{ count: props.queuedCount }} messages`,
-            },
-          )}`}
-          accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
-          onPress={props.onOpenQueue}
+        <View
+          className="flex-row items-center"
           onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
           style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
-          className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
-          {hasStatus || hasPreview || hasAgents ? (
-            <View className="absolute left-0 h-4 w-px bg-border" />
-          ) : null}
-          <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
-          <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt`${plural(
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`${plural(
               { count: props.queuedCount },
               {
-                other: part`${{ count: props.queuedCount }} queued`,
+                one: part`Open queue, ${{ count: props.queuedCount }} message`,
+                other: part`Open queue, ${{ count: props.queuedCount }} messages`,
               },
             )}`}
-          </Text>
-        </Pressable>
+            accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
+            onPress={props.onOpenQueue}
+            className="h-[44px] shrink flex-row items-center gap-2 px-3 active:opacity-70"
+          >
+            {hasStatus || hasPreview || hasAgents ? (
+              <View className="absolute left-0 h-4 w-px bg-border" />
+            ) : null}
+            <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
+            <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+              {gt`${plural(
+                { count: props.queuedCount },
+                {
+                  other: part`${{ count: props.queuedCount }} queued`,
+                },
+              )}`}
+            </Text>
+          </Pressable>
+          {props.queueEdit}
+        </View>
       ) : null}
     </View>
   );
@@ -334,7 +340,7 @@ export function FloatingWorkingControl(props: {
             glassEffectStyle="regular"
             isInteractive={capsuleInteractive}
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
-            className="h-11 items-center justify-center rounded-full"
+            className="items-center justify-center rounded-full"
             style={capsuleStyle}
           >
             {capsuleContent}
@@ -359,7 +365,7 @@ export function FloatingWorkingControl(props: {
         <View pointerEvents="box-none" className="flex-row items-center gap-4">
           <Animated.View
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
-            className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
+            className="items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
             style={capsuleStyle}
           >
             {capsuleContent}
