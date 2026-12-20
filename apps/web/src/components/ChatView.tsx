@@ -3470,10 +3470,16 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
+  const [inlineEditor, setInlineEditor] = useState<HTMLDivElement | null>(null);
+  const editInQueue =
+    queuedRunEdit.isEditing &&
+    composerMounted &&
+    pendingUserInputs.length === 0 &&
+    activePendingApproval === null;
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
-    composerElement: composerOverlayElement,
+    composerElement: editInQueue && inlineEditor ? inlineEditor : composerOverlayElement,
     keybindings,
     scriptKeybindings,
     getShortcutContext,
@@ -4105,12 +4111,6 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
-  const [inlineEditor, setInlineEditor] = useState<HTMLDivElement | null>(null);
-  const editInQueue =
-    queuedRunEdit.isEditing &&
-    composerMounted &&
-    pendingUserInputs.length === 0 &&
-    activePendingApproval === null;
   const placeComposer = !composerMounted
     ? null
     : (composer: ReactNode) =>

@@ -210,7 +210,7 @@ export async function rewindToMessage(input: {
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
   try {
-    if (input.composerHasPendingAttachments) {
+    if (!input.resend && input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
     }
     const connection = readPreparedConnection(environmentId);

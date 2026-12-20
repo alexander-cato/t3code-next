@@ -1,6 +1,11 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
+import {
+  isClearComposerCommand,
+  isForkComposerCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -67,6 +72,7 @@ import {
 } from "../ui/alert-dialog";
 import { Textarea } from "../ui/textarea";
 import { Button, InlineButton } from "../ui/button";
+import { getComposerPromptLengthValidationMessage } from "./composerSubmission";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -1451,15 +1457,32 @@ function InlineMessageEditor({
   onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(text);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
   const resend = mode === "resend";
-  const disabled = sending || !draft.trim() || (resend ? !onResend : !onDraft);
+  const prompt = draft.trim();
+  const disabled = sending || !prompt || (resend ? !onResend : !onDraft);
   const apply = () => {
     if (disabled) return;
-    if (resend) setConfirm(true);
-    else if (onDraft?.(draft)) onClose();
+    if (resend) {
+      if (
+        isClearComposerCommand(draft) ||
+        isForkComposerCommand(draft) ||
+        parseSideChatCommand(draft)
+      ) {
+        setError(gt`Command unavailable in this request.`);
+        return;
+      }
+      const validationError = getComposerPromptLengthValidationMessage(prompt, m);
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
+      setConfirm(true);
+    } else if (onDraft?.(draft)) onClose();
   };
   return (
     <div className="flex flex-col gap-1">
@@ -1470,7 +1493,11 @@ function InlineMessageEditor({
         readOnly={sending}
         aria-label={resend ? gt`Edit and resend` : gt`Edit in the composer`}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        aria-invalid={error !== null}
+        onChange={(event) => {
+          setError(null);
+          setDraft(event.target.value);
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.defaultPrevented) return;
           if (event.key === "Escape") {
@@ -1483,6 +1510,11 @@ function InlineMessageEditor({
           }
         }}
       />
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center justify-end gap-1">
         {!resend ? (
           <span className="me-auto text-xs text-muted-foreground">
@@ -1520,7 +1552,7 @@ function InlineMessageEditor({
                   if (!onResend || disabled) return;
                   setConfirm(false);
                   setSending(true);
-                  await onResend(draft).finally(() => setSending(false));
+                  await onResend(prompt).finally(() => setSending(false));
                 }}
               >{gt`Edit and resend`}</Button>
             </AlertDialogFooter>

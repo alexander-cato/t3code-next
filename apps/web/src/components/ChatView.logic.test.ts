@@ -494,7 +494,7 @@ describe("waitForRevertedMessage", () => {
       restoreFiles: false,
       checkpoint: undefined,
       draftTarget: threadRef,
-      composerHasPendingAttachments: false,
+      composerHasPendingAttachments: true,
       createAssetUrl: async () => {
         throw new Error("No attachment expected");
       },
