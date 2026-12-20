@@ -22,7 +22,14 @@ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions
 import { ProviderApprovalDetails } from "./ProviderApprovalDetails";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+/** `heading` names the chat asking; leave it out where its title already shows above. */
+export function ThreadApproval({
+  entry,
+  heading = true,
+}: {
+  entry: ChildThreadApproval;
+  heading?: boolean;
+}) {
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const gt = useGT();
@@ -37,13 +44,15 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   return (
     <section
       aria-label={gt`Approval from ${{ title: entry.title }}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
+      className={heading ? "rounded-lg border border-border bg-background p-3 text-xs" : "text-sm"}
     >
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{entry.title}</Var>
-        </T>
-      </p>
+      {heading ? (
+        <p className="mb-2 font-medium">
+          <T>
+            Approval needed from <Var>{entry.title}</Var>
+          </T>
+        </p>
+      ) : null}
       {access ? (
         <AccessRequestDetails view={access} />
       ) : approval.pushHooks ? (
@@ -84,7 +93,9 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
               environmentId: entry.thread.environmentId,
               input: { threadId: entry.thread.threadId, requestId, decision },
             });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            // An accepted answer stays disabled until the request leaves, so a second view can't resend it.
+            if (result._tag === "Success") return result;
+            if (!isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setError(
                 failure instanceof Error
@@ -112,7 +123,7 @@ export function ChildThreadApprovals({ threadRef }: { threadRef: ScopedThreadRef
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">
       {approvals.map((entry) => (
-        <ChildApproval
+        <ThreadApproval
           key={JSON.stringify([
             entry.thread.environmentId,
             entry.thread.threadId,

@@ -1,5 +1,6 @@
 import { environmentPresentations } from "../../state/environments.ts";
 import { questionKey, reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
+import { questionEmphasis } from "@t3tools/client-runtime/project-work";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import { questionInbox } from "../../state/questionInbox.ts";
 import { useAtomValue } from "@effect/atom-react";
@@ -185,14 +186,17 @@ export function QuestionAnswer({
   threadRef,
   request,
   canOperate = true,
+  work = false,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly canOperate?: boolean;
+  /** In a Work list: the asking sentence stands out, and a reply opens on request. */
+  readonly work?: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
-
+  const [replying, setReplying] = useState(false);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
   const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
@@ -204,17 +208,37 @@ export function QuestionAnswer({
     !live ||
     state.status === "sending" ||
     request.responseCapability === "not_resumable";
-  return (
-    <Card>
+  const content = (
+    <>
       {request.questions.map((question) => {
         const draft = action.drafts[question.id];
         const custom = draft?.customAnswer ?? "";
         const header = !card && question.header !== question.question ? question.header : "";
         const multiline = question.initialAnswer !== undefined;
+        const showInput = !work || replying || custom.length > 0;
+        const asked = work ? questionEmphasis(question.question) : null;
         return (
           <View key={question.id} layout={{ gap: 6 }}>
             {header ? <Text color={theme.secondary}>{header}</Text> : null}
-            <Text color={theme.foreground}>{question.question}</Text>
+            {asked ? (
+              <>
+                {asked.before.trim() ? (
+                  <Text color={theme.muted} numberOfLines={0}>
+                    {asked.before.trim()}
+                  </Text>
+                ) : null}
+                <Text color={theme.foreground} fontWeight="medium" numberOfLines={0}>
+                  {asked.ask}
+                </Text>
+                {asked.after.trim() ? (
+                  <Text color={theme.muted} numberOfLines={0}>
+                    {asked.after.trim()}
+                  </Text>
+                ) : null}
+              </>
+            ) : (
+              <Text color={theme.foreground}>{question.question}</Text>
+            )}
             {card?.links?.map(({ label, url }) => (
               <MessageMarkdown
                 key={url}
@@ -231,7 +255,9 @@ export function QuestionAnswer({
                   <View key={value} layout={{ gap: 6 }}>
                     <Button
                       compact
-                      tone={selected || label === card?.recommended ? "primary" : "secondary"}
+                      tone={
+                        selected || (!work && label === card?.recommended) ? "primary" : "secondary"
+                      }
                       label={selected ? `✓ ${title}` : title}
                       disabled={disabled}
                       onPress={() => void action.choose(question, value)}
@@ -243,8 +269,17 @@ export function QuestionAnswer({
                   </View>
                 );
               })}
+              {!showInput && question.allowCustomAnswer !== false ? (
+                <Button
+                  compact
+                  tone="text"
+                  label={m(msg("Write a reply"))}
+                  disabled={disabled}
+                  onPress={() => setReplying(true)}
+                />
+              ) : null}
             </View>
-            {question.allowCustomAnswer !== false ? (
+            {question.allowCustomAnswer !== false && showInput ? (
               <View
                 layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4, alignItems: "center" }}
               >
@@ -254,7 +289,7 @@ export function QuestionAnswer({
                   onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                   multiline={multiline}
                   defaultValue={custom}
-                  placeholder={m(msg("Custom answer"))}
+                  placeholder={work ? m(msg("Your reply")) : m(msg("Custom answer"))}
                   onTextChanged={(change) => action.edit(question, change.text)}
                   layout={{
                     flex: 1,
@@ -273,7 +308,11 @@ export function QuestionAnswer({
                 {action.direct ? (
                   <Button
                     compact
-                    label={m(msg("Send answer"))}
+                    label={
+                      work
+                        ? m(msg({ context: "verb, sends a reply" })`Send`)
+                        : m(msg("Send answer"))
+                    }
                     disabled={disabled || !custom.trim()}
                     onPress={() => void action.send()}
                   />
@@ -305,6 +344,7 @@ export function QuestionAnswer({
       {state.status === "failed" ? (
         <Text color={theme.foreground}>{m(msg("Failed to submit user input."))}</Text>
       ) : null}
-    </Card>
+    </>
   );
+  return work ? <View layout={{ gap: 10 }}>{content}</View> : <Card>{content}</Card>;
 }

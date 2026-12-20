@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { createOrchestratorEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestrators";
+import { createProjectPromptsAtom } from "@t3tools/client-runtime/project-work";
 import {
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
@@ -29,7 +30,11 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations, environmentSummaries } from "./presentation";
 import { environmentProjects } from "./projects";
 import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
-import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  orchestratorRequestRowsAtom,
+} from "./threads";
 
 // Offline ones too: the list keeps its last known state, as the threads do.
 const orchestratorEnvironmentIdsAtom = Atom.make((get) => {
@@ -47,6 +52,13 @@ export const orchestratorEnvironment = createOrchestratorEnvironmentAtoms(connec
   environmentIdsAtom: orchestratorEnvironmentIdsAtom,
   threadShellsAtom: environmentThreadShells.quietThreadShellsAtom,
   delegatedUnderParentAtom: environmentThreadShells.delegatedUnderParentAtom,
+});
+
+/** Every open request in a project, with the tasks each is about. */
+export const projectPromptsAtom = createProjectPromptsAtom({
+  projectStandingsAtom: orchestratorEnvironment.projectStandingsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  requestRowsAtom: orchestratorRequestRowsAtom,
 });
 
 /** By `projectStandingKey`. */
