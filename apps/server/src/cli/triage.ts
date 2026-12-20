@@ -17,6 +17,7 @@ import { Command, Flag } from "effect/cli";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
 import { describeServerProcess, writeTriageSession } from "../triage/triageSession.ts";
 import { baseDirFlag } from "./config.ts";
@@ -225,7 +226,7 @@ export const triageCommand = Command.make("triage", {
           launchedAs: yield* resolveCliCommand("triage"),
         },
         server: yield* describeServerProcess(paths.serverRuntimeStatePath),
-      });
+      }).pipe(Effect.provide(RepositoryIdentityResolver.layer));
 
       const installed: Array<TriageAgent> = [];
       for (const agent of TRIAGE_AGENTS) {
