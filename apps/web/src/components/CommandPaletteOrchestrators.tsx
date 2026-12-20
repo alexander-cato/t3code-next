@@ -1,8 +1,8 @@
+import { openWork } from "~/components/orchestrator/orchestratorPanelStore";
 import type { ProjectId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { GlobeIcon, ListChecksIcon, NetworkIcon } from "lucide-react";
 
-import { useRightPanelStore } from "../rightPanelStore";
 import { useOpenOrchestrator } from "../hooks/useOpenOrchestrator";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { orchestratorProjects } from "../orchestratorProjects";
@@ -55,11 +55,23 @@ export function useCommandPaletteOrchestratorItems(
           {
             kind: "action" as const,
             value: "action:project-tasks",
-            searchTerms: ["tasks", "project", "progress", "status", "history", "work"],
-            title: gt`Project tasks`,
+            searchTerms: [
+              "tasks",
+              "project",
+              "progress",
+              "status",
+              "history",
+              "work",
+              "subagents",
+              "agents",
+              "lineage",
+              "delegated",
+              "children",
+            ],
+            title: gt({ context: "current orchestrator tasks" })`Work`,
             description: current.project.title,
             icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
-            run: async () => useRightPanelStore.getState().open(activeThread, "project-tasks"),
+            run: async () => openWork(activeThread, "project-tasks"),
           },
         ]
       : []),

@@ -240,5 +240,7 @@
     "). Stop it with `",
     ["command"],
     "` and reopen CCode. You can also set a separate T3CODE_HOME and pair with the running server."
-  ]
+  ],
+  "a47fd3d683ef960f": ["Share this session with the agent in “", ["title"], "”?"],
+  "6711f8217e3a1037": "The agent in this thread can see this app window and click, type and use its menus until this session ends."
 }

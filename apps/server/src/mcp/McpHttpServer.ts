@@ -33,6 +33,7 @@ import {
   OrchestrationV2LinkedSender,
   ThreadId,
   VirtualMachineError,
+  ComputerToolError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -46,6 +47,14 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as Resources from "../orchestrators/OrchestratorResources.ts";
 import * as VirtualMachineService from "../vm/VirtualMachineService.ts";
 import * as VmHandlers from "./toolkits/vm/handlers.ts";
+import * as HostComputerUse from "../computerUse/HostComputerUse.ts";
+import * as ComputerUseHandlers from "./toolkits/computerUse/handlers.ts";
+import {
+  ComputerActTool,
+  ComputerActToolkit,
+  ComputerScreenshotTool,
+  ComputerScreenshotToolkit,
+} from "./toolkits/computerUse/tools.ts";
 import { VmControlTool, VmControlToolkit, VmStandardToolkit } from "./toolkits/vm/tools.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
@@ -99,6 +108,8 @@ import { DesignToolkit } from "./toolkits/design/tools.ts";
 import { SkillsToolkit } from "./toolkits/skills/tools.ts";
 import * as SkillsHandlers from "./toolkits/skills/handlers.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import { TodosToolkit } from "./toolkits/todos/tools.ts";
+import * as TodosHandlers from "./toolkits/todos/handlers.ts";
 import * as DesignHandlers from "./toolkits/design/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
@@ -949,7 +960,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 
 interface ImageToolResult {
   readonly screenshot: {
-    readonly mimeType: "image/png";
+    readonly mimeType: "image/png" | "image/jpeg";
     readonly data: string;
     readonly width: number;
     readonly height: number;
@@ -1134,6 +1145,7 @@ const vmToolFailureText = (fallback: string) => (error: unknown) =>
     ? error.message
     : fallback;
 const isVirtualMachineError = Schema.is(VirtualMachineError);
+const isComputerToolError = Schema.is(ComputerToolError);
 
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
@@ -1172,6 +1184,53 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+
+const computerToolFailureText = (error: unknown) =>
+  isComputerToolError(error) || isOrchestratorMcpFailure(error)
+    ? error.message
+    : (parameterValidationMessage(error) ?? "Computer use failed.");
+
+const registerComputerScreenshot = Effect.fn("McpHttpServer.registerComputerScreenshot")(
+  function* () {
+    const computer = yield* HostComputerUse.HostComputerUse;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const built = yield* decodeAsAdvertised(ComputerScreenshotToolkit);
+    yield* registerImageTool(
+      ComputerScreenshotTool,
+      (payload) =>
+        built
+          .handle("computer_screenshot", payload)
+          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+      (effect) =>
+        effect.pipe(
+          Effect.provideService(HostComputerUse.HostComputerUse, computer),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        ),
+      "screenshot",
+      computerToolFailureText,
+    );
+  },
+);
+
+const registerComputerAct = Effect.fn("McpHttpServer.registerComputerAct")(function* () {
+  const computer = yield* HostComputerUse.HostComputerUse;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(ComputerActToolkit);
+  yield* registerImageTool(
+    ComputerActTool,
+    (payload) =>
+      built
+        .handle("computer_act", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(HostComputerUse.HostComputerUse, computer),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "act",
+    computerToolFailureText,
+  );
+});
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
@@ -1732,6 +1791,8 @@ const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const layerTodosToolkit = servedToolkitRegistration(TodosToolkit, TodosHandlers.layer);
+
 const layerDesignToolkit = servedToolkitRegistration(DesignToolkit, DesignHandlers.layer);
 
 const layerSkillsToolkit = servedToolkitRegistration(SkillsToolkit, SkillsHandlers.layer).pipe(
@@ -1830,6 +1891,18 @@ export const layerVmToolkit = Layer.unwrap(
   }),
 );
 
+// Only a server the desktop app launched on a Mac can use a share, but the check stays on the
+// platform: the tool then says how to share instead of being missing.
+const layerComputerUseToolkit = Layer.unwrap(
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) !== "darwin") return Layer.empty;
+    return Layer.mergeAll(
+      imageToolRegistration(registerComputerScreenshot(), ComputerUseHandlers.layerScreenshot),
+      imageToolRegistration(registerComputerAct(), ComputerUseHandlers.layerAct),
+    ).pipe(Layer.provide(HostComputerUse.layer));
+  }),
+);
+
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
     name: "CCode",
@@ -1853,6 +1926,7 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
+  layerTodosToolkit,
   layerDesignToolkit,
   layerSkillsToolkit,
   layerHomeWidgetToolkit,
@@ -1863,6 +1937,7 @@ export const layerTools = Layer.mergeAll(
   layerResourceToolkit,
   layerDeviceToolkit,
   layerVmToolkit,
+  layerComputerUseToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
 );

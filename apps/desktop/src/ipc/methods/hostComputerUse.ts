@@ -32,6 +32,13 @@ const Request = Schema.Union([
   Schema.Struct({ operation: Schema.Literal("audit") }),
   Schema.Struct({ operation: Schema.Literal("agentInstructions"), sessionId: Schema.String }),
   Schema.Struct({
+    operation: Schema.Literal("shareWithThread"),
+    sessionId: Schema.String,
+    threadId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    threadTitle: Schema.String.check(Schema.isMaxLength(512)),
+  }),
+  Schema.Struct({ operation: Schema.Literal("stopSharing"), sessionId: Schema.String }),
+  Schema.Struct({
     operation: Schema.Literal("openPermissions"),
     permission: Schema.Literals(["accessibility", "screenRecording"]),
   }),
@@ -44,6 +51,7 @@ const Result = Schema.Union([
   HostComputerUsePreview,
   Schema.Array(HostComputerUseAuditEntry),
   Schema.String,
+  Schema.Boolean,
   Schema.Void,
 ]);
 
@@ -75,6 +83,10 @@ export const install = Effect.fn("desktop.ipc.hostComputerUse.install")(function
                 return service.stop();
               case "agentInstructions":
                 return (await service.agentInstructions?.(request.sessionId)) ?? null;
+              case "shareWithThread":
+                return (await service.shareWithThread?.(request)) ?? false;
+              case "stopSharing":
+                return service.stopSharing?.(request.sessionId);
               case "audit":
                 return service.audit();
               case "openPermissions":

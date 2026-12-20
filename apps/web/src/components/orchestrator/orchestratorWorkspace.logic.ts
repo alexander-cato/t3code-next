@@ -1,8 +1,4 @@
-import {
-  chatNeedsYouRequestCount,
-  ownThreadPullRequests,
-  type ProjectStanding,
-} from "@t3tools/client-runtime/orchestrator-presentation";
+import { ownThreadPullRequests } from "@t3tools/client-runtime/orchestrator-presentation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import type {
@@ -12,7 +8,6 @@ import type {
 } from "@t3tools/contracts";
 
 import { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
-import { OPEN_CHAT_STATES, type OpenChatState } from "../sidebar/SidebarOrchestrators.logic";
 
 export interface ChatPullRequestPill {
   readonly number: number;
@@ -53,74 +48,6 @@ export function chatActivityTimestamp(
   return (
     chat.latestRun?.completedAt ?? chat.latestUserMessageAt ?? chat.updatedAt ?? chat.createdAt
   );
-}
-
-export type OrchestratorChatsFilter = "all" | "agents" | "needs-you";
-
-export interface OrchestratorChatEntry {
-  readonly chat: EnvironmentThreadShell;
-  readonly state: OpenChatState;
-  readonly isAgent: boolean;
-}
-
-export interface PartitionedOrchestratorChats {
-  readonly agentGroups: ReadonlyArray<{
-    readonly state: OpenChatState;
-    readonly entries: ReadonlyArray<OrchestratorChatEntry>;
-  }>;
-  readonly otherChats: ReadonlyArray<OrchestratorChatEntry>;
-  readonly counts: {
-    readonly all: number;
-    readonly agents: number;
-    readonly needsYou: number;
-  };
-}
-
-export function partitionOrchestratorChats(
-  chats: ProjectStanding["chats"],
-  isAgent: (chat: EnvironmentThreadShell) => boolean,
-  filter: OrchestratorChatsFilter,
-): PartitionedOrchestratorChats {
-  let allCount = 0;
-  let agentsCount = 0;
-  let needsYouCount = 0;
-
-  const agentGroups: Array<{
-    readonly state: OpenChatState;
-    readonly entries: OrchestratorChatEntry[];
-  }> = [];
-  const otherChats: OrchestratorChatEntry[] = [];
-
-  for (const state of OPEN_CHAT_STATES) {
-    const stateChats = chats[state];
-    const groupAgents: OrchestratorChatEntry[] = [];
-    for (const chat of stateChats) {
-      const owned = isAgent(chat);
-      allCount += 1;
-      if (owned) agentsCount += 1;
-      if (state === "needs-you") needsYouCount += chatNeedsYouRequestCount(chat);
-
-      if (filter === "needs-you" && state !== "needs-you") continue;
-      if (owned) {
-        groupAgents.push({ chat, state, isAgent: true });
-      } else if (filter !== "agents") {
-        otherChats.push({ chat, state, isAgent: false });
-      }
-    }
-    if (groupAgents.length > 0) {
-      agentGroups.push({ state, entries: groupAgents });
-    }
-  }
-
-  return {
-    agentGroups,
-    otherChats,
-    counts: {
-      all: allCount,
-      agents: agentsCount,
-      needsYou: needsYouCount,
-    },
-  };
 }
 
 const STANDARD_CONTEXT_FILES = ["notes.md", "preferences.md"] as const;

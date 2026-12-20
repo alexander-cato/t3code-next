@@ -1,0 +1,42 @@
+{
+  "originHash" : "09a56f25aa238fea85087ed6da519d13a142d7ec6c100d4269d5970d935f0dfe",
+  "pins" : [
+    {
+      "identity" : "clerk-ios",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/clerk/clerk-ios",
+      "state" : {
+        "revision" : "7be478562b3a43fc586a9d6ec5b00b1bffed1501",
+        "version" : "1.8.1"
+      }
+    },
+    {
+      "identity" : "nuke",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kean/Nuke",
+      "state" : {
+        "revision" : "5cc9c4bc99d57b54c9cbf6bbaa284396390e3206",
+        "version" : "14.0.1"
+      }
+    },
+    {
+      "identity" : "phonenumberkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/PhoneNumberKit/PhoneNumberKit",
+      "state" : {
+        "revision" : "e0eaae6fff43e215888d3ff39aec5c76b9353813",
+        "version" : "5.1.0"
+      }
+    },
+    {
+      "identity" : "simdutf-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/margelo/simdutf-swift.git",
+      "state" : {
+        "revision" : "61f496fcdd7f53f713474affae2a13503f318833",
+        "version" : "1.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

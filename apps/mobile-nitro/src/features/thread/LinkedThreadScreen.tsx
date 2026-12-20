@@ -1,3 +1,8 @@
+import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
+import {
+  messageActivityLabel,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   isLinkedThreadWorking,
@@ -18,6 +23,7 @@ import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { MessageActivityHeader } from "./MessageActivityHeader.tsx";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -33,7 +39,9 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const m = useMessages();
   const { entry } = props;
+  const [expanded, setExpanded] = useState(false);
   if (entry.type === "activity-group") {
     return (
       <View layout={{ gap: 6 }}>
@@ -52,25 +60,57 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
     );
   }
   if (entry.type === "sent-message") return <Markdown text={entry.text} />;
-  if (entry.type !== "message" || entry.message.text.trim() === "") return null;
-  return entry.message.role === "user" ? (
-    <View
-      layout={{
-        alignSelf: "flex-end",
-        marginLeft: 40,
-        paddingLeft: 14,
-        paddingRight: 14,
-        paddingTop: 10,
-        paddingBottom: 10,
-      }}
-      style={{ background: theme.userBubble, cornerRadius: 18 }}
-    >
-      <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
-        {entry.message.text}
-      </Text>
+  if (entry.type !== "message") return null;
+  const presentation = resolveUserMessagePresentation(entry.message);
+  const names = entry.message.attachments.map((attachment) => attachment.name).join("\n");
+  const text = presentation.text.trim() ? presentation.text : names;
+  if (!text.trim()) return null;
+  const label = messageActivityLabel(presentation.attribution);
+  return label ? (
+    <View layout={{ gap: 4 }}>
+      <View layout={{ flexDirection: "row" }}>
+        <MessageActivityHeader
+          label={entry.message.linkedSender?.title.trim() || m(label)}
+          summary={text.trim().split(/\r?\n/, 1)[0] ?? ""}
+          expanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+      </View>
+      {expanded ? (
+        presentation.text.trim() ? (
+          <Markdown text={text} variant="activity" />
+        ) : (
+          <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+            {names}
+          </Text>
+        )
+      ) : null}
     </View>
+  ) : entry.message.role === "user" ? (
+    <View layout={{ alignSelf: "flex-end", marginLeft: 40 }}>
+      {presentation.guestName ? <GuestMessageName name={presentation.guestName} /> : null}
+      <View
+        layout={{
+          alignSelf: "flex-end",
+          paddingLeft: 14,
+          paddingRight: 14,
+          paddingTop: 10,
+          paddingBottom: 10,
+        }}
+        style={{ background: theme.userBubble, cornerRadius: 18 }}
+      >
+        {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+        <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
+          {text}
+        </Text>
+      </View>
+    </View>
+  ) : !presentation.text.trim() ? (
+    <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
+      {names}
+    </Text>
   ) : (
-    <Markdown text={entry.message.text} />
+    <Markdown text={presentation.text} />
   );
 }
 
@@ -178,7 +218,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
                 : [
                     {
                       id: "back-to-agents",
-                      title: m(msg("Agents")),
+                      title: m(msg("Back to Work")),
                       systemImage: "chevron.left",
                     },
                   ]),

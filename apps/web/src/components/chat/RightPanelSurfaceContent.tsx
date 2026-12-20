@@ -1,4 +1,7 @@
 import { useGT } from "gt-react";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { useThreadOrchestrator } from "../../state/orchestrators";
+import { useEnvironmentScope } from "../../state/session";
 import type {
   EditorId,
   EnvironmentId,
@@ -13,7 +16,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { Activity, lazy, Suspense, useLayoutEffect, useRef } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -22,6 +25,7 @@ import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
+  isWorkSurface,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -116,6 +120,8 @@ export interface RightPanelSurfaceContentProps {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly orchestratorProject: ScopedProjectRef | null;
+  readonly hasLead?: boolean;
+  readonly hasChatAgents?: boolean;
   readonly tasksProject?: ScopedProjectRef | null;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
@@ -127,6 +133,13 @@ export interface RightPanelSurfaceContentProps {
 }
 
 export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+  const workVisible = props.visible && isWorkSurface(props.surface?.kind);
+  const lastControl = useRef<HTMLElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore keyboard focus to the activating row after inspecting its chat.
+  useLayoutEffect(() => {
+    if (workVisible && lastControl.current?.isConnected)
+      lastControl.current.focus({ preventScroll: true });
+  }, [workVisible]);
   const hasVirtualMachineTabs = props.surfaces.some(
     (surface) => surface.kind === "device" && surface.virtualMachine !== undefined,
   );
@@ -159,8 +172,60 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
           </Suspense>
         </div>
       ) : null}
+      {props.visible && props.surfaces.some((surface) => isWorkSurface(surface.kind)) && (
+        <Activity mode={workVisible ? "visible" : "hidden"}>
+          <div
+            className="flex min-h-0 flex-1 flex-col"
+            onFocusCapture={(event) => {
+              lastControl.current = event.target;
+            }}
+          >
+            <WorkContent key={scopedThreadKey(props.threadRef)} {...props} />
+          </div>
+        </Activity>
+      )}
       <ActiveSurfaceContent {...props} />
     </>
+  );
+}
+
+function WorkContent(props: RightPanelSurfaceContentProps) {
+  const { threadRef } = props;
+  const gt = useGT();
+  const owner = useThreadOrchestrator(threadRef);
+  const read = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
+  if (!read)
+    return (
+      <p
+        role="status"
+        className="p-4 text-sm text-muted-foreground"
+      >{gt`Project tasks are unavailable.`}</p>
+    );
+  const family =
+    props.hasChatAgents || (!props.tasksProject && !props.hasLead) ? (
+      <ThreadSubagentsPanel
+        key={scopedThreadKey(threadRef)}
+        threadRef={threadRef}
+        embedded={!!props.tasksProject || !!props.hasLead}
+      />
+    ) : null;
+  if (props.hasLead)
+    return (
+      <OrchestratorPanel key={scopedThreadKey(threadRef)} threadRef={threadRef}>
+        {family}
+      </OrchestratorPanel>
+    );
+  if (!props.tasksProject) return family;
+  return (
+    <Suspense fallback={null}>
+      <ProjectTasksPanel
+        key={scopedThreadKey(threadRef)}
+        threadRef={threadRef}
+        projectRef={owner ?? props.tasksProject}
+      >
+        {family}
+      </ProjectTasksPanel>
+    </Suspense>
   );
 }
 
@@ -333,18 +398,10 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
     case "project-pull-requests":
       return null;
     case "project-tasks":
-      return props.tasksProject ? (
-        <Suspense fallback={null}>
-          <ProjectTasksPanel projectRef={props.tasksProject} />
-        </Suspense>
-      ) : (
-        <p
-          role="status"
-          className="p-4 text-sm text-muted-foreground"
-        >{gt`Project tasks are unavailable.`}</p>
-      );
     case "hub":
-      return <OrchestratorPanel threadRef={threadRef} />;
+    case "subagents": {
+      return null;
+    }
     case "notes":
       return <ThreadNotesPanel threadRef={threadRef} />;
     case "design":
@@ -353,8 +410,7 @@ function ActiveSurfaceContent(props: RightPanelSurfaceContentProps) {
           <DesignPanel threadRef={threadRef} />
         </Suspense>
       );
-    case "subagents":
-      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

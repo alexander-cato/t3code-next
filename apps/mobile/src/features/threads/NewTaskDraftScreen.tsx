@@ -170,7 +170,14 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [creationMetadata] = useState(makeTurnCommandMetadata);
+  const [creationMetadata] = useState(() => {
+    const metadata = makeTurnCommandMetadata();
+    const linked =
+      props.draftId === undefined
+        ? undefined
+        : getComposerDraftSnapshot(props.draftId).project?.threadId;
+    return linked === undefined ? metadata : { ...metadata, threadId: linked };
+  });
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();

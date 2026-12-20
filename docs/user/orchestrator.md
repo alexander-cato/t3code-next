@@ -4,9 +4,9 @@ Use **Global orchestrator** to catch up across projects on one environment. Ask 
 
 ## Find a project’s tasks
 
-Open **Tasks** beside a project chat, or choose **Project tasks** in the project menu or command palette. On mobile, use the task list in the chat header or open the project’s actions. You can do this before you’ve opened an orchestrator.
+Open **Work** beside a project chat, in the project menu or from the command palette. On mobile, choose **Work** in the chat header or the project’s actions. You can do this before you’ve opened an orchestrator.
 
-Search current and older work together by title, owner, branch, pull request, next action or delivery evidence. Choose **All states** to narrow the results and use the page arrows to go further back. The list includes tasks you started yourself, agents and queued launches. Conversations without task activity stay out of the list.
+Search current and older work together by title, owner, branch, pull request, next action or delivery evidence. Choose **All states** to narrow the results and use the page arrows to go further back. The list includes tasks you started yourself, agents and queued launches. The same list includes open chats without tracked tasks. Child agents appear with their parent conversation. Side chats stay separate.
 
 A row shows the task’s status, its reported stage when available, and who manages it. Open the row to continue in its chat. A queued launch opens the project orchestrator that owns the queue. You can find snoozed work here without waking it. To resume an archived chat, unarchive it first. Stopping or archiving work doesn’t confirm that it shipped.
 
@@ -21,13 +21,15 @@ Open **Work** in the global or project orchestrator to see what needs attention.
 
 ### Web and desktop
 
-Project summaries start collapsed. Choose **Summary** (the chevron beside **Hub** on narrow screens) to see a project summary with links to the chats it mentions. While it’s expanded, your text generation model refreshes the summary as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
+Project summaries start collapsed. Choose **Summary** (the chevron beside **Work** on narrow screens) to see a project summary with links to the chats it mentions. While it’s expanded, your text generation model refreshes the summary as chats change, at most once every 15 minutes. Choose **Hide summary** to stop watching it.
 
-Answer the orchestrator’s questions above the message box. Use the arrows to switch questions without losing a draft. **Needs you** lists other requests, including approvals and questions from agents. Open a chat from that list to respond.
+Answer the orchestrator’s questions above the message box. Use the arrows to switch questions without losing a draft. **Needs you** lists other requests, including approvals and questions from agents. Answer in place where available or open the source chat.
 
-Even when the orchestrator is idle, **Agents** above the message box shows work in progress, including pending CI checks. Scroll through the list to open any active chat. Open **Chats** in the project panel to manage agents and their queue.
+Choose **Work** above the message box to see active chats and checks. Under **Waiting on**, open a prerequisite to visit its chat or expand its branch to follow the chain without leaving the list.
 
-The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation.
+The conversation keeps replies, results and requests for your attention in view. Routine reports between agents stay out of the conversation. Choose **Show background activity** in the orchestrator panel to inspect those reports and the steps the lead took. Choose **Hide background activity** to return to the conversation. Manage agents and their queue in **Work**.
+
+On web and desktop, open **+ → Work** beside the orchestrator. Work brings project chats, queued work, agents and shared files into one surface. Press **A** for this chat's agents, **H** for the project Hub, or **K** for project work when those shortcuts are shown. Choose **Side chat** to ask a separate question.
 
 ## Direct the work
 

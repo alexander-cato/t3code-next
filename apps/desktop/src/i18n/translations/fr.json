@@ -248,5 +248,7 @@
     "). Arrêtez-le avec `",
     ["command"],
     "`, puis rouvrez CCode. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
-  ]
+  ],
+  "a47fd3d683ef960f": ["Partager cette session avec l’agent de « ", ["title"], " » ?"],
+  "6711f8217e3a1037": "L’agent de ce fil peut voir cette fenêtre d’app, y cliquer, y saisir du texte et utiliser ses menus jusqu’à la fin de la session."
 }

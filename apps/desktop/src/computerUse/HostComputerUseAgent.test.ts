@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Exercise the local socket protocol without launching Electron.
 import * as NodeHttp from "node:http";
 import { expect, it, vi } from "vite-plus/test";
-import { openAgentSocket } from "./HostComputerUseAgent.ts";
+import { agentInstructions, openAgentSocket } from "./HostComputerUseAgent.ts";
 
 it("serves agent requests only with the approved bearer and closes on revocation", async () => {
   const lifetime = new AbortController();
@@ -11,7 +11,16 @@ it("serves agent requests only with the approved bearer and closes on revocation
     width: 1,
     height: 1,
   }));
-  const instructions = await openAgentSocket({ signal: lifetime.signal, act, preview });
+  const revoke = vi.fn(async () => undefined);
+  const instructions = agentInstructions(
+    await openAgentSocket({
+      signal: lifetime.signal,
+      accepts: (bearer) => bearer === "Bearer thread",
+      act,
+      preview,
+      revoke,
+    }),
+  );
   const socketPath = instructions.match(/--unix-socket '([^']+)'/)?.[1];
   const authorization = instructions
     .match(/-H '(Authorization: Bearer [a-f0-9]+)'/)?.[1]
@@ -19,13 +28,18 @@ it("serves agent requests only with the approved bearer and closes on revocation
   expect(socketPath).toBeDefined();
   expect(authorization).toMatch(/^Bearer [a-f0-9]{64}$/);
 
-  const send = (path: "/preview" | "/act", bearer: string, input?: string) =>
+  const send = (
+    path: "/preview" | "/act" | "/share",
+    bearer: string,
+    input?: string,
+    method = input === undefined ? "GET" : "POST",
+  ) =>
     new Promise<number | undefined>((resolve, reject) => {
       const req = NodeHttp.request(
         {
           socketPath,
           path,
-          method: input === undefined ? "GET" : "POST",
+          method,
           headers: { authorization: bearer },
         },
         (response) => {
@@ -46,12 +60,63 @@ it("serves agent requests only with the approved bearer and closes on revocation
 
     expect(await send("/act", authorization!, '{"kind":"click","x":-1,"y":1}')).toBe(400);
     expect(await send("/act", authorization!, action)).toBe(204);
-    expect(act).toHaveBeenCalledExactlyOnceWith({ kind: "click", x: 0.24, y: 0.8 });
+    expect(act).toHaveBeenCalledExactlyOnceWith(
+      { kind: "click", x: 0.24, y: 0.8 },
+      { authorization, signal: expect.any(AbortSignal) },
+    );
     expect(await send("/preview", authorization!)).toBe(200);
-    expect(preview).toHaveBeenCalledOnce();
+    expect(await send("/preview", "Bearer thread")).toBe(200);
+    expect(preview).toHaveBeenLastCalledWith({
+      authorization: "Bearer thread",
+      signal: expect.any(AbortSignal),
+    });
+    // Copied instructions belong to no thread, so they cannot end one's share.
+    expect(await send("/share", authorization!, undefined, "DELETE")).toBe(404);
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await send("/share", "Bearer thread", undefined, "DELETE")).toBe(204);
+    expect(revoke).toHaveBeenCalledOnce();
   } finally {
     lifetime.abort();
   }
   await expect(send("/preview", authorization!)).rejects.toThrow();
-  expect(preview).toHaveBeenCalledOnce();
+  expect(preview).toHaveBeenCalledTimes(2);
+});
+
+it("ends a thread's share while every operation slot is held", async () => {
+  const lifetime = new AbortController();
+  const share = new AbortController();
+  const { path: socketPath } = await openAgentSocket({
+    signal: lifetime.signal,
+    accepts: () => !share.signal.aborted,
+    act: (_action, { signal }) =>
+      new Promise((_, reject) => {
+        for (const ends of [signal, share.signal]) {
+          ends.addEventListener("abort", () => reject(new Error("No longer shared.")));
+        }
+      }),
+    preview: async () => ({ dataUrl: "data:image/jpeg;base64,AA==", width: 1, height: 1 }),
+    revoke: async () => share.abort(),
+  });
+  const send = (method: string, path: string, body?: string) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const request = NodeHttp.request(
+        { socketPath, path, method, headers: { authorization: "Bearer thread" } },
+        (response) => {
+          response.resume();
+          response.once("end", () => resolve(response.statusCode));
+        },
+      );
+      request.once("error", reject);
+      request.end(body);
+    });
+  try {
+    const held = Array.from({ length: 4 }, () =>
+      send("POST", "/act", '{"kind":"type","text":"long"}'),
+    );
+    await vi.waitFor(async () => expect(await send("GET", "/preview")).toBe(429));
+    expect(await send("DELETE", "/share")).toBe(204);
+    expect(await Promise.all(held)).toEqual([409, 409, 409, 409]);
+  } finally {
+    lifetime.abort();
+  }
 });

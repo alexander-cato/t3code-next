@@ -1,7 +1,10 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 
-import { useOrchestratorPanelStore } from "../components/orchestrator/orchestratorPanelStore";
+import {
+  openWork,
+  useOrchestratorPanelStore,
+} from "../components/orchestrator/orchestratorPanelStore";
 import { ensureOrchestrator } from "../orchestratorActions";
 import { useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -16,7 +19,8 @@ export function useOpenOrchestrator() {
   ) => {
     const threadRef = await ensureOrchestrator(projectRef, scope);
     if (threadRef === null) return;
-    if (view) {
+    if (view === "work") openWork(threadRef, "hub");
+    else if (view) {
       useOrchestratorPanelStore.getState().setView(threadRef, view);
       useRightPanelStore.getState().open(threadRef, "hub");
     }

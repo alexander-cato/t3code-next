@@ -7,6 +7,7 @@ import { useId } from "react";
 
 import { setOrchestratorAgentLimit, setOrchestratorAgents } from "../../orchestratorActions";
 import { orchestratorEnvironment, useOrchestrator } from "../../state/orchestrators";
+import { useEnvironmentShellStatus } from "../../state/shell";
 import { Button } from "../ui/button";
 import {
   NumberField,
@@ -16,18 +17,26 @@ import {
   NumberFieldInput,
 } from "../ui/number-field";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { WorkDependencies } from "./OrchestratorWork";
 import { RelativeTime } from "./OrchestratorChats";
 
 /** How many agents work at once, and the launches waiting for one of them to finish. */
-export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function OrchestratorQueue({
+  threadRef,
+  limitOnly,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly limitOnly?: boolean;
+}) {
   const gt = useGT();
   const id = useId();
   const orchestrator = useOrchestrator(threadRef);
   const { environmentId } = threadRef;
-  const canSetLimit = useAtomValue(
-    orchestratorEnvironment.setAgentLimit.permissionAtom(environmentId),
-  );
-  const canRemove = useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId));
+  const live = useEnvironmentShellStatus(environmentId) === "live";
+  const canSetLimit =
+    useAtomValue(orchestratorEnvironment.setAgentLimit.permissionAtom(environmentId)) && live;
+  const canRemove =
+    useAtomValue(orchestratorEnvironment.setAgent.permissionAtom(environmentId)) && live;
   const limit = orchestrator?.agentLimit;
   // Older servers have no queue.
   if (limit === undefined) return null;
@@ -35,7 +44,7 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
 
   return (
     <section className="grid gap-1.5 border-border/60 border-b p-2.5">
-      <div className="flex items-center justify-between gap-3 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <label htmlFor={id} className="text-muted-foreground text-xs">
           <T>Agents at once</T>
         </label>
@@ -44,7 +53,7 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
             key={limit}
             id={id}
             size="sm"
-            className="w-24"
+            className="w-32 shrink-0"
             min={1}
             max={ORCHESTRATOR_MAX_AGENT_LIMIT}
             step={1}
@@ -67,7 +76,7 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
           </span>
         )}
       </div>
-      {queue.length > 0 ? (
+      {!limitOnly && queue.length > 0 ? (
         <div className="grid gap-1">
           <h3 className="flex h-6 items-center gap-1.5 px-1 font-medium text-muted-foreground text-xs">
             <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" aria-hidden />
@@ -78,7 +87,7 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
             {queue.map((entry) => (
               <li
                 key={entry.threadId}
-                className="group/queued flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent/35"
+                className="group/queued flex min-w-0 flex-wrap items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent/35"
               >
                 <span dir="auto" className="min-w-0 flex-1 truncate text-sm">
                   {entry.title}
@@ -108,6 +117,16 @@ export function OrchestratorQueue({ threadRef }: { readonly threadRef: ScopedThr
                   >
                     <XIcon aria-hidden />
                   </SharedTooltipTrigger>
+                ) : null}
+                {entry.task?.dependsOn?.length ? (
+                  <div className="min-w-0 basis-full">
+                    <WorkDependencies
+                      hostRef={threadRef}
+                      environmentId={environmentId}
+                      threadId={entry.threadId}
+                      task={entry.task}
+                    />
+                  </div>
                 ) : null}
               </li>
             ))}

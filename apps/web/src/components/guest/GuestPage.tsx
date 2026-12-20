@@ -12,6 +12,7 @@ import {
   type GuestThreadModel,
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
+  type ChatAttachment,
   type ThreadGuestMessage,
   type ThreadGuestMessageStatus,
 } from "@t3tools/contracts";
@@ -462,6 +463,14 @@ function GuestThread({
   const openFile = useStableCallback((file: { readonly id: string }) =>
     openInNewTab(guestAttachmentUrl(shareId, file.id)),
   );
+  const renderAttachments = useStableCallback((attachments: ReadonlyArray<ChatAttachment>) => (
+    <GuestMessageAttachments
+      attachments={attachments}
+      imageUrl={(attachment) => guestAttachmentUrl(shareId, attachment.id)}
+      onOpenImage={openFile}
+      onOpenFile={openFile}
+    />
+  ));
   const hostImageUrl = useStableCallback((path: string) => guestMediaUrl(shareId, path));
   const renderHtmlRender = useStableCallback(
     (row: Extract<TimelineRow, { kind: "html-render" }>) => (
@@ -485,6 +494,7 @@ function GuestThread({
           projection={projection}
           historyControls={historyControls}
           turnItemSource={turnItemSource}
+          renderAttachments={renderAttachments}
           attachmentUrls={attachmentUrls}
           onImageExpand={openExpandedImage}
           onFileOpen={openFile}
@@ -544,9 +554,9 @@ function UnplacedGuestMessage({
 }) {
   // A dismissed message's files are deleted, so only their names remain.
   const served = message.status !== "dismissed";
+  const url = (attachment: { readonly id: string }) => guestAttachmentUrl(shareId, attachment.id);
   const gt = useGT();
   const m = useMessages();
-  const url = (attachment: { readonly id: string }) => guestAttachmentUrl(shareId, attachment.id);
   return (
     <div className="flex flex-col items-end gap-1">
       <GuestMessageName name={gt({ context: "the guest's own messages" })`You`} />
@@ -560,7 +570,9 @@ function UnplacedGuestMessage({
         <GuestMessageAttachments
           attachments={message.attachments ?? []}
           imageUrl={(attachment) => (served ? url(attachment) : undefined)}
-          onOpenImage={(attachment) => openInNewTab(url(attachment))}
+          onOpenImage={(attachment) => {
+            if (served) openInNewTab(url(attachment));
+          }}
           {...(served ? { fileHref: url } : {})}
         />
         {message.text ? <span>{message.text}</span> : null}

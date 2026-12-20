@@ -138,9 +138,12 @@ export function resolveUserMessageFileCards(message: {
 export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
   readonly text: string;
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
+  readonly senderThreadId?: string | undefined;
+  readonly linkedSender?: { readonly threadId: string } | undefined;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
@@ -170,28 +173,46 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: message.scheduledTaskId,
     };
   }
-  const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);
-  const legacyTaskId = legacyPrefix
-    ? LEGACY_AUTOMATION_MESSAGE_ID.exec(message.id ?? "")?.[1]
-    : undefined;
-  if (legacyPrefix !== null && (legacyTaskId !== undefined || message.createdBy === "agent")) {
+  const legacyTaskId = LEGACY_AUTOMATION_MESSAGE_ID.exec(message.id ?? "")?.[1];
+  if (legacyTaskId !== undefined) {
     return {
-      text: message.text.slice(legacyPrefix[0].length),
+      text: message.text.replace(LEGACY_AUTOMATION_PREFIX, ""),
       attribution: "automation",
-      scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
+      scheduledTaskId: ScheduledTaskId.make(legacyTaskId),
     };
   }
   return {
     // The agent needs words to start a turn; people sent only the attachments.
-    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+    text:
+      message.attachments?.length && isAttachmentOnlyBootstrapPrompt(message.text)
+        ? ""
+        : message.text,
     attribution:
-      message.createdBy !== "agent"
-        ? null
-        : message.creationSource === "server"
+      message.senderThreadId !== undefined || message.linkedSender !== undefined
+        ? "agent"
+        : message.createdBy === "system" ||
+            (message.createdBy === "agent" && message.creationSource === "server")
           ? "t3code"
-          : "agent",
+          : message.createdBy === "agent"
+            ? "agent"
+            : null,
     scheduledTaskId: undefined,
   };
+}
+
+export function messageActivityLabel(
+  attribution: ReturnType<typeof resolveUserMessagePresentation>["attribution"],
+) {
+  switch (attribution) {
+    case "automation":
+      return msg("Automation");
+    case "agent":
+      return msg("Agent");
+    case "t3code":
+      return msg("Sent by CCode");
+    default:
+      return null;
+  }
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {

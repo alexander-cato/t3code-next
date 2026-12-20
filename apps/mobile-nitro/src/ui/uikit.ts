@@ -28,7 +28,7 @@ export function waitForScrollIdle(): Promise<void> {
   return native.waitForScrollIdle();
 }
 
-/** A native action sheet; resolves the chosen index, or -1. */
+/** Returns the selected index, -1 for user dismissal or -2 if presentation is unavailable or interrupted. */
 export function chooseOption(
   title: string,
   options: ReadonlyArray<{ readonly title: string; readonly selected: boolean }>,
@@ -220,12 +220,13 @@ export async function promptSecret(input: {
   return values?.[0];
 }
 
-/** A date and time picker sheet; resolves the chosen ISO time, or undefined when cancelled. */
+/** A date picker sheet, with the time unless `dayOnly`; resolves ISO, or undefined when cancelled. */
 export function pickDate(input: {
   readonly title: string;
   readonly confirmText: string;
   readonly initial: Date;
   readonly minimum: Date;
+  readonly dayOnly?: boolean;
 }): Promise<string | undefined> {
   native ??= new T3UIKit();
   return native.pickDate(
@@ -233,6 +234,7 @@ export function pickDate(input: {
     input.confirmText,
     input.initial.toISOString(),
     input.minimum.toISOString(),
+    input.dayOnly ?? false,
   );
 }
 

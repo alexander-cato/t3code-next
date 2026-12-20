@@ -200,7 +200,10 @@ function OrchestratorRow(
   const canOpen = useAtomValue(orchestratorEnvironment.open.permissionAtom(environmentId));
   const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
   const tasks = useCanReadProjectTasks(environmentId) && !item.global;
-  const openTasks = () => navigation.navigate("ProjectTasks", projectRef);
+  const openTasks = () =>
+    threadId
+      ? navigation.navigate("ThreadOrchestrator", { environmentId, threadId })
+      : navigation.navigate("ProjectTasks", projectRef);
   const tasksOnly = tasks && threadId === null && !canOpen;
   const disabled = threadId === null && ((!canOpen && !tasks) || !connected);
   const environmentLabel = useAtomValue(savedConnectionsByIdAtom, (connections) =>
@@ -318,11 +321,7 @@ function OrchestratorRow(
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={
-        tasksOnly
-          ? gt`Project tasks`
-          : item.global
-            ? gt`All projects`
-            : gt`Opens the project's orchestrator`
+        tasksOnly ? gt`Work` : item.global ? gt`All projects` : gt`Opens the project's orchestrator`
       }
       accessibilityState={{
         selected,
@@ -332,7 +331,7 @@ function OrchestratorRow(
       disabled={disabled}
       accessibilityActions={[
         ...(item.hasAgents ? [{ name: "toggleAgents", label: toggleLabel }] : []),
-        ...(tasks && !tasksOnly ? [{ name: "projectTasks", label: gt`Project tasks` }] : []),
+        ...(tasks && !tasksOnly ? [{ name: "projectTasks", label: gt`Work` }] : []),
       ]}
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "toggleAgents") toggle();
@@ -357,10 +356,10 @@ function OrchestratorRow(
         shouldOpenOnLongPress
         accessibilityLabel={accessibilityLabel}
         actions={[
-          ...(tasks ? [{ id: "tasks", title: gt`Project tasks`, image: "checklist" }] : []),
+          ...(tasks && !threadId ? [{ id: "tasks", title: gt`Work`, image: "checklist" }] : []),
           ...(threadId === null
             ? []
-            : [{ id: "details", title: gt`Chats and context`, image: ORCHESTRATOR_SYMBOL }]),
+            : [{ id: "details", title: gt`Work`, image: ORCHESTRATOR_SYMBOL }]),
           ...(canOperate && threadId !== null
             ? [
                 {

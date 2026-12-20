@@ -1,6 +1,57 @@
-import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import type {
+  PullRequestState,
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts";
 
 import { parseUrl } from "./url.ts";
+
+function pullRequestSnapshotEndsWatch(
+  snapshot: { readonly state: PullRequestState; readonly syncedAt?: string | undefined } | null,
+  watchStartedAt: ThreadPullRequestWatch["startedAt"],
+): boolean {
+  return (
+    snapshot?.state === "merged" ||
+    // A restarted watch can see a closed snapshot from before the PR reopened.
+    (snapshot?.state === "closed" &&
+      (snapshot.syncedAt === undefined ||
+        DateTime.isGreaterThanOrEqualTo(
+          DateTime.makeUnsafe(snapshot.syncedAt),
+          DateTime.makeUnsafe(watchStartedAt),
+        )))
+  );
+}
+
+export function isActivePullRequestWatch(link: ThreadPullRequestLink): boolean {
+  return (
+    link.watch !== undefined &&
+    link.source !== "stack-dismissed" &&
+    !pullRequestSnapshotEndsWatch(link.snapshot, link.watch.startedAt)
+  );
+}
+
+export function hasCurrentWorkflowApproval(watch: ThreadPullRequestWatch | undefined): boolean {
+  return (
+    !!watch?.awaitingApproval?.length &&
+    watch.approvalObserved !== false &&
+    (!watch.readIssue ||
+      (watch.readIssue === "incomplete" &&
+        (watch.approvalObserved === true || watch.viewerCanApproveWorkflows === true)))
+  );
+}
+
+export function hasUnresolvedPullRequestChecks(link: ThreadPullRequestLink): boolean {
+  const evidence = link.watch ?? link.endedWatch;
+  if (!evidence) return false;
+  return (
+    (evidence.checksPending === true && evidence.readIssue !== undefined) ||
+    (evidence.checksInvalidatedAt !== undefined &&
+      (!evidence.checksUpdatedAt ||
+        Date.parse(evidence.checksUpdatedAt) <= Date.parse(evidence.checksInvalidatedAt)))
+  );
+}
 
 /** Tombstones prevent sync from re-adding hidden members. */
 export function visibleThreadPullRequests(

@@ -109,6 +109,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`text to speech`,
     msg({ context: "settings search keyword" })`speech provider`,
   ],
+  SettingsTodos: [
+    msg({ context: "settings search keyword" })`backlog`,
+    msg({ context: "settings search keyword" })`reminders`,
+    msg({ context: "settings search keyword" })`due`,
+    "kanban",
+  ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,
     msg({ context: "settings search keyword" })`schedule`,

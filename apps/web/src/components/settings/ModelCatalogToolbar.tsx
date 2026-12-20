@@ -4,7 +4,12 @@ import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";
 import { T, useGT, useLocale } from "gt-react";
 import { useState } from "react";
 import { Button } from "../ui/button";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupClearSearch,
+  InputGroupInput,
+} from "../ui/input-group";
 import {
   Menu,
   MenuCheckboxItem,
@@ -81,6 +86,7 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
             onSearch("");
           }}
         />
+        {search ? <InputGroupClearSearch onClear={() => onSearch("")} /> : null}
       </InputGroup>
       <MenuPrimitive.FilterProvider filter={null}>
         <Menu onOpenChange={(open) => (open ? undefined : setLanguageSearch(""))}>

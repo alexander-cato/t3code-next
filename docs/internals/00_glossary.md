@@ -15,6 +15,7 @@ Shared vocabulary across CCode. Architecture and lifecycle constraints belong in
 | Thread         | The durable conversation and work history for a project. Survives provider process exits.         |
 | Turn           | One user-to-agent cycle (a run). Provider work can end before checkpoint and diff work settles.   |
 | CCode home     | The base data directory. Runtime state normally lives under its `userdata` directory.             |
+| To-do          | An item on the user's own list, shown on Kanban. Never agent work or a scheduled task.            |
 
 ## Orchestration
 

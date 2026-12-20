@@ -72,6 +72,10 @@ import {
   VmStandardToolkit,
   VmControlToolkit,
 } from "../../apps/server/src/mcp/toolkits/vm/tools.ts";
+import {
+  ComputerActToolkit,
+  ComputerScreenshotToolkit,
+} from "../../apps/server/src/mcp/toolkits/computerUse/tools.ts";
 import { DeviceToolkit, ResourceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -101,6 +105,7 @@ import {
   PullRequestsToolkit,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
+import { TodosToolkit } from "../../apps/server/src/mcp/toolkits/todos/tools.ts";
 import { HomeWidgetToolkit } from "../../apps/server/src/mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
@@ -573,6 +578,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   ProjectToolkit,
   EnvironmentToolkit,
   ThemeToolkit,
+  TodosToolkit,
   HomeWidgetToolkit,
   FeedbackToolkit,
   PreviewControlsToolkit,
@@ -583,6 +589,8 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   VmStandardToolkit,
   VmControlToolkit,
+  ComputerScreenshotToolkit,
+  ComputerActToolkit,
   ResourceToolkit,
   HtmlToolkit,
   MessageToolkit,

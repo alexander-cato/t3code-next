@@ -16,10 +16,12 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  messageActivityLabel,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
+import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -33,6 +35,7 @@ import {
   selectMessageImageResources,
 } from "../../session-logic";
 import {
+  type ChatAttachment,
   type ChatFileAttachment,
   isFileAttachment,
   isImageAttachment,
@@ -98,12 +101,16 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
-import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
+import {
+  TimelineAttachmentContext,
+  TimelineRowCtx,
+  TimelineRowActivityCtx,
+  type TimelineRow,
+} from "./timelineRowContext";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
   OwnerMessageAuthorContext,
-  TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { SavedSecretChip } from "./SavedSecretChip";
@@ -418,8 +425,6 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
           {specialRow}
           {note ? <div className="flex justify-end pe-1 pt-1">{note}</div> : null}
         </>
-      ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
-        <AutomationMessageRow row={row} note={note} />
       ) : (
         <UserTimelineRow row={row} note={note} />
       )}
@@ -469,110 +474,7 @@ function ThreadMovedRow(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
-function AutomationMessageRow({
-  row,
-  note,
-}: {
-  row: Extract<TimelineRow, { kind: "message" }>;
-  note: ReactNode;
-}) {
-  const ctx = use(TimelineRowCtx);
-  const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-  const revealRef = findRevealRef(() => setExpanded(true));
-  const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
-
-  const revertTurnCount = row.revertTurnCount;
-  const promptLink = promptLinkFor(text);
-  // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
-  const bodyMounted = expanded || ctx.findActive;
-
-  return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
-      {row.message.inputIntent === "steer" ||
-      row.message.inputIntent === "promoted_queued_to_steer" ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
-        />
-      ) : null}
-      <div
-        className={cn(
-          "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
-          BUBBLE_CHIP_CLASS_NAME,
-          expanded && "w-full",
-        )}
-        data-user-message-bubble=""
-      >
-        <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
-        <FoldedMessageHeader
-          icon={CalendarClockIcon}
-          label={gt`Automation`}
-          fitLabel
-          summary={summary}
-          expanded={expanded}
-          onToggle={() => setExpanded((value) => !value)}
-        />
-        {bodyMounted ? (
-          <div className={FOLDED_BODY_CLIP_CLASS_NAME}>
-            {/* `beforematch` does not bubble, so the reveal listener sits on the hidden fold itself. */}
-            <div
-              ref={revealRef}
-              hidden={!expanded}
-              className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
-              data-thread-find-text="true"
-            >
-              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
-            </div>
-          </div>
-        ) : null}
-      </div>
-      <UserMessageProjectedStatus row={row} />
-      {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
-      {expanded ? (
-        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
-          <div className="flex shrink-0 items-center gap-2">
-            {scheduledTaskId ? (
-              <Link
-                to="/settings/scheduled-tasks"
-                search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
-                className="rounded-sm text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                <T>Open automation</T>
-              </Link>
-            ) : null}
-            <TimelineRowTimestamp
-              createdAt={row.message.createdAt}
-              timestampFormat={ctx.timestampFormat}
-              alwaysVisible
-            />
-            <div className="flex items-center gap-0.5">
-              {typeof revertTurnCount === "number" && (
-                <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
-              )}
-              <MessageCopyButton text={text} variant="ghost" />
-              {promptLink !== null && (
-                <MessageCopyButton
-                  text={promptLink}
-                  label={gt`Copy prompt link`}
-                  icon={LinkIcon}
-                  variant="ghost"
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-export function useScheduledTaskTitle(
+function useScheduledTaskTitle(
   environmentId: EnvironmentId,
   scheduledTaskId: ScheduledTaskId | undefined,
 ): string | undefined {
@@ -583,6 +485,8 @@ export function useScheduledTaskTitle(
 }
 
 export function FoldedMessageHeader(props: {
+  environmentId: EnvironmentId;
+  scheduledTaskId: ScheduledTaskId | undefined;
   icon: LucideIcon;
   label: string;
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
@@ -592,25 +496,26 @@ export function FoldedMessageHeader(props: {
   onToggle: () => void;
 }) {
   const Icon = props.icon;
+  const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
   return (
     <button
       type="button"
       aria-expanded={props.expanded}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-1.5 text-start text-xs text-muted-foreground hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
     >
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
       <span
         className={cn(
-          "shrink-0 text-muted-foreground",
+          "shrink-0 font-medium text-foreground",
           props.fitLabel !== true && "max-w-1/2 truncate",
         )}
       >
         {props.label}
       </span>
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
+      <span className="min-w-0 truncate">{(taskTitle ?? props.summary).normalize("NFC")}</span>
       <ChevronDownIcon
         className={cn(
           "size-3.5 shrink-0 text-muted-foreground transition-transform",
@@ -659,7 +564,10 @@ function UserTimelineRow({
     (row.message.senderThreadId === undefined
       ? null
       : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
-  const resources = selectMessageImageResources(row.message.attachments);
+  const localActions = use(SideThreadsOpenContext);
+  const attachmentRenderer = use(TimelineAttachmentContext);
+  const attachments = attachmentRenderer === "environment" ? row.message.attachments : [];
+  const resources = selectMessageImageResources(attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
   const previewUrlsById = new Map(
@@ -671,8 +579,11 @@ function UserTimelineRow({
   const messageWithPreviews = projectPreviews(row.message, (attachment) =>
     previewUrlsById.get(attachment.id),
   );
-  const userImages = (messageWithPreviews.attachments ?? []).filter(isImageAttachment);
-  const userFiles = (row.message.attachments ?? []).filter(isFileAttachment);
+  const userImages =
+    attachmentRenderer === "environment"
+      ? (messageWithPreviews.attachments ?? []).filter(isImageAttachment)
+      : [];
+  const userFiles = (attachments ?? []).filter(isFileAttachment);
   const userVideos = userFiles.filter(isVideoAttachment);
   const userAudio = userFiles.filter(
     (file) =>
@@ -682,24 +593,35 @@ function UserTimelineRow({
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),
   );
-  const unknownAttachments = (row.message.attachments ?? []).filter(
+  const unknownAttachments = (attachments ?? []).filter(
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
   const author = userMessage.attribution === "t3code" ? "CCode" : ownerAuthor;
-  // Messages from other agents fold to one line so the user's own messages stay easy to find.
-  const folded = userMessage.attribution === "agent";
+  const activityLabel = messageActivityLabel(userMessage.attribution);
+  // Automated senders fold to one line so the user's own messages stay easy to find.
+  const folded = activityLabel !== null;
+  const scheduledTaskId = localActions ? userMessage.scheduledTaskId : undefined;
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
-  const senderShellTitle = useQuietThreadShellSelector(folded ? senderRef : null, selectShellTitle);
+  const senderShellTitle = useQuietThreadShellSelector(
+    localActions && folded ? senderRef : null,
+    selectShellTitle,
+  );
   const senderTitle = senderShellTitle || row.message.linkedSender?.title.trim();
   const senderLabel =
-    senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
+    userMessage.attribution === "agent"
+      ? senderTitle || gt({ context: "sender of a message from another agent" })`Agent`
+      : activityLabel
+        ? m(activityLabel)
+        : "";
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
+  const trigger = useSideThreadTrigger();
   const canOpenSender =
+    localActions &&
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
@@ -904,6 +826,7 @@ function UserTimelineRow({
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
+    if (attachmentRenderer !== "environment") return <span>{reference.label}</span>;
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
@@ -1072,13 +995,26 @@ function UserTimelineRow({
   const messageActions = (
     <div
       className={cn(
-        "flex items-center justify-end gap-x-2 gap-y-0.5",
-        floatActions ? "flex-wrap" : "shrink-0",
+        "flex items-center gap-x-2 gap-y-0.5",
+        !folded && "justify-end",
+        floatActions || folded ? "flex-wrap" : "shrink-0",
       )}
     >
+      {scheduledTaskId ? (
+        <Link
+          to="/settings/scheduled-tasks"
+          search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
+          className="rounded-sm text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <T>Open automation</T>
+        </Link>
+      ) : null}
       {folded && senderRef && canOpenSender ? (
         <InlineButton
-          onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
+          {...trigger(
+            (intent) => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId, intent),
+            { panel: senderRef.environmentId === ctx.activeThreadEnvironmentId },
+          )}
           tone="muted"
         >
           <T>Open thread</T>
@@ -1136,10 +1072,11 @@ function UserTimelineRow({
     !folded || expanded ? (
       <div
         className={cn(
-          "flex justify-end",
-          note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
+          "flex",
+          folded ? "w-full ps-6 text-xs tabular-nums" : "justify-end",
+          !folded && (note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1"),
           floatActions && "@min-[37rem]:hidden",
-          ACTIONS_REVEAL_CLASS_NAME,
+          !folded && ACTIONS_REVEAL_CLASS_NAME,
         )}
       >
         {messageActions}
@@ -1147,24 +1084,17 @@ function UserTimelineRow({
     ) : null;
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
-      data-user-message-attribution={folded ? "agent" : undefined}
+      className={cn("group @container flex flex-col gap-1", folded ? "items-start" : "items-end")}
+      data-user-message-attribution={folded ? userMessage.attribution : undefined}
     >
-      {userMessage.attribution === "t3code" ? (
-        <p
-          className="me-1 text-2xs text-muted-foreground/70"
-          data-user-message-attribution="t3code"
-        >
-          <T>Sent by CCode</T>
-        </p>
-      ) : null}
       {/* The row's heading already names the guest for screen readers. */}
       {userMessage.guestName !== undefined ? (
         <div aria-hidden>
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {(row.message.inputIntent === "steer" ||
+      {!folded &&
+      (row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
       (!row.continuesSteer || (conversation && row.projectedItem?.item.status === "pending")) ? (
         <UserMessageIntentMarker
@@ -1195,23 +1125,25 @@ function UserTimelineRow({
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
+          "relative min-w-0",
+          folded ? "w-full" : "max-w-[80%] rounded-2xl text-message-foreground",
           (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
+            : !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
           !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "px-3.5 py-2.5",
-          folded && expanded && "w-full",
         )}
-        data-user-message-bubble=""
+        data-user-message-bubble={folded ? undefined : ""}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText || filesAboveText ? null : (
           <MessageAuthorHeading>
             {folded
-              ? senderLabel
+              ? userMessage.attribution === "t3code"
+                ? author
+                : senderLabel
               : userMessage.guestName === undefined
                 ? author
                 : gt`${{ name: userMessage.guestName }} (guest)`}
@@ -1219,10 +1151,12 @@ function UserTimelineRow({
         )}
         {folded ? (
           <FoldedMessageHeader
-            icon={MessagesSquareIcon}
+            environmentId={ctx.activeThreadEnvironmentId}
+            scheduledTaskId={scheduledTaskId}
+            icon={userMessage.attribution === "automation" ? CalendarClockIcon : MessagesSquareIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
-            summary={foldSummary}
+            summary={foldSummary || row.message.attachments?.[0]?.name || ""}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
           />
@@ -1235,10 +1169,25 @@ function UserTimelineRow({
               hidden={folded && !expanded}
               dir={markdownProseDirection(resolvedContext.text)}
               className={cn(
-                folded && "px-3 pb-3",
+                folded && "ms-2 border-s-2 border-border py-1 ps-4 text-sm",
                 folded && !ctx.findActive && "max-h-96 overflow-auto",
               )}
             >
+              {typeof attachmentRenderer === "function" && row.message.attachments?.length
+                ? attachmentRenderer(row.message.attachments.filter(canShareAttachment))
+                : null}
+              {attachmentRenderer !== "environment"
+                ? row.message.attachments
+                    ?.filter(
+                      (attachment) =>
+                        attachmentRenderer === "names" || !canShareAttachment(attachment),
+                    )
+                    .map((attachment) => (
+                      <div key={attachment.id} className="break-all text-sm">
+                        {attachment.name}
+                      </div>
+                    ))
+                : null}
               {!mediaAboveText && mediaBlock}
               {userAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
@@ -1610,3 +1559,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     />
   );
 });
+
+function canShareAttachment(attachment: ChatAttachment) {
+  return (
+    attachment.type === "image" ||
+    (attachment.type === "file" &&
+      (!("downloadable" in attachment) || attachment.downloadable !== false))
+  );
+}

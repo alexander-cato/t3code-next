@@ -1,3 +1,4 @@
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -6,10 +7,7 @@ import {
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
@@ -34,10 +32,12 @@ export function deriveTimelineMinimapItems(
       continue;
     }
 
+    const presentation = resolveUserMessagePresentation(row.message);
+    if (presentation.attribution !== null) continue;
     items.push({
       id: row.id,
       rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
+      userText: presentation.text,
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }
@@ -48,14 +48,22 @@ function resolveFinalAssistantTextForTurn(
   rows: ReadonlyArray<MessagesTimelineRow>,
   userRowIndex: number,
 ) {
+  const prompt = rows[userRowIndex];
+  let runId = prompt?.kind === "message" ? prompt.message.runId : null;
   let finalAssistantText: string | null = null;
   for (let index = userRowIndex + 1; index < rows.length; index += 1) {
     const row = rows[index];
+    if (row?.kind === "work" && row.groupedEntries[0]?.itemType === "notification") break;
     if (row?.kind !== "message") {
       continue;
     }
     if (row.message.role === "user") {
       break;
+    }
+    // A filtered starter or a page boundary can leave its answer next to another run.
+    if (row.message.runId != null) {
+      if (runId != null && row.message.runId !== runId) break;
+      runId = row.message.runId;
     }
     if (row.message.role === "assistant" && /\S/.test(row.message.text)) {
       finalAssistantText = row.message.text;

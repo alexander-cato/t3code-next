@@ -3,6 +3,8 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   type EnvironmentOrchestrator,
   type OrchestratorArrangement,
+  type OrchestratorRequestChat,
+  standingHostWork,
   orchestratorQueue,
   type ProjectStanding,
 } from "@t3tools/client-runtime/orchestrator-presentation";
@@ -26,13 +28,16 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations, environmentSummaries } from "./presentation";
 import { environmentProjects } from "./projects";
-import { useEnvironmentScope } from "./session";
-import { environmentThreadShells } from "./threads";
+import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 // Offline ones too: the list keeps its last known state, as the threads do.
 const orchestratorEnvironmentIdsAtom = Atom.make((get) => {
   const next = [...get(environmentPresentations.serverConfigsAtom)].flatMap(([id, config]) =>
-    config.environment.capabilities.orchestrators === true ? [id] : [],
+    config.environment.capabilities.orchestrators === true &&
+    sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationReadScope)
+      ? [id]
+      : [],
   );
   const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
   return previous !== null && arrayElementsEqual(previous, next) ? previous : next;
@@ -126,10 +131,55 @@ export function useGlobalOrchestrators() {
   return useAtomValue(globalOrchestratorsAtom);
 }
 
+const noHostRequests = Atom.make(null);
+
+export function useStandingHost(
+  threadRef: ScopedThreadRef | null,
+  host: EnvironmentThreadShell | null,
+) {
+  const pending = useAtomValue(
+    host && threadRef ? environmentThreadDetails.pendingRequestsAtom(threadRef) : noHostRequests,
+  );
+  const inlineDecisionIds = new Set(
+    pending?.userInputs
+      .filter((request) => request.decisionCard && request.questions.length)
+      .map((request) => request.requestId),
+  );
+  const displayed = inlineDecisionIds.size;
+  const remaining = Math.max(0, (host?.pendingDecisionCount ?? 0) - displayed);
+  // Decisions above the composer have their own navigation. Keep other requests on the host reachable.
+  const standingHost: OrchestratorRequestChat | null =
+    host && displayed > 0
+      ? {
+          ...host,
+          inlineDecisionIds,
+          pendingDecisionCount: remaining,
+          hasPendingUserInput:
+            remaining > 0 ||
+            (pending?.userInputs.length ?? 0) > displayed ||
+            (host.source.pendingRuntimeRequest?.kind === "user_input" &&
+              !host.source.pendingRuntimeRequest.orchestratorDecision),
+        }
+      : host;
+  return { standingHost, displayed };
+}
+
 export function useOrchestratorWork(ref: ScopedThreadRef) {
   const canWrite = useEnvironmentScope(ref.environmentId, AuthSourceControlWriteScope);
-  const items = useAtomValue(orchestratorEnvironment.workAtom(ref, canWrite));
-  const queue = orchestratorQueue(ref, useOrchestratorArrangement());
+  const work = useAtomValue(orchestratorEnvironment.workAtom(ref, canWrite));
+  const own = work.find(
+    ({ chat, section }) =>
+      section === "inbox" && chat.environmentId === ref.environmentId && chat.id === ref.threadId,
+  );
+  const { standingHost, displayed } = useStandingHost(ref, own?.chat ?? null);
+  const hostWork = displayed && standingHost ? standingHostWork(standingHost, canWrite) : null;
+  const items =
+    own && displayed && standingHost
+      ? work.flatMap((item) =>
+          item !== own ? [item] : hostWork ? [{ ...item, ...hostWork, chat: standingHost }] : [],
+        )
+      : work;
+  const queue = orchestratorQueue(ref, useOrchestratorArrangement(), items);
   return { items, queue };
 }
 

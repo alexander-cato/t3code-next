@@ -19,12 +19,20 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentPresentations } from "./environments.ts";
-import { serverEnvironment, useEnvironmentScope } from "./server.ts";
+import {
+  serverEnvironment,
+  environmentSession,
+  sessionHasScope,
+  useEnvironmentScope,
+} from "./server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "./threads.ts";
 
 export const orchestratorEnvironmentIdsAtom = Atom.make((get) =>
   [...get(environmentPresentations.serverConfigsAtom)].flatMap(([id, config]) =>
-    config.environment.capabilities.orchestrators === true ? [id] : [],
+    config.environment.capabilities.orchestrators === true &&
+    sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationReadScope)
+      ? [id]
+      : [],
   ),
 );
 

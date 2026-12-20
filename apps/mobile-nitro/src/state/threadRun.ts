@@ -16,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  AuthOrchestrationOperateScope,
   type ChatAttachment,
   type ComposerContextRecord,
   type EnvironmentId,
@@ -51,6 +52,7 @@ import {
   setComposerDraftText,
 } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { readEnvironmentScope } from "./server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -236,6 +238,9 @@ const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
   label: "nitro-queued-run-edits",
 });
 
+/** Edit ownership changes, for share delivery that must retry once a composer edit settles. */
+export const queuedRunEditsAtom = queuedRunEdits.atom;
+
 const NO_EDIT = Atom.make<QueuedRunEdit | null>(null);
 const editAtomFamily = Atom.family((key: string) =>
   Atom.make((get) => get(queuedRunEdits.atom)[key] ?? null),
@@ -248,12 +253,23 @@ export function useQueuedRunEdit(ref: ThreadRef | null): QueuedRunEdit | null {
   return useAtomValue(ref === null ? NO_EDIT : editAtomFamily(threadKey(ref)));
 }
 
+export function currentQueuedRunEdit(ref: ThreadRef): QueuedRunEdit | null {
+  return queuedRunEdits.get(threadKey(ref));
+}
+
+/** Save-state changes, for share delivery that retries once a composer edit settles. */
+export const queuedRunEditSavingAtom = queuedRunEdits.savingAtom;
+
 export function isCurrentQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit | null): boolean {
   return queuedRunEdits.get(threadKey(ref)) === edit;
 }
 
 export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
   return useAtomValue(savingAtomFamily(threadKey(ref)));
+}
+
+export function isQueuedRunEditSaving(ref: ThreadRef): boolean {
+  return appAtomRegistry.get(savingAtomFamily(threadKey(ref)));
 }
 
 /** The draft the thread's composer holds now: its open queued edit's own, else the thread's. */
@@ -342,12 +358,19 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   });
 }
 
-/** Cancels the edit: its draft goes, and the composer is back on the thread's own. */
-export function endQueuedRunEdit(ref: ThreadRef) {
-  const edit = queuedRunEdits.get(threadKey(ref));
-  if (edit === null) return;
+/**
+ * Cancels the edit: its draft goes, and the composer is back on the thread's own.
+ * `expected`, when passed, must still be the open edit so a stale control cannot end its replacement.
+ */
+export function endQueuedRunEdit(ref: ThreadRef, expected?: QueuedRunEdit): boolean {
+  const key = threadKey(ref);
+  const edit = queuedRunEdits.get(key);
+  if (edit === null) return false;
+  if (expected !== undefined && edit !== expected) return false;
+  if (appAtomRegistry.get(savingAtomFamily(key))) return false;
   discardEditDraft(ref, edit.runId);
-  queuedRunEdits.end(threadKey(ref));
+  queuedRunEdits.end(key);
+  return true;
 }
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
@@ -398,6 +421,7 @@ export async function saveQueuedRunEdit(
       !("attachmentId" in record) ||
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
+  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return null;
   const finish = queuedRunEdits.startSave(key);
   if (finish === null) return null;
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
