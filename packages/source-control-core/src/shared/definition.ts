@@ -668,10 +668,24 @@ export function parseGitRemotes(
   output: string,
   direction: "fetch" | "push",
 ): ReadonlyArray<GitRemoteUrl> {
-  return output.split("\n").flatMap((line) => {
+  const marker = `(${direction})`;
+  return output.split("\n").flatMap((raw) => {
+    const line = raw.trim();
+    const nameEnd = line.search(/\s/u);
+    if (nameEnd === -1) return [];
+    let rest = line.slice(nameEnd).trimStart();
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
-    const match = /^(\S+)\s+(.+?)\s+\((fetch|push)\)(?:\s+\[[^\]]+\])?$/u.exec(line.trim());
-    return match?.[3] === direction ? [{ name: match[1]!, url: match[2]! }] : [];
+    if (rest.endsWith("]")) {
+      const open = rest.lastIndexOf("[");
+      const filter = rest.slice(open + 1, -1);
+      const beforeFilter = rest.slice(0, Math.max(open, 0));
+      rest = beforeFilter.trimEnd();
+      if (filter === "" || filter.includes("]") || rest === beforeFilter) return [];
+    }
+    if (!rest.endsWith(marker)) return [];
+    const beforeMarker = rest.slice(0, -marker.length);
+    const url = beforeMarker.trimEnd();
+    return url === "" || url === beforeMarker ? [] : [{ name: line.slice(0, nameEnd), url }];
   });
 }
 
