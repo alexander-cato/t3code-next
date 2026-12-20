@@ -1,3 +1,5 @@
+import { isElementOfAnyWindow } from "./ownerWindow";
+
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
@@ -60,6 +62,47 @@ export function resolveSelectionToolbarPosition(
   };
 }
 
+/** The timeline can extend behind the side panels. Only the message column is clear. */
+export function resolveSelectionToolbarSpace({
+  bounds,
+  source,
+  selection,
+  viewport,
+}: {
+  bounds: SelectionRect;
+  source: SelectionRect;
+  selection: SelectionRect;
+  viewport: SelectionRect;
+}) {
+  const left = Math.max(
+    source.left,
+    Math.max(bounds.left, viewport.left) + SELECTION_TOOLBAR_MARGIN,
+  );
+  const right = Math.min(
+    source.right,
+    Math.min(bounds.right, viewport.right) - SELECTION_TOOLBAR_MARGIN,
+  );
+  // When pinch-panning clips the column, extend only enough to keep the editor usable.
+  const minHeight = Math.min(120, bounds.bottom - bounds.top);
+  const top =
+    Math.max(viewport.top, Math.min(bounds.top, viewport.bottom - minHeight)) +
+    SELECTION_TOOLBAR_MARGIN;
+  const bottom =
+    Math.min(viewport.bottom, Math.max(bounds.bottom, viewport.top + minHeight)) -
+    SELECTION_TOOLBAR_MARGIN;
+  const minWidth = Math.min(160, source.right - source.left);
+  const screenLeft = viewport.left + SELECTION_TOOLBAR_MARGIN;
+  const screenRight = viewport.right - SELECTION_TOOLBAR_MARGIN;
+  return {
+    left: Math.max(screenLeft, Math.min(left, screenRight - minWidth)),
+    right: Math.min(screenRight, Math.max(right, screenLeft + minWidth)),
+    top,
+    bottom,
+    above: Math.min(bottom, selection.top - SELECTION_TOOLBAR_GAP) - top,
+    below: bottom - Math.max(top, selection.bottom + SELECTION_TOOLBAR_GAP),
+  };
+}
+
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
@@ -80,6 +123,7 @@ export function isSelectionRectVisible(rect: SelectionRect, clips: readonly Sele
 export function observeSelectionActions({
   element,
   getActionElement,
+  isEditing = () => false,
   restoreAfterScroll = false,
   immediateMultiClick = false,
   onSelection,
@@ -87,6 +131,7 @@ export function observeSelectionActions({
 }: {
   element: HTMLElement;
   getActionElement?: () => HTMLElement | null;
+  isEditing?: () => boolean;
   restoreAfterScroll?: boolean;
   /**
    * Show double- and triple-click selections at once instead of waiting out the multi-click
@@ -104,6 +149,7 @@ export function observeSelectionActions({
   const document = element.ownerDocument;
   const view = document.defaultView!;
   let pointerDown = false;
+  let outsideTouch: PointerEvent | null = null;
   let pointerType: string | null = null;
   let extendingWithKeyboard = false;
   let keyboardStart: Range | null = null;
@@ -115,6 +161,10 @@ export function observeSelectionActions({
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
+  const isResizeHandle = (target: EventTarget | null) =>
+    isEditing() &&
+    isElementOfAnyWindow(target) &&
+    target.closest('[role="separator"][aria-orientation], [data-sidebar="rail"]');
   const currentRange = () => {
     const selection = document.getSelection();
     return selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -125,9 +175,15 @@ export function observeSelectionActions({
     if (frame !== null) view.cancelAnimationFrame(frame);
     timer = frame = null;
   };
+  const clearOutsideTouch = () => {
+    if (!outsideTouch) return;
+    outsideTouch = null;
+    view.removeEventListener("pointermove", trackOutsideTouch, true);
+  };
   const cancel = () => {
     cancelPending();
     pointerDown = gestureActive = extendingWithKeyboard = false;
+    clearOutsideTouch();
     keyboardStart = null;
     dismissed = true;
     restorable = false;
@@ -152,9 +208,16 @@ export function observeSelectionActions({
     }, delay);
   };
   const onPointerDown = (event: PointerEvent) => {
+    clearOutsideTouch();
     if (!event.isPrimary) return;
-    if (isActionTarget(event.target)) {
+    if (isActionTarget(event.target) || isResizeHandle(event.target)) {
       cancel();
+      return;
+    }
+    // A second contact or pointercancel turns an apparent outside tap into a pinch or pan.
+    if (event.pointerType === "touch" && isEditing()) {
+      outsideTouch = event;
+      view.addEventListener("pointermove", trackOutsideTouch, true);
       return;
     }
     cancelPending();
@@ -167,14 +230,24 @@ export function observeSelectionActions({
     else if (getActionElement?.()) onDismiss("cancel");
   };
   const onSelectionStart = (event: PointerEvent) => {
-    if (!event.isPrimary) return;
+    if (!event.isPrimary || outsideTouch !== null) return;
     const target = event.target as Element | null;
     if (target?.closest("button, [role=button]")) return;
     gestureActive = event.button === 0 && !event.defaultPrevented;
     pointerType = event.pointerType;
     dismissed = !gestureActive;
   };
+  const trackOutsideTouch = (event: PointerEvent) => {
+    if (!outsideTouch || event.pointerId !== outsideTouch.pointerId) return;
+    const distance = Math.hypot(
+      event.clientX - outsideTouch.clientX,
+      event.clientY - outsideTouch.clientY,
+    );
+    if (distance > 8) clearOutsideTouch();
+    else if (event.type === "pointerup") dismiss();
+  };
   const onPointerUp = (event: PointerEvent) => {
+    trackOutsideTouch(event);
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
     if (event.isPrimary && event.button === 0) pointerDown = false;
   };
@@ -243,10 +316,16 @@ export function observeSelectionActions({
     onSelection(null, "keyboard", true);
   };
   const onFocusIn = (event: FocusEvent) => {
-    if (isActionTarget(event.target)) cancel();
+    if (isActionTarget(event.target) || isResizeHandle(event.target)) cancel();
     else if (!pointerDown && (extendingWithKeyboard || getActionElement?.())) dismiss();
   };
+  const dismissUnlessEditing = () => {
+    clearOutsideTouch();
+    if (!isEditing()) dismiss();
+  };
   const onScroll = () => {
+    // Reflow can scroll the timeline while a focused comment follows its source.
+    if (isEditing()) return;
     cancelPending();
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown && !extendingWithKeyboard) {
@@ -260,7 +339,7 @@ export function observeSelectionActions({
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
-  view.addEventListener("pointercancel", dismiss);
+  view.addEventListener("pointercancel", dismissUnlessEditing);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   // Capture ends the extension before an element's own keyup listener reports a selection that
@@ -270,7 +349,7 @@ export function observeSelectionActions({
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
   view.addEventListener("blur", dismiss);
-  view.addEventListener("resize", dismiss);
+  view.addEventListener("resize", dismissUnlessEditing);
 
   return {
     get pending() {
@@ -291,7 +370,7 @@ export function observeSelectionActions({
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
-      view.removeEventListener("pointercancel", dismiss);
+      view.removeEventListener("pointercancel", dismissUnlessEditing);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keyup", onKeyUp, true);
@@ -299,7 +378,7 @@ export function observeSelectionActions({
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);
       view.removeEventListener("blur", dismiss);
-      view.removeEventListener("resize", dismiss);
+      view.removeEventListener("resize", dismissUnlessEditing);
     },
   };
 }
