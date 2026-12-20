@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { orchestrators } from "../../state/orchestrators.ts";
@@ -197,6 +197,8 @@ export function QuestionAnswer({
   const m = useMessages();
   const theme = useTheme();
   const [replying, setReplying] = useState<string | null>(null);
+  // The field's ref runs again on later renders, so it takes the focus only once per press.
+  const focusReply = useRef<string | null>(null);
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const live = useAtomValue(environmentThreadDetails.statusAtom(threadRef)) === "live";
   const state = useAtomValue(questionInbox.answerAtom(questionKey(threadRef, request)));
@@ -275,7 +277,10 @@ export function QuestionAnswer({
                   tone="text"
                   label={m(msg("Write a reply"))}
                   disabled={disabled}
-                  onPress={() => setReplying(question.id)}
+                  onPress={() => {
+                    focusReply.current = question.id;
+                    setReplying(question.id);
+                  }}
                 />
               ) : null}
             </View>
@@ -285,7 +290,12 @@ export function QuestionAnswer({
               >
                 <TextInput
                   key={multiline ? "multiline" : "single"}
-                  ref={(input) => input?.setText(custom)}
+                  ref={(input) => {
+                    input?.setText(custom);
+                    if (!input || focusReply.current !== question.id) return;
+                    focusReply.current = null;
+                    input.focus();
+                  }}
                   onBeforeTextChange={(edit) => (disabled ? edit.text : edit.proposedText)}
                   multiline={multiline}
                   defaultValue={custom}
