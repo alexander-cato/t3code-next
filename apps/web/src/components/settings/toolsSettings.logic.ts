@@ -1,17 +1,21 @@
 import {
   isSuggestedMcpServerName,
+  mcpServerTransportSummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpGatewayServer,
   type McpServerConfig,
   type McpServerTransport,
+  type McpStartupFailure,
   type ProjectId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 
-const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
-export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
+export type McpServerGroup = "signed-in" | "needs-sign-in" | "other";
 
 export type McpServerNoteKind =
   | "signed-in-turned-off"
@@ -29,11 +33,6 @@ export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
-}
-
-export interface GroupedMcpServers {
-  readonly group: McpServerGroup;
-  readonly servers: ReadonlyArray<McpGatewayServer>;
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
@@ -112,53 +111,6 @@ export function mcpServerNote(
   }
 }
 
-function serverSortRank(server: McpGatewayServer): number {
-  if (server.signIn === "signed-in") {
-    return server.unavailable === undefined || server.unavailable === "labs-off" ? 0 : 1;
-  }
-  switch (server.unavailable) {
-    case "turned-off":
-      return 3;
-    case "insecure-address":
-      return 2;
-    case "runs-locally":
-      return 1;
-    case "labs-off":
-    default:
-      return server.signIn === "unreachable" ? 0 : 1;
-  }
-}
-
-export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
-  readonly groups: ReadonlyArray<GroupedMcpServers>;
-  readonly showGroupHeaders: boolean;
-} {
-  const buckets = new Map<McpServerGroup, Array<McpGatewayServer>>();
-  for (const server of servers) {
-    const group = classifyMcpServerGroup(server);
-    const list = buckets.get(group);
-    if (list) list.push(server);
-    else buckets.set(group, [server]);
-  }
-
-  const groups: Array<GroupedMcpServers> = [];
-  for (const group of MCP_SERVER_GROUPS) {
-    const list = buckets.get(group);
-    if (!list || list.length === 0) continue;
-    groups.push({
-      group,
-      servers: list.toSorted(
-        (left, right) =>
-          serverSortRank(left) - serverSortRank(right) || left.name.localeCompare(right.name),
-      ),
-    });
-  }
-
-  const showGroupHeaders =
-    groups.length > 1 || (groups.length === 1 && groups[0]!.group !== "other");
-  return { groups, showGroupHeaders };
-}
-
 /** Which OAuth-backed servers are affected while the Labs MCP gateway switch is off. */
 export function gatewayOffImpact(
   enabled: boolean,
@@ -227,20 +179,7 @@ export function isAgentMcpServerInT3(
   );
 }
 
-export function sortAgentMcpServers(
-  servers: ReadonlyArray<AgentMcpServer>,
-  configs: Readonly<Record<string, McpServerConfig>>,
-): ReadonlyArray<AgentMcpServer> {
-  const rank = (server: AgentMcpServer) => {
-    if (server.transport === undefined) return 2;
-    return isAgentMcpServerInT3(server, configs) ? 1 : 0;
-  };
-  return servers.toSorted(
-    (left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name),
-  );
-}
-
-/** Short label for the From column, using project folder names instead of full paths. */
+/** The agents that define a server, with project folder names instead of full paths. */
 export function formatAgentSourcesCompact(sources: ReadonlyArray<AgentMcpServerSource>): string {
   const labels: Array<string> = [];
   const seen = new Set<string>();
@@ -272,4 +211,344 @@ export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSo
     }
   }
   return lines.join("\n");
+}
+
+export interface McpServerFailure extends McpStartupFailure {
+  readonly instanceId: ProviderInstanceId;
+  readonly provider: string;
+  readonly driver: ProviderDriverKind;
+}
+
+/** CCode's own entry for a server: in the selected scope, or a project's that needs attention. */
+export interface SavedMcpServer {
+  readonly name: string;
+  readonly config: McpServerConfig;
+  readonly status: McpGatewayServer | undefined;
+  /** Set on a project's entry shown while All projects is selected. */
+  readonly project?: ProjectId;
+}
+
+export interface McpServerEntry {
+  readonly key: string;
+  readonly name: string;
+  readonly icon: string | undefined;
+  readonly transport: McpServerTransport | undefined;
+  readonly saved: ReadonlyArray<SavedMcpServer>;
+  readonly native: ReadonlyArray<AgentMcpServer>;
+  readonly failures: ReadonlyArray<McpServerFailure>;
+  /** Another entry has this name, so the closed row shows its address too. */
+  readonly sharesName: boolean;
+}
+
+type MutableEntry = {
+  -readonly [Key in keyof McpServerEntry]: McpServerEntry[Key] extends ReadonlyArray<infer Item>
+    ? Array<Item>
+    : McpServerEntry[Key];
+};
+
+/** Only Claude and Codex can leave one of their own servers out of CCode's sessions. */
+export const canTurnOffNative = (driver: string, name: string) =>
+  // Codex splits config override keys on every dot.
+  driver === "claudeAgent" || (driver === "codex" && !name.includes("."));
+
+const inProject = (folder: string | undefined, root: string | undefined) =>
+  folder !== undefined &&
+  root !== undefined &&
+  (folder === root || (folder.startsWith("~/") && root.endsWith(folder.slice(1))));
+
+/**
+ * One entry per server: the copies agents load from their own configs and CCode's own, joined when
+ * the name and address match. The same name at another address is another server.
+ */
+export function listMcpServerEntries({
+  settings,
+  configs,
+  statuses,
+  native,
+  failures,
+  scope,
+  projectRoot,
+}: {
+  readonly settings: ServerSettings | null;
+  readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly statuses: ReadonlyArray<McpGatewayServer>;
+  readonly native: ReadonlyArray<AgentMcpServer>;
+  readonly failures: ReadonlyArray<McpServerFailure>;
+  /** The selected project, or undefined for the whole environment. */
+  readonly scope: ProjectId | undefined;
+  readonly projectRoot: (projectId: ProjectId) => string | undefined;
+}): ReadonlyArray<McpServerEntry> {
+  const entries: Array<MutableEntry> = [];
+  const add = (entry: Pick<MutableEntry, "key" | "name"> & Partial<MutableEntry>) => {
+    const added: MutableEntry = {
+      icon: undefined,
+      transport: undefined,
+      saved: [],
+      native: [],
+      failures: [],
+      sharesName: false,
+      ...entry,
+    };
+    entries.push(added);
+    return added;
+  };
+  for (const server of native) {
+    const { transport } = server;
+    const entry =
+      entries.find(
+        (candidate) =>
+          candidate.name === server.name &&
+          (transport === undefined || candidate.transport === undefined
+            ? transport === candidate.transport &&
+              candidate.native[0]?.unsupported === server.unsupported
+            : sameAddress(transport, candidate.transport)),
+      ) ??
+      add({
+        key: JSON.stringify(["native", server.name, server.unsupported, transport]),
+        name: server.name,
+        transport,
+      });
+    entry.native.push(server);
+    entry.icon ??= server.icon;
+  }
+  for (const [name, config] of Object.entries(configs)) {
+    const status = statuses.find((server) => server.name === name);
+    const entry =
+      entries.find(
+        (candidate) =>
+          candidate.transport !== undefined &&
+          candidate.native.length > 0 &&
+          isSuggestedMcpServerName(candidate.name, name) &&
+          sameAddress(candidate.transport, config.transport),
+      ) ?? add({ key: JSON.stringify(["saved", name]), name, transport: config.transport });
+    entry.saved.push({ name, config, status });
+    entry.icon ??= status?.icon;
+  }
+  for (const failure of failures) {
+    entryOfFailure(failure).failures.push(failure);
+  }
+  // A server switched off may come from a file CCode doesn't read, such as a plugin's.
+  if (settings !== null && scope === undefined) {
+    for (const name of settings.disabledAgentMcpServers) {
+      if (isAgentMcpServerOff(settings, name) && !entries.some((entry) => entry.name === name)) {
+        add({ key: JSON.stringify(["off", name]), name });
+      }
+    }
+  }
+
+  function entryOfFailure(failure: McpServerFailure): MutableEntry {
+    const { name, definedBy, projectId } = failure;
+    if (definedBy !== "agent") {
+      const project = definedBy === "project" && projectId !== scope ? projectId : null;
+      const listed = entries.find((entry) =>
+        entry.saved.some((copy) => copy.name === name && (copy.project ?? null) === project),
+      );
+      if (listed !== undefined) return listed;
+      const own =
+        project === null
+          ? undefined
+          : settings?.projectSettingsOverrides[project]?.mcpServers?.[name];
+      return add({
+        key: JSON.stringify(["failed", definedBy, project, name]),
+        name,
+        transport: own?.transport,
+        saved:
+          project === null || own?.transport === undefined
+            ? []
+            : [
+                {
+                  name,
+                  config: { enabled: own.enabled, transport: own.transport },
+                  status: undefined,
+                  project,
+                },
+              ],
+      });
+    }
+    const root = projectId === null ? undefined : projectRoot(projectId);
+    const loads = (matches: (source: AgentMcpServerSource) => boolean) =>
+      entries.find((entry) =>
+        entry.native.some(
+          (server) =>
+            server.name === name &&
+            server.sources.some((source) => source.driver === failure.driver && matches(source)),
+        ),
+      );
+    const key = JSON.stringify([
+      "failed",
+      failure.driver,
+      failure.projectDefined && projectId,
+      name,
+    ]);
+    return (
+      loads((source) => inProject(source.project, root)) ??
+      // The agent said this project defines it, so it isn't the server every project gets.
+      (failure.projectDefined ? undefined : loads((source) => source.project === undefined)) ??
+      entries.find((entry) => entry.key === key) ??
+      add({ key, name })
+    );
+  }
+
+  const named = new Map<string, number>();
+  for (const { name } of entries) named.set(name, (named.get(name) ?? 0) + 1);
+  return entries
+    .map((entry) => ({ ...entry, sharesName: (named.get(entry.name) ?? 0) > 1 }))
+    .toSorted(
+      (left, right) =>
+        entryRank(left, settings) - entryRank(right, settings) ||
+        left.name.localeCompare(right.name),
+    );
+}
+
+/** The distinct places an entry's sign-in is missing: CCode's own, or an agent's session. */
+export type McpSignInTarget =
+  | { readonly kind: "ccode"; readonly copy: SavedMcpServer }
+  | {
+      readonly kind: "agent";
+      readonly failure: McpServerFailure;
+      readonly signIn: NonNullable<McpServerFailure["signIn"]>;
+    };
+
+export const offersSignIn = (status: McpGatewayServer | undefined) =>
+  status?.signIn === "signed-out" && status.unavailable === undefined;
+
+export function mcpSignInTargets(
+  entry: Pick<McpServerEntry, "saved" | "failures">,
+): ReadonlyArray<McpSignInTarget> {
+  const ccode = entry.saved.filter(({ config, status }) => config.enabled && offersSignIn(status));
+  return [
+    ...ccode.map((copy) => ({ kind: "ccode" as const, copy })),
+    ...entry.failures.flatMap((failure) =>
+      failure.signIn === undefined ||
+      // CCode's own sign-in is the one this session is missing.
+      (failure.definedBy !== "agent" && ccode.some((copy) => copy.name === failure.name))
+        ? []
+        : [{ kind: "agent" as const, failure, signIn: failure.signIn }],
+    ),
+  ];
+}
+
+export type McpEntryState =
+  | { readonly kind: "needs-sign-in"; readonly projects: number }
+  | { readonly kind: "failed" | "unreachable" | "insecure" | "on" | "off" }
+  /** Some copies are off; `agents` names those that get the server. */
+  | { readonly kind: "partly-on"; readonly agents: ReadonlyArray<string> };
+
+/** Whether an agent's own copy reaches its sessions in CCode. */
+export const nativeSourceOn = (
+  settings: ServerSettings | null,
+  name: string,
+  source: AgentMcpServerSource,
+) =>
+  source.disabled !== true &&
+  !(
+    settings !== null &&
+    isAgentMcpServerOff(settings, name) &&
+    canTurnOffNative(source.driver, name)
+  );
+
+export function mcpEntryState(
+  entry: Pick<McpServerEntry, "saved" | "native" | "failures">,
+  settings: ServerSettings | null,
+): McpEntryState {
+  const enabled = entry.saved.filter(({ config }) => config.enabled);
+  const signIns = mcpSignInTargets(entry);
+  if (
+    signIns.length > 0 ||
+    enabled.some(({ status }) => status && classifyMcpServerGroup(status) === "needs-sign-in")
+  ) {
+    const projects = new Set(
+      signIns.flatMap((target) =>
+        target.kind === "agent" && target.failure.projectId !== null
+          ? [target.failure.projectId]
+          : [],
+      ),
+    );
+    return { kind: "needs-sign-in", projects: projects.size };
+  }
+  if (entry.failures.length > 0) return { kind: "failed" };
+  if (
+    enabled.some(
+      ({ status }) =>
+        status?.signIn === "unreachable" &&
+        (status.unavailable === undefined || status.unavailable === "labs-off"),
+    )
+  ) {
+    return { kind: "unreachable" };
+  }
+  if (enabled.some(({ status }) => status?.unavailable === "insecure-address")) {
+    return { kind: "insecure" };
+  }
+  // Every agent gets CCode's copy, whatever its own config says.
+  if (enabled.length > 0) return { kind: "on" };
+  const sources = entry.native.flatMap((server) =>
+    server.sources.map((source) => ({
+      agent: source.agent,
+      on: nativeSourceOn(settings, server.name, source),
+    })),
+  );
+  const agents = [...new Set(sources.flatMap(({ agent, on }) => (on ? [agent] : [])))];
+  if (agents.length === 0) return { kind: "off" };
+  return entry.saved.length === 0 && sources.every(({ on }) => on)
+    ? { kind: "on" }
+    : { kind: "partly-on", agents };
+}
+
+function entryRank(entry: McpServerEntry, settings: ServerSettings | null): number {
+  switch (mcpEntryState(entry, settings).kind) {
+    case "needs-sign-in":
+    case "failed":
+    case "unreachable":
+      return 0;
+    case "off":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+/** The agents whose own copy CCode can leave out of its sessions, by name. */
+export function switchableAgents(
+  entry: McpServerEntry,
+  settings: ServerSettings | null,
+): ReadonlyArray<string> {
+  if (settings === null || isT3McpServer(settings, entry.name)) return [];
+  return [
+    ...new Set([
+      ...entry.native.flatMap((server) =>
+        server.sources.flatMap((source) =>
+          source.disabled !== true && canTurnOffNative(source.driver, server.name)
+            ? [source.agent]
+            : [],
+        ),
+      ),
+      ...entry.failures.flatMap((failure) =>
+        failure.definedBy === "agent" && failure.canDisable ? [failure.provider] : [],
+      ),
+    ]),
+  ];
+}
+
+/** Whether a search finds the entry, by name, address or agent. */
+export function matchesMcpServerSearch(entry: McpServerEntry, search: string): boolean {
+  return [
+    entry.name,
+    entry.transport === undefined ? "" : mcpServerTransportSummary(entry.transport),
+    ...entry.saved.map(({ name }) => name),
+    ...entry.native.flatMap(({ sources }) => sources.map(({ agent }) => agent)),
+    ...entry.failures.map(({ provider }) => provider),
+  ].some((text) => text.toLowerCase().includes(search));
+}
+
+/** Servers needing attention: one the same agents' projects all report counts once. */
+export function countMcpServersNeedingAttention(
+  failures: ReadonlyArray<
+    Pick<McpStartupFailure, "name" | "definedBy" | "projectId" | "projectDefined">
+  >,
+): number {
+  return new Set(
+    failures.map(({ name, definedBy, projectId, projectDefined }) =>
+      JSON.stringify([name, definedBy === "project" || projectDefined ? projectId : null]),
+    ),
+  ).size;
 }

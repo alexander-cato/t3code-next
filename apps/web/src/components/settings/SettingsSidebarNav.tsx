@@ -74,6 +74,7 @@ import {
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
+import { countMcpServersNeedingAttention } from "./toolsSettings.logic";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
@@ -461,11 +462,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
                   {mcpIssues.map(({ environmentId, label, failures }) => {
-                    const count = new Set(
-                      failures.map(({ definedBy, projectId, name }) =>
-                        JSON.stringify([definedBy, projectId, name]),
-                      ),
-                    ).size;
+                    const count = countMcpServersNeedingAttention(failures);
                     const message = gt`${plural(
                       { count },
                       {

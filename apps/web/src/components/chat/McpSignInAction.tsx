@@ -16,7 +16,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { useMcpSignInDialog } from "./McpSignInDialog";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
@@ -117,10 +117,13 @@ export function McpSessionSignIn({
   environmentId,
   target,
   server,
+  label,
 }: {
   readonly environmentId: EnvironmentId;
   readonly target: McpStartupFailure["signIn"];
   readonly server: string;
+  /** Shows a button with this text instead of the inline link. */
+  readonly label?: string;
 }) {
   const gt = useGT();
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
@@ -153,7 +156,16 @@ export function McpSessionSignIn({
   );
   return (
     <>
-      {target ? (
+      {!target ? null : label !== undefined ? (
+        <Button
+          size="sm"
+          aria-label={`${label} · ${server}`}
+          aria-haspopup="dialog"
+          onClick={() => void begin()}
+        >
+          {label}
+        </Button>
+      ) : (
         <InlineButton
           aria-label={gt`Sign in to ${{ server }}`}
           onClick={(event) => {
@@ -164,7 +176,7 @@ export function McpSessionSignIn({
         >
           <T>Sign in</T>
         </InlineButton>
-      ) : null}
+      )}
       {dialog}
     </>
   );
