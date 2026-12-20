@@ -461,6 +461,63 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
   }),
 );
 
+it.effect("a server stop before a one-time run is dispatched still sends it after restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      {
+        id: "once-stopped",
+        next: runAt,
+        enabled: 1,
+        status: "never",
+        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+      },
+      runAt,
+    );
+    yield* TestClock.setTime(Date.parse(runAt));
+    const dispatching = yield* Deferred.make<void>();
+    // Closing the layer is what SIGTERM does to the server.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: () =>
+                Deferred.succeed(dispatching, undefined).pipe(Effect.andThen(Effect.never)),
+            }),
+          }),
+        );
+        yield* TestClock.adjust("6 seconds");
+        yield* Deferred.await(dispatching);
+      }),
+    );
+
+    const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: (input) =>
+                Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                  Effect.as(makeStubLaunchResult(ThreadId.make("thread:once-stopped"), input)),
+                ),
+            }),
+          }),
+        );
+        yield* TestClock.adjust("6 seconds");
+      }),
+    );
+    assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
@@ -1585,10 +1642,14 @@ it.effect("turns a task off at its run limit or after failures in a row, and kee
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("the agent of a scheduled turn reads its memory and reports the run's result", () =>
+it.effect.each([
+  { chat: "thread:bound", settles: true },
+  { chat: "orchestrator:lead", settles: false },
+  { chat: "orchestrator:global:lead", settles: false },
+])("a silent scheduled turn in $chat records its result (settles: $settles)", ({ chat, settles }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
-    const threadId = ThreadId.make("thread:bound");
+    const threadId = ThreadId.make(chat);
     const sent = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
     const layer = ScheduledTaskTurnNote.layer.pipe(
@@ -1664,7 +1725,7 @@ it.effect("the agent of a scheduled turn reads its memory and reports the run's 
         summary: "Build 42 is live.",
         stop: true,
       });
-      assert.deepEqual(yield* Ref.get(settled), [threadId]);
+      assert.deepEqual(yield* Ref.get(settled), settles ? [threadId] : []);
       const task = (yield* service.list()).tasks.find((candidate) => candidate.id === id);
       assert.isFalse(task?.enabled);
       assert.equal(task?.stoppedReason, "Stopped by its agent: Deploy finished");

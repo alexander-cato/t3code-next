@@ -21,6 +21,7 @@ import {
 } from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
+  accessRequestView,
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
@@ -568,4 +569,30 @@ it("shows the beginning and the end of approval text that passes its limit", () 
     expect(hiddenLength > 0).toBe(text.length > limit.length);
     expect(`${read(parts)}|${read(tail)}`).not.toMatch(/\p{Cs}/u);
   }
+});
+
+it("offers an access request to a session with its permissions, in words it knows", () => {
+  const approval = (action: string, field: string) => ({
+    requestId: RuntimeRequestId.make("access"),
+    requestKind: "mcp-elicitation" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    detail: "Allow the agent to water the plants, once?\nthread: Garden",
+    accessRequest: { action, scopes: [], values: [{ field, value: "full-access" }] },
+    responseCapability: "live" as const,
+  });
+  const allowed = accessRequestView(approval("thread-send", "runtimeMode"), true)!;
+  expect(allowed.rows).toEqual([{ label: "Access mode", code: "Full access" }]);
+  expect(allowed.options.map(({ decision }) => decision)).toEqual(["decline", "accept"]);
+  const replaced = accessRequestView(
+    approval("project-update", "current.script.runOnSettle"),
+    true,
+  )!;
+  expect(replaced.rows[0]?.label).toBe(
+    "Current value: Run in the thread's worktree when the thread settles",
+  );
+  // From a newer server. An inherited property is not a name this client knows.
+  const unknown = accessRequestView(approval("constructor", "toString"), false)!;
+  expect(unknown.question).toBe("Allow the agent to water the plants, once?");
+  expect(unknown.rows).toEqual([{ label: "toString", code: "full-access" }]);
+  expect(unknown.options.map(({ decision }) => decision)).toEqual(["decline"]);
 });

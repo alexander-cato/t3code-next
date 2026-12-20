@@ -155,6 +155,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              instances: [ProviderInstanceId.make("claudeAgent")],
             },
             {
               agent: "Grok Build",
@@ -171,6 +172,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              instances: [ProviderInstanceId.make("claudeAgent")],
             },
           ],
         },
@@ -182,6 +184,7 @@ it.effect("lists a server several agents share once, with each file", () =>
               agent: "Claude",
               driver: ProviderDriverKind.make("claudeAgent"),
               file: "~/.claude.json",
+              instances: [ProviderInstanceId.make("claudeAgent")],
             },
           ],
         },

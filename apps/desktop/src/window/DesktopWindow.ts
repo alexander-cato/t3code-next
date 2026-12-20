@@ -536,6 +536,7 @@ export const make = Effect.gen(function* () {
       ...windowTranslucencyOptions(environment.platform, translucent),
       webPreferences: {
         preload: environment.preloadPath,
+        scrollBounce: true,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
         contextIsolation: true,

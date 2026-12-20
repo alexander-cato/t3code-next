@@ -151,6 +151,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import { limitsForCall } from "./oneTimeAccess.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -1397,6 +1398,10 @@ function turnItemTextContent(item: OrchestrationV2TurnItem): string | null {
     case "web_search":
       return jsonText({ patterns: item.patterns, results: item.results });
     case "approval_request":
+      // The reading thread can have a guest. Only the first line names no value of the call.
+      if (item.accessRequest !== undefined) {
+        return [item.prompt?.split("\n", 1)[0] ?? item.requestKind, WITHHELD].join("\n");
+      }
       return [item.prompt ?? item.requestKind, item.reason]
         .filter((line): line is string => line !== undefined)
         .join("\n");
@@ -1764,10 +1769,10 @@ const make = Effect.gen(function* () {
     const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
     return {
       parent,
-      limits: {
+      limits: yield* limitsForCall({
         runtimeMode: parent.thread.runtimeMode,
         interactionMode: parent.thread.interactionMode,
-      },
+      }),
     } as const;
   });
 
@@ -1967,12 +1972,16 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
+  const scanWorkspace = (
+    instanceId: ServerProvider["instanceId"],
+    cwd: string,
+    options?: { readonly fresh?: boolean; readonly modelsOnly?: boolean },
+  ) =>
     projects
       .workspaceScanDirectory(cwd)
       .pipe(
         Effect.flatMap((scanCwd) =>
-          providerRegistry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd, fresh }),
+          providerRegistry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd, ...options }),
         ),
       );
 
@@ -3315,22 +3324,18 @@ const make = Effect.gen(function* () {
           // `fresh: true` drops sibling snapshots for `cwd`; run it once first so concurrent scans don't drop each other.
           const [first, ...rest] = toScan;
           if (first !== undefined) {
-            yield* scanWorkspace(first.instanceId, cwd, true);
+            yield* scanWorkspace(first.instanceId, cwd, { fresh: true });
           }
           if (rest.length > 0) {
-            yield* Effect.forEach(
-              rest,
-              (provider) => scanWorkspace(provider.instanceId, cwd, false),
-              {
-                concurrency: "unbounded",
-                discard: true,
-              },
-            );
+            yield* Effect.forEach(rest, (provider) => scanWorkspace(provider.instanceId, cwd), {
+              concurrency: "unbounded",
+              discard: true,
+            });
           }
         } else {
           yield* Effect.forEach(
             toScan,
-            (provider) => scanWorkspace(provider.instanceId, cwd, false),
+            (provider) => scanWorkspace(provider.instanceId, cwd, { modelsOnly: true }),
             {
               concurrency: "unbounded",
               discard: true,

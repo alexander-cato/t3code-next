@@ -38,6 +38,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
@@ -74,6 +75,8 @@ import {
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
+import { needsAttention } from "./toolsSettings.logic";
+import { useMcpServerEntries } from "./useMcpServerEntries";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
@@ -144,6 +147,61 @@ function scrollResultIntoView(row: HTMLElement | null) {
 function SettingsSectionIcon({ to }: { to: SettingsPath }) {
   const Icon = SETTINGS_SECTION_ICONS[to];
   return <Icon className="size-4 shrink-0 text-(--sidebar-icon-color)" />;
+}
+
+/** Counts the rows of an environment's MCP servers page that ask for something. */
+function McpAttentionItem({
+  environmentId,
+  label,
+  expanded,
+  onOpen,
+}: {
+  readonly environmentId: EnvironmentId;
+  /** Names the environment when several have servers to look at. */
+  readonly label: string | undefined;
+  readonly expanded: boolean;
+  readonly onOpen: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { entries, settings } = useMcpServerEntries(environmentId, undefined);
+  const count = entries.filter((entry) => needsAttention(entry, settings)).length;
+  if (count === 0) return null;
+  const message = gt`${plural(
+    { count },
+    {
+      one: part`${{ count }} MCP server needs attention`,
+      other: part`${{ count }} MCP servers need attention`,
+    },
+  )}`;
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          size="lg"
+          aria-label={label === undefined ? message : `${message} (${label})`}
+          onClick={() => {
+            onOpen();
+            void navigate({
+              to: "/settings/tools",
+              search: { machine: environmentId },
+              replace: true,
+            });
+          }}
+        >
+          <span className="shrink-0 text-warning">
+            <CircleAlertIcon className="size-4" />
+          </span>
+          <span className={cn("min-w-0 text-xs", !expanded && "max-md:sr-only")}>
+            <span className="block whitespace-normal leading-tight">{message}</span>
+            {label === undefined ? null : (
+              <span className="block truncate text-muted-foreground">{label}</span>
+            )}
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
 }
 
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
@@ -460,57 +518,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   </SidebarMenu>
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-                  {mcpIssues.map(({ environmentId, label, failures }) => {
-                    const count = new Set(
-                      failures.map(({ definedBy, projectId, name }) =>
-                        JSON.stringify([definedBy, projectId, name]),
-                      ),
-                    ).size;
-                    const message = gt`${plural(
-                      { count },
-                      {
-                        one: part`${{ count }} MCP server needs attention`,
-                        other: part`${{ count }} MCP servers need attention`,
-                      },
-                    )}`;
-                    return (
-                      <SidebarMenu key={environmentId}>
-                        <SidebarMenuItem>
-                          <SidebarMenuButton
-                            size="lg"
-                            aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
-                            onClick={() => {
-                              setCompactSearchOpen(false);
-                              void navigate({
-                                to: "/settings/tools",
-                                search: { machine: environmentId },
-                                replace: true,
-                              });
-                            }}
-                          >
-                            <span className="shrink-0 text-warning">
-                              <CircleAlertIcon className="size-4" />
-                            </span>
-                            <span
-                              className={cn(
-                                "min-w-0 text-xs",
-                                !compactSearchOpen && "max-md:sr-only",
-                              )}
-                            >
-                              <span className="block whitespace-normal leading-tight">
-                                {message}
-                              </span>
-                              {mcpIssues.length > 1 ? (
-                                <span className="block truncate text-muted-foreground">
-                                  {label}
-                                </span>
-                              ) : null}
-                            </span>
-                          </SidebarMenuButton>
-                        </SidebarMenuItem>
-                      </SidebarMenu>
-                    );
-                  })}
+                  {mcpIssues.map(({ environmentId, label }) => (
+                    <McpAttentionItem
+                      key={environmentId}
+                      environmentId={environmentId}
+                      label={mcpIssues.length > 1 ? label : undefined}
+                      expanded={compactSearchOpen}
+                      onOpen={() => setCompactSearchOpen(false)}
+                    />
+                  ))}
                   {navGroups.map((group, index) => (
                     <div
                       key={group.heading}

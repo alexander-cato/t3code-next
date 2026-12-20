@@ -90,6 +90,24 @@ export const ProviderApprovalPushHooks = Schema.Struct({
 });
 export type ProviderApprovalPushHooks = typeof ProviderApprovalPushHooks.Type;
 
+/**
+ * What an approval for one CCode tool call above its chat's access names. `action` and `field` are
+ * open strings so an older client falls back to the item's `prompt`, which says all of it.
+ */
+export const ProviderApprovalAccessRequest = Schema.Struct({
+  action: Schema.String,
+  /** Permissions a client session needs to allow it. Open, so an older client still reads the card. */
+  scopes: Schema.Array(Schema.String),
+  values: Schema.Array(
+    Schema.Struct({
+      field: Schema.String,
+      name: Schema.optional(Schema.String),
+      value: Schema.String,
+    }),
+  ),
+});
+export type ProviderApprovalAccessRequest = typeof ProviderApprovalAccessRequest.Type;
+
 export const ProviderUserInputAnswers = Schema.Record(Schema.String, Schema.Unknown);
 export type ProviderUserInputAnswers = typeof ProviderUserInputAnswers.Type;
 

@@ -98,6 +98,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: () => state.hiddenKeys,
   useAnyEnvironmentHiding: () => state.hiddenKeys.size > 0,
+  useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
