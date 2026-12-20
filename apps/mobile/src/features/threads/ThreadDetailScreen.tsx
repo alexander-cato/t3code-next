@@ -269,7 +269,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
-import { useThreadQueuedCount } from "./ThreadQueueControl";
+import { QueueEditButton, useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
@@ -2182,6 +2182,16 @@ function ThreadDetailBody(
                       });
                     }}
                     queuedCount={queuedCount}
+                    queueEdit={
+                      queuedCount === 1 &&
+                      props.selectedThreadDetailRef &&
+                      canRunThreadCommand &&
+                      !pendingMessageEditBlocked &&
+                      !isProviderSubagent &&
+                      !props.isSavingQueuedEdit ? (
+                        <QueueEditButton target={props.selectedThreadDetailRef} />
+                      ) : null
+                    }
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
