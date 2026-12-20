@@ -301,6 +301,12 @@ export interface GitLabRepositoryCloneUrls {
   readonly sshUrl: string;
 }
 
+/**
+ * `group/project` on the checkout's host, or its web URL when the remotes span several hosts.
+ * Always named: left to choose, glab takes GITLAB_REPO or a remote called `upstream` over `origin`.
+ */
+export type GitLabProjectSelector = string;
+
 export class GitLabCli extends Context.Service<
   GitLabCli,
   {
@@ -322,13 +328,14 @@ export class GitLabCli extends Context.Service<
       readonly source?: SourceControlProvider.SourceControlRefSelector;
       readonly state: "open" | "closed" | "merged" | "all";
       readonly limit?: number;
-      /** `group/project` to list from instead of the project glab resolves for the checkout. */
-      readonly repository?: string;
+      readonly repository: GitLabProjectSelector;
     }) => Effect.Effect<ReadonlyArray<GitLabMergeRequestSummary>, GitLabCliError>;
 
     readonly getMergeRequest: (input: {
       readonly cwd: string;
       readonly reference: string;
+      /** The project's web URL, needed once glab could pick another of the checkout's remotes. */
+      readonly repositoryUrl?: string | undefined;
     }) => Effect.Effect<GitLabMergeRequestSummary, GitLabCliError>;
 
     readonly getRepositoryCloneUrls: (input: {
@@ -348,7 +355,8 @@ export class GitLabCli extends Context.Service<
       readonly baseBranch: string;
       readonly headSelector: string;
       readonly source?: SourceControlProvider.SourceControlRefSelector;
-      readonly target?: SourceControlProvider.SourceControlRefSelector;
+      /** The project that receives the merge request. */
+      readonly repository: GitLabProjectSelector;
       readonly title: string;
       readonly bodyFile: string;
       readonly draft?: boolean;
@@ -356,11 +364,14 @@ export class GitLabCli extends Context.Service<
 
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
+      readonly repository: GitLabProjectSelector;
     }) => Effect.Effect<string | null, GitLabCliError>;
 
     readonly checkoutMergeRequest: (input: {
       readonly cwd: string;
       readonly reference: string;
+      /** As for `getMergeRequest`. */
+      readonly repositoryUrl?: string | undefined;
       readonly force?: boolean;
     }) => Effect.Effect<void, GitLabCliError>;
   }
@@ -410,19 +421,6 @@ function normalizeRepositoryCloneUrls(
     url: raw.web_url,
     sshUrl: raw.ssh_url_to_repo,
   };
-}
-
-function stateArgs(state: "open" | "closed" | "merged" | "all"): ReadonlyArray<string> {
-  switch (state) {
-    case "open":
-      return [];
-    case "closed":
-      return ["--closed"];
-    case "merged":
-      return ["--merged"];
-    case "all":
-      return ["--all"];
-  }
 }
 
 function normalizeHeadSelector(headSelector: string): string {
@@ -522,6 +520,14 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+const projectTarget = (repository: GitLabProjectSelector) => {
+  const { host, projectPath } = parseRepositoryLookup(repository);
+  return { project: encodeURIComponent(projectPath), host: host ?? undefined };
+};
+
+const repositoryArgs = (repositoryUrl: string | undefined) =>
+  repositoryUrl === undefined ? [] : ["--repo", repositoryUrl];
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
@@ -570,6 +576,7 @@ export const make = Effect.gen(function* () {
           // glab may otherwise prefer a different checkout remote.
           ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
+          ...(environment.GITLAB_REPO ? { GITLAB_REPO: "" } : {}),
         },
         classifyFailure: classifyGlabFailure,
         notFoundDetail: "Merge request not found.",
@@ -591,12 +598,12 @@ export const make = Effect.gen(function* () {
   const executeMergeRequest = (input: {
     readonly cwd: string;
     readonly reference: string;
+    readonly repositoryUrl?: string | undefined;
     readonly args: ReadonlyArray<string>;
   }) => {
-    // glab takes the host from a merge request URL, not from the checkout.
-    const callerNamedHost = /^https?:\/\//i.test(input.reference)
-      ? hostOf(input.reference)
-      : undefined;
+    // glab takes the host from a merge request URL or `--repo`, not from the checkout.
+    const named = /^https?:\/\//i.test(input.reference) ? input.reference : input.repositoryUrl;
+    const callerNamedHost = named === undefined ? undefined : hostOf(named);
     return run({ ...input, callerNamedHost }, (error) =>
       GitLabMergeRequestNotFoundError.fromVcsError(
         {
@@ -612,7 +619,7 @@ export const make = Effect.gen(function* () {
 
   // glab's MR JSON names a fork's source project only by `source_project_id`.
   const resolveSourceProjectPaths = Effect.fn("GitLabCli.resolveSourceProjectPaths")(function* (
-    cwd: string,
+    target: { readonly cwd: string; readonly host?: string | undefined },
     records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
     paths: Map<number, string | null>,
   ) {
@@ -624,7 +631,7 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       ids,
       (id) =>
-        execute({ cwd, args: ["api", `projects/${id}`] }).pipe(
+        execute({ ...target, args: ["api", `projects/${id}`] }).pipe(
           Effect.flatMap((result) => decodeGitLabProjectPath(result.stdout.trim())),
           Effect.map((project) => project.path_with_namespace),
           Effect.orElseSucceed(() => null),
@@ -642,42 +649,25 @@ export const make = Effect.gen(function* () {
   return GitLabCli.of({
     execute,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
+      const { project, host } = projectTarget(input.repository);
       const limit = input.limit ?? 20;
       let pageSize = limit;
       let page = 1;
       const items: GitLabMergeRequestSummary[] = [];
       const sourceProjectPaths = input.source?.owner ? new Map<number, string | null>() : null;
       while (items.length < limit) {
-        // `glab mr list --repo` resolves a bare path on glab's default host; `glab api` keeps
-        // the checkout's host, and lists the same JSON.
-        const args =
-          input.repository === undefined
-            ? [
-                "mr",
-                "list",
-                "--source-branch",
-                sourceRefName(input),
-                ...stateArgs(input.state),
-                "--per-page",
-                String(pageSize),
-                ...(page > 1 ? ["--page", String(page)] : []),
-                "--output",
-                "json",
-              ]
-            : [
-                "api",
-                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams(
-                  {
-                    source_branch: sourceRefName(input),
-                    state: input.state === "open" ? "opened" : input.state,
-                    per_page: String(pageSize),
-                    page: String(page),
-                  },
-                )}`,
-              ];
         const result = yield* execute({
           cwd: input.cwd,
-          args,
+          host,
+          args: [
+            "api",
+            `projects/${project}/merge_requests?${new URLSearchParams({
+              source_branch: sourceRefName(input),
+              state: input.state === "open" ? "opened" : input.state,
+              per_page: String(pageSize),
+              page: String(page),
+            })}`,
+          ],
           maxOutputBytes: MERGE_REQUEST_LIST_MAX_BYTES,
         });
         if (result.stdoutTruncated && pageSize > 1) {
@@ -699,7 +689,11 @@ export const make = Effect.gen(function* () {
         }
         // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
         const records = sourceProjectPaths
-          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success, sourceProjectPaths)
+          ? yield* resolveSourceProjectPaths(
+              { cwd: input.cwd, host },
+              decoded.success,
+              sourceProjectPaths,
+            )
           : decoded.success;
         items.push(...records.map(toSummaryWithOptionalUpdatedAt));
         // Count raw entries: the decoder drops invalid ones, which would end paging early.
@@ -718,7 +712,16 @@ export const make = Effect.gen(function* () {
       return executeMergeRequest({
         cwd: input.cwd,
         reference: input.reference,
-        args: ["mr", "view", "--output", "json", "--", input.reference],
+        repositoryUrl: input.repositoryUrl,
+        args: [
+          "mr",
+          "view",
+          "--output",
+          "json",
+          ...repositoryArgs(input.repositoryUrl),
+          "--",
+          input.reference,
+        ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>
@@ -736,9 +739,11 @@ export const make = Effect.gen(function* () {
                 );
               }
 
-              return resolveSourceProjectPaths(input.cwd, [decoded.success], new Map()).pipe(
-                Effect.map(([record]) => toSummaryWithOptionalUpdatedAt(record!)),
-              );
+              return resolveSourceProjectPaths(
+                { cwd: input.cwd },
+                [decoded.success],
+                new Map(),
+              ).pipe(Effect.map(([record]) => toSummaryWithOptionalUpdatedAt(record!)));
             }),
           ),
         ),
@@ -874,10 +879,15 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      let project = ":fullpath";
+      const target = projectTarget(input.repository);
+      let project = target.project;
       let targetProjectId: number | undefined;
       if (input.source?.repository || input.source?.owner) {
-        const result = yield* execute({ cwd: input.cwd, args: ["api", "projects/:fullpath"] });
+        const result = yield* execute({
+          cwd: input.cwd,
+          host: target.host,
+          args: ["api", `projects/${target.project}`],
+        });
         const targetProject = yield* decodeGitLabMergeRequestProject(result.stdout).pipe(
           Effect.mapError(
             (cause) =>
@@ -896,6 +906,7 @@ export const make = Effect.gen(function* () {
       }
       yield* execute({
         cwd: input.cwd,
+        host: target.host,
         args: [
           "api",
           "--method",
@@ -904,7 +915,7 @@ export const make = Effect.gen(function* () {
           "--raw-field",
           `source_branch=${sourceRefName(input)}`,
           "--raw-field",
-          `target_branch=${input.target?.refName ?? input.baseBranch}`,
+          `target_branch=${input.baseBranch}`,
           ...(targetProjectId === undefined
             ? []
             : ["--raw-field", `target_project_id=${targetProjectId}`]),
@@ -917,9 +928,11 @@ export const make = Effect.gen(function* () {
       });
     }),
     getDefaultBranch: Effect.fn("GitLabCli.getDefaultBranch")(function (input) {
+      const { project, host } = projectTarget(input.repository);
       return execute({
         cwd: input.cwd,
-        args: ["api", "projects/:fullpath"],
+        host,
+        args: ["api", `projects/${project}`],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>
@@ -942,7 +955,8 @@ export const make = Effect.gen(function* () {
       return executeMergeRequest({
         cwd: input.cwd,
         reference: input.reference,
-        args: ["mr", "checkout", "--", input.reference],
+        repositoryUrl: input.repositoryUrl,
+        args: ["mr", "checkout", ...repositoryArgs(input.repositoryUrl), "--", input.reference],
       }).pipe(Effect.asVoid);
     }),
   });

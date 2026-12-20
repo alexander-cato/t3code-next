@@ -488,6 +488,7 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        readonly expectedRemote?: string | undefined;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */

@@ -1238,6 +1238,42 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect(
+      "uses the project for a number even when the branch has that number on another fork",
+      () =>
+        Effect.gen(function* () {
+          const refs: PullRequestRef[] = [];
+          let projectPullRequestUrl = "https://github.com/t3tools/t3code/pull/42";
+          const harness = yield* makeHarness({
+            thread: {
+              ...branchThread,
+              branchPullRequest: {
+                ...branchThread.branchPullRequest,
+                repository: "parent/web",
+                url: "https://github.com/parent/web/pull/42",
+              },
+            },
+            pullRequests: {
+              detail: (ref) => Effect.sync(() => refs.push(ref)).pipe(Effect.as(detail)),
+              activity: () => Effect.succeed(activity),
+              update: (ref) => Effect.sync(() => void refs.push(ref)),
+              // The project's repository has its own PR 42, until it is the same one renamed.
+              summary: () =>
+                Effect.sync(() => makeSummary({ state: "open", url: projectPullRequestUrl })),
+            },
+          });
+          yield* harness.call("pull_request_read", { number: 42 });
+          yield* harness.call("pull_request_update", { number: 42, title: "Fork title" });
+          yield* harness.call("pull_request_update", { title: "Stale branch" }).pipe(Effect.flip);
+          expect(
+            refs.map(({ host, repository, number }) => `${host}/${repository}#${number}`),
+          ).toEqual(["github.com/t3tools/t3code#42", "github.com/t3tools/t3code#42"]);
+          projectPullRequestUrl = "https://github.com/parent/web/pull/42";
+          yield* harness.call("pull_request_update", { title: "Renamed repository" });
+          expect(refs.at(-1)?.repository).toBe("parent/web");
+        }),
+    );
+
     it.effect("merges pinned to the head the agent checked", () =>
       Effect.gen(function* () {
         const actions: Array<PullRequestActionInput> = [];

@@ -250,6 +250,8 @@ function makeService(input: {
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly unreadableBindings?: boolean;
+  /** What the checkouts' origin says now, when it changed after the project was read. */
+  readonly currentOrigin?: OrchestrationProjectShell;
 }) {
   return Effect.gen(function* () {
     const bindingsLayer = Layer.effect(
@@ -286,7 +288,10 @@ function makeService(input: {
           Layer.succeed(
             RepositoryIdentityResolver.RepositoryIdentityResolver,
             RepositoryIdentityResolver.RepositoryIdentityResolver.of({
-              resolve: () => Effect.succeed(null),
+              resolve: (cwd) => {
+                const known = input.projects.find(({ workspaceRoot }) => workspaceRoot === cwd);
+                return Effect.succeed((input.currentOrigin ?? known)?.repositoryIdentity ?? null);
+              },
             }),
           ),
         ),
@@ -717,6 +722,40 @@ describe("IssueService with a standalone tracker", () => {
         ),
       ).toMatchObject({ projectId: "eng", writable: true });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("files no issue in a repository that stopped being the checkout's origin", () =>
+    Effect.gen(function* () {
+      const filed: string[] = [];
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "parent/web" })],
+        currentOrigin: project({ id: "web", repository: "me/web" }),
+        trackers: [
+          fakeTracker({
+            create: ({ scope }) =>
+              Effect.sync(() => {
+                filed.push(scope);
+                return { key: "1", url: `https://github.com/${scope}/issues/1`, displayKey: "#1" };
+              }),
+          }),
+        ],
+      });
+      const create = (scope: string) =>
+        service.create({
+          projectId: "web" as ProjectId,
+          tracker: GITHUB,
+          scope,
+          title: "Title",
+          body: "Body",
+          labels: [],
+          assignees: [],
+        });
+      expect((yield* create("parent/web").pipe(Effect.flip)).message).toContain(
+        "no issue was filed",
+      );
+      yield* create("me/web");
+      expect(filed).toEqual(["me/web"]);
+    }),
   );
 
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>

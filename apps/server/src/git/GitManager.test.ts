@@ -3894,7 +3894,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(cwd, ["checkout", "-b", branch]);
       yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Feature"]);
 
-      const { manager, providerCalls } = yield* makeManager();
+      // This provider settles its own destination, so a separate push address is allowed.
+      const { service, calls: providerCalls } = createFakeSourceControlProvider();
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          prepareChangeRequest: () => Effect.succeed("github.com/acme/app"),
+        },
+      });
       const open = () =>
         manager.createPullRequest({
           cwd,
@@ -3916,6 +3923,107 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         cause: { reason: "unpushed-commits" },
       });
       expect(created(providerCalls)).toEqual([]);
+    }),
+  );
+
+  it.effect("stops a conflicting PR destination before any push or provider write", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
+      yield* runGit(cwd, ["remote", "add", "upstream", yield* createBareRemote()]);
+      yield* runGit(cwd, ["checkout", "-b", "feature"]);
+      yield* runGit(cwd, ["config", "branch.feature.pushRemote", "upstream"]);
+      const gitCommands: string[] = [];
+      const { service, calls } = createFakeSourceControlProvider();
+      const { manager } = yield* makeManager({
+        gitCommands,
+        sourceControlProvider: {
+          ...service,
+          prepareChangeRequest: ({ pushRemote }) => {
+            expect(pushRemote).toBe("upstream");
+            return Effect.fail(
+              new SourceControlProviderFailure({
+                provider: service.kind,
+                operation: "prepareChangeRequest",
+                cwd,
+                detail: "Conflicting destination",
+              }),
+            );
+          },
+        },
+      });
+      const error = yield* manager
+        .createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(error.message).toContain("Conflicting destination");
+      // A refusal comes before the feature branch, so the user is not left on it.
+      const stacked = yield* makeManager({
+        gitCommands,
+        sourceControlProvider: {
+          ...service,
+          prepareChangeRequest: () =>
+            Effect.fail(
+              new SourceControlProviderFailure({
+                provider: service.kind,
+                operation: "prepareChangeRequest",
+                cwd,
+                detail: "Conflicting destination",
+              }),
+            ),
+        },
+      });
+      NodeFS.writeFileSync(NodePath.join(cwd, "change.txt"), "change\n");
+      const branches = yield* runGit(cwd, ["branch"]);
+      yield* runStackedAction(stacked.manager, {
+        cwd,
+        action: "commit_push_pr",
+        featureBranch: true,
+      }).pipe(Effect.flip);
+      expect((yield* runGit(cwd, ["branch"])).stdout).toBe(branches.stdout);
+
+      // A host with no check of its own gets the same rule: one clear remote that takes the push.
+      const unchecked = yield* makeManager({ gitCommands, sourceControlProvider: service });
+      const elsewhere = yield* unchecked.manager
+        .createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(elsewhere.message).toContain("Nothing was pushed");
+      yield* runGit(cwd, ["config", "--unset", "branch.feature.pushRemote"]);
+      const originUrl = (yield* runGit(cwd, ["remote", "get-url", "origin"])).stdout.trim();
+      yield* runGit(cwd, ["remote", "set-url", "--push", "origin", originUrl]);
+      yield* runGit(cwd, ["remote", "set-url", "--add", "--push", "origin", "/srv/other.git"]);
+      const twoPushUrls = yield* unchecked.manager
+        .createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(twoPushUrls.message).toContain("/srv/other");
+      expect(twoPushUrls.message).toContain("Nothing was pushed");
+      yield* runGit(cwd, ["remote", "rename", "origin", "mirror"]);
+      const unclear = yield* unchecked.manager
+        .createPullRequest({
+          cwd,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(unclear.message).toContain("git remote rename <name> origin");
+      expect(gitCommands.filter((command) => /(?:^| )push(?: |$)/.test(command))).toEqual([]);
+      expect(created(calls)).toEqual([]);
     }),
   );
 
@@ -4386,15 +4494,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         forkDir,
       );
       yield* runGit(repoDir, ["config", "remote.pushDefault", "fork"]);
-      const viaFork = yield* makeManager();
+      const refused = yield* makeManager();
+      expect((yield* createPr(refused.manager).pipe(Effect.flip)).message).toContain(
+        "Nothing was pushed",
+      );
+      // No shipped provider accepts a fork head. This fake does, to show the push stays on it.
+      const fake = createFakeSourceControlProvider();
+      const viaFork = yield* makeManager({
+        sourceControlProvider: {
+          ...fake.service,
+          prepareChangeRequest: () => Effect.succeed("github.com/pingdotgg/codething-mvp"),
+        },
+      });
       const result = yield* createPr(viaFork.manager);
       expect(result.status).toBe("created");
       expect(
         yield* runGit(forkDir, ["--git-dir=.", "log", "-1", "--pretty=%s", "topic"]),
       ).toMatchObject({ stdout: "late.txt\n" });
-      expect(created(viaFork.providerCalls)).toEqual([
-        { baseRefName: "main", headSelector: "octocat:topic" },
-      ]);
+      expect(created(fake.calls)).toEqual([{ baseRefName: "main", headSelector: "octocat:topic" }]);
     }),
   );
 

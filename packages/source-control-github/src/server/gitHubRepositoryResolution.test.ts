@@ -4,49 +4,32 @@ import {
   gitHubApiHostForRemote,
   resolveGitHubRepository,
   parseGitHubRepositorySelector,
-  selectGitHubBaseRepository,
 } from "./gitHubRepositoryResolution.ts";
 
-describe("selectGitHubBaseRepository", () => {
-  const remotes = (...entries: ReadonlyArray<readonly [string, string]>) =>
-    entries
-      .flatMap(([name, url]) => [`${name}\t${url} (fetch)`, `${name}\t${url} (push)`])
-      .join("\n");
-  const select = (input: { remotes: string; resolved?: string }) =>
-    selectGitHubBaseRepository({ resolved: "", host: "github.com", ...input });
+describe("resolveGitHubRepository", () => {
+  const resolve = (...entries: ReadonlyArray<readonly [string, string]>) => {
+    const { locator, problem } = resolveGitHubRepository({
+      remotes: entries.map(([name, url]) => `${name}\t${url} (fetch) [blob:none]`).join("\n"),
+      hostHint: "github.com",
+      defaultHost: "github.com",
+    });
+    return locator ? `${locator.host}/${locator.owner}/${locator.name}` : problem;
+  };
 
-  it("picks the repository gh reads without a prompt", () => {
-    assert.deepStrictEqual(select({ remotes: remotes(["fork", "git@github.com:me/web.git"]) }), {
-      owner: "me",
-      name: "web",
-    });
-    const fork = remotes(
-      ["origin", "git@github.com:me/web.git"],
-      ["upstream", "https://github.com/Acme/Web.git"],
+  it("uses origin or the only remote, and never another remote in its place", () => {
+    const upstream = ["upstream", "https://github.com/Acme/Web.git"] as const;
+    assert.strictEqual(resolve(["fork", "git@github.com:me/web.git"]), "github.com/me/web");
+    assert.strictEqual(
+      resolve(upstream, ["origin", "git@github.com:me/web.git"]),
+      "github.com/me/web",
     );
-    assert.deepStrictEqual(select({ remotes: fork }), { owner: "acme", name: "web" });
-    assert.deepStrictEqual(select({ remotes: fork, resolved: "remote.origin.gh-resolved base" }), {
-      owner: "me",
-      name: "web",
-    });
-    assert.deepStrictEqual(
-      select({ remotes: fork, resolved: "remote.origin.gh-resolved acme/other" }),
-      { owner: "acme", name: "other" },
+    assert.include(
+      resolve(upstream, ["mirror", "git@github.com:me/web.git"]) ?? "",
+      "git remote rename",
     );
-    const partialClone = fork.replaceAll("(fetch)", "(fetch) [blob:none]");
-    assert.deepStrictEqual(
-      select({ remotes: partialClone, resolved: "remote.origin.gh-resolved base" }),
-      { owner: "me", name: "web" },
-    );
-    assert.deepStrictEqual(
-      select({
-        remotes: remotes(
-          ["origin", "git@github.com:me/web.git"],
-          ["Upstream", "git@github.com:acme/web.git"],
-        ),
-      }),
-      { owner: "acme", name: "web" },
-    );
+    for (const origin of ["/srv/git/web.git", "https://github.example.com/me/web.git"]) {
+      assert.include(resolve(upstream, ["origin", origin]) ?? "", "git remote set-url origin");
+    }
   });
 });
 
@@ -105,7 +88,7 @@ describe("github.com-<name> SSH aliases", () => {
     };
     for (const hostHint of ["github.com-scale", undefined]) {
       assert.deepStrictEqual(
-        resolveGitHubRepository({ remotes, resolved: "", hostHint, defaultHost: "github.com" }),
+        resolveGitHubRepository({ remotes, hostHint, defaultHost: "github.com" }),
         expected,
       );
     }

@@ -504,9 +504,10 @@ const make = Effect.gen(function* () {
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
       | typeof PullRequestForgeError,
+    options?: { readonly refresh?: boolean },
   ) =>
     pullRequests
-      .addressedProject(thread.projectId)
+      .addressedProject(thread.projectId, options)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
@@ -810,6 +811,34 @@ const make = Effect.gen(function* () {
         : matchedLinks.length === 1
           ? matchedLinks[0]
           : undefined;
+    if (
+      input.number === undefined &&
+      branchPullRequest !== null &&
+      project.repositoryIdentity?.provider === "github" &&
+      (branchPullRequest.repository.toLowerCase() !== targetRepository?.toLowerCase() ||
+        URL.parse(branchPullRequest.url)?.host !== projectHost)
+    ) {
+      // A renamed repository answers to its old name with the PR's current address.
+      const renamed =
+        projectHost != null && targetRepository !== undefined
+          ? yield* pullRequests
+              .summary({
+                projectId: project.id,
+                host: projectHost,
+                repository: targetRepository,
+                number: branchPullRequest.number,
+              })
+              .pipe(
+                Effect.map(({ url }) => url.toLowerCase() === branchPullRequest.url.toLowerCase()),
+                Effect.orElseSucceed(() => false),
+              )
+          : false;
+      if (!renamed) {
+        return yield* new PullRequestForgeError({
+          detail: `This branch's PR is in ${branchPullRequest.repository}, but the project is ${targetRepository ?? "on no known repository"}. To act on that PR, pass repository and number.`,
+        });
+      }
+    }
     const named =
       known != null
         ? { url: known.url, repository: known.repository, number: known.number }
@@ -1402,7 +1431,7 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined, false).pipe(
           Effect.mapError(projectUnreadable),
         );
-        const project = yield* projectOf(thread, PullRequestForgeError).pipe(
+        const project = yield* projectOf(thread, PullRequestForgeError, { refresh: true }).pipe(
           Effect.mapError(projectUnreadable),
         );
         if (project === undefined) {
@@ -1418,6 +1447,7 @@ const make = Effect.gen(function* () {
             .createPullRequest({
               cwd,
               headBranch: input.head,
+              projectRemoteUrl: project.repositoryIdentity?.locator.remoteUrl,
               projectId: project.id,
               title: input.title,
               body: input.body,
