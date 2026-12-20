@@ -16,12 +16,25 @@ import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   planAttachmentClaim,
   resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
 export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimError>()(
   "AttachmentClaimError",
+  {
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+/**
+ * A copy of another thread's file could not be made, as when its source is gone. Kept apart from a
+ * claim failure so a caller can answer it as the refusal it gives for a file it cannot read.
+ */
+export class AttachmentStageError extends Schema.TaggedError<AttachmentStageError>()(
+  "AttachmentStageError",
   {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -60,6 +73,50 @@ export const releaseClaimedAttachments = Effect.fn("AttachmentClaims.releaseClai
   },
 );
 
+/** Where a pending upload would land in `threadId`, once its stored file is known to match. */
+const planPendingClaim = Effect.fn("AttachmentClaims.planPendingClaim")(function* (
+  threadId: string,
+  attachment: ChatAttachment,
+) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const claim = planAttachmentClaim({ attachmentsDir, threadId, attachmentId: attachment.id });
+  if (!claim.ok) {
+    return yield* new AttachmentClaimError({
+      message: `Attachment '${attachment.name}' cannot be sent: ${claim.reason}.`,
+    });
+  }
+  const info = yield* fileSystem.stat(claim.currentPath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new AttachmentClaimError({
+          message: `Attachment '${attachment.name}' cannot be sent: attachment not found.`,
+          cause,
+        }),
+    ),
+  );
+  if (Number(info.size) !== attachment.sizeBytes) {
+    return yield* new AttachmentClaimError({
+      message: `Attachment '${attachment.name}' cannot be sent: stored size does not match.`,
+    });
+  }
+  const normalized: ChatAttachment = {
+    ...attachment,
+    id: ChatAttachmentId.make(claim.finalId),
+    name:
+      attachment.type === "file" && isSvgAttachment(attachment) && !/\.svg$/i.test(attachment.name)
+        ? `${attachment.name}.svg`
+        : attachment.name,
+    mimeType: attachment.mimeType.toLowerCase(),
+  };
+  if (resolveAttachmentPath({ attachmentsDir, attachment: normalized }) !== claim.finalPath) {
+    return yield* new AttachmentClaimError({
+      message: `Attachment '${attachment.name}' cannot be sent: attachment type does not match the upload.`,
+    });
+  }
+  return { currentPath: claim.currentPath, finalPath: claim.finalPath, normalized };
+});
+
 /** Copies preserve the pending retry source after failed bootstrap; the pending sweep reclaims it. */
 export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingAttachments")(
   function* (input: {
@@ -78,7 +135,6 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
     if (!input.attachments.some(attachmentIsPendingUpload)) {
       return { attachments: input.attachments, claimedPaths: [] } satisfies ClaimedAttachments;
     }
-    const serverConfig = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const claimedPaths: string[] = [];
     const documents = yield* DocumentText.DocumentText;
@@ -89,50 +145,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
           if (!attachmentIsPendingUpload(attachment)) {
             return attachment;
           }
-          const claim = planAttachmentClaim({
-            attachmentsDir: serverConfig.attachmentsDir,
-            threadId: input.threadId,
-            attachmentId: attachment.id,
-          });
-          if (!claim.ok) {
-            return yield* new AttachmentClaimError({
-              message: `Attachment '${attachment.name}' cannot be sent: ${claim.reason}.`,
-            });
-          }
-          const info = yield* fileSystem.stat(claim.currentPath).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AttachmentClaimError({
-                  message: `Attachment '${attachment.name}' cannot be sent: attachment not found.`,
-                  cause,
-                }),
-            ),
-          );
-          if (Number(info.size) !== attachment.sizeBytes) {
-            return yield* new AttachmentClaimError({
-              message: `Attachment '${attachment.name}' cannot be sent: stored size does not match.`,
-            });
-          }
-          const normalized: ChatAttachment = {
-            ...attachment,
-            id: ChatAttachmentId.make(claim.finalId),
-            name:
-              attachment.type === "file" &&
-              isSvgAttachment(attachment) &&
-              !/\.svg$/i.test(attachment.name)
-                ? `${attachment.name}.svg`
-                : attachment.name,
-            mimeType: attachment.mimeType.toLowerCase(),
-          };
-          const expectedPath = resolveAttachmentPath({
-            attachmentsDir: serverConfig.attachmentsDir,
-            attachment: normalized,
-          });
-          if (expectedPath !== claim.finalPath) {
-            return yield* new AttachmentClaimError({
-              message: `Attachment '${attachment.name}' cannot be sent: attachment type does not match the upload.`,
-            });
-          }
+          const claim = yield* planPendingClaim(input.threadId, attachment);
           // Copies isolate edits from the retry source. Keep the uncancellable copy and rollback registration
           // uninterruptible so cleanup always sees completed writes.
           yield* fileSystem.copyFile(claim.currentPath, claim.finalPath).pipe(
@@ -161,13 +174,36 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
             const extracted = yield* documents.ensure(claim.finalPath);
             if (extracted) claimedPaths.push(extracted);
           }
-          return normalized;
+          return claim.normalized;
         }),
       { concurrency: 1 },
     ).pipe(Effect.onError(() => releaseClaimedAttachments(claimedPaths)));
     return { attachments, claimedPaths } satisfies ClaimedAttachments;
   },
 );
+
+/** The stored file a copy would read, once it is known to match its record. */
+const copySource = Effect.fn("AttachmentClaims.copySource")(function* (attachment: ChatAttachment) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const sourcePath = resolveAttachmentPath({ attachmentsDir, attachment });
+  if (sourcePath === null) return yield* sourceUnavailable(attachment);
+  const info = yield* fileSystem
+    .stat(sourcePath)
+    .pipe(Effect.mapError((cause) => sourceUnavailable(attachment, cause)));
+  if (Number(info.size) !== attachment.sizeBytes) {
+    return yield* new AttachmentStageError({
+      message: `Attachment '${attachment.name}' cannot be sent: stored size does not match.`,
+    });
+  }
+  return sourcePath;
+});
+
+const sourceUnavailable = (attachment: ChatAttachment, cause?: unknown) =>
+  new AttachmentStageError({
+    message: `Attachment '${attachment.name}' is no longer available in its thread.`,
+    cause,
+  });
 
 /**
  * Stages another thread's file as a pending upload, so a send claims a copy of its own. Thread
@@ -187,19 +223,15 @@ export const stageAttachmentCopy = Effect.fn("AttachmentClaims.stageAttachmentCo
       ),
     ),
   };
-  const sourcePath = resolveAttachmentPath({ attachmentsDir, attachment });
   const stagedPath = resolveAttachmentPath({ attachmentsDir, attachment: staged });
-  const unavailable = (cause?: unknown) =>
-    new AttachmentClaimError({
-      message: `Attachment '${attachment.name}' is no longer available in its thread.`,
-      cause,
-    });
-  if (sourcePath === null || stagedPath === null) return yield* unavailable();
+  if (stagedPath === null) return yield* sourceUnavailable(attachment);
+  const sourcePath = yield* copySource(attachment);
   yield* Effect.addFinalizer(() => releaseClaimedAttachments([stagedPath]));
   // Use a fresh mtime so a sweep cannot mistake an older source for an expired pending upload.
-  yield* fileSystem
-    .copyFile(sourcePath, stagedPath)
-    .pipe(Effect.mapError(unavailable), Effect.uninterruptible);
+  yield* fileSystem.copyFile(sourcePath, stagedPath).pipe(
+    Effect.mapError((cause) => sourceUnavailable(attachment, cause)),
+    Effect.uninterruptible,
+  );
   if (yield* fileSystem.exists(`${sourcePath}.txt`).pipe(Effect.orElseSucceed(() => false))) {
     yield* fileSystem
       .copyFile(`${sourcePath}.txt`, `${stagedPath}.txt`)
@@ -207,3 +239,54 @@ export const stageAttachmentCopy = Effect.fn("AttachmentClaims.stageAttachmentCo
   }
   return staged;
 });
+
+/**
+ * Stages the files other threads store, so a message can name its sources and still own a copy of
+ * each. The thread's own files and real pending uploads pass through. The scope owns the copies.
+ */
+export const stageAttachmentCopies = Effect.fn("AttachmentClaims.stageAttachmentCopies")(function* (
+  threadId: string,
+  attachments: ReadonlyArray<ChatAttachment>,
+) {
+  const ownSegment = toSafeThreadAttachmentSegment(threadId);
+  return yield* Effect.forEach(
+    attachments,
+    (attachment) =>
+      attachmentIsPendingUpload(attachment) ||
+      parseThreadSegmentFromAttachmentId(attachment.id) === ownSegment
+        ? Effect.succeed(attachment)
+        : stageAttachmentCopy(attachment),
+    { concurrency: 1 },
+  );
+});
+
+/**
+ * Refuses now what a launch's copies and claims would refuse when it starts, without copying. Two
+ * references to one stored file are fine, since each gets its own copy; a pending upload keeps its
+ * id, so it can be named once.
+ */
+export const checkLaunchAttachments = Effect.fn("AttachmentClaims.checkLaunchAttachments")(
+  function* (threadId: string, attachments: ReadonlyArray<ChatAttachment>) {
+    yield* validateAttachmentLimits(attachments);
+    const uploads = attachments.filter(attachmentIsPendingUpload);
+    if (new Set(uploads.map((upload) => upload.id)).size !== uploads.length) {
+      return yield* new AttachmentClaimError({
+        message: "Duplicate attachment ids are not allowed.",
+      });
+    }
+    yield* Effect.forEach(
+      attachments,
+      (
+        attachment,
+      ): Effect.Effect<
+        unknown,
+        AttachmentClaimError | AttachmentStageError,
+        ServerConfig.ServerConfig | FileSystem.FileSystem
+      > =>
+        attachmentIsPendingUpload(attachment)
+          ? planPendingClaim(threadId, attachment)
+          : copySource(attachment),
+      { concurrency: 1, discard: true },
+    );
+  },
+);

@@ -725,9 +725,9 @@ const launchesThread = McpToolAccess.startsThreads(
           : undefined;
       const resolvedAttachments =
         acceptedMessages?.get(messageId)?.attachments ??
-        (yield* AttachmentHandlers.resolveRequestedAttachments({
+        (yield* AttachmentHandlers.resolveLaunchAttachments({
           requested: attachments,
-          targetThreadId: undefined,
+          threadId,
           callerThreadId: caller?.id,
           threads: context.threads,
         }));
@@ -773,11 +773,8 @@ const launchesThread = McpToolAccess.startsThreads(
       };
       const launch = ThreadMessageIntake.launchThread(launchInput).pipe(
         Effect.mapError((error) => {
-          if (error._tag === "AttachmentClaimError") {
-            return new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: error.message,
-            });
+          if (error._tag === "AttachmentClaimError" || error._tag === "AttachmentStageError") {
+            return AttachmentHandlers.launchAttachmentFailure(error);
           }
           if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
             return new OrchestratorMcpFailure({

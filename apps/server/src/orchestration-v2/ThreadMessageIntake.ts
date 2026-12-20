@@ -344,30 +344,38 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   input: ThreadLaunch.ThreadLaunchInput,
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
-  yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
-  if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
+  const { threadId, initialMessage } = input;
+  yield* AttachmentClaims.validateAttachmentLimits(initialMessage?.attachments ?? []);
+  if (initialMessage === undefined || initialMessage.attachments.length === 0) {
     return yield* launches.launch(input);
   }
-  if (input.threadId === undefined) {
+  if (threadId === undefined) {
     return yield* new AttachmentClaims.AttachmentClaimError({
-      message: "Uploaded attachments need a thread id at launch.",
+      message: "Attachments need a thread id at launch.",
     });
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: input.threadId,
-    attachments: input.initialMessage.attachments,
-  });
+  // Another thread's files are copied here, as the launch starts: one that waited in a queue still
+  // names its sources. The staged copies go once the claim has made the thread's own.
+  const claimed = yield* AttachmentClaims.stageAttachmentCopies(
+    threadId,
+    initialMessage.attachments,
+  ).pipe(
+    Effect.flatMap((attachments) =>
+      AttachmentClaims.claimPendingAttachments({ threadId, attachments }),
+    ),
+    Effect.scoped,
+  );
   return yield* launches
     .launch({
       ...input,
       initialMessage: {
-        ...input.initialMessage,
+        ...initialMessage,
         attachments: claimed.attachments,
-        ...(input.initialMessage.context
+        ...(initialMessage.context
           ? {
               context: remapComposerContextAttachments(
-                input.initialMessage.context,
-                input.initialMessage.attachments,
+                initialMessage.context,
+                initialMessage.attachments,
                 claimed.attachments,
               ),
             }

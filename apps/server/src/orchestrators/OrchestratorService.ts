@@ -62,6 +62,7 @@ import { WORKSPACE_PREPARATION_INPUT } from "../orchestration-v2/Orchestrator.ts
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { questionHandoffInstructions } from "../orchestration-v2/questionHandoff.ts";
 import { workerToolTypes } from "../orchestration-v2/workerHealth.ts";
@@ -295,6 +296,7 @@ export interface OrchestratorDependencies {
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
     | "dispatch"
+    | "getMessagesById"
     | "getShellSnapshot"
     | "getThreadEventSequence"
     | "getThreadRecords"
@@ -302,6 +304,13 @@ export interface OrchestratorDependencies {
     | "streamDomainEvents"
   >;
   readonly launches: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
+  /** Starts a queued launch, making the copies its attachments need. */
+  readonly launchThread: (
+    input: ThreadLaunch.ThreadLaunchInput,
+  ) => Effect.Effect<
+    ThreadLaunch.ThreadLaunchResult,
+    Effect.Error<ReturnType<typeof ThreadMessageIntake.launchThread>>
+  >;
   readonly projects: Pick<
     ProjectService.ProjectService["Service"],
     "getById" | "listShells" | "withProjectLock"
@@ -316,6 +325,7 @@ export interface OrchestratorDependencies {
 export const make = Effect.fnUntraced(function* ({
   threads,
   launches,
+  launchThread,
   projects,
   providers,
   scheduledTasks,
@@ -1280,7 +1290,7 @@ export const make = Effect.fnUntraced(function* ({
         if ((held || snoozed) && !queued)
           return yield* new OrchestratorError({
             message:
-              "A waiting launch needs a message and cannot hold attachments. Send the files after it starts.",
+              "This launch has to wait, and only a launch with a message can wait in the queue.",
           });
         if (queued === undefined) return "direct" as const;
         // Behind what already waits, so the queue keeps its order.
@@ -1334,7 +1344,7 @@ export const make = Effect.fnUntraced(function* ({
     row: QueueRow,
     reason: string,
   ) {
-    const id = `orchestrator-unstarted:${row.threadId}`;
+    const id = `orchestrator-unstarted:${row.threadId}:${row.id}`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(id),
@@ -1382,10 +1392,27 @@ export const make = Effect.fnUntraced(function* ({
       assignment = resolved;
       if (assignment.dependsOn?.length) return true;
     }
-    // The launch replays its command id, so one repeated after a crash starts nothing twice.
+    // The launch replays its command id, so one repeated after a crash starts nothing twice. If its
+    // message was accepted before the crash, keep the files that claimed: the sources may be gone.
+    const { initialMessage } = row.launch;
+    const { messageId } = initialMessage;
+    const accepted =
+      messageId === undefined || initialMessage.attachments.length === 0
+        ? undefined
+        : yield* threads.getMessagesById(row.threadId, [messageId]).pipe(
+            Effect.map((messages) => messages.get(messageId)),
+            Effect.orElseSucceed(() => undefined),
+          );
     yield* startAgent(
       { threadId: row.threadId, orchestratorThreadId: id },
-      launches.launch(row.launch),
+      launchThread(
+        accepted === undefined
+          ? row.launch
+          : {
+              ...row.launch,
+              initialMessage: { ...initialMessage, attachments: accepted.attachments },
+            },
+      ),
       true,
       assignment,
     ).pipe(
@@ -1704,9 +1731,13 @@ export const make = Effect.fnUntraced(function* ({
 export const layer = Layer.effect(
   OrchestratorService,
   Effect.gen(function* () {
+    const intake =
+      yield* Effect.context<Effect.Services<ReturnType<typeof ThreadMessageIntake.launchThread>>>();
     return yield* make({
       threads: yield* ThreadManagement.ThreadManagementService,
       launches: yield* ThreadLaunch.ThreadLaunchService,
+      launchThread: (input) =>
+        ThreadMessageIntake.launchThread(input).pipe(Effect.provideContext(intake)),
       projects: yield* ProjectService.ProjectService,
       providers: yield* ProviderRegistry.ProviderRegistry,
       scheduledTasks: yield* ScheduledTaskService.ScheduledTaskService,

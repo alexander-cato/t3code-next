@@ -5,7 +5,9 @@ import {
   CommandId,
   isOrchestratorThreadId,
   isGlobalOrchestratorThreadId,
+  type ChatAttachment,
   MessageId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
@@ -30,8 +32,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -53,9 +57,11 @@ import {
   WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import type * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import OrchestratorAgentsMigration from "../persistence/ForkMigrations/127_OrchestratorAgents.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrators from "./OrchestratorService.ts";
 import * as OrchestratorStore from "./OrchestratorStore.ts";
@@ -117,6 +123,7 @@ const setup = Effect.gen(function* () {
     afterRead: (_: ThreadId): Effect.Effect<void> => Effect.void,
   };
   const replies = new Map<string, string>();
+  const messages = new Map<MessageId, OrchestrationV2ConversationMessage>();
   const activatedAt = new Map<string, DateTime.Utc>();
   const preparedAt = new Map<string, DateTime.Utc>();
   const runs = new Map<string, Pick<OrchestrationV2Run, "requestedAt" | "startedAt">>();
@@ -168,11 +175,33 @@ const setup = Effect.gen(function* () {
     OrchestratorStore.OrchestratorStore,
     OrchestratorStore.make(threads),
   ).pipe(Layer.provideMerge(layerConfig));
-  const layer = Layer.effect(
-    Orchestrators.OrchestratorService,
-    Orchestrators.make({
+  const launch = (input: ThreadLaunch.ThreadLaunchInput) =>
+    queuedLaunch.before(input).pipe(
+      Effect.andThen(
+        insertThread(input.threadId!, {
+          projectId: input.projectId,
+          title: input.title,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
+      ),
+      Effect.andThen(Queue.offer(started, input)),
+      Effect.as({
+        projection: { messages: [{ attachments: input.initialMessage?.attachments ?? [] }] },
+      } as unknown as ThreadLaunch.ThreadLaunchResult),
+    );
+  const layerIntake = Layer.mergeAll(
+    Layer.succeed(ThreadLaunch.ThreadLaunchService, {
+      launch,
+    } as unknown as ThreadLaunch.ThreadLaunchService["Service"]),
+    DocumentText.layer,
+  );
+  const makeService = Effect.gen(function* () {
+    const intake =
+      yield* Effect.context<Effect.Services<ReturnType<typeof ThreadMessageIntake.launchThread>>>();
+    return yield* Orchestrators.make({
       threads: {
         ...threads,
+        getMessagesById: (_threadId, ids) =>
+          Effect.sync(() => new Map([...messages].filter(([id]) => ids.includes(id)))),
         streamDomainEvents: Stream.fromQueue(events),
         getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
         getThreadRecords: (id, _records, options) =>
@@ -313,19 +342,9 @@ const setup = Effect.gen(function* () {
           ).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
         },
       },
-      launches: {
-        launch: (input) =>
-          queuedLaunch.before(input).pipe(
-            Effect.andThen(
-              insertThread(input.threadId!, {
-                projectId: input.projectId,
-                title: input.title,
-              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie),
-            ),
-            Effect.andThen(Queue.offer(started, input)),
-            Effect.as({} as ThreadLaunch.ThreadLaunchResult),
-          ),
-      },
+      launches: { launch },
+      launchThread: (input) =>
+        ThreadMessageIntake.launchThread(input).pipe(Effect.provideContext(intake)),
       providers: {
         getProviders: Effect.succeed([
           {
@@ -364,13 +383,19 @@ const setup = Effect.gen(function* () {
             deletedAt: null,
           }),
       },
-    }),
-  ).pipe(Layer.provideMerge(layerStore), Layer.provide(ServerSettings.layerTest()));
+    });
+  });
+  const layer = Layer.effect(Orchestrators.OrchestratorService, makeService).pipe(
+    Layer.provide(layerIntake),
+    Layer.provideMerge(layerStore),
+    Layer.provide(ServerSettings.layerTest()),
+  );
   return {
     layer,
     put,
     change,
     replies,
+    messages,
     activatedAt,
     preparedAt,
     runs,
@@ -1624,7 +1649,7 @@ it.effect("workers from the old task queue stay with their orchestrator, without
   }).pipe(Effect.provide(layerPlatform)),
 );
 
-const launchOf = (threadId: ThreadId) =>
+const launchOf = (threadId: ThreadId, attachments: ReadonlyArray<ChatAttachment> = []) =>
   OrchestratorStore.queueableLaunch({
     commandId: CommandId.make(`launch:${threadId}`),
     threadId,
@@ -1634,7 +1659,11 @@ const launchOf = (threadId: ThreadId) =>
     runtimeMode: "full-access",
     interactionMode: "default",
     workspaceStrategy: { type: "root" },
-    initialMessage: { text: "Fix it.", attachments: [] },
+    initialMessage: {
+      messageId: MessageId.make(`message:${threadId}`),
+      text: "Fix it.",
+      attachments,
+    },
     createdBy: "agent",
     creationSource: "mcp",
   });
@@ -1879,6 +1908,110 @@ it.effect.each(["lower the limit", "archive the orchestrator"] as const)(
         expect(yield* store.ownerOf(bob)).toBeNull();
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(layerPlatform)),
+);
+
+const forwardedNotes = {
+  type: "file",
+  id: "thread-source-7c9e6679-7425-40de-944b-e07fc1f90ae7-txt",
+  name: "notes.txt",
+  mimeType: "text/plain",
+  sizeBytes: 5,
+} as const satisfies ChatAttachment;
+
+/** Queues `thread:bob` behind a full limit with these files, then frees the place. */
+const queueWithFiles = Effect.fnUntraced(function* (
+  { put, change }: Effect.Success<typeof setup>,
+  attachments: ReadonlyArray<ChatAttachment>,
+  whileQueued: Effect.Effect<void, PlatformError.PlatformError> = Effect.void,
+) {
+  const orchestrators = yield* Orchestrators.OrchestratorService;
+  const store = yield* OrchestratorStore.OrchestratorStore;
+  const { projectId } = liveThreadShell(lead);
+  yield* insertThread(lead, { projectId });
+  yield* insertThread(ann, { projectId });
+  yield* orchestrators.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 1 });
+  put(ann, working("run:1"));
+  yield* launched(ann);
+  expect(
+    yield* orchestrators.launchAgent(
+      { threadId: bob, orchestratorThreadId: lead },
+      Effect.die("Started past the limit"),
+      launchOf(bob, attachments),
+    ),
+  ).toBeNull();
+  expect((yield* store.queue)[0]?.launch.initialMessage.attachments).toEqual(attachments);
+  yield* whileQueued;
+  yield* change(ann, finished("run:1"));
+});
+
+it.effect("a launch with a forwarded file waits its turn and copies the file when it starts", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    yield* Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig;
+      const at = (id: string) => `${attachmentsDir}/${id}.txt`;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(at(forwardedNotes.id), "notes");
+      yield* queueWithFiles(
+        harness,
+        [forwardedNotes],
+        Effect.gen(function* () {
+          expect(yield* fs.readDirectory(attachmentsDir)).toEqual([`${forwardedNotes.id}.txt`]);
+        }),
+      );
+
+      const start = yield* Queue.take(harness.started);
+      const [copy] = start.initialMessage!.attachments;
+      expect(copy).toMatchObject({ ...forwardedNotes, id: expect.stringMatching(/^thread-bob-/) });
+      expect(yield* fs.readFileString(at(copy!.id))).toBe("notes");
+      // The report on ann follows the drain, so the launch has finished cleaning up by then.
+      expect((yield* Queue.take(harness.reports)).text).toContain("thread:ann");
+      expect((yield* fs.readDirectory(attachmentsDir)).toSorted()).toEqual(
+        [`${copy!.id}.txt`, `${forwardedNotes.id}.txt`].toSorted(),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect.each([
+  ["a forwarded file", forwardedNotes, "is no longer available in its thread"],
+  [
+    "an upload",
+    { ...forwardedNotes, id: "pending-7c9e6679-7425-40de-944b-e07fc1f90ae7-txt" },
+    "cannot be sent: attachment not found",
+  ],
+] as const)("reports a queued launch that lost %s while it waited", ([, attachment, reason]) =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    yield* Effect.gen(function* () {
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      yield* queueWithFiles(harness, [attachment]);
+      const reports = yield* Effect.all([Queue.take(harness.reports), Queue.take(harness.reports)]);
+      const report = reports.find(({ text }) => text.includes("could not start"));
+      expect(report?.threadId).toBe(lead);
+      expect(report?.text).toContain(`Attachment 'notes.txt' ${reason}`);
+      expect(yield* Queue.size(harness.started)).toBe(0);
+      expect(yield* store.queue).toEqual([]);
+      expect(yield* store.ownerOf(bob)).toBeNull();
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a launch repeated after a crash keeps the files its accepted message claimed", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    yield* Effect.gen(function* () {
+      const claimed = { ...forwardedNotes, id: "thread-bob-7c9e6679-7425-40de-944b-e07fc1f90ae7" };
+      harness.messages.set(MessageId.make(`message:${bob}`), {
+        attachments: [claimed],
+      } as unknown as OrchestrationV2ConversationMessage);
+      // The source is gone, so staging it again would fail the launch.
+      yield* queueWithFiles(harness, [forwardedNotes]);
+      const start = yield* Queue.take(harness.started);
+      expect(start.initialMessage?.attachments).toEqual([claimed]);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
 );
 
 it.effect("canceling and requeuing a launch invalidates its old place in line", () =>
