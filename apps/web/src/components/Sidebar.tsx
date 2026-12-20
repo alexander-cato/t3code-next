@@ -1100,6 +1100,7 @@ export default function Sidebar({
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
+    requestThreadsUnpinConfirmation,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -2657,6 +2658,7 @@ export default function Sidebar({
       !Object.entries(store.draftThreadsByThreadKey).some(
         ([draftKey, session]) =>
           session.promotedTo == null &&
+          !excludedEnvironmentIds.has(session.environmentId) &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
           (draftTerminalLabel(session, draftTerminalLabels) !== null ||
@@ -3405,8 +3407,12 @@ export default function Sidebar({
         return;
       }
       if (clicked.value === "unpin") {
+        const confirmation =
+          pinnedSelectedThreads.length > 1
+            ? requestThreadsUnpinConfirmation(pinnedSelectedThreads.length)
+            : undefined;
         for (const thread of pinnedSelectedThreads) {
-          attemptUnpin(scopeThreadRef(thread.environmentId, thread.id));
+          attemptUnpin(scopeThreadRef(thread.environmentId, thread.id), confirmation);
         }
         clearSelection();
         return;
@@ -4296,6 +4302,19 @@ export default function Sidebar({
                         className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <T>Show all projects</T>
+                      </button>
+                    </>
+                  ) : hasEnvironmentFilter ? (
+                    <>
+                      <span>
+                        <T>No threads in the selected environments</T>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => changeEnvironmentFilter(new Set())}
+                        className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-3 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <T>Show all environments</T>
                       </button>
                     </>
                   ) : (
