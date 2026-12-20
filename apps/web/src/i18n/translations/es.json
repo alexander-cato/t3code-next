@@ -23363,7 +23363,6 @@
   "37655a7d6c3db84c": "Las versiones no coinciden. Prueba a sincronizar el cliente y el servidor a la misma versión de CCode.",
   "c78f680d9465bbd2": "No hay nada que abrir junto a este hilo",
   "87d7acf2eb20999a": "Abre otro hilo primero o arrastra uno desde la barra lateral hasta el borde del chat.",
-  "1ff1dbbca28b1ac7": "Ahora mismo no hay nada más que te necesite",
   "bee872de5b16ed9e": [
     "CCode no puede instalar automáticamente el cliente del relay en ",
     ["platform"],
@@ -23376,7 +23375,6 @@
   "e82b612db91c1066": "No se pudo cambiar la cuenta del proveedor.",
   "c1a6af5f7c59912c": "Un agente investiga un problema de CCode y te ayuda a abrir una issue",
   "c9e4b26ba09f7b68": "Abrir otro hilo junto a este",
-  "66b4a06b5d7d319d": "Ir al siguiente hilo que te necesita",
   "b7caf326e72be1c6": "Abrir notas del hilo",
   "0693d8d83d5e54c2": "Exportar hilo como ZIP",
   "bb7c93b7fcc76e3e": "Abrir bandeja de entrada",
@@ -24059,7 +24057,6 @@
   "ad5625251cf56473": "Hilo: marcar como no leído",
   "87a42c16685874f5": "Hilo: abrir al lado en vista dividida",
   "3a05d0a1dec18187": "Hilo: mostrar u ocultar chat lateral",
-  "52db12de7bf2f4e0": "Hilo: ir al siguiente que te necesita",
   "a5f92717eb78d3cb": "Pestañas: siguiente pestaña",
   "4cbc68822cd4c780": "Pestañas: pestaña anterior",
   "83827b19c8919bef": "CCode aún no reconoce esta condición. Se puede guardar, pero puede que no coincida a menos que el runtime la proporcione.",
@@ -24436,7 +24433,6 @@
     ["free"],
     " donde CCode guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites."
   ],
-  "bda8b13c39d90c0c": "Ir al siguiente",
   "08c76d4c09eae370": "Te necesitan",
   "992964b05d7e0781": "actualiza CCode en ese equipo",
   "bbfdd26ab5bc84dd": [
@@ -24948,7 +24944,6 @@
   "ed035760c4a60455": "File changes",
   "7338830d80bba336": "Send a prompt to two or more models to compare their results.",
   "bae4585c88318eea": "Cierra un panel dividido para hacer espacio.",
-  "9822c19cd1db35e1": "Todo lo demás está en Decisiones",
   "7d3c7ef962168c9b": "Volver al panel derecho",
   "d51abfdfc9026b8f": "Dividir a la derecha",
   "327103db9e1d1116": "Dividir hacia abajo",
@@ -25588,7 +25583,5 @@
     "Incluye todos los servidores ",
     ["server"],
     " que carguen estos agentes, en cualquier proyecto."
-  ],
-  "da0e7cbfee22caf0": "No hay preguntas pendientes.",
-  "76761b7ac7ebd970": "Decisiones"
+  ]
 }
