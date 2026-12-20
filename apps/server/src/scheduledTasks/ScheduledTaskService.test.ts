@@ -1642,10 +1642,14 @@ it.effect("turns a task off at its run limit or after failures in a row, and kee
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("the agent of a scheduled turn reads its memory and reports the run's result", () =>
+it.effect.each([
+  { chat: "thread:bound", settles: true },
+  { chat: "orchestrator:lead", settles: false },
+  { chat: "orchestrator:global:lead", settles: false },
+])("a silent scheduled turn in $chat records its result (settles: $settles)", ({ chat, settles }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
-    const threadId = ThreadId.make("thread:bound");
+    const threadId = ThreadId.make(chat);
     const sent = yield* Ref.make<string | null>(null);
     const settled = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
     const layer = ScheduledTaskTurnNote.layer.pipe(
@@ -1721,7 +1725,7 @@ it.effect("the agent of a scheduled turn reads its memory and reports the run's 
         summary: "Build 42 is live.",
         stop: true,
       });
-      assert.deepEqual(yield* Ref.get(settled), [threadId]);
+      assert.deepEqual(yield* Ref.get(settled), settles ? [threadId] : []);
       const task = (yield* service.list()).tasks.find((candidate) => candidate.id === id);
       assert.isFalse(task?.enabled);
       assert.equal(task?.stoppedReason, "Stopped by its agent: Deploy finished");
