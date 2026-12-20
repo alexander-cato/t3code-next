@@ -80,6 +80,7 @@ import {
   useRemoteSubagentTitles,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
+  useThreadHasSubagents,
 } from "../../state/entities";
 import { useEnvironment, useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { useOrchestrator, useOrchestratorShells } from "../../state/orchestrators";
@@ -419,6 +420,7 @@ export function ThreadRelationshipsPanel(props: {
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
+  const threadHasSubagents = useThreadHasSubagents(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -1077,8 +1079,9 @@ export function ThreadRelationshipsPanel(props: {
   const panelLabel = subagentsOpen
     ? gt`Close right panel`
     : gt({ context: "current orchestrator tasks" })`Work`;
+  // Previous rows include archived children, which the panel leaves out.
   const panelAction =
-    hasProjectionSubagents || hasAgentThreads ? (
+    subagentsOpen || active.length > 0 || remoteActive.length > 0 || threadHasSubagents ? (
       <SharedTooltipTrigger
         render={
           <ThreadDetailsControl

@@ -22,7 +22,7 @@ Mobile crash reporting requires `T3CODE_MOBILE_OBSERVE_URL` at build time. Confi
 
 ## Agent feedback
 
-Optional tool for agents to report CCode bugs or missing capabilities. Configure in **Settings → Labs → Agent feedback**:
+Optional tool for agents to report CCode bugs or missing capabilities. Configure in **Settings → Maintenance → Agent feedback**:
 
 - **Off** (default): Feedback tools and `t3 feedback` are disabled.
 - **When I ask**: Agents submit a report only when you ask, shown as an interactive approval card before anything leaves your machine.

@@ -6,6 +6,7 @@ import {
   markdownLinksJson,
   markdownParts,
   markdownWebLinkUrls,
+  markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
@@ -19,6 +20,12 @@ it("collects full PR destinations for autolinks and reference definitions", () =
   const destinations = markdownWebLinkUrls(`<${files}> and [checks][ci]\n\n[ci]: ${checks}`);
   expect(destinations).toContain(files);
   expect(destinations).toContain(checks);
+});
+
+it("locates the selected copy of repeated text across an image", () => {
+  const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
+  const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
+  expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
 });
 
 it("keeps artifact tasks read-only without changing links or code examples", () => {
