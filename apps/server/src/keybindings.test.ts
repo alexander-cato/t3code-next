@@ -289,6 +289,34 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("drops the saved Cmd+Alt+Y default once and keeps a shortcut the user chose", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const retired = {
+        key: "mod+alt+y",
+        command: "thread.nextNeedsYou",
+        when: "!terminalFocus",
+      } as const;
+      const custom = { key: "ctrl+j", command: "thread.nextNeedsYou" } as const;
+      const inbox = { key: "mod+u", command: "workspace.decisions" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [retired, custom, inbox]);
+      const keybindings = yield* Keybindings.Keybindings;
+      const saved = readKeybindingsConfig(keybindingsConfigPath).pipe(
+        Effect.map((rules) =>
+          rules.filter(
+            ({ command }) => command === retired.command || command === "workspace.decisions",
+          ),
+        ),
+      );
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(yield* saved, [custom, inbox]);
+
+      yield* keybindings.upsertKeybindingRule(retired);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual(yield* saved, [custom, inbox, retired]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;

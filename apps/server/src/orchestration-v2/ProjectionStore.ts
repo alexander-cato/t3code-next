@@ -1,4 +1,7 @@
-import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
+import {
+  linkCardStillAsks,
+  type ProjectThreadAwarenessV2Input,
+} from "@t3tools/shared/agentAwareness";
 import {
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
@@ -2340,9 +2343,6 @@ const waitsOnUser = (
     linkCardStillAsks(item, latestUserAuthoredMessageAt) &&
     linkCardStillAsks(item, latestCompletedRunRequestedAt)) ||
   (item.type === "secret_request" && item.runId !== null && liveRunIds.has(item.runId));
-
-const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
-  movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
 /**
  * A provider-native subagent thread never gets runs; its work is a runless root turn whose status

@@ -23417,7 +23417,6 @@
   "37655a7d6c3db84c": "Versionskonflikt. Bringe Client und Server auf dieselbe CCode-Version.",
   "c78f680d9465bbd2": "Nichts, was neben diesem Thread geöffnet werden kann",
   "87d7acf2eb20999a": "Öffne zuerst einen anderen Thread oder zieh einen aus der Seitenleiste an den Rand des Chats.",
-  "1ff1dbbca28b1ac7": "Gerade braucht dich nichts anderes",
   "bee872de5b16ed9e": [
     "CCode kann den Relay-Client unter ",
     ["platform"],
@@ -23430,7 +23429,6 @@
   "e82b612db91c1066": "Das Anbieterkonto konnte nicht gewechselt werden.",
   "c1a6af5f7c59912c": "Ein Agent untersucht ein Problem mit CCode und hilft beim Erstellen eines Issues",
   "c9e4b26ba09f7b68": "Einen anderen Thread daneben öffnen",
-  "66b4a06b5d7d319d": "Zum nächsten Thread springen, der dich braucht",
   "b7caf326e72be1c6": "Thread-Notizen öffnen",
   "0693d8d83d5e54c2": "Thread als ZIP exportieren",
   "bb7c93b7fcc76e3e": "Posteingang öffnen",
@@ -24114,7 +24112,6 @@
   "ad5625251cf56473": "Thread: Als ungelesen markieren",
   "87a42c16685874f5": "Thread: Daneben in geteilter Ansicht öffnen",
   "3a05d0a1dec18187": "Thread: Nebenchat ein-/ausblenden",
-  "52db12de7bf2f4e0": "Thread: Zum nächsten springen, der dich braucht",
   "a5f92717eb78d3cb": "Tabs: Nächster Tab",
   "4cbc68822cd4c780": "Tabs: Vorheriger Tab",
   "83827b19c8919bef": "CCode erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
@@ -24493,7 +24490,6 @@
     ["free"],
     " frei, wo CCode seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
   ],
-  "bda8b13c39d90c0c": "Zum nächsten springen",
   "08c76d4c09eae370": "Braucht dich",
   "992964b05d7e0781": "CCode auf diesem Rechner aktualisieren",
   "bbfdd26ab5bc84dd": [
@@ -25648,7 +25644,5 @@
     "Gilt für jeden Server ",
     ["server"],
     ", den diese Agenten laden, in jedem Projekt."
-  ],
-  "da0e7cbfee22caf0": "Keine offenen Fragen.",
-  "76761b7ac7ebd970": "Entscheidungen"
+  ]
 }

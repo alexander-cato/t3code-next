@@ -23049,7 +23049,6 @@
   "37655a7d6c3db84c": "Version mismatch. Try syncing the client and server to the same CCode version.",
   "c78f680d9465bbd2": "Nothing to open beside this thread",
   "87d7acf2eb20999a": "Open another thread first, or drag one from the sidebar to the edge of the chat.",
-  "1ff1dbbca28b1ac7": "Nothing else needs you right now",
   "bee872de5b16ed9e": [
     "CCode cannot install the relay client automatically on ",
     ["platform"],
@@ -23062,7 +23061,6 @@
   "e82b612db91c1066": "Could not switch provider account.",
   "c1a6af5f7c59912c": "An agent investigates a CCode problem and helps file an issue",
   "c9e4b26ba09f7b68": "Open another thread beside this one",
-  "66b4a06b5d7d319d": "Jump to the next thread that needs you",
   "b7caf326e72be1c6": "Open thread notes",
   "0693d8d83d5e54c2": "Export thread as ZIP",
   "bb7c93b7fcc76e3e": "Open inbox",
@@ -23731,7 +23729,6 @@
   "ad5625251cf56473": "Thread: Mark Unread",
   "87a42c16685874f5": "Thread: Open Beside in Split View",
   "3a05d0a1dec18187": "Thread: Toggle Side Chat",
-  "52db12de7bf2f4e0": "Thread: Jump to Next That Needs You",
   "a5f92717eb78d3cb": "Tabs: Next Tab",
   "4cbc68822cd4c780": "Tabs: Previous Tab",
   "83827b19c8919bef": "CCode does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
@@ -24097,7 +24094,6 @@
     ["free"],
     " left where CCode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
-  "bda8b13c39d90c0c": "Jump to the next one",
   "08c76d4c09eae370": "Needs you",
   "992964b05d7e0781": "update CCode on that machine",
   "bbfdd26ab5bc84dd": [
@@ -25242,7 +25238,5 @@
   "653d37f12f74b1d1": "One sign-in covers every project",
   "241f1d4988498f9c": "Different headers",
   "fa90ef8b42535af9": "Different environment values",
-  "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."],
-  "da0e7cbfee22caf0": "No pending questions.",
-  "76761b7ac7ebd970": "Decisions"
+  "36192eff8ea35484": ["Covers every ", ["server"], " these agents load, in any project."]
 }
