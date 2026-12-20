@@ -9923,7 +9923,6 @@
   "7833bb766b06f6d4": "Nicht mehr fragen",
   "34866ffe6c166212": "Deaktivieren",
   "f43fa890850a3e27": "Deaktiviert",
-  "6e033e6754f40bdd": "Aktivieren",
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
   "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
@@ -13311,7 +13310,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -14889,7 +14898,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -14918,10 +14934,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "15a560968264b0ed": "Öffnen",
   "a4e0e1e0bad3dcd8": "Keine verknüpften Pull Requests",
@@ -15617,7 +15647,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -20116,7 +20155,6 @@
   "7f29049c25857579": ["Abgemeldet von ", ["server"]],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
   "e63d54d19bfab6c5": [["server"], " entfernt"],
-  "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
   "ca1bdac0c5379462": [["server"], " erneut prüfen"],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
   "88159ef0732ea254": [
@@ -20129,18 +20167,11 @@
       }
     ]
   ],
-  "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
-  "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
-  "ac0e43322ffe0fa7": "Server anzeigen von",
-  "62f675cebd956a18": "Deaktiviert",
-  "0462bb0803bc46c8": "Lokal",
   "4fb23f60717d69d3": "Nur HTTP",
   "eb18941d08cbd941": "Nicht erreichbar",
   "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
-  "6e26e63dc5feafca": "Nutzt Header",
   "f32721eb9465ffc3": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
   "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
-  "599789f783e8fee1": "Keine Anmeldung",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
   "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
@@ -20148,22 +20179,11 @@
   "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
   "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
   "91024f68f8908901": "Keine MCP-Server",
-  "cdbde8a55afbeccc": "Füge hier einen hinzu oder übernimm unten einen Server, den deine Agenten nutzen.",
   "dd2e77252c30ab9d": "In dieser Umgebung sind keine MCP-Server konfiguriert.",
-  "d2186474e9a34805": "Server",
-  "e0f1789c4964d62c": "Adresse oder Befehl",
   "27e7ad8e58037a82": "Das MCP-Gateway ist aus, daher kannst du dich hier nicht anmelden.",
   "19eb5d33bba23381": "Das MCP-Gateway ist aus, daher nutzen Agenten diese Anmeldungen nicht.",
   "96a93da2b0cbb58c": "Labs öffnen",
-  "1513719fec2eab1c": "Angemeldet",
-  "09699211838572a5": "Anmeldung erforderlich",
-  "4cfc9c05b5b568d7": "Weitere Server",
-  "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
   "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
-  "3a47c1420ef44a91": "Alle Agenten",
-  "e9f4c03a60bb16e0": "Von",
-  "1c5d25b5c3efcf91": "SSE-Transport",
   "885c3f0f158e54e3": "System-Monospace",
   "fcb3d30a4941a9ff": "Schrift der Oberfläche auf Standard zurücksetzen",
   "cd06083d34011f56": "Alles außerhalb von Codeblöcken und dem Terminal.",
@@ -22913,8 +22933,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -22938,11 +22971,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",
@@ -23092,7 +23135,6 @@
   "59efd9730a65cf2e": "Diesen Bericht senden?",
   "905d0b87b33cb4ab": "Erst wenn du auf Senden klickst, wird etwas gesendet. Dann geht dieser Bericht mit Anbieter, Modell und App-Version nur an den auf dem Server eingerichteten Empfänger für Nutzungsdaten, und nur solange „Nutzung und Diagnosen teilen“ aktiv ist. Sonst bleibt er auf dem Server.",
   "64e1fb8de385eb8e": [["server"], " für Agenten in CCode deaktivieren"],
-  "6fc51012e533a4d2": [["server"], " für Agenten in CCode wieder aktivieren"],
   "d6feffa877c23fb9": [["server"], " braucht eine Anmeldung in CCode"],
   "706218a4d024a78b": "CCode auf dem Smartphone nutzen",
   "5f8369c25ac32aaf": [
@@ -24763,33 +24805,9 @@
   "ed655e7e3f8f0083": "Agenten in diesem Projekt erhalten den Server.",
   "cd36986187b6a1b2": "CCode-MCP-Gateway voraussetzen",
   "9b8052ff672a7d94": "MCP-Server suchen",
-  "705cf0f7f42019a1": "MCP-Server der Umgebung",
   "241a4b8c9006d3d2": "MCP-Server des Projekts",
-  "2412de21801dfda2": "Native Konfigurationen",
-  "5b00cfea3c451d44": ["Gateway-Migration für ", ["server"], " prüfen"],
-  "9c2394433a7a6922": [["server"], " direkt zu CCode hinzufügen"],
   "ec74b73b4c1ec2ac": "Wähle einen Checkout aus, um die MCP-Server des Projekts zu verwalten.",
-  "18b93c60e6798d96": "Verwalte die Server, die CCode den Agenten in dieser Umgebung bereitstellt.",
-  "b21ae89b8db62d94": "Verwalte die Server dieses Projekts. Server der Umgebung findest du unter „Alle Projekte“.",
-  "c96676b91a44a629": "Keine passenden konfigurierten Server",
   "d05c60d781e0eded": "Das MCP-Gateway ist deaktiviert. Aktiviere es in Labs, um geeignete HTTP-Server über CCode zu leiten.",
-  "d8d9ae318845db7b": "Server deaktivieren",
-  "ba844f3eedca1759": "Server aktivieren",
-  "28ae21fe9fc01849": "Gateway pausiert",
-  "5a8ada6479d414aa": "Gateway-verwaltet",
-  "ededcc423316526c": "Einträge aus Anbieterkonfigurationen dieser Umgebung. Die Anbieter verwalten diese Einträge und ihre Anmeldungen.",
-  "1e80b298125ab11f": "Keine passenden nativen Server",
-  "669e7d52a22f149d": "Keine nativen MCP-Server in diesem Geltungsbereich gefunden",
-  "8976b3bfc4f08d8a": "In nativer Konfiguration deaktiviert",
-  "e6a747ba374c2920": "In nativer Konfiguration aktiviert",
-  "e17bdaf4fc813d2c": "Migration prüfen",
-  "74678d9e22434298": "SSE wird nicht unterstützt",
-  "d6acc02834c4f70d": "Adresse enthält Anmeldedaten oder Parameter",
-  "42027e72b1198c0b": "Nicht unterstützter Transport",
-  "7ab5c5387feaa5bb": "Wird direkt ausgeführt",
-  "cf3192fd04c44713": "Adresse vom Gateway nicht unterstützt",
-  "74218ed3c1d879ce": "In CCode",
-  "003daae439262cf3": "Direkt hinzufügen",
   "c0bfe9fb5b1a6799": "Mit der Tabulatortaste wechselst du das Ziel des Zitats. F6 öffnet weitere Aktionen. Mit Enter fügst du das Zitat einem Entwurf hinzu. Umschalt+Enter fügt eine neue Zeile ein. Esc bricht ab.",
   "2c9688a7e941d0c6": "Zitat kopieren",
   "232dc0f8100109e8": "Zum Entwurf hinzufügen",
@@ -25290,8 +25308,6 @@
     ]
   ],
   "17ed9d142df29794": "Willkommen bei CCode",
-  "f3c30857ddf9d183": [["server"], " aus CCode entfernen"],
-  "ffdd779b5432e891": "Agenten in CCode laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „Native Konfigurationen“ kannst du ihn wieder aktivieren.",
   "410150413d3c03e1": "CCode meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "b0cb18ad0e7e938f": "Diese Einstellung gibt es in der CCode-Version dieser Umgebung nicht mehr.",
   "a6f89b9a2e07e122": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von CCode zählen.",
@@ -25580,5 +25596,51 @@
   "2f1e8bcecafd5a7c": "Mit Agent teilen",
   "8aae058add15fcc4": "Threads auf diesem Mac",
   "e2e0975e22365f21": "Freigabe für diesen Thread beenden",
-  "435f8795c6699230": "Anweisungen für einen anderen Agenten kopieren"
+  "435f8795c6699230": "Anweisungen für einen anderen Agenten kopieren",
+  "ce2526e165a59db7": "Anmeldung wählen",
+  "cdc3400dfbfd084f": ["Für ", ["agent"], " anmelden"],
+  "94505e50a7582da6": "Aus",
+  "225f7bba651e411f": "Angemeldet",
+  "1d2aaf195f423d8c": "Verwendet das Gateway",
+  "16e0ca444faebc4c": [["server"], " in CCode deaktivieren"],
+  "22d0a91e03c1812a": "In der eigenen Konfiguration des Agenten deaktiviert",
+  "7136aab19e1c5baa": "CCode kann ihn nicht kopieren: SSE wird nicht unterstützt",
+  "de5a906891e9540d": "CCode kann ihn nicht kopieren: Die Adresse enthält Anmeldedaten oder Parameter",
+  "2c9cb93181cf7b90": "CCode kann ihn nicht kopieren: nicht unterstützter Transport",
+  "4d3f87f4821729c8": ["Für ", ["agents"], " aktivieren"],
+  "c3d63c274e5aed6d": [["server"], " in CCode aktivieren"],
+  "d5d522283c12e779": ["Für ", ["agents"], " deaktivieren"],
+  "ab17c60531f24cd4": "Anmeldung erforderlich",
+  "8df14d9785680d5d": "Start fehlgeschlagen",
+  "5d2886519b6fb500": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Anmeldung in ", ["count"], " Projekt erforderlich"],
+        "other": ["Anmeldung in ", ["count"], " Projekten erforderlich"]
+      }
+    ]
+  ],
+  "af48f0c9e44240fd": "Wird geprüft…",
+  "9ce8f6b79dbe1968": "An",
+  "70d47a6f6978aa4b": ["An für ", ["agents"]],
+  "0cb80860d4a3e488": "Anmeldung wählen",
+  "d0285ea03536d248": "In CCode aktivieren",
+  "a780192787ba0339": "Deaktivieren",
+  "2e3ad45c54748ed0": "Gateway verwenden…",
+  "a2d9a69091b8c10c": "Zu CCode hinzufügen",
+  "27e7fa6e9a7c6bdd": "Keine passenden MCP-Server",
+  "d1bc36311a182179": "Füge hier einen hinzu oder richte ihn in der Konfiguration eines Agenten ein.",
+  "90397520a59414e3": "Die Server von CCode für alle Projekte findest du unter „Alle Projekte“.",
+  "0fc75cac935ba3c6": "In CCode deaktiviert",
+  "688280f8a1e75025": "Deaktivieren",
+  "653d37f12f74b1d1": "Eine Anmeldung gilt für alle Projekte",
+  "241f1d4988498f9c": "Unterschiedliche Header",
+  "fa90ef8b42535af9": "Unterschiedliche Umgebungswerte",
+  "36192eff8ea35484": [
+    "Gilt für jeden Server ",
+    ["server"],
+    ", den diese Agenten laden, in jedem Projekt."
+  ]
 }

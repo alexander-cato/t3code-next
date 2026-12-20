@@ -8217,7 +8217,11 @@
           [
             "term",
             "select",
-            { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8226,7 +8230,11 @@
           [
             "term",
             "select",
-            { "cr": "demandes de modification", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9900,7 +9908,6 @@
   "7833bb766b06f6d4": "Ne plus demander",
   "34866ffe6c166212": "Désactiver",
   "f43fa890850a3e27": "Désactivé",
-  "6e033e6754f40bdd": "Activer",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
   "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
@@ -13245,7 +13252,17 @@
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
   "2fa87a620c5db1e0": "Associer une pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " veut fusionner dans ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "0132728080519974": [
     "Impossible de copier le lien de la ",
@@ -14903,7 +14920,14 @@
   "90084d8fffa782d8": "Associée par vous",
   "d7ed527e069220cf": "Créée depuis ce fil",
   "8f6d43742110dd63": "Associée par l’agent",
-  "a3d03da7c8b9912e": ["associée", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Trouvée dans la pile",
   "edd5611a96a67013": "Écartée",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -14936,10 +14960,24 @@
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " associée"], "other": [["count"], " associées"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " ouverte"], "other": [["count"], " ouvertes"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
   ],
   "15a560968264b0ed": "Ouvrir",
   "a4e0e1e0bad3dcd8": "Aucune pull request associée",
@@ -15631,7 +15669,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -20159,7 +20206,6 @@
   "7f29049c25857579": ["Déconnecté de ", ["server"]],
   "50c4ca8304c74866": ["Impossible de retirer ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " retiré"],
-  "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
   "ca1bdac0c5379462": ["Revérifier ", ["server"]],
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
   "88159ef0732ea254": [
@@ -20172,18 +20218,11 @@
       }
     ]
   ],
-  "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
-  "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
-  "ac0e43322ffe0fa7": "Afficher les serveurs de",
-  "62f675cebd956a18": "Désactivé",
-  "0462bb0803bc46c8": "Local",
   "4fb23f60717d69d3": "HTTP simple",
   "eb18941d08cbd941": "Injoignable",
   "56f2dbd498ad43c7": "Impossible de le joindre pour vérifier s’il demande une connexion.",
-  "6e26e63dc5feafca": "Utilise des en-têtes",
   "f32721eb9465ffc3": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
   "2c61b7165fa9c4bb": "Utilise les en-têtes définis ici. Chaque agent de ce projet le reçoit.",
-  "599789f783e8fee1": "Sans connexion",
   "9eac33b5dfe37339": "Aucune connexion requise. Chaque agent le reçoit.",
   "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "df44fd2648fe2216": "S'exécute sur cette machine ; les agents le lancent eux-mêmes.",
@@ -20191,22 +20230,11 @@
   "d7bf7c4fdd617190": "Vérification de vos serveurs MCP…",
   "0b5843cf39b250c2": "Impossible de vérifier vos serveurs MCP",
   "91024f68f8908901": "Aucun serveur MCP",
-  "cdbde8a55afbeccc": "Ajoutez-en un ici, ou depuis les serveurs de vos agents ci-dessous.",
   "dd2e77252c30ab9d": "Aucun serveur MCP configuré sur cet environnement.",
-  "d2186474e9a34805": "Serveur",
-  "e0f1789c4964d62c": "Adresse ou commande",
   "27e7ad8e58037a82": "La passerelle MCP est désactivée, vous ne pouvez donc pas vous connecter ici.",
   "19eb5d33bba23381": "La passerelle MCP est désactivée, les agents n'utilisent donc pas ces connexions.",
   "96a93da2b0cbb58c": "Ouvrir Labs",
-  "1513719fec2eab1c": "Connecté",
-  "09699211838572a5": "Connexion requise",
-  "4cfc9c05b5b568d7": "Autres serveurs",
-  "ce3e67b64d87bb9c": "Déconnexion…",
-  "7d15dc75ec276b91": "Lecture des configurations de vos agents…",
   "14f96c8b70800339": "Impossible de lire les configurations de vos agents",
-  "3a47c1420ef44a91": "Tous les agents",
-  "e9f4c03a60bb16e0": "Source",
-  "1c5d25b5c3efcf91": "Transport SSE",
   "885c3f0f158e54e3": "Monospace du système",
   "fcb3d30a4941a9ff": "Réinitialiser la police de l’interface à la valeur par défaut",
   "cd06083d34011f56": "Tout ce qui est hors des blocs de code et du terminal.",
@@ -22953,8 +22981,21 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
@@ -22978,11 +23019,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",
@@ -23132,7 +23183,6 @@
   "59efd9730a65cf2e": "Envoyer ce rapport ?",
   "905d0b87b33cb4ab": "Rien n'est envoyé tant que vous ne cliquez pas sur Envoyer. Ce rapport, avec le fournisseur, le modèle et la version de l'app, va alors uniquement au récepteur de données d'utilisation configuré sur le serveur, et seulement tant que « Partager l’utilisation et les diagnostics » est activé. Sinon, il reste sur le serveur.",
   "64e1fb8de385eb8e": ["Désactiver ", ["server"], " pour les agents dans CCode"],
-  "6fc51012e533a4d2": ["Réactiver ", ["server"], " pour les agents dans CCode"],
   "d6feffa877c23fb9": [["server"], " nécessite une connexion dans CCode"],
   "706218a4d024a78b": "Utilisez CCode sur votre téléphone",
   "5f8369c25ac32aaf": [
@@ -24807,33 +24857,9 @@
   "ed655e7e3f8f0083": "Les agents de ce projet reçoivent le serveur.",
   "cd36986187b6a1b2": "Exiger la passerelle MCP de CCode",
   "9b8052ff672a7d94": "Rechercher des serveurs MCP",
-  "705cf0f7f42019a1": "Serveurs MCP de l’environnement",
   "241a4b8c9006d3d2": "Serveurs MCP du projet",
-  "2412de21801dfda2": "Configurations natives",
-  "5b00cfea3c451d44": ["Aperçu de la migration de ", ["server"], " vers la passerelle"],
-  "9c2394433a7a6922": ["Ajouter ", ["server"], " directement à CCode"],
   "ec74b73b4c1ec2ac": "Sélectionnez une copie de travail pour gérer les serveurs MCP du projet.",
-  "18b93c60e6798d96": "Gérez les serveurs que CCode fournit aux agents de cet environnement.",
-  "b21ae89b8db62d94": "Gérez les serveurs de ce projet. Les serveurs de l’environnement se gèrent dans Tous les projets.",
-  "c96676b91a44a629": "Aucun serveur configuré correspondant",
   "d05c60d781e0eded": "La passerelle MCP est désactivée. Activez-la dans Labs pour faire passer les serveurs HTTP compatibles par CCode.",
-  "d8d9ae318845db7b": "Désactiver le serveur",
-  "ba844f3eedca1759": "Activer le serveur",
-  "28ae21fe9fc01849": "Passerelle en pause",
-  "5a8ada6479d414aa": "Géré par la passerelle",
-  "ededcc423316526c": "Entrées issues des configurations des fournisseurs de cet environnement. Chaque fournisseur contrôle ses entrées et ses connexions.",
-  "1e80b298125ab11f": "Aucun serveur natif correspondant",
-  "669e7d52a22f149d": "Aucun serveur MCP natif dans cette portée",
-  "8976b3bfc4f08d8a": "Désactivé dans la configuration native",
-  "e6a747ba374c2920": "Activé dans la configuration native",
-  "e17bdaf4fc813d2c": "Aperçu de la migration",
-  "74678d9e22434298": "SSE non pris en charge",
-  "d6acc02834c4f70d": "L’adresse contient des identifiants ou des paramètres",
-  "42027e72b1198c0b": "Transport non pris en charge",
-  "7ab5c5387feaa5bb": "Exécution directe",
-  "cf3192fd04c44713": "Adresse incompatible avec la passerelle",
-  "74218ed3c1d879ce": "Dans CCode",
-  "003daae439262cf3": "Ajouter directement",
   "c0bfe9fb5b1a6799": "Appuyez sur Tab pour changer la destination de la citation. Appuyez sur F6 pour accéder à d’autres actions. Appuyez sur Entrée pour l’ajouter à un brouillon. Utilisez Maj+Entrée pour insérer un saut de ligne et Échap pour annuler.",
   "2c9688a7e941d0c6": "Copier la citation",
   "232dc0f8100109e8": "Ajouter au brouillon",
@@ -25336,8 +25362,6 @@
     ]
   ],
   "17ed9d142df29794": "Bienvenue dans CCode",
-  "f3c30857ddf9d183": ["Retirer ", ["server"], " de CCode"],
-  "ffdd779b5432e891": "Les agents de CCode ne chargeront plus ce serveur. La configuration d’origine est conservée. Vous pouvez le réactiver dans « Configurations natives ».",
   "410150413d3c03e1": "CCode vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "b0cb18ad0e7e938f": "Ce paramètre n'existe plus dans la version de CCode de cet environnement.",
   "a6f89b9a2e07e122": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de CCode.",
@@ -25630,5 +25654,51 @@
   "2f1e8bcecafd5a7c": "Partager avec un agent",
   "8aae058add15fcc4": "Fils sur ce Mac",
   "e2e0975e22365f21": "Arrêter le partage avec ce fil",
-  "435f8795c6699230": "Copier les instructions pour un autre agent"
+  "435f8795c6699230": "Copier les instructions pour un autre agent",
+  "ce2526e165a59db7": "Choisir la connexion",
+  "cdc3400dfbfd084f": ["Se connecter pour ", ["agent"]],
+  "94505e50a7582da6": "Désactivé",
+  "225f7bba651e411f": "Connecté",
+  "1d2aaf195f423d8c": "Utilise la passerelle",
+  "16e0ca444faebc4c": ["Désactiver ", ["server"], " dans CCode"],
+  "22d0a91e03c1812a": "Désactivé dans la configuration de l’agent",
+  "7136aab19e1c5baa": "CCode ne peut pas le copier : SSE non pris en charge",
+  "de5a906891e9540d": "CCode ne peut pas le copier : son adresse contient des identifiants ou des paramètres",
+  "2c9cb93181cf7b90": "CCode ne peut pas le copier : transport non pris en charge",
+  "4d3f87f4821729c8": ["Activer pour ", ["agents"]],
+  "c3d63c274e5aed6d": ["Activer ", ["server"], " dans CCode"],
+  "d5d522283c12e779": ["Désactiver pour ", ["agents"]],
+  "ab17c60531f24cd4": "Connexion requise",
+  "8df14d9785680d5d": "Échec du démarrage",
+  "5d2886519b6fb500": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connexion requise dans ", ["count"], " projet"],
+        "other": ["Connexion requise dans ", ["count"], " projets"]
+      }
+    ]
+  ],
+  "af48f0c9e44240fd": "Vérification…",
+  "9ce8f6b79dbe1968": "Activé",
+  "70d47a6f6978aa4b": ["Activé pour ", ["agents"]],
+  "0cb80860d4a3e488": "Choisir la connexion",
+  "d0285ea03536d248": "Activer dans CCode",
+  "a780192787ba0339": "Désactiver",
+  "2e3ad45c54748ed0": "Utiliser la passerelle…",
+  "a2d9a69091b8c10c": "Ajouter à CCode",
+  "27e7fa6e9a7c6bdd": "Aucun serveur MCP correspondant",
+  "d1bc36311a182179": "Ajoutez-en un ici ou configurez-le dans la configuration d’un agent.",
+  "90397520a59414e3": "Les serveurs de CCode pour tous les projets se trouvent sous Tous les projets.",
+  "0fc75cac935ba3c6": "Désactivé dans CCode",
+  "688280f8a1e75025": "Désactiver",
+  "653d37f12f74b1d1": "Une seule connexion suffit pour tous les projets",
+  "241f1d4988498f9c": "En-têtes différents",
+  "fa90ef8b42535af9": "Valeurs d’environnement différentes",
+  "36192eff8ea35484": [
+    "S’applique à chaque serveur ",
+    ["server"],
+    " que ces agents chargent, dans tous les projets."
+  ]
 }

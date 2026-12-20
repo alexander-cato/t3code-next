@@ -317,6 +317,8 @@ export const McpStartupFailure = Schema.Struct({
   canDisable: Schema.Boolean,
   definedBy: Schema.Literals(["agent", "settings", "project"]),
   projectId: Schema.NullOr(ProjectId),
+  // The agent's config for this one project defines it; absent when the agent doesn't say.
+  projectDefined: Schema.optionalKey(Schema.Boolean),
   // An agent's OAuth flow needs the session that reported the failure.
   signIn: Schema.optionalKey(
     Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
