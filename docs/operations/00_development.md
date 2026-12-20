@@ -193,6 +193,10 @@ run `vp i`.
 The fork drops upstream's request for model and harness attribution. When a nightly conflicts in
 the Pull requests section of `AGENTS.md`, `.github/pull_request_template.md`, or step 8 of
 `.github/triage/PLAYBOOK.md`, keep the fork's version of that line.
+The playbook names its target repository only as `<repo>`, which comes from the build. Do not take
+upstream's hardcoded repository back into it. Fork desktop builds and workflows in a public
+github.com repository record it themselves. Any other build records none, and triage then files
+nothing, unless you name a public repository: `T3CODE_SOURCE_REPOSITORY=<owner/name>`.
 
 The fork is called CCode and its hosted service CCloud (upstream's T3 Connect, T3 account, and T3
 relay). New upstream copy that says "T3" fails the lint rule `t3code/no-t3-product-name` or
