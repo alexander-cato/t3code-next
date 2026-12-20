@@ -94,6 +94,8 @@ const QueuedLaunch = Schema.Struct({
   }),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  /** The chats its attachments are copied from, checked again when it starts. */
+  sourceThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
 });
 export type QueuedLaunch = typeof QueuedLaunch.Type;
 const QueuedLaunchJson = Schema.fromJsonString(QueuedLaunch);
@@ -109,7 +111,10 @@ const writeQueuedLaunch = Schema.encodeEffect(QueuedLaunchJson);
 const definedOnly = (value: object) =>
   Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined));
 
-export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefined => {
+export const queueableLaunch = (
+  input: ThreadLaunchInput,
+  sourceThreadIds: ReadonlyArray<ThreadId> = [],
+): QueuedLaunch | undefined => {
   const {
     commandId,
     threadId,
@@ -160,6 +165,7 @@ export const queueableLaunch = (input: ThreadLaunchInput): QueuedLaunch | undefi
       }),
       createdBy,
       creationSource,
+      sourceThreadIds: sourceThreadIds.length === 0 ? undefined : sourceThreadIds,
     }),
   );
   return decoded._tag === "Some" ? decoded.value : undefined;

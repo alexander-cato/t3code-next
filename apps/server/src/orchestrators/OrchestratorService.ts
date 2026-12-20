@@ -45,6 +45,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -60,6 +61,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import { WORKSPACE_PREPARATION_INPUT } from "../orchestration-v2/Orchestrator.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
@@ -121,6 +123,9 @@ const WATCHED_EVENTS: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set(
   "runtime-request.updated",
 ]);
 
+const isAttachmentClaimError = Schema.is(AttachmentClaims.AttachmentClaimError);
+const isDiskFull = (error: unknown): error is AttachmentClaims.AttachmentClaimError =>
+  isAttachmentClaimError(error) && error.reason === "disk";
 const isOrchestratorError = Schema.is(OrchestratorError);
 
 const isUsableProvider = (provider: ServerProvider, settings: Settings, projectId: ProjectId) =>
@@ -261,6 +266,10 @@ export class OrchestratorService extends Context.Service<
       addedBy?: AgentRow["addedBy"],
       caller?: ThreadId,
     ) => Effect.Effect<void, OrchestratorError>;
+    readonly isQueued: (
+      orchestratorThreadId: ThreadId,
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean>;
     /**
      * Runs a launch whose thread joins `orchestratorThreadId` before its first turn. With `queued`,
      * a launch past the orchestrator's agent limit waits in its queue instead, and gives null.
@@ -304,13 +313,24 @@ export interface OrchestratorDependencies {
     | "streamDomainEvents"
   >;
   readonly launches: Pick<ThreadLaunch.ThreadLaunchService["Service"], "launch">;
-  /** Starts a queued launch, making the copies its attachments need. */
-  readonly launchThread: (
-    input: ThreadLaunch.ThreadLaunchInput,
-  ) => Effect.Effect<
-    ThreadLaunch.ThreadLaunchResult,
-    Effect.Error<ReturnType<typeof ThreadMessageIntake.launchThread>>
-  >;
+  /** Copies a queued launch's files, starts it, and removes copies that went unused. */
+  readonly intake: {
+    readonly claim: (
+      ...args: Parameters<typeof ThreadMessageIntake.claimLaunch>
+    ) => Effect.Effect<
+      Effect.Success<ReturnType<typeof ThreadMessageIntake.claimLaunch>>,
+      AttachmentClaims.AttachmentClaimError
+    >;
+    readonly launch: (
+      ...args: Parameters<typeof ThreadMessageIntake.launchClaimed>
+    ) => Effect.Effect<
+      ThreadLaunch.ThreadLaunchResult,
+      Effect.Error<ReturnType<typeof ThreadMessageIntake.launchClaimed>>
+    >;
+    readonly release: (
+      ...args: Parameters<typeof AttachmentClaims.releaseLaunchCopies>
+    ) => Effect.Effect<void>;
+  };
   readonly projects: Pick<
     ProjectService.ProjectService["Service"],
     "getById" | "listShells" | "withProjectLock"
@@ -325,7 +345,7 @@ export interface OrchestratorDependencies {
 export const make = Effect.fnUntraced(function* ({
   threads,
   launches,
-  launchThread,
+  intake,
   projects,
   providers,
   scheduledTasks,
@@ -334,6 +354,7 @@ export const make = Effect.fnUntraced(function* ({
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wake = yield* Queue.dropping<void>(1);
+  const serviceScope = yield* Effect.scope;
   /** By chat: the soonest run of an enabled scheduled task bound to it. */
   const nextWakeAt = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
   const lock = yield* Semaphore.make(1);
@@ -1099,7 +1120,7 @@ export const make = Effect.fnUntraced(function* ({
             message: "Only the orchestrator that queued a launch can drop it.",
           });
         }
-        yield* store.dequeue(threadId);
+        yield* dropQueued(queued);
         yield* notice(threadId);
         yield* publish;
         return;
@@ -1184,11 +1205,20 @@ export const make = Effect.fnUntraced(function* ({
   /** Accepted launches, keyed by their thread so retries share the reservation. */
   const starting = new Map<
     ThreadId,
-    { readonly owner: ThreadId; readonly newMembership: boolean; attempts: number }
+    {
+      readonly owner: ThreadId;
+      readonly newMembership: boolean;
+      /** Still in the queue, while its files are copied. */
+      readonly queued?: true;
+      attempts: number;
+    }
   >();
 
   /** The agents it launched that are working now. Chats the user added don't count. */
-  const workingAgents = Effect.fnUntraced(function* (orchestratorThreadId: ThreadId) {
+  const workingAgents = Effect.fnUntraced(function* (
+    orchestratorThreadId: ThreadId,
+    besides?: ThreadId,
+  ) {
     const active = new Set<ThreadId>();
     for (const [threadId, reservation] of starting) {
       if (reservation.owner === orchestratorThreadId) active.add(threadId);
@@ -1204,6 +1234,7 @@ export const make = Effect.fnUntraced(function* ({
       const shell = yield* liveShell(agent.threadId);
       if (shell !== null && isAgentBusy(shell)) active.add(agent.threadId);
     }
+    if (besides !== undefined) active.delete(besides);
     return active.size;
   });
 
@@ -1261,7 +1292,7 @@ export const make = Effect.fnUntraced(function* ({
             message: "This project orchestrator cannot start an agent here now.",
           });
         const reservation = starting.get(agent.threadId);
-        if (reservation !== undefined) {
+        if (reservation !== undefined && !reservation.queued) {
           if (reservation.owner !== agent.orchestratorThreadId)
             return yield* new OrchestratorError({
               message: "Another orchestrator is launching this agent.",
@@ -1293,8 +1324,10 @@ export const make = Effect.fnUntraced(function* ({
               "This launch has to wait, and only a launch with a message can wait in the queue.",
           });
         if (queued === undefined) return "direct" as const;
-        // Behind what already waits, so the queue keeps its order.
+        // Behind what already waits, so the queue keeps its order. A reservation left here belongs
+        // to a removed launch of this thread that is still copying.
         if (
+          reservation !== undefined ||
           held ||
           snoozed ||
           (!bypassLimit &&
@@ -1340,21 +1373,25 @@ export const make = Effect.fnUntraced(function* ({
     );
   });
 
-  const reportUnstarted = Effect.fn("OrchestratorService.reportUnstarted")(function* (
+  const reportQueued = Effect.fn("OrchestratorService.reportQueued")(function* (
     row: QueueRow,
+    kind: "unstarted" | "waiting",
     reason: string,
   ) {
-    const id = `orchestrator-unstarted:${row.threadId}:${row.id}`;
+    const id = `orchestrator-${kind}:${row.threadId}:${row.id}`;
+    const failed = kind === "unstarted";
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(id),
       threadId: row.orchestratorThreadId,
       messageId: MessageId.make(`message:${id}`),
-      text: `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`,
+      text: failed
+        ? `Queued agent "${row.title}" could not start: ${reason.slice(0, 300)} Launch it again once that is fixed.`
+        : `Queued agent "${row.title}" is still waiting: ${reason.slice(0, 300)} It stays queued and tries again by itself.`,
       notification: {
         source: { kind: "subagent" },
-        outcome: "failed",
-        summary: `${row.title.trim() || "Agent"} could not start`,
+        outcome: failed ? "failed" : "updated",
+        summary: `${row.title.trim() || "Agent"} ${failed ? "could not start" : "is still waiting"}`,
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -1363,11 +1400,36 @@ export const make = Effect.fnUntraced(function* ({
     });
   });
 
-  const drainRow = Effect.fnUntraced(function* (row: QueueRow) {
+  /** Queued launches that could not start yet through no fault of their own, by row id. */
+  const retryAt = new Map<number, number>();
+  const retryLater = Effect.fnUntraced(function* (row: QueueRow) {
+    retryAt.set(row.id, (yield* Clock.currentTimeMillis) + RETRY_AFTER);
+  });
+
+  const launchKey = (row: QueueRow) => String(row.launch.commandId);
+
+  /** Takes a launch out of the queue. Without a chat, nothing else would remove what it left. */
+  const dropQueued = Effect.fnUntraced(function* (row: QueueRow) {
+    const { attachments } = row.launch.initialMessage;
+    // A copy in progress cleans up after itself when it finds the row gone.
+    if (attachments.length > 0 && !starting.has(row.threadId)) {
+      const shell = yield* threads.getThreadShell(row.threadId).pipe(Effect.option);
+      if (Option.isSome(shell) && shell.value === null) {
+        yield* store.remove(row.threadId);
+        yield* intake.release(row.threadId, attachments, launchKey(row));
+      }
+    }
+    // Last, so a crash before this leaves the row to clean up again.
+    yield* store.dequeue(row.threadId);
+    retryAt.delete(row.id);
+  });
+
+  /** Whether a queued launch may start now: its assignment if so, and whether later ones may. */
+  const admit = Effect.fnUntraced(function* (row: QueueRow) {
     const id = row.orchestratorThreadId;
     // A cancellation or a change to the assignment can race the snapshot used by the drain.
     const currentRow = yield* store.queuedAssignment(row.id);
-    if (!currentRow) return true;
+    if (!currentRow) return "next" as const;
     const orchestrator = yield* liveShell(id);
     if (
       orchestrator === null ||
@@ -1375,61 +1437,157 @@ export const make = Effect.fnUntraced(function* ({
       orchestrator.settledOverride === "settled" ||
       isFenced(orchestrator)
     ) {
-      return false;
+      return "blocked" as const;
     }
     if (orchestrator.snoozedUntil && isSnoozed(orchestrator, yield* Clock.currentTimeMillis)) {
       queueWakeAt = Math.min(queueWakeAt, DateTime.toEpochMillis(orchestrator.snoozedUntil));
-      return false;
+      return "blocked" as const;
     }
-    if ((yield* workingAgents(id)) >= (yield* store.agentLimit(orchestrator.projectId)))
-      return false;
-    if (exceededDispatchModeLimit(orchestrator, row.launch)) return false;
+    if (
+      (yield* workingAgents(id, row.threadId)) >= (yield* store.agentLimit(orchestrator.projectId))
+    )
+      return "blocked" as const;
+    if (exceededDispatchModeLimit(orchestrator, row.launch)) return "blocked" as const;
     let assignment = currentRow.task;
     if (assignment) {
-      if (assignment.waitFor === "approval" || assignment.waitFor === "external") return true;
+      if (assignment.waitFor === "approval" || assignment.waitFor === "external")
+        return "next" as const;
       const resolved = yield* resolveDependencies(assignment, yield* Clock.currentTimeMillis);
       if (resolved !== assignment) yield* store.saveQueuedTask(row.id, resolved);
       assignment = resolved;
-      if (assignment.dependsOn?.length) return true;
+      if (assignment.dependsOn?.length) return "next" as const;
     }
-    // The launch replays its command id, so one repeated after a crash starts nothing twice. If its
-    // message was accepted before the crash, keep the files that claimed: the sources may be gone.
-    const { initialMessage } = row.launch;
-    const { messageId } = initialMessage;
-    const accepted =
-      messageId === undefined || initialMessage.attachments.length === 0
-        ? undefined
-        : yield* threads.getMessagesById(row.threadId, [messageId]).pipe(
-            Effect.map((messages) => messages.get(messageId)),
-            Effect.orElseSucceed(() => undefined),
-          );
+    return { assignment };
+  });
+
+  const failQueued = Effect.fnUntraced(function* (row: QueueRow, cause: Cause.Cause<unknown>) {
+    const error = Cause.squash(cause);
+    yield* Effect.logWarning("Could not start a queued agent", { threadId: row.threadId, cause });
+    yield* reportQueued(
+      row,
+      "unstarted",
+      error instanceof Error ? error.message : "The launch failed.",
+    ).pipe(Effect.ignore);
+    starting.delete(row.threadId);
+    yield* dropQueued(row);
+  });
+
+  type ClaimedLaunch = Parameters<typeof intake.launch>[0];
+  const startQueued = Effect.fnUntraced(function* (
+    row: QueueRow,
+    claimed: ClaimedLaunch,
+    assignment: OrchestratorTask | undefined,
+  ) {
+    // A start cut short can leave a membership with no chat, which would look like a retry.
+    if ((yield* threads.getThreadShell(row.threadId)) === null) yield* store.remove(row.threadId);
     yield* startAgent(
-      { threadId: row.threadId, orchestratorThreadId: id },
-      launchThread(
-        accepted === undefined
-          ? row.launch
-          : {
-              ...row.launch,
-              initialMessage: { ...initialMessage, attachments: accepted.attachments },
-            },
-      ),
+      { threadId: row.threadId, orchestratorThreadId: row.orchestratorThreadId },
+      intake.launch(claimed),
       true,
       assignment,
     ).pipe(
-      Effect.catchCause((cause) => {
-        const error = Cause.squash(cause);
-        return Effect.logWarning("Could not start a queued agent", {
-          threadId: row.threadId,
-          cause,
-        }).pipe(
-          Effect.andThen(
-            reportUnstarted(row, error instanceof Error ? error.message : "The launch failed."),
-          ),
-          Effect.ignore,
-        );
+      Effect.matchCauseEffect({
+        onSuccess: () => store.dequeue(row.threadId),
+        onFailure: (cause) => failQueued(row, cause),
       }),
     );
-    yield* store.dequeue(row.threadId);
+  });
+
+  const queuedInput = ({ launch: { sourceThreadIds: _, ...input } }: QueueRow) => input;
+
+  /** Copies a reserved launch's files outside the lock, then starts it if it still may. */
+  const copyAndStart = Effect.fnUntraced(function* (row: QueueRow) {
+    const sources = yield* Effect.forEach(row.launch.sourceThreadIds ?? [], threads.getThreadShell);
+    const copied = yield* Effect.gen(function* () {
+      if (sources.some((source) => source === null || source.deletedAt !== null))
+        return yield* new OrchestratorError({ message: "A chat its files come from was deleted." });
+      return yield* intake.claim(queuedInput(row), launchKey(row));
+    }).pipe(Effect.exit);
+    yield* Effect.gen(function* () {
+      const release = intake.release(
+        row.threadId,
+        row.launch.initialMessage.attachments,
+        launchKey(row),
+      );
+      if (Exit.isSuccess(copied)) {
+        const admission = yield* admit(row);
+        if (typeof admission !== "string")
+          return yield* startQueued(row, copied.value, admission.assignment);
+        // Removed, or no longer allowed to start, while its files were copied.
+        return yield* release;
+      }
+      yield* release;
+      if ((yield* store.queuedAssignment(row.id)) === null) return;
+      const error = Cause.squash(copied.cause);
+      if (isDiskFull(error)) {
+        yield* retryLater(row);
+        return yield* reportQueued(row, "waiting", error.message).pipe(Effect.ignore);
+      }
+      yield* failQueued(row, copied.cause);
+    }).pipe(lock.withPermits(1));
+  });
+
+  const drainRow = Effect.fnUntraced(function* (row: QueueRow) {
+    if (starting.has(row.threadId)) return true;
+    const retry = retryAt.get(row.id);
+    if (retry !== undefined && retry > (yield* Clock.currentTimeMillis)) {
+      queueWakeAt = Math.min(queueWakeAt, retry);
+      return true;
+    }
+    const admission = yield* admit(row);
+    if (typeof admission === "string") return admission === "next";
+    let input = queuedInput(row);
+    const { initialMessage } = input;
+    const { messageId } = initialMessage;
+    if (initialMessage.attachments.length > 0) {
+      // The launch replays its command id, so one repeated after a crash starts nothing twice. If
+      // its message was accepted before the crash, keep its files: the sources may be gone.
+      const accepted =
+        messageId === undefined
+          ? Option.some(undefined)
+          : yield* threads.getMessagesById(row.threadId, [messageId]).pipe(
+              Effect.map((messages) => messages.get(messageId)),
+              Effect.option,
+            );
+      if (Option.isNone(accepted)) {
+        yield* retryLater(row);
+        queueWakeAt = Math.min(queueWakeAt, retryAt.get(row.id)!);
+        return true;
+      }
+      if (accepted.value === undefined) {
+        starting.set(row.threadId, {
+          owner: row.orchestratorThreadId,
+          newMembership: false,
+          queued: true,
+          attempts: 1,
+        });
+        // Copying can take long, and every project's orchestrator shares this lock.
+        yield* copyAndStart(row).pipe(
+          Effect.catchCause((cause) =>
+            retryLater(row).pipe(
+              Effect.andThen(
+                Effect.logWarning("Could not prepare a queued agent", {
+                  threadId: row.threadId,
+                  cause,
+                }),
+              ),
+            ),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => starting.delete(row.threadId)).pipe(
+              Effect.andThen(Queue.offer(wake, undefined)),
+            ),
+          ),
+          Effect.forkIn(serviceScope),
+        );
+        return true;
+      }
+      input = {
+        ...input,
+        initialMessage: { ...initialMessage, attachments: accepted.value.attachments },
+      };
+    }
+    yield* startQueued(row, { input, claimedPaths: [] }, admission.assignment);
     return true;
   }, lock.withPermits(1));
 
@@ -1618,8 +1776,10 @@ export const make = Effect.fnUntraced(function* ({
       change: { plan: OrchestratorTaskPlan | null } | { evidence: OrchestratorEvidence },
     ) {
       const agentOwner = yield* store.ownerOf(threadId);
+      const shell = yield* liveShell(threadId);
+      // A start cut short can leave a membership with no chat. The queued launch still stands.
       const queued =
-        agentOwner === null
+        shell === null
           ? (yield* store.queue).find((entry) => entry.threadId === threadId)
           : undefined;
       const owner = agentOwner ?? queued?.orchestratorThreadId;
@@ -1630,7 +1790,6 @@ export const make = Effect.fnUntraced(function* ({
         });
       }
       const lead = yield* requireOrchestrator(owner);
-      const shell = yield* liveShell(threadId);
       const modes = shell ?? queued?.launch;
       if (
         !modes ||
@@ -1656,7 +1815,7 @@ export const make = Effect.fnUntraced(function* ({
       if (typeof next === "string") return yield* new OrchestratorError({ message: next });
       if (next === previous) return previous ?? null;
       yield* validateDependencies(threadId, next);
-      if (queued && next === null) yield* store.dequeue(threadId);
+      if (queued && next === null) yield* dropQueued(queued);
       else if (queued) yield* store.saveQueuedTask(queued.id, next);
       else yield* store.saveTask(threadId, next);
       yield* notice(threadId);
@@ -1690,6 +1849,9 @@ export const make = Effect.fnUntraced(function* ({
     }),
     setAgent,
     launchAgent,
+    isQueued: Effect.fn("OrchestratorService.isQueued")(function* (orchestratorThreadId, threadId) {
+      return (yield* store.queuedThreadIds(orchestratorThreadId)).includes(threadId);
+    }),
     setAgentLimit: Effect.fn("OrchestratorService.setAgentLimit")(
       function* ({ orchestratorThreadId, agentLimit }) {
         if (isGlobalOrchestratorThreadId(orchestratorThreadId))
@@ -1736,8 +1898,14 @@ export const layer = Layer.effect(
     return yield* make({
       threads: yield* ThreadManagement.ThreadManagementService,
       launches: yield* ThreadLaunch.ThreadLaunchService,
-      launchThread: (input) =>
-        ThreadMessageIntake.launchThread(input).pipe(Effect.provideContext(intake)),
+      intake: {
+        claim: (...args) =>
+          ThreadMessageIntake.claimLaunch(...args).pipe(Effect.provideContext(intake)),
+        launch: (...args) =>
+          ThreadMessageIntake.launchClaimed(...args).pipe(Effect.provideContext(intake)),
+        release: (...args) =>
+          AttachmentClaims.releaseLaunchCopies(...args).pipe(Effect.provideContext(intake)),
+      },
       projects: yield* ProjectService.ProjectService,
       providers: yield* ProviderRegistry.ProviderRegistry,
       scheduledTasks: yield* ScheduledTaskService.ScheduledTaskService,

@@ -340,33 +340,32 @@ export const makeAttachmentSender = Effect.gen(function* () {
   });
 });
 
-export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
+interface ClaimedLaunch {
+  readonly input: ThreadLaunch.ThreadLaunchInput;
+  readonly claimedPaths: ReadonlyArray<string>;
+}
+
+/** Copies the files a launch names into its thread. `launchKey` lets a later try reuse the names. */
+export const claimLaunch = Effect.fn("ThreadMessageIntake.claimLaunch")(function* (
   input: ThreadLaunch.ThreadLaunchInput,
+  launchKey?: string,
 ) {
-  const launches = yield* ThreadLaunch.ThreadLaunchService;
   const { threadId, initialMessage } = input;
-  yield* AttachmentClaims.validateAttachmentLimits(initialMessage?.attachments ?? []);
   if (initialMessage === undefined || initialMessage.attachments.length === 0) {
-    return yield* launches.launch(input);
+    return { input, claimedPaths: [] } satisfies ClaimedLaunch;
   }
   if (threadId === undefined) {
     return yield* new AttachmentClaims.AttachmentClaimError({
       message: "Attachments need a thread id at launch.",
     });
   }
-  // Another thread's files are copied here, as the launch starts: one that waited in a queue still
-  // names its sources. The staged copies go once the claim has made the thread's own.
-  const claimed = yield* AttachmentClaims.stageAttachmentCopies(
+  const claimed = yield* AttachmentClaims.claimLaunchAttachments(
     threadId,
     initialMessage.attachments,
-  ).pipe(
-    Effect.flatMap((attachments) =>
-      AttachmentClaims.claimPendingAttachments({ threadId, attachments }),
-    ),
-    Effect.scoped,
+    launchKey,
   );
-  return yield* launches
-    .launch({
+  return {
+    input: {
       ...input,
       initialMessage: {
         ...initialMessage,
@@ -381,31 +380,44 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
             }
           : {}),
       },
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.projection.messages.flatMap((message) => message.attachments),
-        ),
-      ),
-      Effect.tapError((error) => {
-        if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-          return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
-        }
-        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
-        const notAccepted =
-          error.operation === "resolve-project" ||
-          error.operation === "read-receipt" ||
-          ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
-            (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
-            // Projection errors under create-thread can occur after the message commit.
-            (error.operation !== "create-thread" ||
-              error.cause._tag !== "OrchestratorProjectionError") &&
-            dispatchWasNotAccepted(error.cause));
-        return notAccepted
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void;
-      }),
-    );
+    },
+    claimedPaths: claimed.claimedPaths,
+  } satisfies ClaimedLaunch;
 });
+
+/** Launches with the files already claimed, and removes the copies the launch did not take. */
+export const launchClaimed = Effect.fn("ThreadMessageIntake.launchClaimed")(function* (
+  claimed: ClaimedLaunch,
+) {
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  if (claimed.claimedPaths.length === 0) return yield* launches.launch(claimed.input);
+  return yield* launches.launch(claimed.input).pipe(
+    Effect.tap((result) =>
+      releaseUnusedClaims(
+        claimed.claimedPaths,
+        result.projection.messages.flatMap((message) => message.attachments),
+      ),
+    ),
+    Effect.tapError((error) => {
+      if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+        return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
+      }
+      // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
+      const notAccepted =
+        error.operation === "resolve-project" ||
+        error.operation === "read-receipt" ||
+        ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
+          (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
+          // Projection errors under create-thread can occur after the message commit.
+          (error.operation !== "create-thread" ||
+            error.cause._tag !== "OrchestratorProjectionError") &&
+          dispatchWasNotAccepted(error.cause));
+      return notAccepted
+        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+        : Effect.void;
+    }),
+  );
+});
+
+export const launchThread = (input: ThreadLaunch.ThreadLaunchInput) =>
+  claimLaunch(input).pipe(Effect.flatMap(launchClaimed));

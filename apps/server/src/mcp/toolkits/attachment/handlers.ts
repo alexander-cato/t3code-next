@@ -175,7 +175,7 @@ export const resolveRequestedAttachments = Effect.fn("mcp.resolveRequestedAttach
 
 /**
  * The attachments a launch carries: the records themselves, checked but not copied. The launch can
- * wait in a queue, so `launchThread` makes the copies when it starts.
+ * wait in a queue, so it makes its copies when it starts.
  */
 export const resolveLaunchAttachments = Effect.fn("mcp.resolveLaunchAttachments")(
   function* (input: {
@@ -189,15 +189,18 @@ export const resolveLaunchAttachments = Effect.fn("mcp.resolveLaunchAttachments"
     yield* Claims.checkLaunchAttachments(input.threadId, attachments).pipe(
       Effect.mapError(launchAttachmentFailure),
     );
-    return attachments;
+    return {
+      attachments,
+      sourceThreadIds: [
+        ...new Set(resolved.flatMap(({ source }) => (source === undefined ? [] : [source]))),
+      ],
+    };
   },
 );
 
-export const launchAttachmentFailure = (
-  error: Claims.AttachmentClaimError | Claims.AttachmentStageError,
-) =>
+export const launchAttachmentFailure = (error: Claims.AttachmentClaimError) =>
   new OrchestratorMcpFailure({
-    code: error._tag === "AttachmentStageError" ? "invalid_request" : "orchestration_error",
+    code: error.reason === "source" ? "invalid_request" : "orchestration_error",
     message: error.message,
   });
 

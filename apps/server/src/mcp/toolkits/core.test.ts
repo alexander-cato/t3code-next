@@ -733,7 +733,10 @@ it.effect("forwards a readable thread's file as the target's own copy and refuse
         });
       });
     const own = { id: userScreenshot.id };
-    expect(yield* forLaunch(own, own)).toEqual([userScreenshot, userScreenshot]);
+    expect(yield* forLaunch(own, own)).toEqual({
+      attachments: [userScreenshot, userScreenshot],
+      sourceThreadIds: ["mcp-core-thread"],
+    });
     // What could never start is refused now, while the caller can still act on it.
     const upload = {
       ...userScreenshot,
@@ -746,8 +749,13 @@ it.effect("forwards a readable thread's file as the target's own copy and refuse
     yield* fileSystem.writeFileString(at(userScreenshot.id), "changed");
     expect(yield* forLaunch(own).pipe(Effect.flip)).toMatchObject({
       code: "invalid_request",
-      message: expect.stringContaining("stored size does not match"),
+      message: expect.stringContaining("the stored file changed"),
     });
+    // A link of the right size could name any file on this machine.
+    yield* fileSystem.remove(at(userScreenshot.id));
+    yield* fileSystem.symlink(at(workerScreenshot.id), at(userScreenshot.id));
+    expect(yield* forLaunch(own).pipe(Effect.flip)).toMatchObject({ code: "invalid_request" });
+    yield* fileSystem.remove(at(userScreenshot.id));
     yield* fileSystem.writeFile(at(userScreenshot.id), forwardedPng);
     expect(yield* fileSystem.readDirectory(attachmentsDir)).toEqual(stored);
 

@@ -50,12 +50,14 @@ import {
   workDependencyIndex,
 } from "../../../../packages/client-runtime/src/orchestratorPresentation.ts";
 import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
+import { FreeDiskBytes } from "../assets/AttachmentUpload.ts";
 import { ServerConfig } from "../config.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import {
   OrchestratorCommandRejectedError,
   WORKSPACE_PREPARATION_INPUT,
 } from "../orchestration-v2/Orchestrator.ts";
+import * as AttachmentClaims from "../orchestration-v2/AttachmentClaims.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
@@ -135,6 +137,9 @@ const setup = Effect.gen(function* () {
   const scheduledTasks = yield* Queue.unbounded<ScheduledTaskListResult>();
   const queuedLaunch = {
     before: (_: ThreadLaunch.ThreadLaunchInput): Effect.Effect<void> => Effect.void,
+    copying: Effect.void as Effect.Effect<void>,
+    released: yield* Queue.unbounded<void>(),
+    readable: true,
   };
 
   const put = (id: ThreadId, shell: Shell) => {
@@ -201,7 +206,9 @@ const setup = Effect.gen(function* () {
       threads: {
         ...threads,
         getMessagesById: (_threadId, ids) =>
-          Effect.sync(() => new Map([...messages].filter(([id]) => ids.includes(id)))),
+          queuedLaunch.readable
+            ? Effect.sync(() => new Map([...messages].filter(([id]) => ids.includes(id))))
+            : Effect.die("The database is busy"),
         streamDomainEvents: Stream.fromQueue(events),
         getThreadEventSequence: (id) => Effect.sync(() => revisions.get(id) ?? 0),
         getThreadRecords: (id, _records, options) =>
@@ -343,8 +350,20 @@ const setup = Effect.gen(function* () {
         },
       },
       launches: { launch },
-      launchThread: (input) =>
-        ThreadMessageIntake.launchThread(input).pipe(Effect.provideContext(intake)),
+      intake: {
+        claim: (...args) =>
+          queuedLaunch.copying.pipe(
+            Effect.andThen(ThreadMessageIntake.claimLaunch(...args)),
+            Effect.provideContext(intake),
+          ),
+        launch: (...args) =>
+          ThreadMessageIntake.launchClaimed(...args).pipe(Effect.provideContext(intake)),
+        release: (...args) =>
+          AttachmentClaims.releaseLaunchCopies(...args).pipe(
+            Effect.ensuring(Queue.offer(queuedLaunch.released, undefined)),
+            Effect.provideContext(intake),
+          ),
+      },
       providers: {
         getProviders: Effect.succeed([
           {
@@ -1649,24 +1668,31 @@ it.effect("workers from the old task queue stay with their orchestrator, without
   }).pipe(Effect.provide(layerPlatform)),
 );
 
-const launchOf = (threadId: ThreadId, attachments: ReadonlyArray<ChatAttachment> = []) =>
-  OrchestratorStore.queueableLaunch({
-    commandId: CommandId.make(`launch:${threadId}`),
-    threadId,
-    projectId: liveThreadShell(lead).projectId,
-    title: `Fix ${threadId}`,
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    workspaceStrategy: { type: "root" },
-    initialMessage: {
-      messageId: MessageId.make(`message:${threadId}`),
-      text: "Fix it.",
-      attachments,
+const launchOf = (
+  threadId: ThreadId,
+  attachments: ReadonlyArray<ChatAttachment> = [],
+  sourceThreadIds: ReadonlyArray<ThreadId> = [],
+) =>
+  OrchestratorStore.queueableLaunch(
+    {
+      commandId: CommandId.make(`launch:${threadId}`),
+      threadId,
+      projectId: liveThreadShell(lead).projectId,
+      title: `Fix ${threadId}`,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make(`message:${threadId}`),
+        text: "Fix it.",
+        attachments,
+      },
+      createdBy: "agent",
+      creationSource: "mcp",
     },
-    createdBy: "agent",
-    creationSource: "mcp",
-  });
+    sourceThreadIds,
+  );
 
 it.effect(
   "a combined check waits for both tracked outcomes even when bypassing the concurrency limit",
@@ -1923,6 +1949,7 @@ const queueWithFiles = Effect.fnUntraced(function* (
   { put, change }: Effect.Success<typeof setup>,
   attachments: ReadonlyArray<ChatAttachment>,
   whileQueued: Effect.Effect<void, PlatformError.PlatformError> = Effect.void,
+  sourceThreadIds?: ReadonlyArray<ThreadId>,
 ) {
   const orchestrators = yield* Orchestrators.OrchestratorService;
   const store = yield* OrchestratorStore.OrchestratorStore;
@@ -1936,7 +1963,7 @@ const queueWithFiles = Effect.fnUntraced(function* (
     yield* orchestrators.launchAgent(
       { threadId: bob, orchestratorThreadId: lead },
       Effect.die("Started past the limit"),
-      launchOf(bob, attachments),
+      launchOf(bob, attachments, sourceThreadIds),
     ),
   ).toBeNull();
   expect((yield* store.queue)[0]?.launch.initialMessage.attachments).toEqual(attachments);
@@ -1991,6 +2018,9 @@ it.effect.each([
       const report = reports.find(({ text }) => text.includes("could not start"));
       expect(report?.threadId).toBe(lead);
       expect(report?.text).toContain(`Attachment 'notes.txt' ${reason}`);
+      // The report goes out before the launch leaves the queue, under the lock this waits for.
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      yield* orchestrators.setAgentLimit({ orchestratorThreadId: lead, agentLimit: 1 });
       expect(yield* Queue.size(harness.started)).toBe(0);
       expect(yield* store.queue).toEqual([]);
       expect(yield* store.ownerOf(bob)).toBeNull();
@@ -2010,6 +2040,150 @@ it.effect("a launch repeated after a crash keeps the files its accepted message 
       yield* queueWithFiles(harness, [forwardedNotes]);
       const start = yield* Queue.take(harness.started);
       expect(start.initialMessage?.attachments).toEqual([claimed]);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+/** Stores the file `forwardedNotes` names, and gives the files stored besides it. */
+const storeNotes = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const { attachmentsDir } = yield* ServerConfig;
+  const source = `${forwardedNotes.id}.txt`;
+  yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+  yield* fs.writeFileString(`${attachmentsDir}/${source}`, "notes");
+  return fs
+    .readDirectory(attachmentsDir)
+    .pipe(Effect.map((names) => names.filter((name) => name !== source)));
+});
+
+it.effect.each([
+  ["leaves nothing", false],
+  ["can be launched again, and starts once", true],
+] as const)("a launch removed while its files are copied %s", ([, again]) =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    yield* Effect.gen(function* () {
+      const orchestrators = yield* Orchestrators.OrchestratorService;
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const copies = yield* storeNotes;
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      harness.queuedLaunch.copying = Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+      );
+      yield* queueWithFiles(harness, [forwardedNotes]);
+      yield* Deferred.await(entered);
+      // Removing takes the lock every orchestrator shares, so the copy must not hold it.
+      yield* orchestrators.setAgent({ threadId: bob, orchestratorThreadId: null });
+      if (again) {
+        const launch = yield* orchestrators.launchAgent(
+          { threadId: bob, orchestratorThreadId: lead },
+          Effect.die("Started beside the copy in progress"),
+          launchOf(bob, [forwardedNotes]),
+        );
+        expect(launch).toBeNull();
+        expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob]);
+      }
+      yield* Deferred.succeed(release, undefined);
+      yield* Queue.take(harness.queuedLaunch.released);
+      if (again) expect((yield* Queue.take(harness.started)).threadId).toBe(bob);
+      expect(yield* Queue.size(harness.started)).toBe(0);
+      expect(yield* copies).toHaveLength(again ? 1 : 0);
+      expect(yield* store.ownerOf(bob)).toBe(again ? lead : null);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a queued launch does not copy files from a chat deleted while it waited", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    yield* Effect.gen(function* () {
+      const copies = yield* storeNotes;
+      const source = ThreadId.make("thread:source");
+      harness.put(source, {});
+      yield* queueWithFiles(
+        harness,
+        [forwardedNotes],
+        Effect.sync(() => harness.put(source, { deletedAt: at(1) })),
+        [source],
+      );
+      const reports = yield* Effect.all([Queue.take(harness.reports), Queue.take(harness.reports)]);
+      expect(reports.map(({ text }) => text)).toContainEqual(
+        expect.stringContaining("A chat its files come from was deleted."),
+      );
+      expect(yield* copies).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a launch tried again after a crash replaces the copy it left", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    yield* Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig;
+      const copies = yield* storeNotes;
+      const claim = AttachmentClaims.claimLaunchAttachments(
+        bob,
+        [forwardedNotes],
+        `launch:${bob}`,
+      ).pipe(Effect.provide(DocumentText.layer));
+      const { claimedPaths } = yield* claim;
+      const [left] = yield* copies;
+      yield* fs.writeFileString(`${attachmentsDir}/${left!}`, "no");
+      expect(claimedPaths).toEqual([`${attachmentsDir}/${left!}`]);
+      yield* queueWithFiles(harness, [forwardedNotes]);
+      yield* Queue.take(harness.started);
+      expect(yield* copies).toEqual([left]);
+      expect(yield* fs.readFileString(`${attachmentsDir}/${left!}`)).toBe("notes");
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a full disk keeps a launch queued and says so once", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    const disk = { free: 0 };
+    yield* Effect.gen(function* () {
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const copies = yield* storeNotes;
+      yield* queueWithFiles(harness, [forwardedNotes]);
+      const texts = (yield* Effect.all([
+        Queue.take(harness.reports),
+        Queue.take(harness.reports),
+      ])).map(({ text }) => text);
+      expect(texts).toContainEqual(
+        expect.stringMatching(/is still waiting: There is not enough free disk space/),
+      );
+      expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob]);
+      expect(yield* copies).toEqual([]);
+      disk.free = Number.MAX_SAFE_INTEGER;
+      yield* TestClock.adjust("6 minutes");
+      expect((yield* Queue.take(harness.started)).threadId).toBe(bob);
+    }).pipe(
+      Effect.provide(
+        harness.layer.pipe(
+          Layer.provide(Layer.succeed(FreeDiskBytes, () => Effect.sync(() => disk.free))),
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a launch waits when it cannot tell whether its message was accepted", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup;
+    harness.queuedLaunch.readable = false;
+    yield* Effect.gen(function* () {
+      const store = yield* OrchestratorStore.OrchestratorStore;
+      const copies = yield* storeNotes;
+      yield* queueWithFiles(harness, [forwardedNotes]);
+      expect((yield* Queue.take(harness.reports)).text).toContain("thread:ann");
+      expect((yield* store.queue).map((row) => row.threadId)).toEqual([bob]);
+      expect(yield* copies).toEqual([]);
+      harness.queuedLaunch.readable = true;
+      yield* TestClock.adjust("6 minutes");
+      expect((yield* Queue.take(harness.started)).threadId).toBe(bob);
     }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.provide(layerPlatform)),
 );

@@ -5,7 +5,11 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -14,7 +18,13 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
+import {
+  attachmentIsPendingUpload,
+  checkLaunchAttachments,
+  claimLaunchAttachments,
+  claimPendingAttachments,
+  releaseLaunchCopies,
+} from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
@@ -135,6 +145,52 @@ describe("AttachmentClaims", () => {
         entry.startsWith("thread-claims-4-"),
       );
       expect(claimedFiles).toHaveLength(0);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("limits what one launch copies from other threads, counting repeats", () =>
+    Effect.gen(function* () {
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const attachment = {
+        type: "file",
+        id: ChatAttachmentId.make("thread-source-7c9e6679-7425-40de-944b-e07fc1f90ae7-zip"),
+        name: "build.zip",
+        mimeType: "application/zip",
+        sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      } as const;
+      const path = NodePath.join(attachmentsDir, `${attachment.id}.zip`);
+      NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+      NodeFS.writeFileSync(path, "");
+      NodeFS.truncateSync(path, attachment.sizeBytes);
+      const check = (count: number) =>
+        checkLaunchAttachments(
+          "thread-claims-5",
+          Array.from({ length: count }, () => attachment),
+        );
+      yield* check(10);
+      expect(yield* check(11).pipe(Effect.flip)).toMatchObject({
+        message: expect.stringContaining("up to 500 MiB per launch"),
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("removes a launch's copy of an SVG upload whose name lacks its extension", () =>
+    Effect.gen(function* () {
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const source = "<svg/>";
+      const upload = {
+        type: "file",
+        id: ChatAttachmentId.make(createPendingAttachmentId("svg")),
+        name: "logo",
+        mimeType: "image/svg+xml",
+        sizeBytes: source.length,
+      } as const;
+      NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${upload.id}.svg`), source);
+      const { claimedPaths } = yield* claimLaunchAttachments("thread-claims-6", [upload], "launch");
+      expect(NodeFS.existsSync(claimedPaths[0]!)).toBe(true);
+      yield* releaseLaunchCopies("thread-claims-6", [upload], "launch");
+      expect(NodeFS.existsSync(claimedPaths[0]!)).toBe(false);
     }).pipe(Effect.provide(layerTest)),
   );
 });
