@@ -528,6 +528,7 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
     completedAt: projection.thread.updatedAt,
     updatedAt: projection.thread.updatedAt,
   });
+  state.threadTitles = { "md-child": "Markdown child", "placeholder-child": "Placeholder child" };
   state.projection = {
     ...projection,
     subagents: [
@@ -544,7 +545,9 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
       showSideChats
     />,
   );
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  // Finished agents sit in the Subagents list itself, so their rows can be hovered directly.
+  const list = screen.getByRole("list", { name: "Subagents" });
+  await expect.element(list.getByRole("button", { name: /Markdown child/ })).toBeVisible();
 
   const waitForTooltip = async (title: string) => {
     let text = "";
@@ -556,13 +559,13 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
     return text;
   };
 
-  await screen.getByRole("button", { name: /Markdown child/ }).hover();
+  await list.getByRole("button", { name: /Markdown child/ }).hover();
   const markdownTooltip = await waitForTooltip("Markdown child");
   expect(markdownTooltip).toContain("Heading Result: fixed src/*.ts");
   expect(markdownTooltip).not.toContain("## Heading");
   expect(markdownTooltip).not.toContain("**Result:**");
 
-  await screen.getByRole("button", { name: /Placeholder child/ }).hover();
+  await list.getByRole("button", { name: /Placeholder child/ }).hover();
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
 });
