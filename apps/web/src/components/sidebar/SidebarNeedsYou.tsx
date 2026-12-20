@@ -5,14 +5,14 @@ import { BellDotIcon } from "lucide-react";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { openDecisionInbox } from "../../state/questionInbox";
 import { primaryServerKeybindingsAtom } from "../../state/server";
-import { useNeedsYouInbox } from "../inbox/useNeedsYouInbox";
+import { useSidebarNeedsYouCount } from "../inbox/useNeedsYouInbox";
 
 /** Opens the inbox of everything waiting on the user. Hidden while nothing waits. */
 export function SidebarNeedsYou() {
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { items } = useNeedsYouInbox();
-  if (items.length === 0) return null;
+  const count = useSidebarNeedsYouCount();
+  if (count === 0) return null;
   return (
     <button
       type="button"
@@ -22,7 +22,7 @@ export function SidebarNeedsYou() {
     >
       <BellDotIcon className="size-3.5 shrink-0 text-warning" />
       <span className="min-w-0 flex-1 truncate">
-        {gt({ context: "list of threads waiting on the user" })`Needs you`} · {items.length}
+        {gt({ context: "list of threads waiting on the user" })`Needs you`} · {count}
       </span>
       <span className="font-normal text-sidebar-muted-foreground">
         {shortcutLabelForCommand(keybindings, "workspace.decisions")}

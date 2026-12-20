@@ -11,6 +11,7 @@ import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelSto
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readThreadShell } from "./state/entities";
 import { environmentThreadShells } from "./state/threads";
+import { isThreadPoppedOut, revealThreadPopout } from "./threadPopoutStore";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "./threadRoutes";
 import {
   adjacentTab,
@@ -44,6 +45,11 @@ export function navigateToThreadKey(router: AnyRouter, key: string): void {
   const ref = parseScopedThreadKey(key);
   if (ref === null) return;
   void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+}
+
+/** Shows a thread where it lives: its own window if it has one, else the main area. */
+export function openThread(router: AnyRouter, ref: ScopedThreadRef): void {
+  if (!revealThreadPopout(ref)) navigateToThreadKey(router, scopedThreadKey(ref));
 }
 
 /** A thread the main area can show: listed, not archived, deleted or hidden by a tag filter. */
@@ -177,6 +183,11 @@ export function cycleWorkspaceTab(router: AnyRouter, direction: 1 | -1): boolean
 
 /** Shows a stuck worker as a tab beside its parent, the way its parent's Agents list opens it. */
 function openDelegatedWorker(router: AnyRouter, attention: DelegatedWorkerAttention): void {
+  // A pop-out has no tabs, and a popped-out worker's tab is only a placeholder.
+  if (isThreadPoppedOut(attention.parent) || isThreadPoppedOut(attention.worker)) {
+    openThread(router, attention.worker);
+    return;
+  }
   useRightPanelStore.getState().openThread(attention.parent, attention.worker.threadId);
   if (routeThreadKey(router) !== scopedThreadKey(attention.parent)) {
     navigateToThreadKey(router, scopedThreadKey(attention.parent));
@@ -189,5 +200,5 @@ export function openNeedsYouEntry(router: AnyRouter, entry: NeedsYouEntry): void
     openDelegatedWorker(router, entry.worker);
     return;
   }
-  navigateToThreadKey(router, entry.key);
+  openThread(router, entry.ref);
 }

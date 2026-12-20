@@ -1,6 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { delegatedWorkerAttentionTitle } from "@t3tools/client-runtime/state/delegated-worker-attention";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { reconcileQuestionQueue } from "@t3tools/client-runtime/state/question-inbox";
 import { useRouter } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -13,7 +12,7 @@ import { useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { decisionInboxOpen, openDecisionInbox } from "../../state/questionInbox";
 import { environmentThreadDetails } from "../../state/threads";
-import { navigateToThreadKey, openNeedsYouEntry } from "../../workspaceActions";
+import { openNeedsYouEntry, openThread } from "../../workspaceActions";
 import { ApprovalCard } from "../chat/ChildThreadApprovals";
 import { QuestionAnswer } from "../orchestrator/NextActions";
 import { Button } from "../ui/button";
@@ -181,7 +180,7 @@ function DecisionQueue() {
     if (!current) return;
     setOpen(false);
     if (current.kind === "chat") openNeedsYouEntry(router, current.entry);
-    else navigateToThreadKey(router, scopedThreadKey(current.ref));
+    else openThread(router, current.ref);
   };
   const rowText = (item: NeedsYouItem) =>
     item.kind === "question"
