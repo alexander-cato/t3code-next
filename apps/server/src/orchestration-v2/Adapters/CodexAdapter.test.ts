@@ -964,6 +964,44 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("offers an access request once, and closes it when nobody answers", () =>
+    Effect.gen(function* () {
+      const message = "Allow the agent to change a project's settings, once?";
+      const accessRequest = { action: "project-update", scopes: ["settings:write"], values: [] };
+      let response: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "access-request",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              response = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "t3-code",
+                mode: "form",
+                message,
+                requestedSchema: { type: "object", properties: {} },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.recordApprovalRequest(harness.defaultThreadId, { message, accessRequest });
+      const turn = yield* thread.startTurn("Add the script.");
+      yield* turn.awaitRequest();
+      const card = () => harness.turnItems().findLast((entry) => entry.type === "approval_request");
+      assert.deepInclude(card(), {
+        accessRequest,
+        options: McpProviderSessions.ACCESS_REQUEST_OPTIONS,
+      });
+      yield* TestClock.adjust(McpProviderSessions.ACCESS_REQUEST_WAIT_MS);
+      yield* turn.awaitTerminal();
+      assert.deepEqual(response, { action: "cancel" });
+      assert.deepInclude(card(), { status: "cancelled" });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     {
       serverName: "t3-code",

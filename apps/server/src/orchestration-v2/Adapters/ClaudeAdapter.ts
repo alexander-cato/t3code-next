@@ -168,6 +168,7 @@ import {
   type ProviderApprovalFullAccessOverride,
   ProviderMcpSignInError,
   type ProviderApprovalOption,
+  type ProviderApprovalAccessRequest,
   type ProviderApprovalPushHooks,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimitReason,
@@ -199,6 +200,7 @@ import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Schedule from "effect/Schedule";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
@@ -10734,6 +10736,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly prompt?: string;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          readonly accessRequest?: ProviderApprovalAccessRequest | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
 
@@ -10828,6 +10831,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
                   ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+                  ...(input.accessRequest === undefined
+                    ? {}
+                    : { accessRequest: input.accessRequest }),
                   ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
                 }
@@ -15475,13 +15481,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // T3 Code asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
-              : { pushHooks: ownRequest.pushHooks }),
+              : { pushHooks: ownRequest.pushHooks, accessRequest: ownRequest.accessRequest }),
             options:
               ownRequest === undefined
                 ? CLAUDE_MCP_ELICITATION_OPTIONS
-                : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
-                    (option) => option.decision !== "acceptForSession",
-                  ),
+                : ownRequest.accessRequest !== undefined
+                  ? McpProviderSessions.ACCESS_REQUEST_OPTIONS
+                  : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
+                      (option) => option.decision !== "acceptForSession",
+                    ),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -15516,10 +15524,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           // Closing the query aborts the signal, so a stopped session settles
           // this as cancel and a late response finds no pending request.
+          let unanswered = false;
           const { decision: resolved } = yield* awaitClaudeApprovalDecision(
             decision,
             callbackOptions.signal,
           ).pipe(
+            ownRequest?.accessRequest === undefined
+              ? identity
+              : Effect.timeoutOrElse({
+                  duration: McpProviderSessions.ACCESS_REQUEST_WAIT_MS,
+                  orElse: () =>
+                    Effect.sync((): ClaudeApprovalResponse => {
+                      unanswered = true;
+                      return { decision: "cancel" };
+                    }),
+                }),
             Effect.ensuring(
               Ref.update(pendingRuntimeRequests, (current) => {
                 const updated = new Map(current);
@@ -15528,7 +15547,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }),
             ),
           );
-          if (resolved === "cancel" && callbackOptions.signal.aborted) {
+          if (resolved === "cancel" && (callbackOptions.signal.aborted || unanswered)) {
             const now = yield* DateTime.now;
             yield* emitProviderEvent({
               type: "node.updated",

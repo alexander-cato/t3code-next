@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, OrchestratorMcpFailure } from "@t3tools/contracts";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_LAYOUT_GUIDE,
@@ -12,6 +12,7 @@ import * as EnvironmentTheme from "../../../environmentTheme.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { accessValues } from "../../oneTimeAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { ThemeToolkit } from "./tools.ts";
 
@@ -104,5 +105,19 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           ? set
           : executor.withLock(scope.thread.threadId, set);
       }),
+    {
+      allowedOnce: Effect.fn("mcp.themeRequest")(function* (input) {
+        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+        const { current, sidebarRowLayout, theme } = yield* themes
+          .read(input.theme === undefined ? input.themeId : undefined)
+          .pipe(Effect.mapError(unavailable));
+        return {
+          action: "theme-set",
+          scopes: [AuthSettingsWriteScope],
+          values: accessValues(input),
+          bound: { current, sidebarRowLayout, theme },
+        };
+      }),
+    },
   ),
 });
