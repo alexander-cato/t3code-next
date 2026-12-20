@@ -20,9 +20,10 @@ import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   planAttachmentClaim,
   resolveAttachmentPath,
+  resolveAttachmentPathById,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
-import { reserveDiskSpace } from "../assets/AttachmentUpload.ts";
+import { fileDigest, reserveDiskSpace } from "../assets/AttachmentUpload.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
@@ -75,6 +76,8 @@ interface PlannedCopy {
   readonly currentPath: string;
   readonly finalPath: string;
   readonly attachment: ChatAttachment;
+  /** What the copy must hold, when a person approved these exact bytes. */
+  readonly digest?: string | undefined;
 }
 
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
@@ -139,14 +142,27 @@ const storedSource = Effect.fn("AttachmentClaims.storedSource")(function* (
   const size = yield* storedSize(path).pipe(
     Effect.mapError((cause) => copyFailed(attachment, cause)),
   );
-  if (size !== attachment.sizeBytes) {
-    return yield* new AttachmentClaimError({
-      message: `Attachment '${attachment.name}' cannot be sent: the stored file changed.`,
-      reason: "source",
-    });
-  }
+  if (size !== attachment.sizeBytes) return yield* storedFileChanged(attachment);
   return path;
 });
+
+/** The bytes an attachment holds now, or undefined for an upload whose bytes were never posted. */
+export const attachmentDigest = Effect.fn("AttachmentClaims.attachmentDigest")(function* (
+  attachment: ChatAttachment,
+) {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const path = attachmentIsPendingUpload(attachment)
+    ? resolveAttachmentPathById({ attachmentsDir, attachmentId: attachment.id })
+    : yield* storedSource(attachment);
+  if (path === null) return undefined;
+  return yield* fileDigest(path).pipe(Effect.mapError((cause) => copyFailed(attachment, cause)));
+});
+
+const storedFileChanged = (attachment: ChatAttachment) =>
+  new AttachmentClaimError({
+    message: `Attachment '${attachment.name}' cannot be sent: the stored file changed.`,
+    reason: "source",
+  });
 
 const isDiskFull = (error: PlatformError.PlatformError) => {
   const { cause } = error.reason;
@@ -202,8 +218,20 @@ const copyPlanned = Effect.fn("AttachmentClaims.copyPlanned")(function* (
           ),
           Effect.uninterruptible,
         );
+        // Checked on the copy: its source can still change after any check of its own.
+        if (
+          claim.digest !== undefined &&
+          claim.digest !==
+            (yield* fileDigest(claim.finalPath).pipe(Effect.orElseSucceed(() => undefined)))
+        ) {
+          return yield* storedFileChanged(claim.attachment);
+        }
         const sidecar = extractedTextPath(claim.currentPath);
-        if (yield* fileSystem.exists(sidecar).pipe(Effect.orElseSucceed(() => false))) {
+        // Nobody approved the source's extracted text, so an approved copy extracts its own.
+        if (
+          claim.digest === undefined &&
+          (yield* fileSystem.exists(sidecar).pipe(Effect.orElseSucceed(() => false)))
+        ) {
           const finalSidecar = extractedTextPath(claim.finalPath);
           yield* fileSystem.copyFile(sidecar, finalSidecar).pipe(
             Effect.andThen(Effect.sync(() => claimedPaths.push(finalSidecar))),
@@ -235,6 +263,8 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
   function* (input: {
     readonly threadId: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
+    /** By position, the bytes a person approved. Every attachment is then a pending upload. */
+    readonly digests?: ReadonlyArray<string> | undefined;
   }) {
     yield* validateAttachmentLimits(input.attachments);
     if (hasDuplicates(input.attachments)) return yield* duplicateIds();
@@ -243,9 +273,12 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
     }
     const planned = yield* Effect.forEach(
       input.attachments,
-      Effect.fnUntraced(function* (attachment) {
+      Effect.fnUntraced(function* (attachment, index) {
         return attachmentIsPendingUpload(attachment)
-          ? yield* planPendingClaim(input.threadId, attachment)
+          ? {
+              ...(yield* planPendingClaim(input.threadId, attachment)),
+              digest: input.digests?.[index],
+            }
           : attachment;
       }),
     );
