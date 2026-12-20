@@ -312,6 +312,8 @@ interface MessagesTimelineProps {
   ) => boolean;
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
+  onEditAndResend?: TimelineRowSharedState["onEditAndResend"];
+  onDraftCorrection?: TimelineRowSharedState["onDraftCorrection"];
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -468,6 +470,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   getShortcutContext,
   onAskAssistantTextInSideChat,
   onNewChatWithAssistantText,
+  onEditAndResend,
+  onDraftCorrection,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -1628,6 +1632,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     canOperateThread,
     onRespondToApproval,
     citationRequest: readyCitationRequest,
+    onEditAndResend,
+    onDraftCorrection,
     onReplyToResponse,
     listRef,
     timestampFormat,

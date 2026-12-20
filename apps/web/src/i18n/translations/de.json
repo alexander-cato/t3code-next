@@ -10800,6 +10800,7 @@
   "bec2ae5558e973aa": "von einem anderen Rechner",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Der Snapshot ist zu groß zum Kopieren.",
+  "bc05b8fa4eaa2e7a": "Bearbeite den Text als Folgenachricht. Der Anbieter hat die ursprüngliche Nachricht bereits erhalten.",
   "dfcaa7a8efd41b6e": "Du",
   "62ded9fcbceb5b7b": [["name"], " (Gast)"],
   "2f61fd8d7d7dc60d": "Wartet darauf, dass der Agent dies liest. Er liest Umlenkungen zwischen Schritten, nachdem ein laufender Befehl beendet ist.",
@@ -10816,6 +10817,8 @@
     },
     " herunterladen"
   ],
+  "c043b8ed7a28592a": "Korrektur entwerfen",
+  "804ff86210c69a63": "Diese Nachricht wird ersetzt und alle späteren Nachrichten werden aus dem Chat entfernt. Deine Dateien bleiben unverändert.",
   "31c5a7eb89641aba": "Ab hier bearbeiten",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
   "b11d48e47593e6a3": ["Tool-Eingabe\n", ["input"]],
