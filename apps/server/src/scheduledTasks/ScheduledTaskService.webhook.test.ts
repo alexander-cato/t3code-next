@@ -726,6 +726,77 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("keeps one history row for a webhook whose launch committed before a restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* Deferred.make<void>();
+    const task = yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              schedule: { type: "webhook", dedupe: { replayKey: "{{headers.delivery-id}}" } },
+            }),
+          );
+          yield* service.triggerWebhook(
+            requestFor(task, {
+              headers: { "content-type": "application/json", "delivery-id": "committed" },
+            }),
+          );
+          yield* Queue.take(launches);
+          return task;
+        }),
+      { sql, workers: new Map(), gate },
+    );
+    const [interrupted] = yield* sql<{
+      readonly last_run_at: string;
+      readonly last_run_webhook_delivery_id: string;
+    }>`SELECT last_run_at, last_run_webhook_delivery_id FROM scheduled_tasks WHERE task_id = ${task.id}`;
+    // The command committed, but its reply and projected message were lost to the restart.
+    yield* sql`
+      INSERT INTO orchestration_command_receipts
+        (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
+      VALUES (${`scheduled-task:${task.id}:webhook:${interrupted!.last_run_webhook_delivery_id}`},
+        'thread', 'thread-1', 'thread.create', ${interrupted!.last_run_at}, 1, 'accepted', NULL)
+    `;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const workers = new Map<string, Effect.Effect<void>>();
+      yield* withService(
+        ({ service, launches }) =>
+          Effect.gen(function* () {
+            // The first restart finishes the committed window; the second finds nothing to redo.
+            if (attempt === 0) {
+              yield* waitForSpan(
+                workers.get("webhook-coalescing")!,
+                "ScheduledTaskService.dispatchPendingWebhook",
+              );
+            } else {
+              assert.lengthOf(yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`, 0);
+              yield* workers.get("webhook-coalescing")!;
+            }
+            assert.equal(yield* Queue.size(launches), 0);
+            assert.equal((yield* service.find(task.id))?.runCount, 1);
+            const { runs } = yield* service.listRuns({ id: task.id });
+            assert.lengthOf(runs, 1);
+            assert.equal(runs[0]?.threadId, "thread-1");
+            assert.equal(runs[0]?.startedAt, interrupted!.last_run_at);
+            assert.include(["running", "succeeded"], runs[0]?.status);
+            const { deliveries } = yield* service.listWebhookDeliveries({
+              id: task.id,
+              acceptAnyOutcome: true,
+            });
+            assert.deepEqual(
+              deliveries.map((delivery) => delivery.outcome),
+              ["accepted"],
+            );
+          }),
+        { sql, workers },
+      );
+    }
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a waiting immediate worker sends the current prompt after same-ID redelivery", () =>
   Effect.gen(function* () {
     const release = yield* Deferred.make<void>();

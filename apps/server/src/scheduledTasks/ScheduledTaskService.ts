@@ -2275,7 +2275,16 @@ export const layer = Layer.effect(
                 (dispatched === undefined
                   ? accepted.some((id) => id.endsWith(":scheduled"))
                   : row.last_run_message_id?.endsWith(":scheduled") === true);
-              if (retry || retryWebhook) {
+              // An accepted webhook command did run; its pending window finishes this history row.
+              const acceptedWebhook =
+                retryWebhook &&
+                row.last_run_message_id !== null &&
+                (yield* sql`
+                  SELECT 1 FROM orchestration_command_receipts
+                  WHERE command_id = ${row.last_run_message_id.replace(/^scheduled-task-message:/, "scheduled-task:")}
+                    AND status = 'accepted'
+                `).length > 0;
+              if (retry || (retryWebhook && !acceptedWebhook)) {
                 yield* sql`DELETE FROM scheduled_task_runs WHERE message_id = ${row.last_run_message_id}`;
               }
               yield* sql`
@@ -3690,6 +3699,7 @@ export const layer = Layer.effect(
                       `;
                       if (counted.length === 0) return [];
                       yield* stopAtRunLimit(taskId);
+                      yield* finishRunRow(messageId, "running", null, threadId);
                       yield* sql`UPDATE scheduled_task_webhook_deliveries SET outcome = 'accepted', error = NULL
                       WHERE delivery_id = ${entry.delivery_id}`;
                       const latest = yield* sql<{ last_run_at: string }>`
