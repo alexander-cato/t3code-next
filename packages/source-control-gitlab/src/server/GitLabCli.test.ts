@@ -118,6 +118,7 @@ layer("GitLabCli.layer", (it) => {
         headSelector: "feature/mr",
         title: "Add MR",
         bodyFile,
+        repository: "group/project",
       });
 
       const call = mockedRun.mock.calls.at(-1)?.[0];
@@ -159,6 +160,7 @@ layer("GitLabCli.layer", (it) => {
         cwd: "/repo",
         headSelector: "feature/mr-list",
         state: "all",
+        repository: "pingdotgg/t3code",
       });
 
       assert.deepStrictEqual(result, [
@@ -178,15 +180,8 @@ layer("GitLabCli.layer", (it) => {
           command: "glab",
           cwd: "/repo",
           args: [
-            "mr",
-            "list",
-            "--source-branch",
-            "feature/mr-list",
-            "--all",
-            "--per-page",
-            "20",
-            "--output",
-            "json",
+            "api",
+            "projects/pingdotgg%2Ft3code/merge_requests?source_branch=feature%2Fmr-list&state=all&per_page=20&page=1",
           ],
         }),
       );
@@ -226,6 +221,7 @@ layer("GitLabCli.layer", (it) => {
         headSelector: "feature/fix",
         title: "Fix remote flow",
         bodyFile,
+        repository: "group/project",
       });
       expect(mockedRun).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -233,7 +229,7 @@ layer("GitLabCli.layer", (it) => {
             "api",
             "--method",
             "POST",
-            "projects/:fullpath/merge_requests",
+            "projects/group%2Fproject/merge_requests",
             "--raw-field",
             "source_branch=feature/fix",
             "--raw-field",
@@ -256,6 +252,7 @@ layer("GitLabCli.layer", (it) => {
             headSelector: "feature/fix",
             title,
             bodyFile,
+            repository: "group/project",
             draft: true,
           });
           return mockedRun.mock.calls[0]?.[0].args.find((arg) => arg.startsWith("title="));
