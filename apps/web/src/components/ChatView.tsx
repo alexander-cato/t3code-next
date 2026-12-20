@@ -193,6 +193,7 @@ import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy"
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
+  type ReactNode,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
   use,
@@ -2440,7 +2441,7 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string) => {
+  const sendThreadText = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
@@ -2459,7 +2460,7 @@ export default function ChatView(props: ChatViewProps) {
       throw error instanceof Error ? error : new Error(gt`Could not send the app's message.`);
     }
   };
-  const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const sendAppMessageStable = useStableCallback(sendThreadText);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -3228,7 +3229,7 @@ export default function ChatView(props: ChatViewProps) {
     activePendingApproval === null && pendingUserInputs.length === 0 && !queuedRunEdit.isEditing;
   const draftCorrection = useStableCallback((text: string) => {
     const composer = composerRef.current;
-    if (!composer || !canRunThreadCommand || !canOperateThread) return;
+    if (!composer || !canRunThreadCommand || !canOperateThread) return false;
     const separator = composer.getSendContext().prompt.length ? "\n\n" : "";
     if (!composer.insertTextAtEnd(`${separator}Correction to my earlier message: ${text}`)) {
       toastManager.add({
@@ -3236,7 +3237,9 @@ export default function ChatView(props: ChatViewProps) {
         title: gt`Unable to add to chat`,
         description: gt`The composer is busy; try again once it is ready.`,
       });
+      return false;
     }
+    return true;
   });
   const freshSessionCommandAvailable = freshSessionAvailable && canRunThreadCommand;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
@@ -3709,8 +3712,19 @@ export default function ChatView(props: ChatViewProps) {
   });
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
-  const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
+  const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable, editAndResend } =
     useTimelineRewind({
+      resend:
+        canOperateThread &&
+        canRunThreadCommand &&
+        !isWorking &&
+        !isSendBusy &&
+        !isRevertingCheckpoint &&
+        !activeEnvironmentUnavailable &&
+        !missingWorkspace &&
+        !serverProjection?.runs.some((run) => run.status === "queued")
+          ? sendThreadText
+          : undefined,
       environmentId,
       routeThreadRef,
       routeThreadKey,
@@ -4091,6 +4105,40 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
+  const [inlineEditor, setInlineEditor] = useState<HTMLDivElement | null>(null);
+  const editInQueue =
+    queuedRunEdit.isEditing &&
+    composerMounted &&
+    pendingUserInputs.length === 0 &&
+    activePendingApproval === null;
+  const placeComposer = !composerMounted
+    ? null
+    : (composer: ReactNode) =>
+        editInQueue && inlineEditor
+          ? createPortal(
+              <ComposerSurface.Shell>
+                <ComposerSurface.Host
+                  inert={queuedRunEdit.isSaving}
+                  aria-busy={queuedRunEdit.isSaving}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== "Escape" ||
+                      event.defaultPrevented ||
+                      event.nativeEvent.isComposing ||
+                      composerRef.current?.isVoiceInputActive()
+                    )
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!event.repeat && !queuedRunEdit.isSaving) queuedRunEdit.cancelEdit();
+                  }}
+                >
+                  {composer}
+                </ComposerSurface.Host>
+              </ComposerSurface.Shell>,
+              inlineEditor,
+            )
+          : composer;
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -4104,6 +4152,11 @@ export default function ChatView(props: ChatViewProps) {
           environmentId={activeThread.environmentId}
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
+          editorSlot={
+            editInQueue ? (
+              <div ref={setInlineEditor} className="relative z-10 w-full min-w-0 @sm:w-4/5" />
+            ) : null
+          }
           editingRunId={queuedRunEdit.editingRunId}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
@@ -4725,6 +4778,7 @@ export default function ChatView(props: ChatViewProps) {
                   supportsConversationRollback={supportsConversationRollback}
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
+                  onEditAndResend={editAndResend}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
@@ -4876,7 +4930,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canOperate={canOperateThread}
                               />
                             ) : null}
-                            {!composerMounted ? null : (
+                            {placeComposer?.(
                               <ChatComposer
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
@@ -5051,7 +5105,7 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.canMoveEditToStash
                                 }
                                 onMoveEditingQueuedMessageToStash={queuedRunEdit.removeEditedRun}
-                              />
+                              />,
                             )}
                           </div>
                         </ComposerSurface.Host>

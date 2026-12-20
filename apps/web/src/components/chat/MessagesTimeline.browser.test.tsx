@@ -298,6 +298,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
   const entries = runs.map((runId) => message(runId, { runId, inputIntent: "turn_start" }, runId));
   const onConfirm = vi.fn();
+  const resend = vi.fn(async () => {});
   const capturedAt = DateTime.makeUnsafe(CREATED_AT);
   const projection = {
     checkpointScopes: [],
@@ -325,6 +326,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         {...props}
         timelineEntries={entries}
         supportsConversationRollback
+        onEditAndResend={resend}
         availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
         onRevertToTurnCount={(turnCount, messageId) =>
           openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
@@ -339,6 +341,23 @@ it("opens Edit on the first destination prompt and only offers a conversation re
         onConfirm={onConfirm}
       />
     </RegistryContext>,
+  );
+  await screen.getByText("destination", { exact: true }).click();
+  const editor = screen.getByRole("textbox", { name: "Edit and resend" });
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard(" revised{Enter}");
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toBeVisible();
+  expect(resend).not.toHaveBeenCalled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(editor).toHaveValue("destination revised");
+  await editor.click();
+  await userEvent.keyboard("{Enter}");
+  await dialog.getByRole("button", { name: "Edit and resend" }).click();
+  expect(resend).toHaveBeenCalledExactlyOnceWith(
+    1,
+    MessageId.make("destination"),
+    "destination revised",
   );
   const edits = screen.getByRole("button", { name: "Edit from here" });
   await expect.element(edits.nth(1)).toBeEnabled();

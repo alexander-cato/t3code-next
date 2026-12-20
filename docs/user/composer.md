@@ -95,7 +95,9 @@ After a turn completes on Claude, Codex, Cursor, OpenCode, or Antigravity, the e
 
 ## Edit an earlier prompt
 
-On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
+On web and desktop, click an earlier text prompt to edit it in place when the thread is idle and the provider supports rewind. Press Escape to cancel. Press Enter or choose **Edit and resend** to review the confirmation. Confirming replaces that prompt and removes later messages, keeping your workspace files and current draft.
+
+For attachments, context, or file restoration, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
 
 - **Revert and keep changes**: Rewinds the conversation only.
 - **Revert files too**: Restores workspace files to the checkpoint before that message (including your own edits). Only available for worktree threads when no other thread or active session shares that directory.
@@ -160,10 +162,10 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
 - **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
-- **Edit**: Opens the message and its attachments in the composer without losing your existing draft. On web and desktop, you can also click plain queued text to edit it.
+- **Edit**: Opens the message and its attachments in the composer without losing your existing draft. On web and desktop, click plain queued text to edit it in place. Use the checkmark to save or press Escape to cancel.
 - **Remove**: Cancels the queued message.
 
-On web and desktop, a steer marked **Waiting to be read** has already been sent to the provider. Choose **Draft correction** to append its text to the composer as a follow-up. Edit it and send when ready. The original stays in the conversation.
+On web and desktop, a steer marked **Waiting to be read** has already been sent to the provider. Click the message or choose **Draft correction** to revise the text in place. Choose **Add to chat** to append the correction to your draft, then send when ready. Escape cancels the edit. The original stays in the conversation.
 
 If you stop the agent or the server restarts, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 

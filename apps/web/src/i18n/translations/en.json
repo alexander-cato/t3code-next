@@ -10537,6 +10537,7 @@
     }
   ],
   "c043b8ed7a28592a": "Draft correction",
+  "804ff86210c69a63": "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
   "31c5a7eb89641aba": "Edit from here",
   "918cd5477d0c0e9b": "Show full message",
   "b11d48e47593e6a3": ["Tool input\n", ["input"]],

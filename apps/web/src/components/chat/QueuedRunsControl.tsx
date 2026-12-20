@@ -116,6 +116,7 @@ export function QueuedRunsControl({
   readonly optimisticMessages: ReadonlyArray<
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
+  readonly editorSlot?: ReactNode;
   readonly editingRunId: RunId | null;
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
@@ -422,6 +423,7 @@ export function QueuedRunsControl({
                 previewText={previewText}
                 thumbnails={item.thumbnails}
                 onEdit={edit}
+                editorSlot={isEditing ? props.editorSlot : undefined}
                 isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
@@ -519,9 +521,11 @@ export function QueuedRunsControl({
                 ) : null}
                 {isEditing ? (
                   <>
-                    <span className="px-1 text-foreground">
-                      <T>Editing in the composer</T>
-                    </span>
+                    {!props.editorSlot ? (
+                      <span className="px-1 text-foreground">
+                        <T>Editing in the composer</T>
+                      </span>
+                    ) : null}
                     <Button
                       size="xs"
                       variant="ghost"
@@ -667,6 +671,7 @@ function QueuedMessage(props: {
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly onEdit: (() => void) | undefined;
+  readonly editorSlot: ReactNode;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (
@@ -721,6 +726,15 @@ function QueuedMessage(props: {
           }
         : null;
   const bodyVisible = fold === null || expanded;
+
+  if (props.editorSlot) {
+    return (
+      <>
+        {props.editorSlot}
+        <div className="flex items-center pe-1">{props.children}</div>
+      </>
+    );
+  }
 
   return (
     <>

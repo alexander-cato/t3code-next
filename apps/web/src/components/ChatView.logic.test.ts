@@ -448,13 +448,69 @@ describe("waitForRevertedMessage", () => {
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
     const state = Atom.make({ data: Option.some(projection) });
     vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
-    return { state, projection };
+    const revertThreadCheckpoint = async () => {
+      appAtomRegistry.set(state, {
+        data: Option.some({
+          ...projection,
+          providerThreads: projection.providerThreads.map((providerThread) => ({
+            ...providerThread,
+            lastRunOrdinal: 1,
+          })),
+          runs: projection.runs.map((run) =>
+            run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+          ),
+        }),
+      });
+      return AsyncResult.success(undefined);
+    };
+    return { state, projection, revertThreadCheckpoint };
   }
 
   afterEach(() => vi.restoreAllMocks());
 
+  it("resends only the revised prompt after rollback and leaves a separate draft untouched", async () => {
+    const { projection, revertThreadCheckpoint } = projectionAtom();
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    useComposerDraftStore.getState().setPrompt(threadRef, "Private draft");
+    const rollback = vi.fn(revertThreadCheckpoint);
+    const resend = vi.fn(async (_text: string) => {});
+    const result = await rewindToMessage({
+      message: {
+        id: messageId,
+        role: "user",
+        runId: projection.messages[0]!.runId,
+        streaming: false,
+        createdAt: "2026-03-29T00:00:10.000Z",
+        updatedAt: "2026-03-29T00:00:10.000Z",
+        text: "Edited prompt",
+      },
+      environmentId: threadRef.environmentId,
+      routeThreadRef: threadRef,
+      threadId: threadRef.threadId,
+      turnCount: 1,
+      restoreFiles: false,
+      checkpoint: undefined,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl: async () => {
+        throw new Error("No attachment expected");
+      },
+      revertThreadCheckpoint: rollback,
+      resend,
+    });
+    expect(result).toEqual({ error: null, prompt: null });
+    expect(rollback).toHaveBeenCalledBefore(resend);
+    expect(resend).toHaveBeenCalledExactlyOnceWith("Edited prompt");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+      "Private draft",
+    );
+  });
+
   it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
-    const { state, projection } = projectionAtom();
+    const { projection, revertThreadCheckpoint } = projectionAtom();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
     } as never);
@@ -519,21 +575,7 @@ describe("waitForRevertedMessage", () => {
       createAssetUrl: async () => {
         throw new Error("No attachment expected");
       },
-      revertThreadCheckpoint: async () => {
-        appAtomRegistry.set(state, {
-          data: Option.some({
-            ...projection,
-            providerThreads: projection.providerThreads.map((providerThread) => ({
-              ...providerThread,
-              lastRunOrdinal: 1,
-            })),
-            runs: projection.runs.map((run) =>
-              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
-            ),
-          }),
-        });
-        return AsyncResult.success(undefined);
-      },
+      revertThreadCheckpoint,
     });
 
     const prompt = `${draftPrompt}\n\n${sentPrompt}`;
