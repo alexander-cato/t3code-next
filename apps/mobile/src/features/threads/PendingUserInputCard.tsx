@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isDirectChoice, questionKey } from "@t3tools/client-runtime/state/question-inbox";
+import { questionInbox } from "../../state/questionInbox";
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
@@ -135,9 +138,17 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
   const count = props.pendingUserInput.questions.length;
+
+  const request = props.pendingUserInput;
+  const ref = { environmentId: props.environmentId, threadId: props.threadId };
+  const state = useAtomValue(questionInbox.answerAtom(questionKey(ref, request)));
+  const direct = isDirectChoice(request);
+  const action = questionInbox.actions(ref, request, state);
+  const skips = direct && props.answers !== null && Object.keys(props.answers).length === 0;
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
-  const responseDisabled = !canRespond || isResponding;
+  const responseDisabled =
+    !props.canOperateThread || !canRespond || isResponding || state.status === "sending";
   const setDirection = markdownFieldsDirection(
     props.pendingUserInput.questions.flatMap((question) => [
       question.header,
@@ -292,19 +303,26 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                       className={index > 0 ? "border-t border-border-subtle" : undefined}
                     >
                       <Pressable
-                        accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                        accessibilityState={{ checked: selected, disabled: responseDisabled }}
+                        accessibilityRole={
+                          direct ? "button" : question.multiSelect ? "checkbox" : "radio"
+                        }
+                        accessibilityState={{
+                          checked: direct ? undefined : selected,
+                          disabled: responseDisabled,
+                        }}
                         disabled={responseDisabled}
                         className={cn(
                           "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
                           responseDisabled && "opacity-45",
                         )}
                         onPress={() =>
-                          props.onSelectOption(
-                            props.pendingUserInput.requestId,
-                            question,
-                            optionValue,
-                          )
+                          direct
+                            ? void action.choose(question, optionValue)
+                            : props.onSelectOption(
+                                props.pendingUserInput.requestId,
+                                question,
+                                optionValue,
+                              )
                         }
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
@@ -374,6 +392,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           );
         })}
       </ScrollView>
+      {state.status === "failed" && (
+        <Text accessibilityRole="alert">{gt`Failed to submit user input.`}</Text>
+      )}
       <View className="flex-row items-center gap-3">
         <ControlPill
           accessibilityLabel={gt`Collapse user input`}
@@ -381,13 +402,15 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           onPress={props.onToggleCollapsed}
         />
         <View className="min-w-0 flex-1">
-          <Button
-            label={gt`Submit answers`}
-            fullWidth
-            tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-            onPress={() => void props.onSubmit()}
-          />
+          {!direct || (props.answers && !(skips && request.dismissible)) ? (
+            <Button
+              label={skips ? gt`Skip question` : direct ? gt`Send answer` : gt`Submit answers`}
+              fullWidth
+              tone={props.answers && !skips ? "primary" : "secondary"}
+              disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+              onPress={() => void props.onSubmit()}
+            />
+          ) : null}
         </View>
         {stopButton(false)}
       </View>
@@ -395,7 +418,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         <Button
           label={gt`Dismiss without answering`}
           tone="text"
-          disabled={!props.canOperateThread || isResponding}
+          disabled={!props.canOperateThread || isResponding || state.status === "sending"}
           onPress={() => void props.onDismiss()}
         />
       ) : null}

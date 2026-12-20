@@ -35,6 +35,8 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  private weak var focusedField: UIView?
+  private var focusedScrollObservations: [NSKeyValueObservation] = []
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
 
@@ -65,6 +67,18 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
+    for name in [
+      UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
+    ] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(fieldDidBeginEditing(_:)), name: name, object: nil)
+    }
+    for name in [
+      UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification,
+    ] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(fieldDidEndEditing(_:)), name: name, object: nil)
+    }
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
       tracker.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -206,6 +220,52 @@ final class KeyboardInsetHostView: UIView {
         }
       }
       disableNestedScrollInsets(in: subview)
+    }
+  }
+
+  /// A card above the composer shrinks for the keyboard only after UIKit scrolled its focused field
+  /// into view, and a growing draft lengthens its content, so reveal the field after each resize.
+  @objc private func fieldDidBeginEditing(_ notification: Notification) {
+    guard let field = notification.object as? UIView, let composer = observedComposer,
+      field.isDescendant(of: composer)
+    else { return }
+    var ancestor = field.superview
+    while let view = ancestor, view !== composer, !(view is UIScrollView) {
+      ancestor = view.superview
+    }
+    guard let scrollView = ancestor as? UIScrollView else { return }
+    focusedField = field
+    focusedScrollObservations = [
+      scrollView.layer.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+        guard change.oldValue?.size != change.newValue?.size else { return }
+        self?.revealFocusedField(in: scrollView)
+      },
+      scrollView.observe(\.contentSize, options: [.old, .new]) { [weak self] _, change in
+        guard change.oldValue != change.newValue else { return }
+        self?.revealFocusedField(in: scrollView)
+      },
+    ]
+    revealFocusedField(in: scrollView)
+  }
+
+  @objc private func fieldDidEndEditing(_ notification: Notification) {
+    guard let field = focusedField, notification.object as? UIView === field else { return }
+    focusedField = nil
+    focusedScrollObservations = []
+  }
+
+  /// Runs after the current layout pass, once the field has its new frame too.
+  private func revealFocusedField(in scrollView: UIScrollView) {
+    DispatchQueue.main.async { [weak self, weak scrollView] in
+      guard let scrollView, let field = self?.focusedField, field.isDescendant(of: scrollView)
+      else { return }
+      var rect = field.bounds
+      if rect.height > scrollView.bounds.height, let input = field as? UITextInput,
+        let end = input.selectedTextRange?.end
+      {
+        rect = input.caretRect(for: end)
+      }
+      scrollView.scrollRectToVisible(field.convert(rect, to: scrollView), animated: false)
     }
   }
 

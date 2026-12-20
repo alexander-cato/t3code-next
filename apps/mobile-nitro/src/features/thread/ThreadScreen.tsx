@@ -189,6 +189,7 @@ import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import { NextActions } from "./NextActions.tsx";
+import { questionInbox } from "../../state/questionInbox.ts";
 import {
   ThreadInlineWorkflowCards,
   ThreadStatusPills,
@@ -330,6 +331,8 @@ function ThreadNextActions(props: {
   readonly shell: EnvironmentThreadShell | null;
   readonly decisions: ReadonlyArray<ThreadPendingUserInput>;
   readonly canOperate: boolean;
+  readonly open: boolean;
+  readonly onOpenChange: ((open: boolean) => void) | null;
 }) {
   const { viewed, loaded } = props;
   const { readPosition, readResetId, visitedAt } = useThreadReadState(props.threadRef);
@@ -359,6 +362,8 @@ function ThreadNextActions(props: {
       shell={props.shell}
       previousVisit={readWindow.since}
       canOperate={props.canOperate}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
     />
   );
 }
@@ -619,6 +624,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs.find((request) => !request.decisionCard) ?? null;
+  const [decisionsRequested, setDecisionsRequested] = useState(false);
+  // Sending a message declines this chat's approval, so its card must never be hidden.
+  const decisionsOpen = decisionsRequested && approval === null;
+  const decisionCount = useAtomValue(questionInbox.count);
+  // The panel and a waiting question together are taller than the screen, so the panel takes its place.
+  const decisionsReplaceCards = decisionsOpen && decisionCount > 0;
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
   const [unreadJump, setUnreadJump] = useState<UnreadJump | null>(null);
@@ -1383,7 +1394,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const composerRun = useMemo(
     () => ({
       controls: runControls,
-      userInput: approval === null ? userInput : null,
+      userInput: approval === null && !decisionsReplaceCards ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
       onStop: stableStop,
@@ -1392,6 +1403,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       approval,
       composerApprovals,
+      decisionsReplaceCards,
       promptSuggestion,
       runControls,
       stableResume,
@@ -1419,7 +1431,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             environmentId={environmentId}
           />
         ) : null}
-        <ChildThreadApprovals threadRef={threadRef} />
+        {decisionsReplaceCards ? null : <ChildThreadApprovals threadRef={threadRef} />}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1444,6 +1456,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           shell={shell}
           decisions={decisions}
           canOperate={canOperate}
+          open={decisionsOpen}
+          onOpenChange={approval === null ? setDecisionsRequested : null}
         />
         <ThreadInlineWorkflowCards threadRef={threadRef} />
         <ThreadStatusPills
@@ -1469,6 +1483,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       backgroundTasks.length,
       canOperate,
       decisions,
+      decisionsOpen,
+      decisionsReplaceCards,
       environmentId,
       guestShare,
       hasSubagents,

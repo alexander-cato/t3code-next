@@ -1,3 +1,4 @@
+import { InboxAnswers } from "../orchestrator/NextActions";
 import { useAtomValue } from "@effect/atom-react";
 import { buildDailyRecap, localDayOf } from "@t3tools/client-runtime/daily-recap";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -300,6 +301,7 @@ function InboxSection(props: {
                 <RelativeTime timestamp={threadActivityAt(thread)} />
               </span>
             </button>
+            <InboxAnswers thread={thread} />
           </li>
         ))}
       </ul>
