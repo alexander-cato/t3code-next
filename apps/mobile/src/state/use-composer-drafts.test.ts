@@ -1126,7 +1126,7 @@ describe("mobile composer drafts", () => {
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { queued: [queued] });
       const sent = { text: "/side why?", attachments: [file] };
       const sends = new Map(
-        ["before-clear", "after-clear", "signed-in"].map((thread) => [
+        ["before-clear", "after-clear", "signing-in", "signed-in"].map((thread) => [
           thread,
           holdInFlightDraft(`${environmentId}:${thread}`, environmentId),
         ]),
@@ -1141,7 +1141,7 @@ describe("mobile composer drafts", () => {
       });
 
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
-      // A send can fail between the archive and the clear, after both, or after signing in again.
+      // A send can fail between the archive and the clear, after both, or during or after the next sign-in.
       await failed("before-clear").restore(sent);
       await clearComposerDraftsEnvironment(environmentId);
       await failed("after-clear").restore(sent);
@@ -1159,7 +1159,9 @@ describe("mobile composer drafts", () => {
         expect(getComposerDraftSnapshot(`${environmentId}:${thread}`).text).toBe("");
       }
       expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
-      const enqueue = vi.spyOn(threadOutboxManager, "enqueue").mockResolvedValue();
+      const enqueue = vi
+        .spyOn(threadOutboxManager, "enqueue")
+        .mockImplementation(() => failed("signing-in").restore(sent));
       onTestFinished(() => enqueue.mockRestore());
       await restoreCloudComposerDrafts("account-a");
       expect(getComposerDraftSnapshot(key)).toEqual(
