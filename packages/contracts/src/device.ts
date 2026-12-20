@@ -187,6 +187,9 @@ export const DeviceSummary = Schema.Struct({
   version: Schema.String,
   booted: Schema.Boolean,
   physical: Schema.Boolean,
+  stale: Schema.optional(Schema.Literal(true)),
+  orphaned: Schema.optional(Schema.Literal(true)),
+  temporary: Schema.optional(Schema.Literal(true)),
   previewMode: Schema.optional(Schema.Literal("screenshot")),
 });
 export type DeviceSummary = typeof DeviceSummary.Type;
@@ -253,6 +256,7 @@ export const DeviceSession = Schema.Struct({
   threadId: ThreadId,
   hostId: DeviceHostId,
   deviceId: DeviceId,
+  temporary: Schema.optional(Schema.Literal(true)),
   /** The id the device was opened by, when booting gave it another (an AVD name, a pool model). */
   openedAs: Schema.optional(DeviceId),
   platform: DevicePlatform,
@@ -267,6 +271,7 @@ export const DeviceHostStatuses = Schema.Record(
     status: DeviceHostStatus,
     detail: Schema.optional(Schema.String),
     androidDiscoveryIncomplete: Schema.optional(Schema.Boolean),
+    iosDiscoveryIncomplete: Schema.optional(Schema.Boolean),
     incompletePlatforms: Schema.optional(Schema.Array(DevicePlatform)),
   }),
 );
@@ -390,6 +395,12 @@ export const IosSimulatorInput = Schema.Union([
     runtime: TrimmedNonEmptyString,
     model: TrimmedNonEmptyString,
   }),
+  Schema.Struct({ type: Schema.Literal("retain"), ...simulatorTarget }),
+  Schema.Struct({
+    type: Schema.Literal("forgetReservation"),
+    hostId: DeviceHostId,
+    reservation: Schema.String.check(Schema.isUUID()),
+  }),
   Schema.Struct({ type: Schema.Literal("rename"), ...simulatorTarget, name: simulatorName }),
   Schema.Struct({ type: Schema.Literals(["erase", "delete"]), ...simulatorTarget }),
 ]);
@@ -399,6 +410,7 @@ export const IosSimulatorCatalog = Schema.Array(
     id: Schema.String,
     name: Schema.String,
     models: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    orphanedReservations: Schema.optional(Schema.Array(Schema.String.check(Schema.isUUID()))),
   }),
 );
 export type IosSimulatorCatalog = typeof IosSimulatorCatalog.Type;
@@ -714,16 +726,18 @@ export const DeviceToolListResult = Schema.Struct({
 export type DeviceToolListResult = typeof DeviceToolListResult.Type;
 
 export const DeviceToolOpenInput = Schema.Struct({
+  testSimulator: Schema.optional(
+    Schema.Literals(["reuse", "fresh"]).annotate({
+      description:
+        "reuse finds or makes this thread's local copy of deviceId. fresh refuses reuse.",
+    }),
+  ),
   deviceId: Schema.optional(
     DeviceId.annotate({
       description: "Device id from `device_list`. Default: the booted or last used device.",
     }),
   ),
-  platform: Schema.optional(
-    DevicePlatform.annotate({
-      description: "Needed with no `deviceId` when both platforms exist.",
-    }),
-  ),
+  platform: Schema.optional(DevicePlatform),
   hostId: Schema.optional(
     DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
   ),
@@ -776,6 +790,11 @@ export const DeviceToolScreenshotResult = Schema.Union([
 export type DeviceToolScreenshotResult = typeof DeviceToolScreenshotResult.Type;
 
 export const DeviceToolCloseInput = Schema.Struct({
+  keep: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Cancel cleanup of a test copy by ID.",
+    }),
+  ),
   deviceId: Schema.optional(
     DeviceId.annotate({
       description: "Device to close. None: close all here.",
@@ -783,11 +802,7 @@ export const DeviceToolCloseInput = Schema.Struct({
   ),
   hostId: Schema.optional(DeviceHostId),
   virtualMachine: Schema.optional(virtualMachineTarget),
-  shutdown: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Also turn it off. A VM is suspended. Default false.",
-    }),
-  ),
+  shutdown: Schema.optional(Schema.Boolean),
 });
 export type DeviceToolCloseInput = typeof DeviceToolCloseInput.Type;
 

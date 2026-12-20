@@ -51,7 +51,9 @@ import {
   agentDeviceCloseOutcome,
   bindAgentDeviceLauncher,
   ensureAgentDeviceShim,
+  type SimulatorBinding,
   pruneAgentDeviceLaunchers,
+  revokeAgentDeviceLauncher,
 } from "./AgentDeviceShim.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -65,6 +67,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -89,6 +92,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
+import * as TestSimulators from "./TestSimulators.ts";
 
 export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
 
@@ -233,6 +237,7 @@ export class DeviceService extends Context.Service<
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly targetArgs: ReadonlyArray<string>;
+      readonly expectedSession?: DeviceSession;
     }) => Effect.Effect<Option.Option<string>, DeviceError>;
     readonly state: Effect.Effect<DeviceServiceState>;
     readonly subscribe: Effect.Effect<PubSub.Subscription<DeviceServiceState>, never, Scope.Scope>;
@@ -243,6 +248,15 @@ export class DeviceService extends Context.Service<
     readonly updateTool: (tool: "hub" | "agent") => Effect.Effect<DeviceServiceState, DeviceError>;
     readonly inspect: Effect.Effect<DeviceServiceState>;
     readonly retryHost: (hostId: DeviceHostId) => Effect.Effect<DeviceServiceState, DeviceError>;
+    readonly allocateTestSimulator: (
+      input: DeviceOpenInput,
+      mode: "reuse" | "fresh",
+    ) => Effect.Effect<DeviceId, DeviceError>;
+    readonly reserveTestSimulator: (
+      id: DeviceId,
+      threadId: ThreadId,
+      expiresAt: number,
+    ) => Effect.Effect<boolean>;
     readonly open: (
       input: DeviceOpenInput,
       context?: DeviceHost.DeviceOpenContext & { readonly agentLeaseId?: string | undefined },
@@ -251,7 +265,9 @@ export class DeviceService extends Context.Service<
       input: DeviceCloseInput,
       options?: {
         readonly shutdownExclusiveAgentBoot?: boolean;
-        readonly expectedSession?: DeviceSession;
+        readonly releaseTestSimulator?: boolean;
+        readonly keepTestSimulator?: boolean;
+        readonly expectedSession?: DeviceSession | null;
         readonly expectedLeaseId?: string;
         readonly allowAgentShutdown?: (session: DeviceSession) => Effect.Effect<boolean>;
       },
@@ -336,9 +352,11 @@ interface ServiceState {
 export interface AgentDeviceLaunchers {
   readonly bind: (input: {
     readonly iosSimulator: boolean;
+    readonly simulator?: SimulatorBinding | undefined;
     readonly session: string;
     readonly targetArgs: ReadonlyArray<string>;
   }) => Effect.Effect<string, DeviceError>;
+  readonly revoke?: (session: string) => Effect.Effect<boolean>;
   /** Removes every launcher whose session is not in `live`. */
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
   /** Ends the agent-device session behind a launcher, which releases its claim on the device. */
@@ -359,6 +377,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     hostId: DeviceHostId,
     endpoint: DeviceHost.AgentDaemonEndpoint & { readonly stateDir?: string | undefined },
     deviceId?: DeviceId,
+    simulator?: { session: string; generation: string },
   ) => Effect.Effect<string, DeviceError> = (hostId) =>
     Effect.fail(
       new DeviceHostUnavailableError({
@@ -368,6 +387,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     ),
   installTool?: (tool: "hub" | "agent") => Effect.Effect<unknown, DeviceError>,
   launchers?: AgentDeviceLaunchers,
+  testSimulators?: Effect.Success<typeof TestSimulators.make>,
 ) {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
@@ -375,6 +395,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const simulatorLifecycle = yield* KeyedLock.make<DeviceId>();
   const exclusiveAgentBoots = new Map<DeviceId, ThreadId>();
   const sessionLeases = new WeakMap<DeviceSession, string>();
+  const unleasedAgentCopies = new WeakSet<DeviceSession>();
+  type CopyControl = {
+    daemon: DeviceHost.SimulatorDaemon;
+    accessPath: string;
+    grant: string;
+    bound: boolean;
+    configPath?: string;
+  };
+  const controlledCopies = new WeakMap<DeviceSession, CopyControl>();
+  const manualCopies = new WeakSet<DeviceSession>();
+  const keptSessions = new WeakSet<DeviceSession>();
+  const unsettledKeeps = new WeakSet<DeviceSession>();
+  const manualReplacements = new WeakSet<DeviceSession>();
   const readDeviceSettings = settings.getSettings.pipe(
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
@@ -416,6 +449,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const boundLaunchers = new Map<string, string>();
   /** Launchers on a session the host leases to every thread; the host ends it, not a retiring thread. */
   const hostSessionLaunchers = new Set<string>();
+  const revoking = new Set<string>();
+  const keeping = new WeakSet<DeviceSession>();
   // Binding and pruning read sessions under the lock, so neither acts on a session list the other has outdated.
   // A retired session's agent-device session ends before its launcher goes, and a reopen of the same
   // device waits for the lock, so the close cannot end the reopened session.
@@ -429,6 +464,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             agentDeviceSession(session.threadId, session.hostId, session.deviceId),
           ).pipe(Effect.provideService(Digest.Digest, digest)),
         );
+        // Failed manual handoffs own their retry. Best-effort sweeping must not consume it.
+        for (const name of revoking) live.add(name);
         const retired = [...boundLaunchers].filter(([session]) => !live.has(session));
         for (const [session] of retired) boundLaunchers.delete(session);
         const ending = retired.filter(
@@ -443,6 +480,116 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         yield* launchers.prune(live);
       }),
     );
+
+  const withdrawCopy = Effect.fn("DeviceService.withdrawCopy")(function* (id: DeviceId) {
+    exclusiveAgentBoots.delete(id);
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    for (const session of state.sessions) {
+      if (session.hostId !== LOCAL_DEVICE_HOST_ID || session.deviceId !== id || !session.temporary)
+        continue;
+      controlledCopies.delete(session);
+      manualCopies.delete(session);
+      unleasedAgentCopies.delete(session);
+      sessionLeases.delete(session);
+    }
+  });
+
+  const daemonUnavailable = () =>
+    new DeviceHostUnavailableError({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      reason:
+        "Cannot verify the local daemon for this test simulator. Check access and retry reuse.",
+    });
+
+  // A removed launcher does not acknowledge the daemon. Keep the independent claim until
+  // the original endpoint confirms close or the original daemon is verifiably gone.
+  const reconcileClaim = (
+    id: DeviceId,
+    owner?: ThreadId,
+    options: { transfer?: boolean; defer?: boolean; requireAbsence?: boolean } = {},
+  ) =>
+    launcherLock
+      .withPermit(
+        Effect.gen(function* () {
+          if (!testSimulators) return;
+          const pending = yield* testSimulators.outstanding(id);
+          if (!pending && !options.transfer) return;
+          const threadId = pending?.owner ?? owner;
+          // Detached maintenance has no owner authority. Only a prior acknowledgement
+          // or positive process absence lets a different thread reclaim the device.
+          const absentOnly = options.requireAbsence || !owner || owner !== threadId;
+          if (!threadId) return yield* daemonUnavailable();
+          if (pending && !pending.acknowledged && absentOnly) {
+            const ready = yield* currentReadiness(LOCAL_DEVICE_HOST_ID);
+            if (!ready?.simulatorDaemon || !(yield* ready.simulatorDaemon.gone(pending.daemon)))
+              return yield* new DeviceHostUnavailableError({
+                hostId: LOCAL_DEVICE_HOST_ID,
+                reason: "The prior session may still be active. Its owner must finish closing it.",
+              });
+          }
+          const name = yield* agentDeviceSession(threadId, LOCAL_DEVICE_HOST_ID, id).pipe(
+            Effect.provideService(Digest.Digest, digest),
+          );
+          // Acknowledgement follows verified launcher removal. Replaying it must
+          // never revoke a new ordinary command with the same session name.
+          if (pending?.acknowledged) {
+            yield* testSimulators.acknowledgeClaim(pending);
+            revoking.delete(name);
+            return;
+          }
+          revoking.add(name);
+          if (launchers && (!launchers.revoke || !(yield* launchers.revoke(name))))
+            return yield* new DeviceHostUnavailableError({
+              hostId: LOCAL_DEVICE_HOST_ID,
+              reason:
+                "Control transfer incomplete. The prior launcher may still work. Retry before using the simulator.",
+            });
+          boundLaunchers.delete(name);
+          hostSessionLaunchers.delete(name);
+          if (pending) {
+            if (options.defer) return;
+            // A lost reply must be reconciled before even a same-daemon reopen.
+            const closing = yield* testSimulators.markClosing(pending);
+            if (!absentOnly) {
+              const ready = yield* currentReadiness(LOCAL_DEVICE_HOST_ID);
+              if (
+                !ready?.simulatorDaemon ||
+                !(yield* ready.simulatorDaemon.close(pending.daemon, name))
+              )
+                return yield* new DeviceHostUnavailableError({
+                  hostId: LOCAL_DEVICE_HOST_ID,
+                  reason:
+                    "The prior session may still be active. Retry after CCode can verify its daemon.",
+                });
+            }
+            yield* testSimulators.acknowledgeClaim(closing);
+          }
+          revoking.delete(name);
+        }),
+      )
+      .pipe(Effect.uninterruptible);
+
+  const revokeCopyControl = (id: DeviceId, owner: ThreadId, closing = false) =>
+    withdrawCopy(id).pipe(
+      Effect.andThen(reconcileClaim(id, owner, { transfer: true, defer: closing })),
+      Effect.uninterruptible,
+    );
+
+  const takeControl = Effect.fn("DeviceService.takeControl")(function* (
+    ready: DeviceReadiness,
+    id: DeviceId,
+    owner?: ThreadId,
+    closing = false,
+  ) {
+    if (!testSimulators)
+      return yield* new DeviceHostUnavailableError({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        reason: "Simulator ownership is unavailable.",
+      });
+    yield* withdrawCopy(id);
+    const threadId = yield* testSimulators.holdForUser(ready.run, id, owner);
+    yield* revokeCopyControl(id, threadId, closing);
+  }, Effect.uninterruptible);
 
   const shutdownWithLaunchers = Effect.fn("DeviceService.shutdownWithLaunchers")(function* (
     sessions: ReadonlyArray<DeviceSession>,
@@ -459,6 +606,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const launcher = boundLaunchers.get(name);
       if (
         !launcher ||
+        revoking.has(name) ||
         alreadyReleased?.has(name) ||
         hostSessionLaunchers.has(name) ||
         !launchers?.release
@@ -479,7 +627,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   ) =>
     SynchronizedRef.modifyEffect(stateRef, ({ state }) => {
       const next = { ...update(state), revision: state.revision + 1 };
-      const retired = state.sessions.some((session) => !next.sessions.includes(session));
+      // A same-key copy handoff already handles its exact launcher. Never sweep its neighbors.
+      const retired = state.sessions.some(
+        (session) =>
+          !next.sessions.includes(session) &&
+          !(
+            session.temporary &&
+            next.sessions.some(
+              (live) =>
+                live.threadId === session.threadId &&
+                live.hostId === session.hostId &&
+                live.deviceId === session.deviceId,
+            )
+          ),
+      );
       return PubSub.publish(statePubSub, next).pipe(
         Effect.as([{ next, retired }, { state: next }] as const),
       );
@@ -529,6 +690,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           (listingRevisions.get(host.id) ?? 0) === startedAt
         ) {
           failedListings.set(host.id, { detail, androidIncomplete: true });
+          yield* publish((state) => ({
+            ...state,
+            devices: state.devices.map((device) =>
+              device.hostId === host.id && device.platform === "ios" && !device.physical
+                ? { ...device, stale: true as const }
+                : device,
+            ),
+          }));
         }
       }),
     );
@@ -545,7 +714,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             const detail =
               status.detail ??
               (status.status === "ready" &&
-              (previous?.incompletePlatforms || previous?.androidDiscoveryIncomplete)
+              (previous?.incompletePlatforms ||
+                previous?.androidDiscoveryIncomplete ||
+                previous?.iosDiscoveryIncomplete)
                 ? discoveryDetails.get(hostId)
                 : undefined);
             return {
@@ -556,6 +727,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostStatuses: {
                 ...state.hostStatuses,
                 [hostId]: {
+                  ...(previous?.iosDiscoveryIncomplete ? { iosDiscoveryIncomplete: true } : {}),
                   ...(previous?.androidDiscoveryIncomplete
                     ? { androidDiscoveryIncomplete: true }
                     : {}),
@@ -707,13 +879,41 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       Effect.orElseSucceed(() => null),
     );
 
+  // An incomplete listing retains a new stale snapshot. Keep can only unblock the exact
+  // published row that was guarded solely by a reservation.
+  const reservationBlocks = new WeakMap<DeviceSummary, string>();
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* ready.devices.list;
-    return {
-      devices: devices.map((device): DeviceSummary => ({ ...device, hostId: ready.hostId })),
+    const {
+      devices,
       detail,
       androidDiscoveryIncomplete,
+      iosDiscoveryIncomplete,
+      iosSimulatorDataPaths,
+      incompletePlatforms,
+    } = yield* ready.devices.list;
+    const simulators =
+      testSimulators && ready.hostId === LOCAL_DEVICE_HOST_ID
+        ? devices.filter((device) => device.platform === "ios" && !device.physical)
+        : [];
+    const protectedDevices =
+      testSimulators && simulators.length > 0
+        ? yield* testSimulators.protectedDevices(simulators, iosSimulatorDataPaths)
+        : undefined;
+    return {
+      devices: devices.map((device): DeviceSummary => {
+        const row = { ...device, hostId: ready.hostId };
+        if (device.platform !== "ios" || device.physical || device.stale) return row;
+        const protection = protectedDevices?.get(device.id);
+        if (!protection) return row;
+        if (protection === "orphaned") return { ...row, temporary: true, orphaned: true };
+        if (protection === "temporary") return { ...row, temporary: true };
+        const guarded = { ...row, stale: true as const };
+        if (protection.reservation) reservationBlocks.set(guarded, protection.reservation);
+        return guarded;
+      }),
+      detail,
+      androidDiscoveryIncomplete,
+      iosDiscoveryIncomplete,
       incompletePlatforms: incompletePlatforms ?? [],
     };
   });
@@ -727,12 +927,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const before = new Set((yield* SynchronizedRef.get(stateRef)).state.sessions.map(sessionKey));
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
     const listingStart = ++listingStarts;
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* fetchDevices(ready).pipe(
-        Effect.tapError((error) =>
-          host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
-        ),
-      );
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      iosDiscoveryIncomplete,
+      incompletePlatforms,
+    } = yield* fetchDevices(ready).pipe(
+      Effect.tapError((error) =>
+        host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
+      ),
+    );
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
       Effect.gen(function* () {
@@ -741,7 +946,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         if (listingStart < (publishedListingStarts.get(ready.hostId) ?? 0))
           return (yield* SynchronizedRef.get(stateRef)).state;
         publishedListingStarts.set(ready.hostId, listingStart);
-        if (ready.hostId === LOCAL_DEVICE_HOST_ID && !incompletePlatforms.includes("ios")) {
+        if (
+          ready.hostId === LOCAL_DEVICE_HOST_ID &&
+          !incompletePlatforms.includes("ios") &&
+          !iosDiscoveryIncomplete
+        ) {
           for (const id of exclusiveAgentBoots.keys()) {
             if (!devices.some((device) => device.id === id && device.booted)) {
               exclusiveAgentBoots.delete(id);
@@ -749,7 +958,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }
         }
         listingRevisions.set(ready.hostId, (listingRevisions.get(ready.hostId) ?? 0) + 1);
-        if (incompletePlatforms.length > 0 || androidDiscoveryIncomplete) {
+        if (
+          incompletePlatforms.length > 0 ||
+          androidDiscoveryIncomplete ||
+          iosDiscoveryIncomplete
+        ) {
           failedListings.set(ready.hostId, {
             detail: detail ?? "Device listing was incomplete.",
             androidIncomplete:
@@ -766,10 +979,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           hosts: hostSummaries,
           ...(ready.hostId === LOCAL_DEVICE_HOST_ID ? { hostStatusDetail: detail } : {}),
           devices: [
-            ...state.devices.filter(
-              (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
-            ),
+            ...state.devices.flatMap((device) => {
+              if (device.hostId !== ready.hostId) return [device];
+              const unavailable = incompletePlatforms.includes(device.platform);
+              if (
+                device.platform === "ios" &&
+                !device.physical &&
+                (unavailable ||
+                  (iosDiscoveryIncomplete && !devices.some((fresh) => fresh.id === device.id)))
+              )
+                return [{ ...device, stale: true as const }];
+              return unavailable ? [device] : [];
+            }),
             ...devices.filter((device) => !incompletePlatforms.includes(device.platform)),
           ],
           // A host that ends devices itself (Expo stops sessions at their limits)
@@ -789,6 +1010,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               status: "ready",
               ...(detail ? { detail } : {}),
               ...(androidDiscoveryIncomplete ? { androidDiscoveryIncomplete } : {}),
+              ...(iosDiscoveryIncomplete ? { iosDiscoveryIncomplete } : {}),
               ...(incompletePlatforms.length > 0 ? { incompletePlatforms } : {}),
             },
           },
@@ -991,6 +1213,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const status = state.hostStatuses[hostId];
     if (
       status?.incompletePlatforms?.includes(platform) ||
+      (platform === "ios" && status?.iosDiscoveryIncomplete === true) ||
       (platform === "android" && status?.androidDiscoveryIncomplete === true)
     ) {
       return status.detail ?? "Device listing was incomplete.";
@@ -1055,6 +1278,45 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
   });
 
+  // Never enter the settings semaphore under launcherLock. A settings commit can wait
+  // for the registry while orphan retention waits for this launcher. The grant itself
+  // is issued under the settings semaphore and withdrawn before disable commits.
+  const currentDaemon = Effect.fn("DeviceService.currentDaemon")(function* (
+    ready: DeviceReadiness | null,
+    control?: CopyControl,
+  ) {
+    const daemon = ready?.simulatorDaemon && (yield* ready.simulatorDaemon.current);
+    if (
+      !daemon ||
+      (control &&
+        (daemon.generation !== control.daemon.generation ||
+          !testSimulators ||
+          (yield* testSimulators.activeGrant) !== control.grant))
+    )
+      return undefined;
+    return daemon;
+  });
+
+  const verifiedDaemon = (ready: DeviceReadiness | null, control?: CopyControl) =>
+    settings
+      .withSettingsSnapshot((access) =>
+        access.enableDeviceSupport && access.enableAgentDeviceAccess
+          ? currentDaemon(ready, control)
+          : Effect.undefined,
+      )
+      .pipe(Effect.mapError(daemonUnavailable));
+
+  // A visible Keep can remove the registry row before its directory sync succeeds.
+  // Confirm under the target lock, before taking the launcher lock for daemon custody.
+  const confirmDetach = Effect.fn("DeviceService.confirmDetach")(function* (id: DeviceId) {
+    if (
+      testSimulators &&
+      (yield* testSimulators.pendingDetach(id)) &&
+      !(yield* Effect.isSuccess(testSimulators.syncDetach(id)))
+    )
+      return yield* keepDurabilityError();
+  });
+
   const openDevice: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
     function* (input, context) {
       const host = yield* resolveHost(input.hostId);
@@ -1062,8 +1324,60 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const ready = yield* readiness(host.id);
       let state = yield* refresh(ready);
       let device = findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
-      if (!device) {
+      if (!device || device.stale) {
         return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
+      }
+      if (device.platform !== input.platform || (context?.testSimulator && device.physical))
+        return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
+      let control: CopyControl | undefined;
+      const temporary =
+        testSimulators &&
+        host.id === LOCAL_DEVICE_HOST_ID &&
+        device.platform === "ios" &&
+        !device.physical &&
+        (yield* testSimulators.claim(
+          ready.run,
+          input.threadId,
+          device,
+          context?.testSimulator,
+          context?.agentSession === true,
+          (id) => takeControl(ready, id, input.threadId),
+          () =>
+            Effect.gen(function* () {
+              const daemon = yield* verifiedDaemon(ready);
+              if (!daemon) return yield* daemonUnavailable();
+              const prior = yield* testSimulators.outstanding(input.deviceId);
+              if (prior) {
+                const changed =
+                  prior.owner !== input.threadId || prior.daemon.generation !== daemon.generation;
+                const name = yield* agentDeviceSession(prior.owner, host.id, input.deviceId).pipe(
+                  Effect.provideService(Digest.Digest, digest),
+                );
+                if (changed || prior.acknowledged || prior.closing || revoking.has(name))
+                  yield* reconcileClaim(input.deviceId, input.threadId, {
+                    requireAbsence: changed,
+                  });
+              }
+              const access = yield* settings
+                .withSettingsSnapshot((snapshot) =>
+                  snapshot.enableDeviceSupport && snapshot.enableAgentDeviceAccess
+                    ? testSimulators.grant
+                    : Effect.fail(daemonUnavailable()),
+                )
+                .pipe(Effect.mapError(daemonUnavailable));
+              control = { daemon, ...access, bound: false };
+            }),
+        ));
+      // A detached copy can still owe the original agent tab a daemon close.
+      if (
+        !temporary &&
+        testSimulators &&
+        host.id === LOCAL_DEVICE_HOST_ID &&
+        device.platform === "ios" &&
+        !device.physical
+      ) {
+        yield* confirmDetach(device.id);
+        yield* reconcileClaim(device.id, input.threadId);
       }
       // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
       if (device.platform === "android" && !device.physical && !ready.upstream) {
@@ -1094,7 +1408,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         }
       }
       const agentBoot =
-        !device.booted &&
+        (!device.booted || temporary) &&
         !device.physical &&
         host.id === LOCAL_DEVICE_HOST_ID &&
         device.platform === "ios" &&
@@ -1111,7 +1425,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             booting,
           ],
         }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
+        // Keep proof of this boot even if cancellation prevents publishing the session.
+        const bootedId = yield* (
+          temporary && testSimulators && agentBoot
+            ? ready.devices.boot(device, { ...context, deferIosAttach: true }).pipe(
+                Effect.tap((id) =>
+                  id === input.deviceId ? testSimulators.recordBoot(ready.run, id) : Effect.void,
+                ),
+                Effect.uninterruptible,
+                Effect.tap((id) =>
+                  id === input.deviceId ? ready.devices.attach(booting) : Effect.void,
+                ),
+              )
+            : ready.devices.boot(device, context)
+        ).pipe(
           Effect.ensuring(
             publish((current) => ({
               ...current,
@@ -1122,6 +1449,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           ),
         );
         state = yield* refresh(ready);
+        if (temporary && bootedId !== input.deviceId)
+          return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
         const bootedPlatform = device.platform;
         const status = state.hostStatuses[host.id];
         // Retained entries predate the boot, so only a complete listing confirms the booted device.
@@ -1130,7 +1459,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
             ? findDevice(state, host.id, bootedId)
             : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-        if (!device) {
+        if (!device || device.stale || (temporary && !device.booted)) {
           return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
         }
       } else if (device.booted) {
@@ -1145,6 +1474,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const openedAt = DateTime.formatIso(yield* DateTime.now);
       const session: DeviceSession = {
         threadId: input.threadId,
+        ...(temporary ? { temporary: true } : {}),
         hostId: host.id,
         deviceId: device.id,
         ...(device.id === input.deviceId ? {} : { openedAs: input.deviceId }),
@@ -1167,6 +1497,25 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               hostLabel: host.label,
               reason: "Host configuration changed. Retry the operation.",
             });
+          if (control && !(yield* verifiedDaemon(yield* currentReadiness(host.id), control)))
+            return yield* daemonUnavailable();
+          if (temporary && context?.agentLeaseId) {
+            const existing = (yield* SynchronizedRef.get(stateRef)).state.sessions.find(
+              (prior) =>
+                prior.threadId === session.threadId &&
+                prior.hostId === session.hostId &&
+                prior.deviceId === session.deviceId,
+            );
+            if (
+              existing &&
+              !unleasedAgentCopies.has(existing) &&
+              sessionLeases.get(existing) !== context.agentLeaseId
+            )
+              return yield* new DeviceHostUnavailableError({
+                hostId: host.id,
+                reason: "Close the previous simulator session before opening under a new lease.",
+              });
+          }
           if (host.id === LOCAL_DEVICE_HOST_ID && session.platform === "ios") {
             const owner = exclusiveAgentBoots.get(session.deviceId);
             if (
@@ -1195,10 +1544,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             // Reopening by the booted id keeps the id the device was first opened as.
             const openedAs = session.openedAs ?? replaced?.openedAs;
             const currentSession = openedAs === undefined ? session : { ...session, openedAs };
-            // Reopening a user's tab cannot turn it into something an agent owns.
+            // Only an uninterrupted chain of agent-only, never-leased copies can acquire a lease.
+            const bindable =
+              temporary &&
+              context?.agentSession &&
+              (!replaced || unleasedAgentCopies.has(replaced));
+            if (control) controlledCopies.set(currentSession, control);
+            else if (temporary && !context?.agentSession) manualCopies.add(currentSession);
+            if (
+              replaced &&
+              !context?.agentSession &&
+              (keptSessions.has(replaced) || manualReplacements.has(replaced))
+            )
+              manualReplacements.add(currentSession);
+            if (bindable && !context?.agentLeaseId) unleasedAgentCopies.add(currentSession);
             if (
               context?.agentLeaseId &&
-              (!replaced || sessionLeases.get(replaced) === context.agentLeaseId)
+              (!replaced || bindable || sessionLeases.get(replaced) === context.agentLeaseId)
             )
               sessionLeases.set(currentSession, context.agentLeaseId);
             return {
@@ -1215,11 +1577,57 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     },
   );
 
-  const open: DeviceService["Service"]["open"] = (input, context) =>
-    (input.hostId === undefined || input.hostId === LOCAL_DEVICE_HOST_ID) &&
-    input.platform === "ios"
-      ? simulatorLifecycle.withLock(input.deviceId, openDevice(input, context))
-      : openDevice(input, context);
+  const allocateTestSimulator: DeviceService["Service"]["allocateTestSimulator"] = Effect.fn(
+    "DeviceService.allocateTestSimulator",
+  )(function* (input, mode) {
+    if (
+      input.hostId !== LOCAL_DEVICE_HOST_ID ||
+      input.platform !== "ios" ||
+      !testSimulators ||
+      input.boot === false ||
+      !(yield* readDeviceSettings).agentAccessEnabled
+    )
+      return yield* new DeviceHostUnavailableError({
+        hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+        reason: "Test copies require local iOS simulator access.",
+      });
+    const ready = yield* readiness(LOCAL_DEVICE_HOST_ID);
+    const state = yield* refresh(ready);
+    const reference = findDevice(state, LOCAL_DEVICE_HOST_ID, input.deviceId);
+    if (
+      !reference ||
+      reference.stale ||
+      reference.physical ||
+      reference.platform !== "ios" ||
+      incompletePlatformDetail(state, LOCAL_DEVICE_HOST_ID, "ios") !== undefined
+    )
+      return yield* missingAfterRefresh(state, LOCAL_DEVICE_HOST_ID, input.deviceId, "ios");
+    if (!(yield* verifiedDaemon(ready))) return yield* daemonUnavailable();
+    return yield* testSimulators.allocate(ready.run, input.threadId, reference.id, mode);
+  });
+
+  const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.openTarget")(
+    function* (input, context) {
+      const localIos =
+        (input.hostId === undefined || input.hostId === LOCAL_DEVICE_HOST_ID) &&
+        input.platform === "ios";
+      if (
+        context?.testSimulator &&
+        (!localIos ||
+          !testSimulators ||
+          !context.agentSession ||
+          input.boot === false ||
+          !(yield* readDeviceSettings).agentAccessEnabled)
+      )
+        return yield* new DeviceHostUnavailableError({
+          hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+          reason: "Test copies require local iOS simulator access.",
+        });
+      return yield* localIos
+        ? simulatorLifecycle.withLock(input.deviceId, openDevice(input, context))
+        : openDevice(input, context);
+    },
+  );
 
   const refreshAfterMutation = (ready: DeviceReadiness) =>
     refresh(ready).pipe(
@@ -1232,18 +1640,21 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     ready: DeviceReadiness,
     deviceId: DeviceId,
     platform: DevicePlatform,
+    requireConfirmation = false,
     ending?: ReadonlyArray<DeviceSession>,
     alreadyReleased?: ReadonlySet<string>,
   ) {
-    const shutdown = ready.devices.shutdown({ id: deviceId, platform }).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          if (ready.hostId === LOCAL_DEVICE_HOST_ID && platform === "ios") {
-            exclusiveAgentBoots.delete(deviceId);
-          }
-        }),
-      ),
-    );
+    const shutdown = ready.devices
+      .shutdown({ id: deviceId, platform, ...(requireConfirmation ? { requireConfirmation } : {}) })
+      .pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (ready.hostId === LOCAL_DEVICE_HOST_ID && platform === "ios") {
+              exclusiveAgentBoots.delete(deviceId);
+            }
+          }),
+        ),
+      );
     const retire = publish(
       (state) => ({
         ...state,
@@ -1263,12 +1674,58 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
   });
 
+  const mayManage = Effect.fn("DeviceService.mayManage")(function* (id: DeviceId) {
+    const current = yield* readDeviceSettings;
+    if (!current.enabled || !current.agentAccessEnabled) return false;
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    return (
+      !state.sessions.some(
+        (session) => session.hostId === LOCAL_DEVICE_HOST_ID && session.deviceId === id,
+      ) &&
+      !state.bootingDevices?.some(
+        (device) => device.hostId === LOCAL_DEVICE_HOST_ID && device.id === id,
+      )
+    );
+  });
+  const commitSimulatorChange =
+    (id: DeviceId): TestSimulators.Commit =>
+    (mutation) =>
+      lifecycleLock.withPermit(
+        Effect.gen(function* () {
+          if (!(yield* mayManage(id))) return false;
+          // The general settings RPC can change both flags without going through configure.
+          return yield* settings
+            .withSettingsSnapshot((snapshot) =>
+              snapshot.enableDeviceSupport && snapshot.enableAgentDeviceAccess
+                ? mutation
+                : Effect.succeed(false),
+            )
+            .pipe(Effect.orElseSucceed(() => false));
+        }),
+      );
+
+  const keepDurabilityError = (agentTab = false) =>
+    new DeviceHostUnavailableError({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      reason: agentTab
+        ? "Keep took effect, but CCode could not confirm storage sync. Retry device_close with keep true only for the original agent tab and ID. Leave replacement tabs open."
+        : "Keep took effect, but CCode could not confirm storage sync. Reopen this simulator to confirm storage before using its tools.",
+    });
+
   const closeSessions: DeviceService["Service"]["close"] = Effect.fn("DeviceService.close")(
     function* (input, options) {
+      // Lease cleanup may stop an exclusive boot, but it cannot release a copy for deletion.
+      const settled =
+        options?.shutdownExclusiveAgentBoot === true && options.expectedLeaseId === undefined;
+      const userPower =
+        input.shutdown &&
+        !options?.allowAgentShutdown &&
+        !options?.releaseTestSimulator &&
+        !options?.shutdownExclusiveAgentBoot;
       // Open publishes under the same lock; an old close must not release a reopened claim.
-      const closing = yield* lifecycleLock.withPermit(
+      const { closing, confirmation } = yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
-          const { state } = yield* SynchronizedRef.get(stateRef);
+          let { state } = yield* SynchronizedRef.get(stateRef);
           const inScope = state.sessions.filter(
             (session) =>
               session.threadId === input.threadId &&
@@ -1277,8 +1734,184 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 sessionLeases.get(session) === options.expectedLeaseId) &&
               (input.hostId === undefined || session.hostId === input.hostId),
           );
-          const closing =
+          let selected =
             input.deviceId === undefined ? inScope : sessionsOpenedBy(inScope, input.deviceId);
+          // Neither a lookup miss nor a retry can authorize closing a replacement tab.
+          if (
+            input.deviceId &&
+            ((options?.allowAgentShutdown && selected.some((s) => manualReplacements.has(s))) ||
+              (options?.expectedSession !== undefined &&
+                selected.length === 0 &&
+                (options.expectedSession !== null ||
+                  sessionsOpenedBy(state.sessions, input.deviceId).some(
+                    (live) =>
+                      live.threadId === input.threadId &&
+                      (input.hostId === undefined || input.hostId === live.hostId),
+                  ))))
+          )
+            return yield* new DeviceHostUnavailableError({
+              hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+              reason: "The device session changed. Leave the replacement tab open.",
+            });
+          if (
+            options?.expectedLeaseId &&
+            selected.length === 0 &&
+            state.sessions.some(
+              (session) =>
+                session.temporary &&
+                session.hostId === input.hostId &&
+                session.deviceId === input.deviceId,
+            )
+          )
+            return yield* new DeviceHostUnavailableError({
+              hostId: LOCAL_DEVICE_HOST_ID,
+              reason: "This session belongs to a different lease. Release without cleanup.",
+            });
+          if (
+            (options?.releaseTestSimulator &&
+              (selected.length !== 1 ||
+                !selected[0]?.temporary ||
+                selected[0] !== options.expectedSession ||
+                selected[0].deviceId !== input.deviceId)) ||
+            (input.shutdown &&
+              input.deviceId &&
+              (input.hostId === undefined || input.hostId === LOCAL_DEVICE_HOST_ID) &&
+              selected.length === 0 &&
+              testSimulators &&
+              ((yield* testSimulators.hasCopy(input.deviceId)) ||
+                (yield* testSimulators.pendingDetach(input.deviceId)) ||
+                (yield* testSimulators.outstanding(input.deviceId))))
+          )
+            return yield* new DeviceHostUnavailableError({
+              hostId: LOCAL_DEVICE_HOST_ID,
+              reason: "The test simulator session changed or closed. Shutdown was not confirmed.",
+            });
+          if (options?.keepTestSimulator) {
+            if (
+              !testSimulators ||
+              input.hostId !== LOCAL_DEVICE_HOST_ID ||
+              !input.deviceId ||
+              input.shutdown
+            )
+              return yield* new DeviceHostUnavailableError({
+                hostId: input.hostId ?? LOCAL_DEVICE_HOST_ID,
+                reason: "Keep requires a local test simulator ID without shutdown.",
+              });
+            const keptId = input.deviceId;
+            if (!selected.some((session) => keptSessions.has(session))) {
+              const prior = selected.find(
+                (session) => session.temporary && session.deviceId === keptId,
+              );
+              const closeAgent = !!prior && (controlledCopies.has(prior) || keeping.has(prior));
+              const registry = testSimulators;
+              state = yield* Effect.gen(function* () {
+                if (prior && closeAgent) keeping.add(prior);
+                const durable = yield* registry.keep(input.threadId, keptId, (id, owner) =>
+                  revokeCopyControl(id, owner, closeAgent),
+                );
+                // Detach both published rows before any fallible daemon close.
+                publishedListingStarts.set(LOCAL_DEVICE_HOST_ID, ++listingStarts);
+                const next = yield* publish((current) => ({
+                  ...current,
+                  devices: current.devices.map((device) => {
+                    if (device.hostId !== LOCAL_DEVICE_HOST_ID) return device;
+                    if (reservationBlocks.get(device) === keptId)
+                      return { ...device, stale: undefined };
+                    return device.id === keptId && device.temporary
+                      ? { ...device, temporary: undefined, orphaned: undefined }
+                      : device;
+                  }),
+                  sessions: current.sessions.map((session) => {
+                    if (session !== prior) return session;
+                    const kept = { ...session, temporary: undefined };
+                    if (closeAgent) {
+                      keptSessions.add(kept);
+                      if (!durable) unsettledKeeps.add(kept);
+                    }
+                    return kept;
+                  }),
+                }));
+                if (!durable) return yield* keepDurabilityError(closeAgent);
+                return next;
+              }).pipe(Effect.uninterruptible);
+            }
+            selected = state.sessions.filter(
+              (session) =>
+                session.threadId === input.threadId &&
+                session.hostId === LOCAL_DEVICE_HOST_ID &&
+                session.deviceId === keptId &&
+                keptSessions.has(session),
+            );
+          }
+          // Only a named, locked target can confirm the held or detached assignment
+          // below. Refuse bulk power-off before ending any session.
+          if (input.shutdown && testSimulators) {
+            for (const session of selected) {
+              if (session.hostId !== LOCAL_DEVICE_HOST_ID || session.platform !== "ios") continue;
+              if (
+                input.deviceId === session.deviceId &&
+                (unsettledKeeps.has(session) || (session.temporary && userPower))
+              )
+                continue;
+              if (yield* testSimulators.pendingDetach(session.deviceId))
+                return yield* keepDurabilityError(unsettledKeeps.has(session));
+            }
+          }
+          const releasing = new Set<DeviceSession>();
+          const releaseRuns = new Map<DeviceSession, string>();
+          const closing: DeviceSession[] = [];
+          for (const session of selected) {
+            if (unsettledKeeps.has(session)) {
+              if (
+                !testSimulators ||
+                !(yield* Effect.isSuccess(testSimulators.syncDetach(session.deviceId)))
+              )
+                return yield* keepDurabilityError(true);
+              unsettledKeeps.delete(session);
+            }
+            if (session.temporary && userPower) {
+              const ready = yield* currentReadiness(session.hostId);
+              if (
+                !ready ||
+                !testSimulators ||
+                findDevice(state, session.hostId, session.deviceId)?.stale
+              )
+                return yield* new DeviceHostUnavailableError({
+                  hostId: session.hostId,
+                  reason: "Refresh this simulator before powering it off.",
+                });
+              yield* takeControl(ready, session.deviceId, session.threadId, true);
+            } else if (
+              session.temporary &&
+              (options?.shutdownExclusiveAgentBoot || input.shutdown)
+            ) {
+              const ready = yield* currentReadiness(session.hostId);
+              const run =
+                ready &&
+                testSimulators &&
+                (yield* testSimulators.canRelease(ready.run, session, settled));
+              if (
+                !run ||
+                exclusiveAgentBoots.get(session.deviceId) !== session.threadId ||
+                state.sessions.some(
+                  (other) =>
+                    other !== session &&
+                    other.hostId === session.hostId &&
+                    other.deviceId === session.deviceId,
+                )
+              ) {
+                if (options?.releaseTestSimulator || options?.expectedLeaseId || input.shutdown)
+                  return yield* new DeviceHostUnavailableError({
+                    hostId: session.hostId,
+                    reason: "The test simulator is busy, pinned or changed. It was not released.",
+                  });
+                continue;
+              }
+              releaseRuns.set(session, run);
+              if (settled || options?.releaseTestSimulator) releasing.add(session);
+            }
+            closing.push(session);
+          }
           const autoShutdown = options?.shutdownExclusiveAgentBoot
             ? closing.filter(
                 (session) =>
@@ -1322,6 +1955,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           // A successful daemon close already released the claim. A second CLI close can
           // run device discovery again while both lifecycle and launcher locks are held.
           const released = new Set<string>();
+          let confirmation:
+            | { session: DeviceSession; ready: DeviceReadiness; acknowledged: boolean; run: string }
+            | undefined;
           const resolved: Array<{
             readonly session: DeviceSession;
             readonly ready: DeviceReadiness | null;
@@ -1351,13 +1987,32 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             resolved.push({ session, ready: ready ? { hostId: host.id, ...ready } : null });
           }
           for (const { session, ready } of resolved) {
-            if (ready?.releaseAgentSession) {
+            const exactCopy = session.temporary || keptSessions.has(session);
+            if (exactCopy) controlledCopies.delete(session);
+            const closeError = (cause: DeviceError) =>
+              options?.keepTestSimulator
+                ? new DeviceHostUnavailableError({
+                    hostId: session.hostId,
+                    reason:
+                      "The simulator was kept. Its session is still open. Retry device_close with keep true only for the original agent tab and ID. Leave replacement tabs open.",
+                    cause,
+                  })
+                : cause;
+            if (exactCopy || ready?.releaseAgentSession) {
               const name = yield* agentDeviceSession(
                 session.threadId,
                 session.hostId,
                 session.deviceId,
               ).pipe(Effect.provideService(Digest.Digest, digest));
-              yield* ready.releaseAgentSession(name, session.deviceId);
+              if (exactCopy) {
+                yield* reconcileClaim(session.deviceId, session.threadId).pipe(
+                  Effect.mapError(closeError),
+                );
+              } else if (ready?.releaseAgentSession) {
+                yield* ready
+                  .releaseAgentSession(name, session.deviceId)
+                  .pipe(Effect.mapError(closeError));
+              }
               released.add(name);
             }
           }
@@ -1368,10 +2023,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 hostId: session.hostId,
                 reason: "Device host is not running. Reconnect before retrying close.",
               });
-            if (!input.shutdown) {
+            if (!input.shutdown && !session.temporary) {
               const listing = yield* Effect.option(fetchDevices(ready));
               if (
                 Option.isNone(listing) ||
+                listing.value.iosDiscoveryIncomplete ||
                 listing.value.incompletePlatforms.includes("ios") ||
                 !listing.value.devices.some(
                   (device) => device.id === session.deviceId && device.booted && !device.physical,
@@ -1382,13 +2038,37 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             const deviceSessions = ending.filter(
               (entry) => entry.hostId === session.hostId && entry.deviceId === session.deviceId,
             );
-            yield* shutdownDevice(
+            const run = releaseRuns.get(session);
+            if (
+              session.temporary &&
+              !userPower &&
+              (!run ||
+                !testSimulators ||
+                (yield* testSimulators.canRelease(ready.run, session, settled)) !== run)
+            )
+              return yield* new DeviceHostUnavailableError({
+                hostId: session.hostId,
+                reason: "The test simulator is no longer safe to shut down.",
+              });
+            const powerOff = shutdownDevice(
               ready,
               session.deviceId,
               session.platform,
+              !!session.temporary || keptSessions.has(session),
               deviceSessions,
               released,
             );
+            if (
+              run &&
+              releasing.has(session) &&
+              input.hostId === LOCAL_DEVICE_HOST_ID &&
+              input.deviceId === session.deviceId
+            ) {
+              const acknowledged = yield* Effect.isSuccess(powerOff);
+              confirmation = { session, ready, acknowledged, run };
+            } else {
+              yield* powerOff;
+            }
           }
           for (const session of ending) {
             if (
@@ -1405,9 +2085,28 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             }),
             released,
           );
-          return poweringOff;
+          return { closing: poweringOff, confirmation };
         }),
       );
+      // The exact simulator lock is still held. Other devices can open while this copy is checked.
+      if (
+        confirmation &&
+        (!confirmation.acknowledged ||
+          !testSimulators ||
+          !(yield* testSimulators
+            .release(
+              confirmation.ready.run,
+              confirmation.session,
+              settled,
+              confirmation.run,
+              commitSimulatorChange(confirmation.session.deviceId),
+            )
+            .pipe(Effect.orElseSucceed(() => false))))
+      )
+        return yield* new DeviceHostUnavailableError({
+          hostId: confirmation.session.hostId,
+          reason: `Shutdown requested. The release could not be confirmed for simulator ${confirmation.session.deviceId}. Check its state. To prevent cleanup, keep this copy by ID.`,
+        });
       if (closing.length > 0)
         yield* Effect.forEach(
           closing,
@@ -1421,7 +2120,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   );
 
   const close: DeviceService["Service"]["close"] = (input, options) =>
-    input.hostId === LOCAL_DEVICE_HOST_ID && input.deviceId !== undefined
+    (input.hostId === undefined || input.hostId === LOCAL_DEVICE_HOST_ID) &&
+    input.deviceId !== undefined
       ? simulatorLifecycle.withLock(input.deviceId, closeSessions(input, options))
       : closeSessions(input, options);
 
@@ -1440,6 +2140,21 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
     const ready = yield* readiness(host.id);
     if ("deviceId" in input) {
+      if (host.id === LOCAL_DEVICE_HOST_ID && testSimulators) {
+        const state = yield* refresh(ready);
+        const target = findDevice(state, host.id, input.deviceId);
+        if (!target || target.stale || target.physical || target.platform !== "ios")
+          return yield* missingAfterRefresh(state, host.id, input.deviceId, "ios");
+        if (
+          input.type !== "retain" &&
+          (target.temporary || (yield* testSimulators.protectedDevices([target])).has(target.id))
+        )
+          return yield* new DeviceOperationError({
+            operation: "management of a temporary simulator",
+            reason: "hub_rejected",
+            cause: "Only the owning thread can keep this simulator for ordinary use.",
+          });
+      }
       const { state } = yield* SynchronizedRef.get(stateRef);
       if (
         [...state.sessions, ...(state.bootingDevices ?? [])].some(
@@ -1451,8 +2166,48 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           reason: "hub_rejected",
           cause: "Close the simulator first.",
         });
+      if (host.id === LOCAL_DEVICE_HOST_ID && input.type !== "retain") {
+        yield* confirmDetach(input.deviceId);
+        yield* reconcileClaim(input.deviceId);
+      }
     }
-    const catalog = yield* runIosSimulator(ready.run, input);
+    if (input.type === "retain") {
+      if (host.id !== LOCAL_DEVICE_HOST_ID || !testSimulators)
+        return yield* new DeviceActionUnavailableError({
+          operation: input.type,
+          platform: "ios",
+          reason: "unsupported",
+        });
+      const durable = yield* testSimulators.retainOrphan(
+        ready.run,
+        input.deviceId,
+        revokeCopyControl,
+      );
+      publishedListingStarts.set(LOCAL_DEVICE_HOST_ID, ++listingStarts);
+      yield* refreshAfterMutation(ready);
+      if (!durable) return yield* keepDurabilityError();
+      return [];
+    }
+    const catalog = yield* runIosSimulator(
+      ready.run,
+      input,
+      host.id === LOCAL_DEVICE_HOST_ID && testSimulators
+        ? (inventory, runtimes, forget) =>
+            Effect.gen(function* () {
+              const { state } = yield* SynchronizedRef.get(stateRef);
+              const busy = new Set(
+                [...state.sessions, ...(state.bootingDevices ?? [])]
+                  .filter((row) => row.hostId === LOCAL_DEVICE_HOST_ID)
+                  .map((row) => ("deviceId" in row ? row.deviceId : row.id)),
+              );
+              const check = testSimulators.orphanReservations(inventory, runtimes, forget, busy);
+              if (!forget) return yield* check.pipe(Effect.orElseSucceed(() => runtimes));
+              const result = yield* check;
+              publishedListingStarts.set(LOCAL_DEVICE_HOST_ID, ++listingStarts);
+              return result;
+            })
+        : undefined,
+    );
     if (input.type !== "catalog") yield* refreshAfterMutation(ready);
     return catalog;
   });
@@ -1463,6 +2218,34 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     function* (input) {
       const host = yield* resolveHost(input.hostId);
       const { state } = yield* SynchronizedRef.get(stateRef);
+      const known = findDevice(state, host.id, input.deviceId);
+      if (
+        state.devices.some(
+          (row) =>
+            row.hostId === host.id && row.id === input.deviceId && row.platform !== input.platform,
+        ) ||
+        state.sessions.some(
+          (tab) =>
+            tab.hostId === host.id &&
+            tab.deviceId === input.deviceId &&
+            tab.platform !== input.platform,
+        ) ||
+        state.bootingDevices?.some(
+          (row) =>
+            row.hostId === host.id && row.id === input.deviceId && row.platform !== input.platform,
+        ) ||
+        (!known &&
+          host.id === LOCAL_DEVICE_HOST_ID &&
+          input.platform !== "ios" &&
+          testSimulators &&
+          Schema.is(Schema.String.check(Schema.isUUID()))(input.deviceId) &&
+          ((yield* testSimulators.outstanding(input.deviceId)) ||
+            (yield* testSimulators.hasCopy(input.deviceId)) ||
+            (yield* testSimulators.pendingDetach(input.deviceId))))
+      )
+        return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
+      if (known?.stale)
+        return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
       if (
         findDevice(state, host.id, input.deviceId)?.previewMode === "screenshot" ||
         state.sessions.some(
@@ -1478,23 +2261,48 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           reason: "unsupported",
         });
       }
+      const ready = yield* readiness(host.id);
+      const managed =
+        host.id === LOCAL_DEVICE_HOST_ID &&
+        input.platform === "ios" &&
+        testSimulators &&
+        (yield* testSimulators.hasCopy(input.deviceId));
+      if (managed && testSimulators) {
+        yield* takeControl(ready, input.deviceId);
+        yield* shutdownDevice(ready, input.deviceId, input.platform, true);
+        exclusiveAgentBoots.delete(input.deviceId);
+      } else if (
+        host.id === LOCAL_DEVICE_HOST_ID &&
+        testSimulators &&
+        input.platform === "ios" &&
+        !known?.physical
+      ) {
+        yield* confirmDetach(input.deviceId);
+        yield* reconcileClaim(input.deviceId);
+      }
       yield* publish((current) => ({
         ...current,
         sessions: current.sessions.filter(
           (session) => !(session.hostId === host.id && session.deviceId === input.deviceId),
         ),
       }));
-      const ready = yield* readiness(host.id);
-      yield* shutdownDevice(ready, input.deviceId, input.platform);
+      if (!managed) yield* shutdownDevice(ready, input.deviceId, input.platform);
       yield* refreshAfterMutation(ready);
     },
   );
 
+  // Keep the custody decision and host request together even when the caller
+  // supplied a stale platform or omitted the local host.
+  const withTarget = <A, E>(
+    input: { readonly hostId?: DeviceHostId | undefined; readonly deviceId: DeviceId },
+    request: Effect.Effect<A, E>,
+  ) =>
+    input.hostId === undefined || input.hostId === LOCAL_DEVICE_HOST_ID
+      ? simulatorLifecycle.withLock(input.deviceId, request)
+      : request;
+
   const shutdown: DeviceService["Service"]["shutdown"] = (input) =>
-    (input.hostId === undefined || input.hostId === LOCAL_DEVICE_HOST_ID) &&
-    input.platform === "ios"
-      ? simulatorLifecycle.withLock(input.deviceId, powerOff(input))
-      : powerOff(input);
+    withTarget(input, powerOff(input));
 
   const screenshot: DeviceService["Service"]["screenshot"] = Effect.fn("DeviceService.screenshot")(
     function* (input) {
@@ -1522,6 +2330,46 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const device =
       findDevice(state, host.id, deviceId) ?? findDevice(yield* refresh(ready), host.id, deviceId);
     if (!device) return yield* new DeviceNotFoundError({ hostId: host.id, deviceId });
+    if (
+      host.id === LOCAL_DEVICE_HOST_ID &&
+      testSimulators &&
+      device.platform === "ios" &&
+      !device.physical
+    ) {
+      const latest = (yield* SynchronizedRef.get(stateRef)).state;
+      const tabs = latest.sessions.filter(
+        (tab) => tab.hostId === host.id && tab.deviceId === deviceId,
+      );
+      if (device.stale) return yield* missingAfterRefresh(latest, host.id, deviceId, "ios");
+      if (device.temporary || tabs.some((tab) => tab.temporary)) {
+        // Opening withdraws the old authority before any fallible handoff step.
+        // Only a completed transfer or a still-controlled agent tab admits tools.
+        let allowed = false;
+        for (const tab of tabs) {
+          if (!tab.temporary) continue;
+          const control = controlledCopies.get(tab);
+          if (
+            manualCopies.has(tab) ||
+            (control?.bound &&
+              (yield* verifiedDaemon(ready, control)) &&
+              control.bound &&
+              controlledCopies.get(tab) === control)
+          ) {
+            allowed = true;
+            break;
+          }
+        }
+        if (!allowed)
+          return yield* new DeviceHostUnavailableError({
+            hostId: host.id,
+            reason: "Open this simulator and finish taking control before using its tools.",
+          });
+      } else {
+        if (tabs.some((tab) => unsettledKeeps.has(tab))) return yield* keepDurabilityError(true);
+        if (yield* testSimulators.pendingDetach(deviceId)) return yield* keepDurabilityError();
+        yield* reconcileClaim(deviceId);
+      }
+    }
     return { ready, device };
   });
 
@@ -1596,6 +2444,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         const ready = yield* host.current;
         if (!ready && (yield* host.summary).kind === "ssh") return false;
         const released = new Set<string>();
+        if (claim.temporary || keptSessions.has(claim)) return false;
         if (ready?.releaseAgentSession) {
           const name = yield* agentDeviceSession(claim.threadId, claim.hostId, claim.deviceId).pipe(
             Effect.provideService(Digest.Digest, digest),
@@ -1748,6 +2597,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             reason:
               "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.",
           });
+        const ownSession = yield* agentDeviceSession(
+          input.threadId,
+          input.hostId,
+          input.deviceId,
+        ).pipe(Effect.provideService(Digest.Digest, digest));
         const { configPath, agentDeviceId, boundSession, installDirectory } =
           yield* lifecycleLock.withPermit(
             Effect.gen(function* () {
@@ -1772,19 +2626,39 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   hostLabel: host.label,
                   reason: "This host has no agent-device daemon.",
                 });
+              const live =
+                host.id === LOCAL_DEVICE_HOST_ID
+                  ? (yield* SynchronizedRef.get(stateRef)).state.sessions.find(
+                      (tab) =>
+                        tab.threadId === input.threadId &&
+                        tab.hostId === input.hostId &&
+                        tab.deviceId === input.deviceId &&
+                        tab.temporary,
+                    )
+                  : undefined;
+              const control = live && controlledCopies.get(live);
+              if (live && (!control || !(yield* verifiedDaemon(ready, control))))
+                return yield* daemonUnavailable();
+              const file = yield* configureAgent(
+                input.hostId,
+                ready.agentDevice,
+                undefined,
+                control
+                  ? {
+                      session: ownSession,
+                      generation: control.daemon.generation + "-" + control.grant,
+                    }
+                  : undefined,
+              );
+              if (control) control.configPath = file;
               return {
-                configPath: yield* configureAgent(input.hostId, ready.agentDevice),
+                configPath: file,
                 agentDeviceId: input.deviceId,
                 boundSession: undefined,
                 installDirectory: undefined,
               };
             }),
           );
-        const ownSession = yield* agentDeviceSession(
-          input.threadId,
-          input.hostId,
-          input.deviceId,
-        ).pipe(Effect.provideService(Digest.Digest, digest));
         if (boundSession) hostSessionLaunchers.add(ownSession);
         const session = boundSession ?? ownSession;
         return {
@@ -1796,6 +2670,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       agentLauncher: Effect.fn("DeviceService.agentLauncher")(function* ({
         targetArgs,
+        expectedSession,
         ...target
       }) {
         if (!launchers)
@@ -1808,25 +2683,84 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           target.hostId,
           target.deviceId,
         ).pipe(Effect.provideService(Digest.Digest, digest));
+        if (expectedSession?.temporary) {
+          const access = yield* readDeviceSettings;
+          if (!access.enabled || !access.agentAccessEnabled) return Option.none();
+        }
         return yield* launcherLock.withPermit(
           Effect.gen(function* () {
             const { state } = yield* SynchronizedRef.get(stateRef);
             if (
+              revoking.has(session) ||
               !state.sessions.some(
                 (live) =>
                   live.threadId === target.threadId &&
                   live.hostId === target.hostId &&
-                  live.deviceId === target.deviceId,
+                  live.deviceId === target.deviceId &&
+                  (expectedSession === undefined || live === expectedSession) &&
+                  (!live.temporary || (live === expectedSession && controlledCopies.has(live))),
               )
             )
               return Option.none();
             const device = findDevice(state, target.hostId, target.deviceId);
+            let simulator: SimulatorBinding | undefined;
+            const control = expectedSession && controlledCopies.get(expectedSession);
+            if (expectedSession?.temporary) {
+              if (control) control.bound = false;
+              const ready = yield* currentReadiness(target.hostId);
+              if (
+                !testSimulators ||
+                !control?.configPath ||
+                !ready?.simulatorDaemon ||
+                targetArgs.length !== 8 ||
+                targetArgs[0] !== "--platform" ||
+                targetArgs[1] !== "ios" ||
+                targetArgs[2] !== "--udid" ||
+                targetArgs[3] !== target.deviceId ||
+                targetArgs.at(-4) !== "--config" ||
+                targetArgs.at(-3) !== control.configPath ||
+                targetArgs.at(-2) !== "--session" ||
+                targetArgs.at(-1) !== session ||
+                !(yield* currentDaemon(ready, control))
+              )
+                return yield* daemonUnavailable();
+              simulator = {
+                generation: control.daemon.generation,
+                registrationPath: ready.simulatorDaemon.registrationPath,
+                accessPath: control.accessPath,
+                grant: control.grant,
+              };
+              // Persist before the first executable byte, including canceled or failed binds.
+              yield* testSimulators.trackClaim(target.deviceId, target.threadId, control.daemon);
+            }
             const launcher = yield* launchers.bind({
               session,
               targetArgs,
+              simulator,
               iosSimulator: device?.platform === "ios" && !device.physical,
             });
             boundLaunchers.set(session, launcher);
+            if (control && expectedSession) {
+              const ready = yield* currentReadiness(target.hostId);
+              const verified = yield* currentDaemon(ready, control).pipe(
+                Effect.orElseSucceed(() => undefined),
+              );
+              const latest = yield* SynchronizedRef.get(stateRef);
+              if (!verified) {
+                revoking.add(session);
+                if (!launchers.revoke || !(yield* launchers.revoke(session)))
+                  return yield* daemonUnavailable();
+                boundLaunchers.delete(session);
+                revoking.delete(session);
+                return Option.none();
+              }
+              if (
+                controlledCopies.get(expectedSession) !== control ||
+                !latest.state.sessions.includes(expectedSession)
+              )
+                return Option.none();
+              control.bound = true;
+            }
             return Option.some(launcher);
           }),
         );
@@ -1835,6 +2769,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       subscribe: PubSub.subscribe(statePubSub),
       configure,
       list,
+      allocateTestSimulator,
+      reserveTestSimulator: Effect.fn("DeviceService.reserveTestSimulator")(
+        (id: DeviceId, threadId: ThreadId, expiresAt: number) =>
+          testSimulators?.reserve(id, threadId, expiresAt) ?? Effect.succeed(false),
+      ),
       open,
       close,
       iosSimulator: Effect.fn("DeviceService.iosSimulator")((input: IosSimulatorInput) =>
@@ -1846,9 +2785,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         hosts.get(LOCAL_DEVICE_HOST_ID)?.stop ?? Effect.void,
       ),
       shutdown,
-      detail,
-      action,
-      screenshot,
+      detail: Effect.fn("DeviceService.detailTarget")((input: Parameters<typeof detail>[0]) =>
+        withTarget(input, detail(input)),
+      ),
+      action: Effect.fn("DeviceService.actionTarget")((input: Parameters<typeof action>[0]) =>
+        withTarget(input, action(input)),
+      ),
+      screenshot: Effect.fn("DeviceService.screenshotTarget")(
+        (input: Parameters<typeof screenshot>[0]) => withTarget(input, screenshot(input)),
+      ),
       locateDevice,
       locateSession,
       readiness,
@@ -1861,6 +2806,22 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }),
     setHostStatus,
     syncSettings,
+    retireTestSimulators: Effect.gen(function* () {
+      if (!testSimulators) return;
+      const settings = yield* readDeviceSettings;
+      if (!settings.enabled || !settings.agentAccessEnabled) return;
+      const ready = yield* currentReadiness(LOCAL_DEVICE_HOST_ID);
+      if (!ready) return;
+      for (const id of yield* testSimulators.expired) {
+        if (!(yield* mayManage(id))) continue;
+        const removed = yield* testSimulators
+          .checkRetirement(ready.run, id, (mutation) =>
+            simulatorLifecycle.withLock(id, commitSimulatorChange(id)(mutation)),
+          )
+          .pipe(Effect.orElseSucceed(() => false));
+        if (removed) yield* refreshAfterMutation(ready);
+      }
+    }),
     withLifecycleLock: lifecycleLock.withPermit,
     refreshHosts: Effect.gen(function* () {
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -1916,8 +2877,17 @@ export const make = Effect.gen(function* () {
       hostId: DeviceHostId,
       endpoint: DeviceHost.AgentDaemonEndpoint & { readonly stateDir?: string | undefined },
       deviceId?: DeviceId,
+      simulator?: { session: string; generation: string },
     ) {
-      const file = yield* configPath(hostId, deviceId);
+      const file = simulator
+        ? path.join(
+            config.stateDir,
+            "device/targets",
+            simulator.session,
+            simulator.generation,
+            "endpoint.json",
+          )
+        : yield* configPath(hostId, deviceId);
       yield* writeAgentDeviceConfig(config.stateDir, file, endpoint);
       return file;
     },
@@ -1984,6 +2954,11 @@ export const make = Effect.gen(function* () {
           ),
       }),
     ),
+    revoke: (session) =>
+      revokeAgentDeviceLauncher(config.stateDir, session).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      ),
     prune: (live) =>
       pruneAgentDeviceLaunchers({ stateDir: config.stateDir, live }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
@@ -2070,6 +3045,12 @@ export const make = Effect.gen(function* () {
         ),
       ),
     launchers,
+    yield* TestSimulators.make,
+  );
+  yield* service.retireTestSimulators.pipe(
+    Effect.catch((cause) => Effect.logWarning("Test simulator cleanup deferred", { cause })),
+    Effect.repeat(Schedule.spaced("15 minutes")),
+    Effect.forkScoped,
   );
   const hostContext =
     yield* Effect.context<Effect.Services<ReturnType<typeof SshDeviceHost.make>>>();

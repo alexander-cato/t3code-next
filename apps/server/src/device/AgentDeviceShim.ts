@@ -166,6 +166,13 @@ const VALUE_FLAGS: ReadonlyArray<string> = [
   "--wait",
 ];
 
+export interface SimulatorBinding {
+  readonly generation: string;
+  readonly registrationPath: string;
+  readonly accessPath: string;
+  readonly grant: string;
+}
+
 // Help gets no bound flags (agent-device reads --config even for help); only args before `--` are flags.
 // agent-device 0.21.31 refuses some bound flags per command; connect/disconnect/auth/daemon would
 // replace T3's connection; device status reads this machine's claims. It reports a sandboxed shell and a
@@ -175,9 +182,12 @@ const launcherSource = (
   entryPath: string,
   boundArgs: ReadonlyArray<string>,
   iosSimulator = false,
+  simulator?: SimulatorBinding,
 ) =>
   `import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 const entry = ${JSON.stringify(entryPath)};
@@ -204,8 +214,46 @@ if (!informational && name === "device") {
   console.error("\`device status\` reads this machine's device claims, not those on the device's host, so it is not available through this command. Quote the DEVICE_IN_USE error instead.");
   process.exit(1);
 }
+const simulator = ${JSON.stringify(simulator ?? null)};
+const hasAccess = () => {
+  if (!simulator) return true;
+  try { return readFileSync(simulator.accessPath, "utf8") === simulator.grant; } catch { return false; }
+};
+if (simulator) {
+  const override = options.some(arg => /^(--config|--session|--daemon-[^=]+|--remote-config|--state-dir|--udid|--platform)(=|$)/.test(arg));
+  let verified = false;
+  try {
+    const raw = readFileSync(simulator.registrationPath);
+    const file = JSON.parse(raw.toString("utf8"));
+    const config = JSON.parse(readFileSync(bound[bound.indexOf("--config") + 1], "utf8"));
+    verified = hasAccess() && createHash("sha256").update(raw).digest("hex") === simulator.generation &&
+      config.daemonBaseUrl === "http://127.0.0.1:" + file.httpPort && config.daemonAuthToken === file.token;
+  } catch {}
+  if (override || refused.has(name) || !verified) {
+    console.error("The test simulator requires its original session and connection. Call device_open to reconnect.");
+    process.exit(1);
+  }
+}
 const skip = refused.get(name) ?? [];
 if (!informational) for (let index = 0; index + 1 < bound.length; index += 2) if (!skip.includes(bound[index]) && !options.some(arg => arg === bound[index] || arg.startsWith(bound[index] + "="))) options.push(bound[index], bound[index + 1]);
+// A managed endpoint belongs to its grant-checking launcher. The compatibility
+// launcher still accepts ordinary host configs, including older session commands.
+const managedEndpoint = file => {
+  const targets = dirname(dirname(dirname(file)));
+  return basename(file).toLowerCase() === "endpoint.json" &&
+    basename(targets).toLowerCase() === "targets" && basename(dirname(targets)).toLowerCase() === "device";
+};
+if (!simulator && options.some((arg, index) => {
+  const flag = arg.split("=", 1)[0];
+  if (flag !== "--config" && flag !== "--remote-config") return false;
+  const file = arg === flag ? options[index + 1] : arg.slice(flag.length + 1);
+  if (!file) return false;
+  if (managedEndpoint(resolve(file))) return true;
+  try { return managedEndpoint(realpathSync(file)); } catch { return false; }
+})) {
+  console.error("The test simulator requires its original session and connection. Call device_open to reconnect.");
+  process.exit(1);
+}
 // The AX bridge can fall back to a cold XCTest runner after a failed readiness probe.
 // agent-device adds 30s to open for the reply, but uses snapshot's timeout verbatim.
 if (${iosSimulator} && !informational && (name === "open" || name === "snapshot") &&
@@ -248,6 +296,10 @@ delete env.AGENT_DEVICE_CONFIG;
 // agent-device 0.21.41 classifies every read-only snapshot as "Not dispatched"
 // even when the HTTP request was sent and the runner is still cleaning up.
 const explainSnapshot = ${iosSimulator} && name === "snapshot" && !informational && !options.includes("--json");
+if (!hasAccess()) {
+  console.error("Test simulator access changed. Call device_open to reconnect.");
+  process.exit(1);
+}
 const child = spawn(${JSON.stringify(node)}, [entry, ...command], {
   stdio: explainSnapshot ? ["inherit", "inherit", "pipe"] : "inherit", env
 });
@@ -270,6 +322,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   readonly entryPath: string;
   readonly iosSimulator?: boolean;
   readonly boundArgs: ReadonlyArray<string>;
+  readonly simulator?: SimulatorBinding | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -279,7 +332,7 @@ const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (inpu
   const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
   yield* fs.writeFileString(
     launcherPath,
-    launcherSource(node, input.entryPath, input.boundArgs, input.iosSimulator),
+    launcherSource(node, input.entryPath, input.boundArgs, input.iosSimulator, input.simulator),
   );
   if (platform === "win32") {
     const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
@@ -318,18 +371,46 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   readonly entryPath: string;
   readonly stateDir: string;
   readonly session: string;
+  readonly simulator?: SimulatorBinding | undefined;
   readonly iosSimulator?: boolean;
   readonly targetArgs: ReadonlyArray<string>;
 }) {
   const path = yield* Path.Path;
   return yield* writeLauncher({
     stateDir: input.stateDir,
-    dir: path.join(input.stateDir, TARGETS_DIR, input.session),
+    dir: path.join(
+      input.stateDir,
+      TARGETS_DIR,
+      input.session,
+      input.simulator ? input.simulator.generation + "-" + input.simulator.grant : "",
+    ),
+    simulator: input.simulator,
     entryPath: input.entryPath,
     boundArgs: input.targetArgs,
     iosSimulator: input.iosSimulator ?? false,
   });
 });
+
+/** A managed takeover must verify the exact prior command, even after an interrupted bind. */
+export const revokeAgentDeviceLauncher = Effect.fn("AgentDeviceShim.revoke")(
+  function* (stateDir: string, session: string) {
+    if (!/^t3-[a-f0-9]{24}$/.test(session)) return false;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = path.join(stateDir, TARGETS_DIR);
+    const present = fs.readDirectory(directory).pipe(
+      Effect.map((names) => names.includes(session)),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+    );
+    if (!(yield* present)) return true;
+    yield* fs.remove(path.join(directory, session), { recursive: true });
+    return !(yield* present);
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 /** Removes the bound launchers of agent-device sessions not in `live`. */
 export const pruneAgentDeviceLaunchers = Effect.fn("AgentDeviceShim.prune")(function* (input: {

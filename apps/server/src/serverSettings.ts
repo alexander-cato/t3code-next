@@ -53,6 +53,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
+import { withdrawSimulatorAccess } from "./device/SimulatorAccess.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
@@ -467,6 +468,9 @@ export class ServerSettingsService extends Context.Service<
   ) => layerTest(overrides, managedPolicy);
 }
 
+const deviceAccessEnabled = (value: ServerSettings) =>
+  value.enableDeviceSupport && value.enableAgentDeviceAccess;
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -483,6 +487,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ? { providerHealthRefreshInterval: providerHealthRefreshInterval as Duration.Duration }
       : {}),
   });
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
+  const withdraw =
+    Option.isSome(config) && Option.isSome(fs) && Option.isSome(path)
+      ? withdrawSimulatorAccess(fs.value, path.value, config.value.stateDir)
+      : Effect.void;
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const writeSemaphore = yield* Semaphore.make(1);
@@ -499,6 +510,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         const next = yield* update(current).pipe(Effect.flatMap(normalizeServerSettings));
         if (hooks !== undefined) yield* hooks.beforeSave(current, next, "test settings");
         return yield* Effect.gen(function* () {
+          if (deviceAccessEnabled(current) && !deviceAccessEnabled(next)) yield* withdraw;
           yield* Ref.set(currentSettingsRef, next);
           const saved = resolveTextGenerationProvider(next);
           yield* PubSub.publish(changesPubSub, saved);
@@ -1052,9 +1064,10 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
+  const withdraw = withdrawSimulatorAccess(fs, pathService, stateDir);
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
   const {
@@ -1681,6 +1694,8 @@ const make = Effect.gen(function* () {
         );
         const next = yield* normalizeServerSettings(persisted.settings);
         return yield* Effect.gen(function* () {
+          if (deviceAccessEnabled(toEffective(current)) && !deviceAccessEnabled(toEffective(next)))
+            yield* withdraw;
           const resolved = yield* Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;
             const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
@@ -1728,6 +1743,8 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as(toEffective(settings))),
         ),
       );
+      if (!deviceAccessEnabled(value))
+        yield* withdraw.pipe(Effect.catch((error) => Effect.logError(error)));
       yield* emitChange(value);
     }),
   );
@@ -1851,7 +1868,12 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* reloadSettings;
+      yield* writeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { settings } = yield* reloadSettings;
+          if (!deviceAccessEnabled(toEffective(settings))) yield* withdraw;
+        }),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
