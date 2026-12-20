@@ -61,9 +61,9 @@ export function SidebarThreadHeader({
     : gt`New thread`;
 
   return (
-    <div className="isolate flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-(--sidebar-row-content-inset) text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
-        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+    <div className="flex flex-wrap items-center justify-end gap-1">
+      <div className="@container/search flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-(--sidebar-row-content-inset) text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring pointer-coarse:h-11 pointer-coarse:basis-32 pointer-coarse:gap-3">
+        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color) @max-[7rem]/search:hidden" />
         <SidebarInput
           ref={searchInputRef}
           nativeInput
@@ -103,7 +103,7 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1 not-pointer-fine:h-14 not-pointer-fine:gap-4 not-pointer-fine:px-2">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
@@ -154,7 +154,7 @@ export function SidebarHeaderIconButton({
           type="button"
           aria-label={label}
           {...rest}
-          className={cn("relative shrink-0 not-pointer-fine:overflow-visible", className)}
+          className={cn("relative isolate shrink-0 not-pointer-fine:overflow-visible", className)}
         />
       }
       label={tooltip}
