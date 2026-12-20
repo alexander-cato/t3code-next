@@ -231,6 +231,17 @@ describe("mcpServerAddress", () => {
     [["postgres://me:abc@db.example/app other"], "…"],
     [["--db=postgres://me:abc@db.example/app"], "--db=postgres://…@db.example/app"],
     [["-c", "run https://x.example/mcp"], "-c run https://x.example/mcp"],
+    [["--auth", "abc", "--pat=abc", "--passphrase", "abc"], "--auth … --pat=… --passphrase …"],
+    [
+      ["--header=Cookie: session=abc", "--author", "me", "--path", "/srv"],
+      "--header=Cookie: … --author me --path /srv",
+    ],
+    [["https://x.example/s/a1b2c3d4e5f6a7b8c9/mcp"], "https://x.example/s/…/mcp"],
+    [["-c", "run https://x.example/s/a1b2c3d4e5f6a7b8c9/mcp"], "-c …"],
+    [
+      ["https://eu-west-1.mcp-servers.example/@acme/docs-v2/mcp"],
+      "https://eu-west-1.mcp-servers.example/@acme/docs-v2/mcp",
+    ],
     [["Server=db;Password=abc"], "Server=db;Password=…"],
     [["-y", "@example/token-server"], "-y @example/token-server"],
   ])("hides the secret in %j", (args, shown) => {

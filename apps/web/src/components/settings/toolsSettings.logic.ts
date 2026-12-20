@@ -109,9 +109,9 @@ export function gatewayOffImpact(
   return null;
 }
 
-// Errs towards hiding: `authtoken` and `max-tokens` both match, `keyboard` doesn't.
+// Errs towards hiding: `authtoken` and `max-tokens` both match, `keyboard` and `path` don't.
 const NAMES_A_SECRET =
-  /token|secret|passw(?:or)?d|pwd|credential|authorization|bearer|keys?(?![a-z])/i;
+  /token|secret|passw(?:or)?d|passphrase|pwd|credential|authorization|bearer|cookie|keys?(?![a-z])|(?<![a-z])(?:auth|pat)(?![a-z])/i;
 const HIDDEN = "…";
 const namesASecret = (text: string) =>
   NAMES_A_SECRET.test(text.replace(/([a-z])([A-Z])/g, "$1-$2"));
@@ -119,11 +119,12 @@ const isUrl = (value: string) => /^[a-z][a-z0-9+.-]*:\/\/\S*$/i.test(value);
 /** A `${NAME}` reference says where the secret is, not what it is. */
 const isReference = (value: string) => /^(?:\w+ )?\$\{[^}:]+\}$/.test(value);
 
-/** An address without its credentials and parameters, which can hold a key. */
+/** An address without what can hold a key: its credentials, parameters and long mixed segments. */
 function safeUrl(url: string): string {
   return url
-    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, `$1${HIDDEN}@`)
-    .replace(/[?#].*$/s, HIDDEN);
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^?#]*[^/?#]@/i, `$1${HIDDEN}@`)
+    .replace(/[?#].*$/s, HIDDEN)
+    .replace(/(?<!\/)\/(?=[^/]*\d)(?=[^/]*[a-z])[^/]{16,}/gi, `/${HIDDEN}`);
 }
 
 function safeArgument(arg: string): string {
@@ -134,7 +135,9 @@ function safeArgument(arg: string): string {
     return isReference(value) ? arg : `${name}${separator}${HIDDEN}`;
   }
   // A script or a connection string: where its secret ends is anyone's guess.
-  const mayHoldSecret = (/[\s;=]/.test(arg) && namesASecret(arg)) || /:\/\/\S*[@?#]/.test(arg);
+  const mayHoldSecret =
+    (/[\s;=]/.test(arg) && namesASecret(arg)) ||
+    (arg.match(/[a-z][a-z0-9+.-]*:\/\/\S*/gi) ?? []).some((url) => safeUrl(url) !== url);
   return mayHoldSecret ? HIDDEN : arg;
 }
 
