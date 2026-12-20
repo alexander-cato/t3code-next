@@ -62,6 +62,9 @@ import {
 } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import {
+  ambiguousProjectRemoteDetail,
+  parseGitRemotes,
+  selectProjectRemote,
   type ChangeRequestTerminology,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@t3tools/source-control-core/shared/definition";
@@ -294,6 +297,7 @@ export class GitManager extends Context.Service<
        * Fails when no worktree has the branch checked out.
        */
       readonly headBranch?: string | undefined;
+      readonly projectRemoteUrl?: string | undefined;
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
@@ -1082,8 +1086,12 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     expectedBranch?: string,
+    expectedRemote?: string,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      expectedRemote,
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -2605,6 +2613,7 @@ export const make = Effect.gen(function* () {
     >,
     ownerHeadSelector?: string,
     baseBranch?: string,
+    repository?: string,
   ) {
     const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2615,6 +2624,7 @@ export const make = Effect.gen(function* () {
         state: "open",
         // Filtering by base happens after the host's limit, so one result can hide the match.
         limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
+        ...(repository ? { repository } : {}),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
@@ -2635,8 +2645,8 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
-  // A host that targets another repository (gh's upstream) misses a pull request merged
-  // inside the branch's own repository. Kept out of status so it cannot hide Create PR upstream.
+  // A host targeting another repository can miss a PR merged inside the branch's own repository.
+  // Keep that lookup out of status so it cannot hide Create PR in the selected repository.
   const findMergedPrInHeadRepository = Effect.fn("findMergedPrInHeadRepository")(function* (
     cwd: string,
     headContext: BranchHeadContext,
@@ -3094,6 +3104,67 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const prepareChangeRequest = Effect.fn("GitManager.prepareChangeRequest")(function* (
+    cwd: string,
+    branch: string,
+    hasUpstream: boolean,
+    projectRemoteUrl?: string,
+  ) {
+    const { provider, context } = yield* sourceControlProviders.resolveHandle({ cwd });
+    const target = yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream });
+    if (!provider.prepareChangeRequest) {
+      // These hosts open the request on the remote the provider was chosen from, so that has to
+      // be the checkout's own, and the branch has to go there too.
+      const { stdout } = yield* gitCore.execute({
+        operation: "GitManager.prepareChangeRequest",
+        cwd,
+        args: ["remote", "-v"],
+      });
+      const remotes = new Map(parseGitRemotes(stdout, "fetch").map(({ name, url }) => [name, url]));
+      if (remotes.size === 0) return undefined;
+      const refuse = (reason: string) =>
+        new GitManagerError({
+          operation: "prepareChangeRequest",
+          cwd,
+          detail: `${reason} Nothing was pushed. To open a request in another repository yourself, push the branch and use the host's website.`,
+        });
+      const own = selectProjectRemote(remotes);
+      if (own === null) {
+        return yield* refuse(`${ambiguousProjectRemoteDetail([...remotes.keys()])}.`);
+      }
+      if (context && context.remoteName !== own.remoteName) {
+        return yield* refuse(
+          `The remote ${own.remoteName} is not on a supported host, and CCode does not use ${context.remoteName} in its place. Point ${own.remoteName} at the right repository with git remote set-url ${own.remoteName} <url>.`,
+        );
+      }
+      const repositoryOf = (url: string) =>
+        sourceControlDefinitions.canonicalRepositoryKey(
+          sourceControlDefinitions.repositoryKeyFromRemote(url),
+        );
+      const named = repositoryOf(own.remoteUrl);
+      if (projectRemoteUrl !== undefined && repositoryOf(projectRemoteUrl) !== named) {
+        return yield* refuse(
+          `This checkout's repository is ${named}, but its project's is ${repositoryOf(projectRemoteUrl)}. Point both at the same repository with git remote set-url ${own.remoteName} <url>.`,
+        );
+      }
+      const pushes = parseGitRemotes(stdout, "push")
+        .filter(({ name }) => name === target?.remoteName)
+        .map(({ url }) => repositoryOf(url));
+      if (pushes.length !== 1 || pushes[0] !== named) {
+        return yield* refuse(
+          `This branch pushes to ${pushes.join(" and ") || "no remote"}, but the request would open in ${named}. Make the branch push to ${named}: check git remote -v and the branch's pushRemote setting.`,
+        );
+      }
+      return { repository: undefined, remote: target?.remoteName };
+    }
+    const repository = yield* provider.prepareChangeRequest({
+      cwd,
+      pushRemote: target?.remoteName ?? null,
+      projectRemoteUrl,
+    });
+    return { repository, remote: target?.remoteName };
+  });
+
   const ensurePrHeadIsNotBase = Effect.fn("ensurePrHeadIsNotBase")(function* (
     cwd: string,
     status: { branch: string; upstreamRef: string | null; hasUpstream: boolean },
@@ -3189,6 +3260,7 @@ export const make = Effect.gen(function* () {
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
     expectedBranch?: string,
+    repository?: string,
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
@@ -3227,7 +3299,7 @@ export const make = Effect.gen(function* () {
     );
 
     // A head can have open PRs into several bases; only one into the requested base is this PR.
-    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase);
+    const existing = yield* findOpenPr(cwd, headContext, undefined, requestedBase, repository);
     if (existing) {
       return {
         status: "opened_existing" as const,
@@ -3283,6 +3355,7 @@ export const make = Effect.gen(function* () {
         cwd,
         baseRefName: baseBranch,
         headSelector: headContext.preferredHeadSelector,
+        ...(repository ? { target: { repository, refName: baseBranch } } : {}),
         ...(provider.kind === "gitlab" &&
         headContext.isCrossRepository &&
         headContext.headRepositoryNameWithOwner
@@ -3300,7 +3373,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 
     // The PR already exists at this point, so a failed lookup only loses its metadata.
-    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch).pipe(
+    const created = yield* findOpenPr(cwd, headContext, undefined, baseBranch, repository).pipe(
       Effect.catch((error) =>
         Effect.logWarning("GitManager.runPrStep lookup after create failed", {
           provider: provider.kind,
@@ -3335,6 +3408,7 @@ export const make = Effect.gen(function* () {
     emit: GitActionProgressEmitter,
     pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
     expectedBranch: string | undefined,
+    repository?: string,
   ) =>
     openPrFromBranch(
       cwd,
@@ -3378,6 +3452,7 @@ export const make = Effect.gen(function* () {
           });
         }),
       expectedBranch,
+      repository,
     );
 
   /** The worktree found for a named head can change branch before each read of its status. */
@@ -3566,6 +3641,14 @@ export const make = Effect.gen(function* () {
   ) {
     const status = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
     yield* requireHeadBranch(input, status.branch);
+    const prepared = status.branch
+      ? yield* prepareChangeRequest(
+          input.cwd,
+          status.branch,
+          status.hasUpstream,
+          input.projectRemoteUrl,
+        )
+      : undefined;
     const needsPush = yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
       yield* ensurePrHeadIsNotBase(
@@ -3576,7 +3659,12 @@ export const make = Effect.gen(function* () {
       yield* requireApprovedPushHooks(input.cwd, status.branch);
     }
     const push = needsPush
-      ? yield* pushCurrentBranch(input.cwd, status.branch, input.headBranch).pipe(
+      ? yield* pushCurrentBranch(
+          input.cwd,
+          status.branch,
+          input.headBranch ?? status.branch ?? undefined,
+          prepared?.remote,
+        ).pipe(
           Effect.mapError(
             (cause) =>
               pushHooksUnapproved(status.branch ?? "HEAD", cause) ??
@@ -3610,7 +3698,8 @@ export const make = Effect.gen(function* () {
         input.baseBranch,
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
-        input.headBranch,
+        input.headBranch ?? status.branch ?? undefined,
+        prepared?.repository,
       );
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;
       return yield* opened.pipe(
@@ -4815,12 +4904,12 @@ export const make = Effect.gen(function* () {
     );
   }, asUserAction);
 
-  const runFeatureBranchStep = Effect.fn("runFeatureBranchStep")(function* (
+  const runFeatureBranchStep = Effect.fn("runFeatureBranchStep")(function* <A>(
     settings: SourceControlTextGenerationSettings,
     cwd: string,
     branch: string | null,
     recordCheckout: (branch: string) => Effect.Effect<void>,
-    beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
+    beforeCheckout: (branch: string) => Effect.Effect<A, GitManagerServiceError>,
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
@@ -4855,7 +4944,7 @@ export const make = Effect.gen(function* () {
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
-    yield* beforeCheckout;
+    const beforeCheckoutResult = yield* beforeCheckout(resolvedBranch);
     // Another checkout can switch HEAD while the branch name is generated.
     const checkedOutBranch = yield* gitCore.readCurrentBranch(cwd);
     if (checkedOutBranch !== branch || (yield* readStartPoint(checkedOutBranch)) !== startPoint) {
@@ -4885,6 +4974,7 @@ export const make = Effect.gen(function* () {
 
     return {
       branchStep: { status: "created" as const, name: resolvedBranch },
+      beforeCheckoutResult,
       resolvedCommitMessage: suggestion.commitMessage,
       resolvedCommitSuggestion: suggestion,
     };
@@ -4953,6 +5043,7 @@ export const make = Effect.gen(function* () {
         let branchStep: { status: "created" | "skipped_not_requested"; name?: string };
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
+        let prepared: Effect.Success<ReturnType<typeof prepareChangeRequest>> = undefined;
 
         const textGenerationSettings = yield* projectSettingsFor(input).pipe(
           Effect.flatMap(({ settings, projectId }) =>
@@ -4997,15 +5088,28 @@ export const make = Effect.gen(function* () {
             input.cwd,
             initialStatus.branch,
             (branch) => Ref.set(createdBranch, branch),
-            options?.beforeCheckout ?? Effect.void,
+            // A refused destination must not leave the user on a new branch.
+            (branch) =>
+              Effect.tap(
+                wantsPr ? prepareChangeRequest(input.cwd, branch, false) : Effect.undefined,
+                () => options?.beforeCheckout ?? Effect.void,
+              ),
             input.commitMessage,
             input.filePaths,
           );
           branchStep = result.branchStep;
+          prepared = result.beforeCheckoutResult;
           commitMessageForStep = result.resolvedCommitMessage;
           preResolvedCommitSuggestion = result.resolvedCommitSuggestion;
         } else {
           branchStep = { status: "skipped_not_requested" as const };
+          if (wantsPr && initialStatus.branch) {
+            prepared = yield* prepareChangeRequest(
+              input.cwd,
+              initialStatus.branch,
+              initialStatus.hasUpstream,
+            );
+          }
         }
 
         const currentBranch = branchStep.name ?? initialStatus.branch;
@@ -5044,6 +5148,7 @@ export const make = Effect.gen(function* () {
           commitStep,
           currentBranch,
           wantsPush,
+          prepared,
           changeRequestTerms,
           textGenerationSettings,
         };
@@ -5058,6 +5163,7 @@ export const make = Effect.gen(function* () {
           commitStep,
           currentBranch,
           wantsPush,
+          prepared,
           changeRequestTerms,
           textGenerationSettings,
         } = yield* options?.withLocalChanges ? options.withLocalChanges(prepare()) : prepare();
@@ -5078,6 +5184,7 @@ export const make = Effect.gen(function* () {
                     currentBranch,
                     // The request is opened for the pushed branch, so push it by name.
                     stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined),
+                    prepared?.remote,
                   ),
                 ),
               )
@@ -5104,6 +5211,7 @@ export const make = Effect.gen(function* () {
                       : undefined,
                     // The push sent this branch, so the request must not follow a later checkout.
                     currentBranch ?? undefined,
+                    prepared?.repository,
                   ),
                 ),
               )

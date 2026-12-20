@@ -43,17 +43,18 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => ""),
       );
 
-  /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
+  /**
+   * The repository whose account the agent gets: GH_REPO, then the checkout's own. A `gh` command
+   * without `--repo` can still act on another one, because gh prefers its saved default or a
+   * remote named `upstream`.
+   */
   const repositoryOf = Effect.fnUntraced(function* (cwd: string) {
     const defaultHost = (environment.GH_HOST ?? "github.com").toLowerCase();
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;
-    const [remotes, resolved] = yield* Effect.all([
-      gitRead(cwd, ["remote", "-v"]),
-      gitRead(cwd, ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"]),
-    ]);
-    return resolveGitHubRepository({ remotes, resolved, hostHint: undefined, defaultHost }).locator;
+    const remotes = yield* gitRead(cwd, ["remote", "-v"]);
+    return resolveGitHubRepository({ remotes, hostHint: undefined, defaultHost }).locator;
   });
 
   return Effect.fn("GitHubAgentEnvironment.forCheckout")(function* (cwd: string) {

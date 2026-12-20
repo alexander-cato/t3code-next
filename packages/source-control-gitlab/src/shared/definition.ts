@@ -51,7 +51,8 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
 }
 
-function webHost(host: string): string {
+/** The host that serves the web pages and API for a remote's host. */
+export function webHost(host: string): string {
   return host === "altssh.gitlab.com" ? "gitlab.com" : host;
 }
 
