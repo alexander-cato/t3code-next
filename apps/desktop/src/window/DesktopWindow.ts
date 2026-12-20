@@ -1231,7 +1231,7 @@ export const make = Effect.gen(function* () {
     }
     window.webContents.ipc.handle(GET_CONNECT_TLS_ROUTES_CHANNEL, ({ senderFrame }) => {
       if (senderFrame !== window.webContents.mainFrame || connectTls === null) {
-        throw new Error("Could not load the local T3 Connect TLS enrollment.");
+        throw new Error("Could not load the local CCloud TLS enrollment.");
       }
       return connectTls.routes;
     });

@@ -113,7 +113,7 @@ async function reportSignInFailure(cause: unknown) {
   ]);
   toastManager.add({
     type: "error",
-    title: m(msg("Could not sign in to T3 Connect")),
+    title: m(msg("Could not sign in to CCloud")),
     description: thrownErrorMessage(cause, m) ?? m(msg("Try again.")),
   });
 }

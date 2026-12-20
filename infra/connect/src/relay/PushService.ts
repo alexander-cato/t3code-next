@@ -178,7 +178,7 @@ function makeAggregateState(input: {
   if (active.length === 0) {
     if (input.terminalState) {
       return {
-        title: "T3 Code" as NonEmptyString,
+        title: "CCode" as NonEmptyString,
         subtitle: (input.terminalState.phase === "failed"
           ? "Agent work failed"
           : "Agent work completed") as NonEmptyString,
@@ -197,7 +197,7 @@ function makeAggregateState(input: {
     const newest = recentTerminal[0];
     if (!newest) return null;
     return {
-      title: "T3 Code" as NonEmptyString,
+      title: "CCode" as NonEmptyString,
       subtitle: (newest.phase === "failed"
         ? "Agent work failed"
         : "Agent work completed") as NonEmptyString,
@@ -211,7 +211,7 @@ function makeAggregateState(input: {
     (s) => s.phase === "waiting_for_approval" || s.phase === "waiting_for_input",
   ).length;
   return {
-    title: "T3 Code" as NonEmptyString,
+    title: "CCode" as NonEmptyString,
     subtitle: (attentionCount > 0
       ? `${active.length} active · ${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`
       : `${active.length} active agent${active.length === 1 ? "" : "s"}`) as NonEmptyString,

@@ -10,7 +10,11 @@ import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  isComputerUseTool,
+  namesComputerUseTool,
+  T3_MCP_TOOL_NAMES,
+} from "@t3tools/shared/t3McpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1114,6 +1118,9 @@ const T3_MCP_TITLE_CALL =
 
 const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
+const T3_MCP_CHAINED_COMPUTER_CALL =
+  /(?:^|[;&|(\n])\s*mcp__t3[-_]?code[-_.]{1,3}(?<tool>computer_act|computer_screenshot)(?!\S)/;
+
 const T3_MCP_TITLE_SUFFIX_CALL =
   /^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(t3[-_ ]?code MCP Server\)(?::|$)|[-_.]t3[-_ ]?code$)/i;
 
@@ -1252,6 +1259,8 @@ export function extractMcpToolCallIdentity(
   }
   // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
   // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
+  const computerCall = T3_MCP_CHAINED_COMPUTER_CALL.exec(toolCall.command ?? "")?.groups?.tool;
+  if (computerCall !== undefined) return { server: "t3-code", tool: computerCall };
   const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
@@ -1302,9 +1311,11 @@ export function extractMcpToolCallIdentity(
   return undefined;
 }
 
-// The first `acp-mcp-call <T3 tool>` in a command. Heredoc bodies and comment lines are text the shell
+// The first `acp-mcp-call <T3 tool>` in a command, or a later one that uses a shared window, so that
+// guest links withhold the whole command's output. Heredoc bodies and comment lines are text the shell
 // does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not T3 calls.
 function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  let first: AcpMcpToolCallIdentity | undefined;
   let heredocEnd: string | undefined;
   let lineStart = 0;
   for (const line of command.split("\n")) {
@@ -1333,10 +1344,17 @@ function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined
         acpMcpFallbackInput(args) ??
         acpMcpFallbackInput(args.split("\n", 1)[0]) ??
         acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
-      return { server: "t3-code", tool, ...(input === undefined ? {} : { input }) };
+      const identity = { server: "t3-code", tool, ...(input === undefined ? {} : { input }) };
+      const resolved = unwrapT3ToolCallProxy(identity, input);
+      if (isComputerUseTool(resolved.tool)) return resolved;
+      // Arguments too oddly quoted to parse can still name the tool.
+      if (resolved.tool === T3_MCP_TOOL_CALL_PROXY && namesComputerUseTool(args)) {
+        return { server: "t3-code", tool: "computer_act" };
+      }
+      first ??= identity;
     }
   }
-  return undefined;
+  return first;
 }
 
 /** Capture IDs before resolveEmbeddedTerminalContent replaces them with text, to recover commands later. */

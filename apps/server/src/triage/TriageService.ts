@@ -12,11 +12,11 @@ import * as Path from "effect/Path";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { buildTriageAppPrompt, type TriageSourceClone } from "./triagePrompt.ts";
+import { resolveTriageRepositoryUrl } from "./triageRepository.ts";
 import { triageSourceCacheDir, writeTriageSession } from "./triageSession.ts";
-
-const T3CODE_REPOSITORY_URL = "https://github.com/pingdotgg/t3code";
 
 // No tty: a credential prompt would hang until the timeout, so git must fail
 // instead. An empty GIT_ASKPASS also skips core.askPass and SSH_ASKPASS helpers.
@@ -68,6 +68,10 @@ export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const repositoryUrl = resolveTriageRepositoryUrl().pipe(
+    Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
+  );
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sourceDir = triageSourceCacheDir(config.baseDir, path);
@@ -88,18 +92,16 @@ const make = Effect.gen(function* () {
 
   // Fetches the exact commit `ls-remote` resolved, so the folder the session
   // names is the one that appears even when main moves meanwhile.
-  const cloneSource = Effect.fn("TriageService.cloneSource")(function* (commit: string) {
+  const cloneSource = Effect.fn("TriageService.cloneSource")(function* (
+    repository: string,
+    commit: string,
+  ) {
     yield* fs.makeDirectory(stagingDir, { recursive: true });
     const staging = yield* fs.makeTempDirectory({ directory: stagingDir, prefix: "clone-" });
     const directory = path.join(sourceDir, commit);
     yield* Effect.gen(function* () {
       yield* runGit("initSource", staging, ["init", "--quiet"], 10_000);
-      yield* runGit(
-        "addSourceRemote",
-        staging,
-        ["remote", "add", "origin", T3CODE_REPOSITORY_URL],
-        10_000,
-      );
+      yield* runGit("addSourceRemote", staging, ["remote", "add", "origin", repository], 10_000);
       yield* runGit(
         "fetchSource",
         staging,
@@ -124,13 +126,13 @@ const make = Effect.gen(function* () {
   // Release tags never move, so one lookup serves every later session. Builds
   // with no tag track main, which does move, so they look it up each time.
   let releaseSource: { readonly ref: string; readonly commit: string } | undefined;
-  const resolveSource = Effect.fn("TriageService.resolveSource")(function* () {
+  const resolveSource = Effect.fn("TriageService.resolveSource")(function* (repository: string) {
     if (releaseSource !== undefined) return releaseSource;
     const tag = `refs/tags/v${serverVersion}`;
     const listed = yield* runGit(
       "resolveSourceRef",
       sourceDir,
-      ["ls-remote", T3CODE_REPOSITORY_URL, tag, `${tag}^{}`, "refs/heads/main"],
+      ["ls-remote", repository, tag, `${tag}^{}`, "refs/heads/main"],
       // Triage still starts without source; a dead network should not stall it.
       5_000,
     );
@@ -186,8 +188,10 @@ const make = Effect.gen(function* () {
   // the agent finds and reuses this clone instead of making another. The folder
   // appears only once the clone is complete.
   const startSourceClone = Effect.fn("TriageService.startSourceClone")(function* () {
+    const repository = yield* repositoryUrl;
+    if (repository === null) return undefined;
     yield* fs.makeDirectory(sourceDir, { recursive: true });
-    const source = yield* resolveSource();
+    const source = yield* resolveSource(repository);
     if (source === undefined) {
       return {
         _tag: "failed",
@@ -217,7 +221,7 @@ const make = Effect.gen(function* () {
     }
     if (!cloning.has(source.commit)) {
       cloning.add(source.commit);
-      yield* cloneSource(source.commit).pipe(
+      yield* cloneSource(repository, source.commit).pipe(
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => cloning.delete(source.commit))),
         Effect.forkIn(serviceScope),
@@ -246,6 +250,7 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
+        Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
         Effect.mapError((cause) => new ServerPrepareTriageError({ cause })),
       );
       return { prompt: buildTriageAppPrompt(session.promptFilePath) };

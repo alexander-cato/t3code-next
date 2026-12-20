@@ -18,7 +18,7 @@ Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The
 Example (`~/.t3/workflows/release.ts`):
 
 ```ts
-const { workflow, step, ask, stop, title } = CCode;
+const { workflow, step, ask, stop, title } = T3;
 
 export default workflow(
   "release",
@@ -36,7 +36,7 @@ export default workflow(
 );
 ```
 
-- `CCode`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
+- `T3`, `Effect`, `Schema`, and `Option` are globals—no imports needed.
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
@@ -116,7 +116,7 @@ The bot accepts new comments from the GitHub accounts you list.
 
 4. Run `t3 workflow hooks` and find the `patch-bot github` row. In the GitHub
    repository's **Settings → Webhooks**, add a webhook using that path on your
-   server's public HTTPS address or its T3 Connect webhook address. Set the
+   server's public HTTPS address or its CCloud webhook address. Set the
    content type to `application/json`, enter the matching secret, and subscribe
    to **Issue comments**. [GitHub webhook setup](https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks)
 5. Comment, for example, `@patch-bot Fix the failing date parser test.` Open

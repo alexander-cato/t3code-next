@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isWorkSurface } from "../../rightPanelStore";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATOR_WORK_LABELS,
-  type OrchestratorRequestChat,
   type ProjectStanding,
   orchestratorCatchUpLabel,
   orchestratorHubChatCount,
@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/orchestrator-presentation";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   CLIENT_GUARDED_RPC_SCOPES,
   isGlobalOrchestratorThreadId,
@@ -36,11 +37,12 @@ import {
   orchestratorEnvironment,
   useOrchestratorArrangement,
   useOrchestratorWork,
+  useStandingHost,
   useProjectStandings,
 } from "../../state/orchestrators";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { environmentThreadShells } from "../../state/threads";
 import ChatMarkdown from "../ChatMarkdown";
 import { preloadProjectPullRequestsPanel } from "../chat/rightPanelTabPreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -55,7 +57,7 @@ import {
   OrchestratorChatPopoverRow,
   RelativeTime,
 } from "./OrchestratorChats";
-import { useOrchestratorPanelStore } from "./orchestratorPanelStore";
+import { openWork, useOrchestratorPanelStore } from "./orchestratorPanelStore";
 
 type StandingChatState = Exclude<OpenChatState, "working">;
 
@@ -71,6 +73,7 @@ export function OrchestratorStanding({
 }) {
   const gt = useGT();
   const global = isGlobalOrchestratorThreadId(threadRef.threadId);
+  const read = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const hasWork = useOrchestratorArrangement().globalByEnvironmentId.has(threadRef.environmentId);
   const standings = useProjectStandings();
   const standing = global ? undefined : standings.get(projectStandingKey(projectRef));
@@ -79,28 +82,7 @@ export function OrchestratorStanding({
     AuthSourceControlWriteScope,
   );
   const host = useQuietThreadShell(threadRef);
-  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
-  const inlineDecisionIds = new Set(
-    pending?.userInputs
-      .filter((request) => request.decisionCard && request.questions.length)
-      .map((request) => request.requestId),
-  );
-  const displayed = inlineDecisionIds.size;
-  const remaining = Math.max(0, (host?.pendingDecisionCount ?? 0) - displayed);
-  // Decisions above the composer have their own navigation. Keep other requests on the host reachable.
-  const standingHost: OrchestratorRequestChat | null =
-    host && displayed > 0
-      ? {
-          ...host,
-          inlineDecisionIds,
-          pendingDecisionCount: remaining,
-          hasPendingUserInput:
-            remaining > 0 ||
-            (pending?.userInputs.length ?? 0) > displayed ||
-            (host.source.pendingRuntimeRequest?.kind === "user_input" &&
-              !host.source.pendingRuntimeRequest.orchestratorDecision),
-        }
-      : host;
+  const { standingHost, displayed } = useStandingHost(threadRef, host);
   const chats = orchestratorHubChats(standing, standingHost, canWriteSourceControl);
   const [expanded, setExpanded] = useLocalStorage(
     `t3code:orchestrator-summary-expanded:${projectStandingKey(projectRef)}`,
@@ -108,15 +90,16 @@ export function OrchestratorStanding({
     Schema.Boolean,
   );
   const brief = useBrief(projectRef, !global && expanded);
-  const isHubOpen = useRightPanelStore(
-    (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "hub",
+  const isHubOpen = useRightPanelStore((state) =>
+    isWorkSurface(selectActiveRightPanel(state.byThreadKey, threadRef) ?? undefined),
   );
   const projectPullRequestsOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "project-pull-requests",
   );
+  if (!read) return null;
   const totalOpenCount = OPEN_CHAT_STATES.reduce((sum, state) => sum + chats[state].length, 0);
   const toggleLabel = expanded ? gt`Hide summary` : gt`Show summary`;
-  const hubLabel = isHubOpen ? gt`Close orchestrator hub` : gt`Open orchestrator hub`;
+  const hubLabel = isHubOpen ? gt`Close Work` : gt`Open Work`;
 
   return (
     <section
@@ -126,11 +109,7 @@ export function OrchestratorStanding({
       <div className="@container mx-auto w-full max-w-(--chat-content-max-width)">
         <div className="flex min-h-9 flex-wrap items-center gap-1 py-1">
           {hasWork ? (
-            <WorkSummary
-              threadRef={threadRef}
-              hasDecision={displayed > 0}
-              hostRequest={chats["needs-you"].find((chat) => chat.id === threadRef.threadId)}
-            />
+            <WorkSummary threadRef={threadRef} hasDecision={displayed > 0} />
           ) : (
             OPEN_CHAT_STATES.map((state) =>
               state !== "working" && chats[state].length > 0 ? (
@@ -175,17 +154,20 @@ export function OrchestratorStanding({
                   variant={isHubOpen ? "secondary" : "ghost-muted"}
                   aria-pressed={isHubOpen}
                   aria-label={hubLabel}
-                  onClick={() => useRightPanelStore.getState().toggle(threadRef, "hub")}
+                  onClick={() =>
+                    isHubOpen
+                      ? useRightPanelStore.getState().close(threadRef)
+                      : openWork(threadRef, "hub")
+                  }
                 />
               }
               label={hubLabel}
             >
               <NetworkIcon aria-hidden />
-              <span>
-                {gt({
-                  context: "button toggling the orchestrator agents and shared context panel",
-                })`Hub`}
-              </span>
+              <span>{gt({ context: "current orchestrator tasks" })`Work`}</span>
+              {!hasWork && totalOpenCount > 0 ? (
+                <span className="text-muted-foreground tabular-nums">{totalOpenCount}</span>
+              ) : null}
             </SharedTooltipTrigger>
             {global ? null : (
               <SharedTooltipTrigger
@@ -237,81 +219,85 @@ export function OrchestratorStanding({
 function WorkSummary({
   threadRef,
   hasDecision,
-  hostRequest,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly hasDecision: boolean;
-  readonly hostRequest: OrchestratorRequestChat | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { items, queue } = useOrchestratorWork(threadRef);
-  const { inbox, blocked, working, waiting, ready } = orchestratorWorkGroups(items);
-  const requests = inbox.flatMap(({ chat }) =>
-    hasDecision && chat.id === threadRef.threadId ? (hostRequest ? [hostRequest] : []) : [chat],
-  );
-  const open = (view: "work" | "history") => {
-    useOrchestratorPanelStore.getState().setView(threadRef, view);
+  const { inbox, ready, progress } = orchestratorWorkGroups(items, queue);
+  const openHistory = () => {
+    useOrchestratorPanelStore.getState().setView(threadRef, "history");
     useRightPanelStore.getState().open(threadRef, "hub");
   };
   const counts = [
-    working.length > 0
-      ? gt`${plural({ count: working.length }, { one: part`${{ count: working.length }} chat working`, other: part`${{ count: working.length }} chats working` })}`
-      : null,
-    waiting.length > 0
-      ? gt({
-          context: "how many of a project's chats wait on CI, a pull request or another agent",
-        })`${plural({ count: waiting.length }, { one: part`${{ count: waiting.length }} waiting`, other: part`${{ count: waiting.length }} waiting` })}`
-      : null,
-    queue.length > 0 ? gt`${{ count: queue.length }} queued` : null,
-    ready.length > 0
-      ? gt({
-          context: "how many finished tasks wait for review, release or installation",
-        })`${{ count: ready.length }} ready`
-      : null,
-  ].filter((count) => count !== null);
+    {
+      state: "blocked",
+      count: progress.blocked,
+      label: gt({
+        context: "how many of an orchestrator's tasks are blocked",
+      })`${{ count: progress.blocked }} blocked`,
+    },
+    {
+      state: "working",
+      count: progress.working,
+      label: gt`${plural({ count: progress.working }, { one: part`${{ count: progress.working }} chat working`, other: part`${{ count: progress.working }} chats working` })}`,
+    },
+    {
+      state: "waiting",
+      count: progress.waiting,
+      label: gt({
+        context: "how many of a project's chats wait on CI, a pull request or another agent",
+      })`${plural({ count: progress.waiting }, { one: part`${{ count: progress.waiting }} waiting`, other: part`${{ count: progress.waiting }} waiting` })}`,
+    },
+    { state: "queued", count: progress.queued, label: gt`${{ count: progress.queued }} queued` },
+    {
+      state: "ready",
+      count: ready.length,
+      label: gt({
+        context: "how many finished tasks wait for review, release or installation",
+      })`${{ count: ready.length }} ready`,
+    },
+  ] as const;
   return (
     <>
-      {requests.length > 0 ? (
+      {inbox.length > 0 ? (
         <ChatCount
           threadRef={threadRef}
-          chats={requests}
+          chats={inbox.map(({ chat }) => chat)}
           hasDecision={hasDecision}
           state="needs-you"
         />
       ) : null}
-      <Button
-        size="xs-multiline"
-        variant="ghost-muted"
-        className="max-w-full"
-        onClick={() => open("work")}
-      >
-        <span className="text-start tabular-nums">
-          {blocked.length > 0 ? (
-            <span className="text-destructive-foreground">
-              {gt({
-                context: "how many of an orchestrator's tasks are blocked",
-              })`${{ count: blocked.length }} blocked`}
-              {counts.length > 0 ? " · " : null}
+      {counts.map(({ state, count, label }) =>
+        count > 0 ? (
+          <Button
+            key={state}
+            size="xs"
+            variant="ghost-muted"
+            onClick={() => openWork(threadRef, "hub", state)}
+          >
+            <span
+              className={cn("tabular-nums", state === "blocked" && "text-destructive-foreground")}
+            >
+              {label}
             </span>
-          ) : null}
-          {blocked.length + counts.length === 0 ? <T>No open work</T> : counts.join(" · ")}
-        </span>
-      </Button>
+          </Button>
+        ) : null,
+      )}
+      {counts.every((item) => !item.count) && !inbox.length ? (
+        <Button size="xs" variant="ghost-muted" onClick={() => openWork(threadRef, "hub")}>
+          <T>No open work</T>
+        </Button>
+      ) : null}
       <span className="hidden @md:contents">
-        <Button size="xs" variant="ghost-muted" onClick={() => open("history")}>
+        <Button size="xs" variant="ghost-muted" onClick={openHistory}>
           {m(ORCHESTRATOR_WORK_LABELS.history)}
         </Button>
       </span>
     </>
   );
-}
-
-function openAllChats(threadRef: ScopedThreadRef, work: boolean) {
-  if (work) {
-    useOrchestratorPanelStore.getState().setView(threadRef, "work");
-  } else useOrchestratorPanelStore.getState().showAllChats(threadRef);
-  useRightPanelStore.getState().open(threadRef, "hub");
 }
 
 /** Watching has a model write it, so only while the user can see it. Null until the first answer. */
@@ -412,7 +398,7 @@ function ChatCount({
   const needsYou = state === "needs-you";
   const showAll = () => {
     setOpen(false);
-    openAllChats(threadRef, hasWork);
+    openWork(threadRef, "hub", needsYou ? "needs-you" : "all");
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>

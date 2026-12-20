@@ -56,7 +56,7 @@ function confirmDeregister(
 ) {
   const title = m(msg("Deregister server?"));
   const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "CCloud" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
   );
   Dialog.confirm({
     title,
@@ -185,7 +185,7 @@ Trace ID: ${{ traceId }}`
       {environmentsState.error ? (
         <>
           <ClerkRow
-            title={gt`Could not load ${{ product: "T3 Connect" }} environments`}
+            title={gt`Could not load ${{ product: "CCloud" }} environments`}
             subtitle={environmentsState.error}
           />
           {errorTraceId ? (
@@ -249,7 +249,7 @@ Trace ID: ${{ traceId }}`
       ) : (
         <ClerkRow
           title={gt`No servers registered`}
-          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`}
+          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "CCloud" }}.`}
         />
       )}
 

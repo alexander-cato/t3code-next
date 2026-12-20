@@ -17,6 +17,7 @@ export interface ComposerActivityItem {
   readonly summary?: ReactNode;
   readonly actions?: ReactNode;
   readonly details?: ReactNode;
+  readonly onOpen?: () => void;
 }
 
 function preserveEditorFocus(event: MouseEvent<HTMLButtonElement>) {
@@ -118,10 +119,13 @@ export function ComposerActivity({
               variant={compact && active === item ? "default" : "outline"}
               data-composer-activity-pill
               data-pressed={active === item ? "" : undefined}
-              aria-expanded={active === item}
+              aria-expanded={item.onOpen ? undefined : active === item}
               aria-controls={active === item ? detailsId : undefined}
               onMouseDown={preserveEditorFocus}
-              onClick={() => setSelected(active === item ? null : item.id)}
+              onClick={() => {
+                setSelected(item.onOpen || active === item ? null : item.id);
+                item.onOpen?.();
+              }}
             >
               {item.label}
               {item.count === undefined ? null : (

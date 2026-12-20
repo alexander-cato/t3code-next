@@ -1829,12 +1829,13 @@ describe("MessagesTimeline citations", () => {
 });
 
 describe("MessagesTimeline automation prompts", () => {
-  it("folds an automation prompt into a bubble titled by its task", async () => {
+  it("folds an automation prompt under its task title", async () => {
     setup({ scheduledTasks: [{ id: TASK_ID, title: "Nightly triage" }] });
     await using screen = await renderTimeline([
       message(AUTOMATION_PROMPT, { scheduledTaskId: TASK_ID }),
     ]);
     const row = screen.button(/^Automation/);
+    expect(row.closest("[data-user-message-bubble]")).toBeNull();
     expect(row.textContent).toContain("Nightly triage");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("close duplicates");
@@ -1858,6 +1859,12 @@ describe("MessagesTimeline agent messages", () => {
     const onOpenThread = vi.fn();
     await using screen = await renderTimeline(
       [
+        message(
+          "[Triggered by schedule task: Daily]\n\nReview finished",
+          { createdBy: "user" },
+          "human",
+        ),
+        message("Server wake", { createdBy: "system", creationSource: "server" }, "server"),
         message(AGENT_MESSAGE, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
         // Sent from a linked environment this client does not reach.
         message(
@@ -1875,6 +1882,10 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
+    const bubbles = screen.container.querySelectorAll("[data-user-message-bubble]");
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0]?.textContent).toContain("[Triggered by schedule task: Daily]");
+    expect(screen.button(/^Sent by CCode/).textContent).toContain("Server wake");
     const row = screen.button(/^Agent/);
     expect(row.textContent).toContain("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
@@ -1884,7 +1895,7 @@ describe("MessagesTimeline agent messages", () => {
     await click(row);
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
     await click(screen.button("Open thread"));
-    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
+    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID, "primary");
 
     await click(screen.button(/^Agent/));
     expect(screen.text()).not.toContain("drops the index");

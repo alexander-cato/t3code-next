@@ -3,10 +3,14 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderUsageAccess,
+  type UsageProviderKind,
   withProviderUsageAccess,
 } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import {
+  usageAccessNamesCurrentAgent,
+  usageAccessReadsLabel,
+} from "@t3tools/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -33,6 +37,7 @@ import {
 } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { PROVIDER_PRESENTATION } from "./usageProviders";
 
 export interface UsageAccessPrompt {
   readonly environmentId: EnvironmentId;
@@ -40,6 +45,7 @@ export interface UsageAccessPrompt {
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
+  readonly provider: UsageProviderKind | undefined;
 }
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
@@ -72,10 +78,11 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
     }
     setSaving(true);
     const results = await Promise.all(
-      prompts.map((prompt, index) => {
+      prompts.flatMap((prompt, index) => {
+        const config = configs[index];
+        if (!config || !usageAccessNamesCurrentAgent(prompt, config.settings)) return [];
         const access: ProviderUsageAccess =
           allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
-        const config = configs[index];
         return mutateProviderInstance({
           environmentId: prompt.environmentId,
           input: {
@@ -84,7 +91,7 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
               operation: "upsert",
               instanceId: prompt.instanceId,
               instance: withProviderUsageAccess(
-                config?.settings.providerInstances[prompt.instanceId],
+                config.settings.providerInstances[prompt.instanceId],
                 prompt.driver,
                 access,
               ),
@@ -166,14 +173,18 @@ function UsageAccessRows({
               {group.map(({ prompt, key, label, accentColor }) => (
                 <div key={key} className="flex items-center gap-3 px-3.5 py-3">
                   <ProviderInstanceIcon
-                    driverKind={prompt.driver}
+                    driverKind={
+                      prompt.provider === undefined
+                        ? prompt.driver
+                        : PROVIDER_PRESENTATION[prompt.provider].driverKind
+                    }
                     displayName={label}
                     accentColor={accentColor}
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="text-sm font-medium">{label}</span>
                     <span className="text-xs text-muted-foreground">
-                      {usageAccessReadsLabel(prompt.driver, m)}
+                      {usageAccessReadsLabel(prompt.provider, m)}
                     </span>
                   </div>
                   <Switch

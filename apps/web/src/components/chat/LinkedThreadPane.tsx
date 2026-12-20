@@ -232,6 +232,7 @@ export function LinkedThread(props: {
           projection={projection}
           historyControls={historyControls}
           turnItemSource={turnItemSource}
+          renderAttachments="names"
           attachmentUrls={noAttachmentUrls}
           onImageExpand={ignore}
           onFileOpen={ignore}

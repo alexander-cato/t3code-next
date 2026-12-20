@@ -167,6 +167,10 @@
       "types": "./src/server/snapshotSettings.ts",
       "import": "./src/server/snapshotSettings.ts"
     },
+    "./server/sqliteUsage": {
+      "types": "./src/server/sqliteUsage.ts",
+      "import": "./src/server/sqliteUsage.ts"
+    },
     "./server/subagentProjection": {
       "types": "./src/server/subagentProjection.ts",
       "import": "./src/server/subagentProjection.ts"

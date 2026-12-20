@@ -1,12 +1,65 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import { deriveTimelineMinimapItems, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+
+it("keeps automated turns out of navigation and their replies out of personal previews", () => {
+  const createdAt = "2026-01-01T00:00:00Z";
+  const message = (
+    text: string,
+    role: "assistant" | "user",
+    createdBy: "agent" | "user",
+    runId: RunId | null = null,
+  ) => ({
+    kind: "message" as const,
+    id: text,
+    createdAt,
+    message: {
+      id: MessageId.make(text),
+      role,
+      text,
+      createdBy,
+      createdAt,
+      updatedAt: createdAt,
+      runId,
+      streaming: false,
+    },
+    showAssistantMeta: false,
+    showAssistantCopyButton: false,
+    assistantCopyStreaming: false,
+  });
+  const a = RunId.make("a");
+  const b = RunId.make("b");
+  const prompt = message("First", "user", "user", a);
+  const answer = message("Answer", "assistant", "agent", a);
+  const other = message("Other", "assistant", "agent", b);
+  expect(deriveTimelineMinimapItems([prompt, answer, other])[0]?.assistantText).toBe("Answer");
+  expect(deriveTimelineMinimapItems([prompt, other])[0]?.assistantText).toBeNull();
+  expect(
+    deriveTimelineMinimapItems([
+      prompt,
+      answer,
+      message("Steer", "user", "user", a),
+      message("Second", "assistant", "agent", a),
+    ]).map((item) => item.assistantText),
+  ).toEqual(["Answer", "Second"]);
+  const rows = [
+    message("First", "user", "user"),
+    message("Answer", "assistant", "agent"),
+    message("Update", "user", "agent"),
+    message("Automatic reply", "assistant", "agent"),
+    message("Next", "user", "user"),
+  ];
+  expect(deriveTimelineMinimapItems(rows)).toEqual([
+    { id: "First", rowIndex: 0, userText: "First", assistantText: "Answer" },
+    { id: "Next", rowIndex: 4, userText: "Next", assistantText: null },
+  ]);
+});
 
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {

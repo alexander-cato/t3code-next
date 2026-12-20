@@ -1,3 +1,4 @@
+import { isWorkSurface } from "../rightPanelStore";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -32,7 +33,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { AuthSourceControlWriteScope } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -249,14 +250,37 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
   return pointerType !== "touch";
 }
 
-const PROJECT_TASKS_ACTION = {
-  label: msg("Tasks"),
-  description: msg("See progress and next steps across this project."),
-  icon: ListChecks,
-  shortcut: "K",
-  available: true,
-  disabledReason: "",
-} as const;
+const WORK_LABEL = msg({ context: "current orchestrator tasks" })`Work`;
+
+function workAction(
+  props: Pick<
+    RightPanelTabsProps,
+    "onAddHub" | "onAddProjectTasks" | "onAddSubagents" | "subagentsAvailable"
+  >,
+) {
+  const children = props.subagentsAvailable ? props.onAddSubagents : undefined;
+  const onClick = props.onAddHub ?? props.onAddProjectTasks ?? children;
+  if (!onClick) return [];
+  const keys = [children && "A", props.onAddHub && "H", props.onAddProjectTasks && "K"].filter(
+    Boolean,
+  );
+  return [
+    {
+      label: WORK_LABEL,
+      description: msg("See progress and next steps across this project."),
+      icon: ListChecks,
+      shortcut: keys.join(" "),
+      onShortcut: (key: string) => {
+        const open =
+          key === "a" ? children : key === "h" ? props.onAddHub : props.onAddProjectTasks;
+        open?.();
+      },
+      available: true,
+      disabledReason: "",
+      onClick,
+    },
+  ];
+}
 
 const SURFACE_DISABLED_REASONS = {
   browser: msg("Browser previews are only available in the CCode desktop app."),
@@ -266,7 +290,6 @@ const SURFACE_DISABLED_REASONS = {
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
-  subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -293,7 +316,6 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
-  subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -365,8 +387,11 @@ export function surfaceShortcutActionForKey<
   if (event.defaultPrevented || event.isComposing) return null;
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = surfaceShortcutKey(event);
+  if (!key) return null;
   return (
-    actions.find((action) => action.available && action.shortcut.toLowerCase() === key) ?? null
+    actions.find(
+      (action) => action.available && action.shortcut.toLowerCase().split(" ").includes(key),
+    ) ?? null
   );
 }
 
@@ -506,19 +531,7 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddSubagents
-      ? [
-          {
-            label: msg("Subagents"),
-            description: msg("Watch and open subagents running for this thread."),
-            icon: Bot,
-            shortcut: "A",
-            available: props.subagentsAvailable,
-            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
-            onClick: props.onAddSubagents,
-          },
-        ]
-      : []),
+    ...workAction(props),
     ...(props.onAddSideChat
       ? [
           {
@@ -530,24 +543,6 @@ function RightPanelEmptyState(props: {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
             onClick: props.onAddSideChat,
-          },
-        ]
-      : []),
-    ...(props.onAddProjectTasks
-      ? [{ ...PROJECT_TASKS_ACTION, onClick: props.onAddProjectTasks }]
-      : []),
-    ...(props.onAddHub
-      ? [
-          {
-            label: msg({
-              context: "right panel tab with a project's chats and shared files",
-            })`Orchestrator`,
-            description: msg("See the project's chats and the files agents share."),
-            icon: Network,
-            shortcut: "H",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddHub,
           },
         ]
       : []),
@@ -598,7 +593,9 @@ function RightPanelEmptyState(props: {
     if (isElementOfAnyWindow(target) && surfaceShortcutTargetsTypingContext(target)) return;
     event.preventDefault();
     event.stopPropagation();
-    action.onClick();
+    if ("onShortcut" in action && typeof action.onShortcut === "function")
+      action.onShortcut(surfaceShortcutKey(event)!);
+    else action.onClick();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
@@ -653,7 +650,9 @@ function RightPanelEmptyState(props: {
       role="group"
       aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
-        props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
+        props.open
+          ? availableActions.map((action) => action.shortcut.replaceAll(" ", "")).join("")
+          : undefined
       }
       className={cn(
         "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
@@ -679,6 +678,7 @@ function RightPanelEmptyState(props: {
               >
                 <button
                   type="button"
+                  aria-keyshortcuts={action.shortcut}
                   onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
                   onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
@@ -780,11 +780,9 @@ function surfaceTitle(
     case "project-pull-requests":
       return resolve(msg("Pull requests"));
     case "project-tasks":
-      return resolve(msg("Tasks"));
     case "hub":
-      return resolve(
-        msg({ context: "right panel tab with a project's chats and shared files" })`Orchestrator`,
-      );
+    case "subagents":
+      return resolve(WORK_LABEL);
     case "notes":
       return resolve(
         msg({ context: "right panel tab with the thread's notes and pinned messages" })`Notes`,
@@ -793,8 +791,6 @@ function surfaceTitle(
       return resolve(
         msg({ context: "right panel tab with the project's design canvases" })`Design`,
       );
-    case "subagents":
-      return resolve(msg("Subagents"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -967,12 +963,15 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 
 function useHubTabCounts(threadRef: ScopedThreadRef) {
   const shell = useQuietThreadShell(threadRef);
+  const read = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const canWrite = useEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
   const standings = useProjectStandings();
   const hasWork = useOrchestratorArrangement().globalByEnvironmentId.has(threadRef.environmentId);
-  const work = orchestratorWorkGroups(useOrchestratorWork(threadRef).items);
+  const { items, queue } = useOrchestratorWork(threadRef);
+  if (!read) return { needsYou: 0, failed: 0 };
+  const work = orchestratorWorkGroups(items, queue);
   // The global orchestrator's project only hosts its chat, so that project's chats are not its own.
-  if (hasWork) return { needsYou: work.inbox.length, failed: work.blocked.length };
+  if (hasWork) return { needsYou: work.inbox.length, failed: work.progress.blocked };
   const standing =
     shell !== null
       ? standings.get(
@@ -1417,7 +1416,7 @@ function RightPanelTab(
               >
                 {title}
               </span>
-              {surface.kind === "hub" && props.hubThreadRef !== null ? (
+              {isWorkSurface(surface.kind) && props.hubThreadRef !== null ? (
                 <HubTabAttentionBadge threadRef={props.hubThreadRef} />
               ) : null}
             </button>
@@ -1610,18 +1609,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
-    ...(props.onAddSubagents
-      ? [
-          {
-            label: msg("Subagents"),
-            icon: Bot,
-            shortcut: "A",
-            available: props.subagentsAvailable === true,
-            disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
-            onClick: props.onAddSubagents,
-          },
-        ]
-      : []),
+    ...workAction(props),
     ...(props.onAddSideChat
       ? [
           {
@@ -1632,23 +1620,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             disabledReason:
               props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
             onClick: props.onAddSideChat,
-          },
-        ]
-      : []),
-    ...(props.onAddProjectTasks
-      ? [{ ...PROJECT_TASKS_ACTION, onClick: props.onAddProjectTasks }]
-      : []),
-    ...(props.onAddHub
-      ? [
-          {
-            label: msg({
-              context: "right panel tab with a project's chats and shared files",
-            })`Orchestrator`,
-            icon: Network,
-            shortcut: "H",
-            available: true,
-            disabledReason: "",
-            onClick: props.onAddHub,
           },
         ]
       : []),
@@ -1733,7 +1704,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     event.preventDefault();
     event.stopPropagation();
     setAddSurfaceMenuOpen(false);
-    action.onClick();
+    if ("onShortcut" in action && typeof action.onShortcut === "function")
+      action.onShortcut(surfaceShortcutKey(event.nativeEvent)!);
+    else action.onClick();
   };
 
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {

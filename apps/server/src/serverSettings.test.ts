@@ -389,6 +389,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("asks for usage access again when an ACP entry switches agents", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const instanceId = ProviderInstanceId.make("acp_usage");
+      const save = (agentId: string, displayName: string) =>
+        serverSettings
+          .updateProviderInstance({
+            operation: "upsert",
+            instanceId,
+            instance: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              displayName,
+              usageAccess: "allowed",
+              config: { agentId },
+            },
+          })
+          .pipe(Effect.map((saved) => saved.providerInstances[instanceId]?.usageAccess));
+
+      assert.equal(yield* save("github-copilot-cli", "Copilot"), "allowed");
+      assert.equal(yield* save("github-copilot-cli", "Renamed"), "allowed");
+      assert.equal(yield* save("devin", "Renamed"), undefined);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("refuses to save over a settings file it cannot parse", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

@@ -85,7 +85,7 @@ export const desktopPinnedTlsEnrollmentsLayer = Layer.succeed(
   Effect.tryPromise({
     try: async () => [...((await loadRoutes())?.values() ?? [])],
     catch: () => {
-      const message = msg("Could not load the local T3 Connect TLS enrollment.");
+      const message = msg("Could not load the local CCloud TLS enrollment.");
       return new ConnectionBlockedError({
         reason: "configuration",
         detail: message,

@@ -1,3 +1,8 @@
+import {
+  messageReadTarget,
+  type MessageReadTarget,
+  unreadGapBefore,
+} from "../state/threadVisits.ts";
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Projection.ts";
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
@@ -2008,6 +2013,59 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
 
 function feedEntryRunId(entry: ThreadFeedEntry): RunId | null {
   return entry.type === "message" ? (entry.message.runId ?? null) : entry.runId;
+}
+
+export interface ThreadFeedReadTarget {
+  readonly start: MessageReadTarget;
+  readonly receipt: MessageReadTarget;
+  readonly runId: RunId | null;
+}
+
+// Presentation can fold or hide the last work before a silent reply. Use the displayed
+// row's end ordinal, without changing the feed cache or making a blank cell.
+export function threadFeedReadTargets(
+  rows: ReadonlyArray<ThreadFeedEntry>,
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  gaps: ReadonlyArray<{ readonly ordinal: number }> | undefined,
+) {
+  const targets = new Map<string, ThreadFeedReadTarget>();
+  const visible = new Map<number, string>();
+  for (const row of rows) {
+    const ordinal = feedEntryHistoryEndOrdinal(row);
+    if (ordinal !== undefined) visible.set(ordinal, row.id);
+    if (row.type !== "message") continue;
+    const start = messageReadTarget(row.message.projectedItem, row.createdAt);
+    if (start) targets.set(row.id, { start, receipt: start, runId: row.message.runId });
+  }
+  const last = new Map<RunId, { id: string; ordinal: number }>();
+  for (const projected of items) {
+    const { item } = projected;
+    if (projected.visibility !== "local" || item.runId === null) continue;
+    const id = visible.get(item.ordinal);
+    if (id !== undefined) {
+      last.set(item.runId, { id, ordinal: item.ordinal });
+      continue;
+    }
+    if (
+      item.type !== "assistant_message" ||
+      item.status !== "completed" ||
+      item.streaming ||
+      item.textOmitted ||
+      item.attachments?.length ||
+      /\S/.test(item.text)
+    )
+      continue;
+    const previous = last.get(item.runId);
+    if (!previous) continue;
+    const receipt = messageReadTarget(
+      projected,
+      DateTime.formatIso(item.startedAt ?? item.updatedAt),
+    );
+    if (!receipt || unreadGapBefore(gaps, previous.ordinal, receipt)) continue;
+    const start = targets.get(previous.id)?.start ?? receipt;
+    targets.set(previous.id, { start, receipt, runId: item.runId });
+  }
+  return targets;
 }
 
 function isUserMessageEntry(entry: ThreadFeedEntry | undefined): boolean {

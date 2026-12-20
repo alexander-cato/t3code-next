@@ -50,7 +50,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupClearSearch,
+  InputGroupInput,
+} from "../ui/input-group";
 import { Kbd } from "../ui/kbd";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ScrollArea } from "../ui/scroll-area";
@@ -714,7 +719,13 @@ export function WorkflowInbox({
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      isCommandPaletteOpen()
+    )
+      return;
     const area = focusAreaOf(event.target);
     if (event.metaKey || event.ctrlKey || event.altKey) {
       // The reason field's own way to send the choice it is armed with.
@@ -1127,16 +1138,23 @@ export function WorkflowInbox({
           className="flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
-            <div className="relative min-w-36 flex-1">
-              <Input
+            <InputGroup className="min-w-36 flex-1">
+              <InputGroupInput
                 ref={filterInput}
                 size="sm"
-                type="search"
+                type="text"
+                role="searchbox"
                 value={filter.text}
                 placeholder={gt`Filter`}
                 aria-label={allRuns ? gt`Filter runs` : gt`Filter questions`}
                 onChange={(event) => setFilter({ ...filter, text: event.currentTarget.value })}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  if (event.key === "Escape" && (filter.text || event.repeat)) {
+                    event.preventDefault();
+                    setFilter({ ...filter, text: "" });
+                  }
                   if (event.key === "Enter" || event.key === "ArrowDown") {
                     event.preventDefault();
                     focusList();
@@ -1144,9 +1162,13 @@ export function WorkflowInbox({
                 }}
               />
               {filter.text === "" ? (
-                <Kbd className="absolute top-1/2 right-1.5 -translate-y-1/2">/</Kbd>
-              ) : null}
-            </div>
+                <InputGroupAddon align="inline-end">
+                  <Kbd>/</Kbd>
+                </InputGroupAddon>
+              ) : (
+                <InputGroupClearSearch onClear={() => setFilter({ ...filter, text: "" })} />
+              )}
+            </InputGroup>
             {allRuns ? (
               workflowNames.length > 1 ? (
                 <Select

@@ -1584,7 +1584,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? gt`Let your other devices connect to CCode over the network. Pair devices to give them access. CCode will restart.`
-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. CCode will restart.`}
+                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as CCloud or Tailscale HTTPS, keep working. CCode will restart.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

@@ -32,6 +32,12 @@ live in a project's own folder are not listed; type `/` and the skill's name to 
 Devin loads the MCP servers from its own configuration, `~/.config/devin/mcp_config.json`, along
 with CCode's tools.
 
+## Usage and limits
+
+With [usage access](./usage.md) allowed, **Usage** shows the tokens of every Devin session on the
+machine, and **Usage → Limits** shows your plan's daily and weekly allowance. This also works for a
+Devin instance added through the ACP Registry.
+
 ## Permissions
 
 Devin runs its own tools under its session mode. When it asks for approval, CCode answers by

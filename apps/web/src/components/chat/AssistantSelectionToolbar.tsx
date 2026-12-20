@@ -32,8 +32,10 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  resolveSelectionToolbarSpace,
   type SelectionPoint,
 } from "~/lib/selectionActions";
+import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
 import {
@@ -97,11 +99,14 @@ function VisibleAssistantSelectionToolbar({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
+  const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [mode, setMode] = useState<CitationMode>("1");
   const [comment, setComment] = useState("");
   const toolbarRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const draftLayout = useRef<{ above?: boolean; previousEnd: number }>({ previousEnd: 0 });
   const draftActionsRef = useRef<HTMLDivElement>(null);
+  const readRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const clipboardPayload = useRef<MarkdownClipboardPayload | null>(null);
   const enterPressed = useRef(false);
@@ -153,7 +158,7 @@ function VisibleAssistantSelectionToolbar({
     if (!editedSelection) return;
     dismiss();
     const { source, range } = editedSelection.sourceAnchor;
-    if (!source.isConnected) return;
+    if (sourceUnavailable || !source.isConnected) return;
     source.focus({ preventScroll: true });
     const nativeSelection = view.getSelection();
     nativeSelection?.removeAllRanges();
@@ -163,13 +168,20 @@ function VisibleAssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- transfers focus and paints the quote while the textarea owns native selection
   useLayoutEffect(() => {
     if (!editedSelection) return;
+    draftLayout.current = { previousEnd: 0 };
     // A live DOM range can shrink while the response streams.
     clipboardPayload.current = chatMarkdownClipboardPayload(editedSelection.copyRange);
     inputRef.current?.focus({ preventScroll: true });
     const stopObserving = observeAssistantCitationCommentSource({
       anchor: editedSelection.sourceAnchor,
       citation: editedSelection.citation,
-      onUnavailable: dismiss,
+      onUnavailable: () => {
+        // Virtualization can remove the message while its captured quote is still being edited.
+        const input = inputRef.current;
+        if (!input?.value) return dismiss();
+        if (input.ownerDocument.activeElement === readRef.current) input.focus();
+        setSourceUnavailable(true);
+      },
     });
     return () => {
       stopObserving();
@@ -219,7 +231,9 @@ function VisibleAssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !selection) return;
+    if (!toolbar || !selection || editing) return;
+    toolbar.style.translate = "";
+    toolbar.style.maxHeight = "";
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
@@ -227,14 +241,95 @@ function VisibleAssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      // The comment editor takes focus, so it stays clear of the text it quotes.
-      release: onCite && !editing ? (selection.placement.release ?? null) : null,
+      release: onCite ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
     toolbar.style.left = `${position.x}px`;
     toolbar.style.top = `${position.y}px`;
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- anchors the portal to the live range as the column, comment and visual viewport resize
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    const input = inputRef.current;
+    if (!toolbar || !input || !editedSelection) return;
+    const { source, range, viewport } = editedSelection.sourceAnchor;
+    const visual = view.visualViewport;
+    const draft = draftLayout.current;
+    let edited = false;
+    const place = () => {
+      const bounds = viewport.getBoundingClientRect();
+      const rect = sourceUnavailable ? bounds : range.getBoundingClientRect();
+      const column = sourceUnavailable ? viewport.querySelector("[data-timeline-root]") : source;
+      const screen = {
+        left: visual?.offsetLeft ?? 0,
+        top: visual?.offsetTop ?? 0,
+        right: visual ? visual.offsetLeft + visual.width : view.innerWidth,
+        bottom: visual ? visual.offsetTop + visual.height : view.innerHeight,
+      };
+      const space = resolveSelectionToolbarSpace({
+        bounds,
+        source: column?.getBoundingClientRect() ?? bounds,
+        selection: rect,
+        viewport: screen,
+      });
+      toolbar.style.maxWidth = `${Math.max(0, space.right - space.left)}px`;
+      const availableHeight = Math.max(0, space.bottom - space.top);
+      toolbar.style.maxHeight = `${availableHeight}px`;
+      // Leave room for both action rows, including when their buttons wrap.
+      const actions =
+        toolbar.offsetHeight - input.offsetHeight + (toolbar.scrollHeight - toolbar.clientHeight);
+      input.style.maxHeight = `min(12rem, 30dvh, ${Math.max(0, availableHeight - actions)}px)`;
+      const { width } = toolbar.getBoundingClientRect();
+      const x = Math.max(space.left, Math.min(rect.left, space.right - width));
+      // Flipping an open editor as the quote moves can jump a full toolbar height.
+      if (draft.above === undefined) draft.above = space.above >= space.below;
+      toolbar.style.left = `${x}px`;
+      toolbar.style.top = `${space.top}px`;
+      // A wrap can paint before the next placement frame. Here 100% tracks the toolbar height.
+      toolbar.style.translate = draft.above
+        ? `0 max(0px, ${space.above}px - 100%)`
+        : `0 clamp(0px, ${availableHeight - space.below}px, ${availableHeight}px - 100%)`;
+      if (view.document.activeElement === input) {
+        const followEnd = edited || input.scrollTop >= draft.previousEnd - 1;
+        draft.previousEnd = input.scrollHeight - input.clientHeight;
+        if (followEnd && input.selectionStart === input.value.length) {
+          input.scrollTop = draft.previousEnd;
+        }
+        if (toolbar.scrollHeight > toolbar.clientHeight) input.scrollIntoView({ block: "nearest" });
+      }
+      edited = false;
+    };
+    place();
+    let frame: number | undefined;
+    const schedule = () => {
+      if (frame !== undefined) return;
+      frame = view.requestAnimationFrame(() => {
+        frame = undefined;
+        place();
+      });
+    };
+    const onInput = () => {
+      edited = true;
+      schedule();
+    };
+    const stop = observeResize([toolbar, viewport, source], schedule);
+    toolbar.addEventListener("input", onInput);
+    viewport.addEventListener("scroll", schedule, true);
+    view.addEventListener("resize", schedule);
+    visual?.addEventListener("resize", schedule);
+    visual?.addEventListener("scroll", schedule);
+    return () => {
+      stop();
+      if (frame !== undefined) view.cancelAnimationFrame(frame);
+      toolbar.removeEventListener("input", onInput);
+      viewport.removeEventListener("scroll", schedule, true);
+      view.removeEventListener("resize", schedule);
+      visual?.removeEventListener("resize", schedule);
+      visual?.removeEventListener("scroll", schedule);
+    };
+  }, [editedSelection, sourceUnavailable, view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
   useEffect(() => {
@@ -331,6 +426,7 @@ function VisibleAssistantSelectionToolbar({
         },
       };
       const show = () => {
+        setSourceUnavailable(false);
         setMode("1");
         setComment("");
         setSelection(nextSelection);
@@ -342,6 +438,7 @@ function VisibleAssistantSelectionToolbar({
     const actions = observeSelectionActions({
       element: viewport,
       getActionElement: () => toolbarRef.current,
+      isEditing: () => inputRef.current !== null,
       restoreAfterScroll: true,
       immediateMultiClick: true,
       onSelection: update,
@@ -376,7 +473,8 @@ function VisibleAssistantSelectionToolbar({
   const selectMode = (id: CitationMode) => {
     enterPressed.current = false;
     setMode(id);
-    inputRef.current?.focus({ preventScroll: true });
+    inputRef.current?.focus();
+    inputRef.current?.scrollIntoView({ block: "nearest" });
   };
   const handleEditingKey = useStableCallback((event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return false;
@@ -410,7 +508,7 @@ function VisibleAssistantSelectionToolbar({
     } else if (event.key === "F6") {
       enterPressed.current = false;
       const next = inInput ? draftActionsRef.current?.querySelector("button") : inputRef.current;
-      next?.focus({ preventScroll: true });
+      next?.focus();
     } else if (event.key === "Escape") {
       cancelEditing();
     } else if (
@@ -472,7 +570,7 @@ function VisibleAssistantSelectionToolbar({
     dismiss();
   };
   const { messageId } = selection.citation;
-  const readable = readFromHere?.canRead(messageId) === true;
+  const readable = !sourceUnavailable && readFromHere?.canRead(messageId) === true;
   const read = () => {
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
@@ -481,7 +579,7 @@ function VisibleAssistantSelectionToolbar({
   };
   if (!modes.length && !readable) return null;
   const readButton = readable ? (
-    <Button type="button" size="sm" variant="ghost" onClick={read}>
+    <Button ref={readRef} type="button" size="sm" variant="ghost" onClick={read}>
       <Volume2Icon aria-hidden="true" />
       {gt`Read from here`}
     </Button>
@@ -491,7 +589,7 @@ function VisibleAssistantSelectionToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex w-max flex-wrap gap-0.5 overflow-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg has-[textarea]:w-96"
       onPointerDown={(event) => {
         if (event.target !== inputRef.current) event.preventDefault();
       }}
@@ -552,7 +650,7 @@ function VisibleAssistantSelectionToolbar({
       ))}
       {editing ? null : readButton}
       {editing && activeMode ? (
-        <div className="flex basis-full flex-col gap-1 p-0.5">
+        <div className="flex min-w-0 basis-full flex-col gap-1 p-0.5 [&_textarea]:resize-none [&_textarea]:overscroll-contain">
           <Textarea
             ref={inputRef}
             aria-label={gt`Comment on selected text`}

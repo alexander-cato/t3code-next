@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
+  createWorkDependenciesAtom,
   arrangeOrchestrators,
   orchestratorsFromThreads,
   orchestratorWork,
@@ -127,6 +128,10 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
     projectStandings(get(visibleThreads), get(arrangementAtom).ownerByThreadKey),
   ).pipe(Atom.withLabel("environment-project-standings"));
 
+  const workDependenciesAtom = Atom.family((environmentId: EnvironmentId) =>
+    createWorkDependenciesAtom(environmentId, visibleThreads, arrangementAtom),
+  );
+
   const work = Atom.family((canWrite: boolean) =>
     Atom.family((key: string) => {
       const { environmentId, threadId } = parseThreadKey(key);
@@ -147,6 +152,7 @@ export function createOrchestratorEnvironmentAtoms<R, E>(
 
   return {
     arrangementAtom,
+    workDependenciesAtom,
     listPendingAtom,
     workAtom: (ref: ScopedThreadRef, canWriteSourceControl: boolean) =>
       work(canWriteSourceControl)(threadKey(ref)),

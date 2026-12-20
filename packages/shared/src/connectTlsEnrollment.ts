@@ -41,10 +41,10 @@ export async function readConnectTlsEnrollments(baseDir: string) {
   // Windows manages file access through ACLs, not POSIX mode bits.
   const uid = process.getuid?.();
   if (!stats.isFile() || (uid !== undefined && (stats.uid !== uid || (stats.mode & 0o077) !== 0))) {
-    throw new Error("The T3 Connect TLS enrollment file must be an owner-only regular file.");
+    throw new Error("The CCloud TLS enrollment file must be an owner-only regular file.");
   }
 
-  const invalid = () => new Error("Invalid T3 Connect TLS enrollment file.");
+  const invalid = () => new Error("Invalid CCloud TLS enrollment file.");
   let value: unknown;
   try {
     value = JSON.parse(await manifest.readFile("utf8"));
@@ -82,8 +82,7 @@ export async function readConnectTlsEnrollments(baseDir: string) {
       throw invalid();
     }
     const canonicalOrigin = parseConnectTlsOrigin(origin).origin;
-    if (origins.has(canonicalOrigin))
-      throw new Error("Duplicate T3 Connect TLS enrollment origin.");
+    if (origins.has(canonicalOrigin)) throw new Error("Duplicate CCloud TLS enrollment origin.");
     origins.add(canonicalOrigin);
     entries.set(id, { origin: canonicalOrigin, environmentCert, clientCert, clientKey });
   }

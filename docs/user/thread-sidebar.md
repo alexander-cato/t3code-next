@@ -115,7 +115,7 @@ An agent can also designate a PR for review when it launches a dedicated thread.
 ## Usage limits, subagents, and thread details
 
 - **Usage limits**: When a provider hits a rate/usage limit (**Limited**), press **Resume** in an empty composer after reset (or send a message). If the provider reports a reset time, choose **Resume at reset** or **Snooze until reset**—or enable defaults in **Settings → Threads** (**Resume after usage limits** / **Snooze until limits reset**).
-- **Subagents**: Follow delegated work in the conversation or tap the agent count beside the collapsed work duration on mobile. On web and desktop, you can also use the **Subagents** list in thread details or the right panel's **Subagents** tab. With proactive panels enabled, the tab opens automatically when a new subagent starts. After you dismiss it, it stays closed until another subagent starts or you reopen it. Stopping a parent thread also stops its delegated subagents. Subagents started internally by the provider are read-only. Message the parent thread instead.
+- **Subagents**: Follow delegated work in the conversation or tap the agent count beside the collapsed work duration on mobile. On web and desktop, you can also use the **Subagents** list in thread details or the right panel’s **Agents** tab. When both sections appear, choose **This chat** for child workers or **Project** for project chats. With proactive panels enabled, the tab opens automatically when a new subagent starts. After you dismiss it, it stays closed until another subagent starts or you reopen it. Stopping a parent thread also stops its delegated subagents. Subagents started internally by the provider are read-only. Message the parent thread instead.
 - **Running dev servers** (web/desktop): The thread details card lists local servers started by the thread's terminals or Claude agent with their ports. Click one to open it in the browser panel, or **Stop** to end it (macOS/Linux only).
 - **Customize thread details**: Right-click the thread details card or open **Settings → Appearance → Thread details** to show or hide rows. [Git actions](./source-control.md#show-git-actions) is hidden by default on web and desktop.
 
@@ -184,6 +184,20 @@ Each thread has a note and a list of pinned messages, kept on the machine that r
 **Inbox** in the sidebar or command palette lists requests that need your input across connected machines. Open **Global orchestrator** for one environment’s work in progress, ready items and history. Choose **Project tasks** from a project’s menu to search its current, snoozed and past work together.
 
 Open **Recaps** and click **Save today's recap** to keep a summary of the day's threads on each machine. Saving again the same day updates that day's recap.
+
+## To-dos and the Kanban board
+
+To-dos are your own list of things to get to. They are separate from the work agents are doing: a to-do runs nothing until you start a chat from it, and agents' own steps never appear as to-dos.
+
+On web and desktop, to-dos are the cards with a checkbox on **Kanban**, next to your chats. Add one with **New to-do**: a title, and optionally notes, a project, a priority, and a due day. On mobile, open **Settings > Your to-dos**.
+
+Choose **Start chat** from a to-do's menu to open a draft in its project holding the to-do's text. Send the draft to start the agent. The to-do stays linked to that chat, so choosing **Open chat** later returns to it, even if you archived it. An unsent draft stays on the device where you started it; from another device, CCode asks before starting a new chat instead.
+
+Tick the checkbox to finish a to-do, and clear it to reopen. Drag a card to another column, or use its menu, to move it. Delete a to-do from its menu on mobile, or from its editor on web and desktop. The 50 most recently finished to-dos are listed first; choose **Show older to-dos** for the rest.
+
+On web and desktop, to-dos due today or earlier also appear in **Inbox**.
+
+To-dos are kept on each server you connect to. You can also ask an agent to add, update, or tidy them for you. Agents working for another computer through a linked environment can't see them.
 
 ## Export a thread
 

@@ -120,9 +120,38 @@ enum T3AppGroupStore {
   }
 
   static func getIncomingSharePayloads() -> [IncomingSharePayload] {
-    guard let defaults = defaults(),
-      let raw = defaults.string(forKey: incomingShareKey),
-      let data = raw.data(using: .utf8),
+    guard let raw = defaults()?.string(forKey: incomingShareKey) else { return [] }
+    return decodeIncomingShare(raw)
+  }
+
+  static func getIncomingShareBatches() -> [IncomingShareBatch] {
+    guard let defaults = defaults() else { return [] }
+    lock.lock()
+    defer { lock.unlock() }
+    let prefix = incomingShareKey + "."
+    // Adopt the old slot once. Extension writes now have independent keys.
+    if let legacy = defaults.string(forKey: incomingShareKey) {
+      defaults.set(legacy, forKey: prefix + "0-" + UUID().uuidString)
+      defaults.removeObject(forKey: incomingShareKey)
+    }
+    return defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }.sorted().compactMap { key in
+      guard let raw = defaults.string(forKey: key) else { return nil }
+      return IncomingShareBatch(id: String(key.dropFirst(prefix.count)), payloads: decodeIncomingShare(raw))
+    }
+  }
+
+  static func acknowledgeIncomingShare(id: String) -> Bool {
+    guard !id.isEmpty, let defaults = defaults() else { return false }
+    lock.lock()
+    defer { lock.unlock() }
+    let key = incomingShareKey + "." + id
+    guard defaults.string(forKey: key) != nil else { return false }
+    defaults.removeObject(forKey: key)
+    return true
+  }
+
+  private static func decodeIncomingShare(_ raw: String) -> [IncomingSharePayload] {
+    guard let data = raw.data(using: .utf8),
       let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
     else { return [] }
 

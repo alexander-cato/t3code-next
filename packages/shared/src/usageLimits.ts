@@ -267,11 +267,11 @@ export function collectExternalUsageLinks(
           provider.displayName ?? provider.instanceId,
           presentation.entry.target.label,
         );
-        const key = `${provider.driver}\0${external.url}`;
+        const key = `${usageLimitsDriver(provider)}\0${external.url}`;
         const existing = links.get(key);
         links.set(key, {
           ...external,
-          driver: provider.driver,
+          driver: usageLimitsDriver(provider),
           message: existing?.message ?? provider.usageLimits?.unavailable?.message,
           accounts: [...new Set([...(existing?.accounts ?? []), account])],
         });
@@ -300,8 +300,13 @@ interface AccountReport {
   readonly usageLimits?: ServerProviderUsageLimits | undefined;
 }
 
+/** Whose allowance a provider spends: its driver's, or the one of the agent that driver runs. */
+export const usageLimitsDriver = (
+  provider: Pick<ServerProvider, "driver" | "usageLimits">,
+): ServerProvider["driver"] => provider.usageLimits?.poolDriver ?? provider.driver;
+
 const nativeReport = (provider: ServerProvider): AccountReport => ({
-  driver: provider.driver,
+  driver: usageLimitsDriver(provider),
   email: provider.auth.email,
   workspaceId: provider.auth.workspaceId,
   usageLimits: provider.usageLimits,
@@ -496,7 +501,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
-        driver: provider.driver,
+        driver: usageLimitsDriver(provider),
         displayName: provider.displayName?.trim() || null,
         email: provider.auth.email,
         plan: provider.auth.label,
@@ -1015,7 +1020,7 @@ export function hasProviderUsageLimits(
   sources: UsageLimitSourceSnapshots,
 ): boolean {
   return (
-    providersWithLimits(providers).some((provider) => provider.driver === driver) ||
+    providersWithLimits(providers).some((provider) => usageLimitsDriver(provider) === driver) ||
     sources.some(
       (source) =>
         source.accounts.some((account) => account.driver === driver) || unreadableHub(source),
@@ -1044,12 +1049,12 @@ export function withUsageLimitsCommands(
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
   const supportedDrivers = new Set([
-    ...providersWithLimits(providers).map((provider) => provider.driver),
+    ...providersWithLimits(providers).map(usageLimitsDriver),
     ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
   ]);
   const unreadableSource = sources.some(unreadableHub);
   return providers.map((provider) => {
-    if (!unreadableSource && !supportedDrivers.has(provider.driver)) return provider;
+    if (!unreadableSource && !supportedDrivers.has(usageLimitsDriver(provider))) return provider;
     const commands = (items: readonly ServerProviderSlashCommand[]) => [
       ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
       USAGE_LIMITS_COMMAND,
@@ -1113,17 +1118,18 @@ export function collectProviderUsageLimits(
 ): UsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
   if (!selected) return null;
+  const selectedDriver = usageLimitsDriver(selected);
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
   const hubs = instanceHubs(selected, sources);
   const routes =
     hubs.length > 0
-      ? hubRoutes(hubs, selected.driver, model)
-      : (account: UsageLimitSourceAccount) => account.driver === selected.driver;
+      ? hubRoutes(hubs, selectedDriver, model)
+      : (account: UsageLimitSourceAccount) => account.driver === selectedDriver;
   const shownHubs = hubs.length > 0 ? hubs : sources;
   const drivers = new Set(
     shownHubs.flatMap((source) => source.accounts.filter(routes).map((account) => account.driver)),
   );
-  if (drivers.size === 0) drivers.add(selected.driver);
+  if (drivers.size === 0) drivers.add(selectedDriver);
   if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources))) {
     return null;
   }
@@ -1142,7 +1148,7 @@ export function collectProviderUsageLimits(
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
   for (const provider of providersWithLimits(providers)) {
-    if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
+    if (!drivers.has(usageLimitsDriver(provider)) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
     const snapshot = { provider, limits: provider.usageLimits };
@@ -1204,10 +1210,10 @@ export function collectProviderUsageLimits(
     const shownCredits = showHubCredits
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
-    const orderedLimits = withOrderedWindows(provider.driver, limits);
+    const orderedLimits = withOrderedWindows(usageLimitsDriver(provider), limits);
     accounts.push({
       id: provider.instanceId,
-      driver: provider.driver,
+      driver: usageLimitsDriver(provider),
       label: `${provider.displayName?.trim() || String(provider.driver)} [${provider.instanceId}]`,
       ...(provider.auth.label ? { plan: provider.auth.label } : {}),
       instanceId: provider.instanceId,

@@ -122,6 +122,7 @@ internal object T3AndroidWidgetStore {
 internal object T3AndroidIncomingShareStore {
   private const val PREFS_NAME = "t3-incoming-share"
   private const val KEY_PAYLOADS = "payloads"
+  private const val BATCH_PREFIX = "payloads."
   private const val SHARE_REL_DIR = "incoming-share"
 
   private val lock = Any()
@@ -195,7 +196,7 @@ internal object T3AndroidIncomingShareStore {
     }
     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .edit()
-      .putString(KEY_PAYLOADS, array.toString())
+      .putString("$BATCH_PREFIX${System.currentTimeMillis()}-$batchId", array.toString())
       .apply()
 
     val target = synchronized(lock) {
@@ -215,6 +216,29 @@ internal object T3AndroidIncomingShareStore {
     val raw = context.applicationContext
       .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       .getString(KEY_PAYLOADS, null) ?: return emptyArray()
+    return decodePayloads(raw)
+  }
+
+  fun getBatches(context: Context): Array<IncomingShareBatch> = synchronized(lock) {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.getString(KEY_PAYLOADS, null)?.let { legacy ->
+      prefs.edit().putString("${BATCH_PREFIX}0-${UUID.randomUUID()}", legacy).remove(KEY_PAYLOADS).apply()
+    }
+    prefs.all.keys.filter { it.startsWith(BATCH_PREFIX) }.sorted().mapNotNull { key ->
+      val raw = prefs.getString(key, null) ?: return@mapNotNull null
+      IncomingShareBatch(id = key.removePrefix(BATCH_PREFIX), payloads = decodePayloads(raw))
+    }.toTypedArray()
+  }
+
+  fun acknowledge(context: Context, id: String): Boolean = synchronized(lock) {
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val key = BATCH_PREFIX + id
+    if (id.isEmpty() || !prefs.contains(key)) return@synchronized false
+    prefs.edit().remove(key).apply()
+    true
+  }
+
+  private fun decodePayloads(raw: String): Array<IncomingSharePayload> {
     return runCatching {
       val arr = JSONArray(raw)
       Array(arr.length()) { i ->

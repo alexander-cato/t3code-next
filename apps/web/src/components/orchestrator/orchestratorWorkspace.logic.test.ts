@@ -1,8 +1,5 @@
-import {
-  orchestratorChatStatus,
-  type ProjectStanding,
-} from "@t3tools/client-runtime/orchestrator-presentation";
-import { ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { orchestratorChatStatus } from "@t3tools/client-runtime/orchestrator-presentation";
+import { ProjectId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
@@ -12,7 +9,6 @@ import {
   chatPullRequestPill,
   isMarkdownContextPath,
   missingStandardContextFiles,
-  partitionOrchestratorChats,
 } from "./orchestratorWorkspace.logic";
 
 describe("orchestratorWorkspace.logic", () => {
@@ -148,42 +144,6 @@ describe("orchestratorWorkspace.logic", () => {
     });
     expect(chatPullRequestPill(withBranch)?.number).toBe(99);
     expect(chatPullRequestPill(makeThreadFixture())).toBeNull();
-  });
-
-  it("partitions orchestrator agents vs other project chats across filters", () => {
-    const agentWaiting = makeThreadFixture({ id: ThreadId.make("a-wait"), title: "Agent waiting" });
-    const agentIdle = makeThreadFixture({ id: ThreadId.make("a-idle"), title: "Agent idle" });
-    const otherWaiting = makeThreadFixture({ id: ThreadId.make("o-wait"), title: "Other waiting" });
-    const otherIdle = makeThreadFixture({ id: ThreadId.make("o-idle"), title: "Other idle" });
-
-    const chats: ProjectStanding["chats"] = {
-      "needs-you": [agentWaiting, otherWaiting],
-      failed: [],
-      working: [],
-      idle: [agentIdle, otherIdle],
-    };
-    const isAgent = (chat: { readonly id: ThreadId }) => chat.id.startsWith("a-");
-
-    const all = partitionOrchestratorChats(chats, isAgent, "all");
-    expect(all.counts).toEqual({ all: 4, agents: 2, needsYou: 2 });
-    expect(
-      all.agentGroups.map((group) => [group.state, group.entries.map((e) => e.chat.id)]),
-    ).toEqual([
-      ["needs-you", ["a-wait"]],
-      ["idle", ["a-idle"]],
-    ]);
-    expect(all.otherChats.map((entry) => [entry.state, entry.chat.id])).toEqual([
-      ["needs-you", "o-wait"],
-      ["idle", "o-idle"],
-    ]);
-
-    const agentsOnly = partitionOrchestratorChats(chats, isAgent, "agents");
-    expect(agentsOnly.agentGroups).toHaveLength(2);
-    expect(agentsOnly.otherChats).toHaveLength(0);
-
-    const needsYouOnly = partitionOrchestratorChats(chats, isAgent, "needs-you");
-    expect(needsYouOnly.agentGroups.map((g) => g.state)).toEqual(["needs-you"]);
-    expect(needsYouOnly.otherChats.map((entry) => entry.chat.id)).toEqual(["o-wait"]);
   });
 
   it("determines activity timestamps", () => {

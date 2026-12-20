@@ -28,6 +28,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { usageProviderKind } from "./usageProviders";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 
 const environmentId = EnvironmentId.make("primary");
@@ -36,6 +37,7 @@ const prompt = (driver: string): UsageAccessPrompt => ({
   environmentLabel: "cups",
   instanceId: ProviderInstanceId.make(driver),
   driver: ProviderDriverKind.make(driver),
+  provider: usageProviderKind(ProviderDriverKind.make(driver)),
 });
 
 it("says what each agent's access reads and saves only the agents left on", async () => {

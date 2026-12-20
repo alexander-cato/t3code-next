@@ -4,10 +4,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { SourceControlProviderError, type ChangeRequest } from "@t3tools/contracts";
 import {
+  ambiguousProjectRemoteDetail,
   parseGitRemoteHost,
+  parseGitRemotes,
+  selectProjectRemote,
   unknownRemoteProvider as unknownHostProvider,
 } from "@t3tools/source-control-core/shared/definition";
 
+import { webHost } from "../shared/definition.ts";
 import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabChangeRequestTemplate from "./gitLabChangeRequestTemplate.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -37,6 +41,18 @@ const decodeLinkSubject = Schema.decodeUnknownEffect(
 const decodeProject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number, path_with_namespace: Schema.String })),
 );
+
+const isWebUrl = (reference: string) => /^https?:\/\//iu.test(reference.trim());
+
+/** The project a remote names. SSH remotes carry an SSH port, which is not the web host's. */
+function gitLabProject(remoteUrl: string) {
+  const remote = parseGitRemoteHost(remoteUrl);
+  const path = SourceControlProvider.repositoryPathFromRemoteUrl(remoteUrl);
+  if (remote === null || path === null) return null;
+  const hostname = webHost(remote.hostname.toLowerCase());
+  const host = isWebUrl(remoteUrl) ? remote.host : hostname;
+  return { host, hostname, path, key: `${hostname}/${path}`.toLowerCase() };
+}
 
 function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRequest {
   return {
@@ -273,8 +289,123 @@ export const make = Effect.gen(function* () {
     return { title: subject.title, body: subject.description };
   });
 
+  const refusal = (operation: string, cwd: string, detail: string, cause?: unknown) =>
+    new SourceControlProviderError({
+      provider: discovery.kind,
+      operation,
+      cwd,
+      detail,
+      cause: { userFacingDetail: detail, cause },
+    });
+
+  /** The checkout's own project, by the rule its CCode project follows. */
+  const checkoutProject = Effect.fn("GitLabSourceControlProvider.checkoutProject")(function* (
+    operation: string,
+    input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
+    },
+  ) {
+    const output = yield* process
+      .run({
+        operation: "GitLabSourceControlProvider.checkoutProject",
+        command: "git",
+        args: ["remote", "-v"],
+        cwd: input.cwd,
+      })
+      .pipe(
+        Effect.mapError((cause) =>
+          refusal(operation, input.cwd, "Could not read this checkout's Git remotes.", cause),
+        ),
+      );
+    const remotes = parseGitRemotes(output.stdout, "fetch");
+    const selected = selectProjectRemote(new Map(remotes.map(({ name, url }) => [name, url])));
+    if (selected === null) {
+      return yield* refusal(
+        operation,
+        input.cwd,
+        ambiguousProjectRemoteDetail(remotes.map(({ name }) => name)),
+      );
+    }
+    const project = gitLabProject(selected.remoteUrl);
+    const contextHost = input.context && gitLabProject(input.context.remoteUrl)?.hostname;
+    // The provider can come from another remote, which does not stand in for this one.
+    if (project === null || (contextHost && contextHost !== project.hostname)) {
+      return yield* refusal(
+        operation,
+        input.cwd,
+        `The remote ${selected.remoteName} is not a GitLab project${contextHost ? ` on ${contextHost}` : ""}. Point it at the right project with: git remote set-url ${selected.remoteName} <url>`,
+      );
+    }
+    const hosts = new Set(remotes.map(({ url }) => parseGitRemoteHost(url)?.hostname));
+    const url = `https://${project.host}/${project.path}`;
+    return {
+      ...project,
+      remotes: output.stdout,
+      // One host is left to glab, which knows its login and any SSH alias.
+      selector: (path: string) => (hosts.size === 1 ? path : `https://${project.host}/${path}`),
+      repositoryUrl: remotes.length === 1 ? undefined : url,
+    };
+  });
+
+  const ownSelector = (...args: Parameters<typeof checkoutProject>) =>
+    checkoutProject(...args).pipe(Effect.map((project) => project.selector(project.path)));
+
+  const readProject = (cwd: string, selector: GitLabCli.GitLabProjectSelector) => {
+    const url = URL.parse(selector);
+    return gitlab
+      .execute({
+        cwd,
+        host: url?.host,
+        args: ["api", `projects/${encodeURIComponent(url?.pathname.slice(1) ?? selector)}`],
+      })
+      .pipe(Effect.flatMap((result) => decodeProject(result.stdout.trim())));
+  };
+
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("gitlab"),
+    prepareChangeRequest: Effect.fn("GitLabSourceControlProvider.prepareChangeRequest")(
+      function* (input) {
+        const operation = "prepareChangeRequest";
+        const project = yield* checkoutProject(operation, input);
+        const refuse = (reason: string, cause?: unknown) =>
+          refusal(
+            operation,
+            input.cwd,
+            `${reason} Nothing was pushed. To open a merge request in another project yourself, push the branch and run: glab mr create --repo <group/project>`,
+            cause,
+          );
+        if (
+          input.projectRemoteUrl !== undefined &&
+          gitLabProject(input.projectRemoteUrl)?.key !== project.key
+        ) {
+          return yield* refuse(
+            `This checkout's repository is ${project.key}, but its project's is another one. Point both at the same repository with git remote set-url origin <url>.`,
+          );
+        }
+        const pushUrls = parseGitRemotes(project.remotes, "push")
+          .filter(({ name }) => name === input.pushRemote)
+          .map(({ url }) => url);
+        if (pushUrls.length !== 1 || gitLabProject(pushUrls[0]!)?.key !== project.key) {
+          const destination =
+            pushUrls.map((url) => gitLabProject(url)?.key ?? "another address").join(" and ") ||
+            "no remote";
+          return yield* refuse(
+            `This branch pushes to ${destination}, but the merge request would open in ${project.key}. Make the branch push to ${project.key}: check git remote -v and the branch's pushRemote setting.`,
+          );
+        }
+        // GitLab redirects reads of a renamed project but not writes, so settle the name first.
+        const current = yield* readProject(input.cwd, project.selector(project.path)).pipe(
+          Effect.mapError((cause) =>
+            refuse(
+              `GitLab did not return the project ${project.key}. Check that it exists and that glab is signed in to its host. If ${project.hostname} is an SSH alias, use the real host name in the remote URL.`,
+              cause,
+            ),
+          ),
+        );
+        return project.selector(current.path_with_namespace);
+      },
+    ),
     // GitLab lists fork merge requests by source branch with no owner filter, so read a full page
     // once per branch. The first selector wins: GitManager puts `owner:branch` first for a fork
     // head, which tells the list to name fork source projects.
@@ -305,16 +436,17 @@ export const make = Effect.gen(function* () {
       );
     },
     listChangeRequests: Effect.fn("GitLabSourceControlProvider.listChangeRequests")(
-      function (input) {
+      function* (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-        return gitlab
+        const repository = input.repository ?? (yield* ownSelector("listChangeRequests", input));
+        return yield* gitlab
           .listMergeRequests({
             cwd: input.cwd,
             headSelector: input.headSelector,
             ...(source ? { source } : {}),
             state: input.state,
             ...(input.limit !== undefined ? { limit: input.limit } : {}),
-            ...(input.repository !== undefined ? { repository: input.repository } : {}),
+            repository,
           })
           .pipe(
             Effect.map((items) => items.map(toChangeRequest)),
@@ -335,8 +467,11 @@ export const make = Effect.gen(function* () {
           );
       },
     ),
-    getChangeRequest: Effect.fn("GitLabSourceControlProvider.getChangeRequest")(function (input) {
-      return gitlab.getMergeRequest(input).pipe(
+    getChangeRequest: Effect.fn("GitLabSourceControlProvider.getChangeRequest")(function* (input) {
+      const repositoryUrl = isWebUrl(input.reference)
+        ? undefined
+        : (yield* checkoutProject("getChangeRequest", input)).repositoryUrl;
+      return yield* gitlab.getMergeRequest({ ...input, repositoryUrl }).pipe(
         Effect.map(toChangeRequest),
         Effect.mapError(
           (error) =>
@@ -354,37 +489,33 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
-    // glab's pick among the checkout's remotes, which prefers upstream over origin.
     createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, repository }) {
+      function* ({ cwd, context, repository }) {
         if (repository === null) return true;
-        const readProject = (project: string) =>
-          gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
-            Effect.flatMap((result) => decodeProject(result.stdout.trim())),
-            Effect.option,
-          );
-        const target = yield* readProject(":fullpath");
-        if (Option.isNone(target)) return true;
-        if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
-          return true;
-        }
-        // A remote that still names a renamed project reaches it through GitLab's redirect.
-        const remote = yield* readProject(encodeURIComponent(repository));
-        return Option.isSome(remote) && remote.value.id === target.value.id;
+        const target = yield* checkoutProject("createsChangeRequestsIn", { cwd, context });
+        if (target.path.toLowerCase() === repository.toLowerCase()) return true;
+        // Two remotes can name one project, before and after a rename.
+        const [own, other] = yield* Effect.all([
+          readProject(cwd, target.selector(target.path)),
+          readProject(cwd, target.selector(repository)),
+        ]);
+        return own.id === other.id;
       },
+      Effect.orElseSucceed(() => false),
     ),
     createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("GitLabSourceControlProvider.createChangeRequest")(
-      function (input) {
+      function* (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
-        return gitlab
+        const repository =
+          input.target?.repository ?? (yield* ownSelector("createChangeRequest", input));
+        return yield* gitlab
           .createMergeRequest({
             cwd: input.cwd,
-            baseBranch: input.baseRefName,
+            baseBranch: input.target?.refName ?? input.baseRefName,
             headSelector: input.headSelector,
             ...(source ? { source } : {}),
-            ...(input.target ? { target: input.target } : {}),
+            repository,
             title: input.title,
             bodyFile: input.bodyFile,
             ...(input.draft === true ? { draft: true } : {}),
@@ -457,8 +588,9 @@ export const make = Effect.gen(function* () {
       );
     }),
     publishHost,
-    getDefaultBranch: Effect.fn("GitLabSourceControlProvider.getDefaultBranch")(function (input) {
-      return gitlab.getDefaultBranch(input).pipe(
+    getDefaultBranch: Effect.fn("GitLabSourceControlProvider.getDefaultBranch")(function* (input) {
+      const repository = yield* ownSelector("getDefaultBranch", input);
+      return yield* gitlab.getDefaultBranch({ cwd: input.cwd, repository }).pipe(
         Effect.mapError(
           (error) =>
             new SourceControlProviderError({
@@ -473,8 +605,11 @@ export const make = Effect.gen(function* () {
       );
     }),
     checkoutChangeRequest: Effect.fn("GitLabSourceControlProvider.checkoutChangeRequest")(
-      function (input) {
-        return gitlab.checkoutMergeRequest(input).pipe(
+      function* (input) {
+        const repositoryUrl = isWebUrl(input.reference)
+          ? undefined
+          : (yield* checkoutProject("checkoutChangeRequest", input)).repositoryUrl;
+        return yield* gitlab.checkoutMergeRequest({ ...input, repositoryUrl }).pipe(
           Effect.mapError(
             (error) =>
               new SourceControlProviderError({

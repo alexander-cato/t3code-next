@@ -562,6 +562,19 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  TodoCreateInput,
+  TodoDeleteInput,
+  TodoDeleteResult,
+  TodoGetInput,
+  TodoStartChatInput,
+  TodoStartChatResult,
+  TodoSummaryList,
+  TodosError,
+  TodosSubscribeInput,
+  TodoUpdateInput,
+  Todo,
+} from "./todos.ts";
+import {
   DailyRecap,
   DailyRecapDeleteInput,
   DailyRecapDeleteResult,
@@ -865,6 +878,12 @@ export const WS_METHODS = {
   dailyRecapsSubscribe: "dailyRecaps.subscribe",
   dailyRecapsSave: "dailyRecaps.save",
   dailyRecapsDelete: "dailyRecaps.delete",
+  todosSubscribe: "todos.subscribe",
+  todosGet: "todos.get",
+  todosStartChat: "todos.startChat",
+  todosCreate: "todos.create",
+  todosUpdate: "todos.update",
+  todosDelete: "todos.delete",
   designsSubscribeLibrary: "designs.subscribeLibrary",
   designsSubscribe: "designs.subscribe",
   designsCreate: "designs.create",
@@ -3123,6 +3142,39 @@ const WsDesignsDeleteRpc = Rpc.make(WS_METHODS.designsDelete, {
   error: DesignRpcError,
 });
 
+const TodosRpcError = Schema.Union([TodosError, EnvironmentAuthorizationError]);
+const WsTodosSubscribeRpc = Rpc.make(WS_METHODS.todosSubscribe, {
+  payload: TodosSubscribeInput,
+  success: TodoSummaryList,
+  error: TodosRpcError,
+  stream: true,
+});
+const WsTodosGetRpc = Rpc.make(WS_METHODS.todosGet, {
+  payload: TodoGetInput,
+  success: Todo,
+  error: TodosRpcError,
+});
+const WsTodosStartChatRpc = Rpc.make(WS_METHODS.todosStartChat, {
+  payload: TodoStartChatInput,
+  success: TodoStartChatResult,
+  error: TodosRpcError,
+});
+const WsTodosCreateRpc = Rpc.make(WS_METHODS.todosCreate, {
+  payload: TodoCreateInput,
+  success: Todo,
+  error: TodosRpcError,
+});
+const WsTodosUpdateRpc = Rpc.make(WS_METHODS.todosUpdate, {
+  payload: TodoUpdateInput,
+  success: Todo,
+  error: TodosRpcError,
+});
+const WsTodosDeleteRpc = Rpc.make(WS_METHODS.todosDelete, {
+  payload: TodoDeleteInput,
+  success: TodoDeleteResult,
+  error: TodosRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3370,6 +3422,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsDailyRecapsSubscribeRpc,
   WsDailyRecapsSaveRpc,
   WsDailyRecapsDeleteRpc,
+  WsTodosSubscribeRpc,
+  WsTodosGetRpc,
+  WsTodosStartChatRpc,
+  WsTodosCreateRpc,
+  WsTodosUpdateRpc,
+  WsTodosDeleteRpc,
   WsDesignsSubscribeLibraryRpc,
   WsDesignsSubscribeRpc,
   WsDesignsCreateRpc,

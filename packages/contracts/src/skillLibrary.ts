@@ -23,14 +23,14 @@ export const SkillTarget = Schema.Struct({
   id: SkillTargetId,
   displayName: TrimmedNonEmptyString,
   directory: TrimmedNonEmptyString,
-  /** Set when the tool is also a T3 Code provider. */
+  /** Set when the tool is also a CCode provider. */
   driver: Schema.optionalKey(ProviderDriverKind),
 });
 export type SkillTarget = typeof SkillTarget.Type;
 
 /**
- * `linked`: a link to the catalog copy, which T3 manages. `external`: the tool's own folder or a
- * link elsewhere, which T3 never changes. `off`: the tool does not see the skill.
+ * `linked`: a link to the catalog copy, which CCode manages. `external`: the tool's own folder or a
+ * link elsewhere, which CCode never changes. `off`: the tool does not see the skill.
  */
 export const SkillTargetState = Schema.Literals(["linked", "external", "off"]);
 export type SkillTargetState = typeof SkillTargetState.Type;
@@ -134,7 +134,7 @@ export const SkillLibraryMutation = Schema.Union([
   Schema.TaggedStruct("checkUpdates", {}),
   /** Replaces the catalog copy with its source's current files. */
   Schema.TaggedStruct("update", { name: SkillName }),
-  /** Links or unlinks several skills for one target, skipping entries T3 does not own. */
+  /** Links or unlinks several skills for one target, skipping entries CCode does not own. */
   Schema.TaggedStruct("setTargets", {
     names: Schema.Array(SkillName).check(Schema.isMinLength(1)),
     target: SkillTargetId,

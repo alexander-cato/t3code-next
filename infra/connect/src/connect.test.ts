@@ -1011,7 +1011,7 @@ describe("self-hosted Connect server end-to-end", () => {
         environmentId: envId,
         threadId,
         projectTitle: "T3 Code",
-        threadTitle: "Replace T3 Connect",
+        threadTitle: "Replace CCloud",
         phase: "waiting_for_approval" as const,
         headline: "Needs approval",
         modelTitle: "Claude",
@@ -1038,7 +1038,7 @@ describe("self-hosted Connect server end-to-end", () => {
       expect(apnsSent.some((p) => p.pushType === "liveactivity")).toBe(true);
       expect(apnsSent.some((p) => p.pushType === "alert")).toBe(true);
       expect(fcmSent).toHaveLength(1);
-      expect(fcmSent[0]!.data.alert_title).toBe("Replace T3 Connect");
+      expect(fcmSent[0]!.data.alert_title).toBe("Replace CCloud");
 
       const snapRes = await fetch(`${baseUrl}/v1/mobile/agent-activity`, {
         headers: {

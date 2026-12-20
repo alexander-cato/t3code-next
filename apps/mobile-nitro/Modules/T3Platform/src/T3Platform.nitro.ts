@@ -49,6 +49,11 @@ export interface IncomingSharePayload {
   readonly sizeBytes: number;
 }
 
+export interface IncomingShareBatch {
+  readonly id: string;
+  readonly payloads: IncomingSharePayload[];
+}
+
 /** Platform services Hermes lacks under Nitro UI: secure randomness, digests, P-256 and secret storage. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
@@ -270,7 +275,11 @@ export declare class T3Platform extends HybridObject {
   /** Opens Android 16+ Live Update / promoted notification settings; returns false when unsupported. */
   openAndroidLiveUpdateSettings(): boolean;
 
-  /** Returns pending payloads handed off by the iOS Share Extension or Android Share Intent. */
+  /** Each native handoff owns a distinct ID, including repeated identical shares. */
+  getIncomingShareBatches(): IncomingShareBatch[];
+  acknowledgeIncomingShare(id: string): boolean;
+
+  /** Legacy single-slot APIs for older bundles. */
   getIncomingSharePayloads(): IncomingSharePayload[];
 
   /** Clears acknowledged native incoming-share payloads. */

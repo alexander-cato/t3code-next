@@ -2387,7 +2387,7 @@ it.effect("adopts a Lume VM made outside Cua in place and only unregisters it on
       expect(record).toMatchObject({ name: "macos27-base", cpu_count: 8, memory_mb: 8192 });
       const token = path.join(vmm, "macos27-base", "setup", "env-token");
       expect(yield* fs.readFileString(token)).toBe(record.env_token);
-      // T3 must still know after a restart that this VM is the user's, never its own to delete.
+      // CCode must still know after a restart that this VM is the user's, never its own to delete.
       const adoptedFile = path.join(root, "userdata", "virtual-machines", "adopted.json");
       expect(JSON.parse(yield* fs.readFileString(adoptedFile))).toEqual(["macos27-base"]);
 
@@ -2416,7 +2416,7 @@ it.effect("never deletes an adopted VM or loses it from both lists when calls ra
   provide(
     Effect.gen(function* () {
       const { vms, calls, hold, fs, path, root } = yield* lumeHost();
-      // A removal queued behind the adoption must see the VM as adopted, not as T3's own.
+      // A removal queued behind the adoption must see the VM as adopted, not as CCode's own.
       const adopting = yield* hold();
       const adoption = yield* vms.adopt("macos27-base").pipe(Effect.forkChild);
       yield* Deferred.await(adopting.entered);
@@ -2457,7 +2457,7 @@ it.effect("never deletes an adopted VM or loses it from both lists when calls ra
 it.effect("deletes no VM while the list of adopted VMs cannot be read", () =>
   provide(
     Effect.gen(function* () {
-      // Unreadable ownership must not make an adopted VM look like T3's own.
+      // Unreadable ownership must not make an adopted VM look like CCode's own.
       const { vms, calls } = yield* fixture({ status: "ready", adoptedRegistry: "{not json" });
       const refused = (effect: Effect.Effect<unknown, VirtualMachineError>) =>
         effect.pipe(

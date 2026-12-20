@@ -635,13 +635,21 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
-  if (result.waiting) return false;
+/** Timestamp of the data returned by selectEnvironmentQueryData, including during revalidation. */
+export const selectEnvironmentQueryTimestamp = (
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+) => {
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
-  if (success?._tag !== "Success") return result._tag === "Failure";
+  return success?._tag === "Success" ? success.timestamp : undefined;
+};
+
+const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+  if (result.waiting) return false;
+  const timestamp = selectEnvironmentQueryTimestamp(result);
+  if (timestamp === undefined) return result._tag === "Failure";
   // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
-  return Date.now() - success.timestamp >= staleTimeMs;
+  return Date.now() - timestamp >= staleTimeMs;
 };
 
 /**

@@ -1,3 +1,4 @@
+import { openWork } from "~/components/orchestrator/orchestratorPanelStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -89,6 +90,7 @@ import {
   PenToolIcon,
   DownloadIcon,
   InboxIcon,
+  ListTodoIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -1891,7 +1893,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread != null) {
+  if (
+    activeThread != null &&
+    !orchestratorItems.some((item) => item.value === "action:project-tasks")
+  ) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
@@ -1901,11 +1906,11 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:open-thread-subagents",
       searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
-      title: gt`Show subagents`,
+      title: gt({ context: "current orchestrator tasks" })`Work`,
       disabled: !hasSubagents,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        useRightPanelStore.getState().open(threadRef, "subagents");
+        openWork(threadRef, "subagents");
       },
     });
   }
@@ -2150,6 +2155,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <InboxIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/inbox" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-todo",
+    searchTerms: ["todo", "to-do", "task", "backlog", "kanban", "board", "card"],
+    title: gt`New to-do`,
+    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/kanban", search: { new: "todo" } });
     },
   });
 

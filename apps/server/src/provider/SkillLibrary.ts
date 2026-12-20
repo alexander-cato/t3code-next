@@ -70,7 +70,7 @@ type TargetSpec = {
   readonly id: SkillTargetId;
   readonly displayName: string;
   readonly driver?: ProviderDriverKind;
-  /** The ACP Registry agent that runs this tool in T3 Code. */
+  /** The ACP Registry agent that runs this tool in CCode. */
   readonly acpRegistryAgent?: string;
   /** The tool's config folder; the target shows when it exists or the provider is set up. */
   readonly home: (locations: Locations) => string;
@@ -172,7 +172,7 @@ const KNOWN_TARGET_IDS: ReadonlySet<string> = new Set(TARGET_SPECS.map((spec) =>
 /** Tools skills-manager.app does not manage, so its scenarios say nothing about them. */
 const OUTSIDE_SKILLS_MANAGER: ReadonlySet<string> = new Set(["devin"]);
 
-/** What a target folder holds under a skill's name: T3's link to the catalog, or anything else. */
+/** What a target folder holds under a skill's name: CCode's link to the catalog, or anything else. */
 type TargetEntry = { readonly kind: "link" } | { readonly kind: "own"; readonly path: string };
 
 type Scan = SkillLibrarySnapshot & {
@@ -1211,7 +1211,7 @@ const make = Effect.gen(function* () {
     withPlatform,
   );
 
-  // Like skills-manager.app, check sources and back up edits made outside T3 in the background.
+  // Like skills-manager.app, check sources and back up edits made outside CCode in the background.
   yield* Effect.gen(function* () {
     const snapshot = yield* scan();
     if (snapshot.skills.some((skill) => skill.source)) yield* checkUpdates(snapshot);

@@ -1,3 +1,7 @@
+import { useCanReadProjectTasks, useOrchestratorOwner } from "../../state/orchestrators";
+import { ProjectWork, type WorkPosition } from "../orchestrators/ProjectTasksSheet";
+import { AuthOrchestrationReadScope, isGlobalOrchestratorThreadId } from "@t3tools/contracts";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -61,7 +65,7 @@ import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 
-import { useOpenThreadInspector } from "./thread-inspector-navigation";
+import { useOpenThread, useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const CARD_RADIUS = LIST_SECTION_RADIUS;
@@ -214,7 +218,8 @@ function flattenOverviewToListItems(
 type AgentsTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 type ThreadAgentsSheetProps = StaticScreenProps<AgentsTarget> & {
-  readonly presentation?: "sheet" | "inspector";
+  readonly position?: WorkPosition | undefined;
+  readonly presentation?: "sheet" | "inspector" | "embedded";
 };
 
 const EMPTY_TURN_SUBAGENTS_ATOM = Atom.make<ThreadTurnSubagents | null>(null).pipe(
@@ -282,6 +287,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const isInspector = props.presentation === "inspector";
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
+  const openThread = useOpenThread();
   const openLinkedRead = useOpenLinkedThreadRead();
   const closeInspectorSheet = use(InspectorSheetContext);
   const insets = useSafeAreaInsets();
@@ -330,6 +336,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const openChildThread = (child: SubagentThreadTarget, title: string | null = null) => {
     void Haptics.selectionAsync();
+    if (child.environmentId === target.environmentId && child.threadId === target.threadId) {
+      if (closeInspectorSheet) closeInspectorSheet(() => openThread(target));
+      else openThread(target);
+      return;
+    }
     if (child.linked !== undefined) {
       if (closeInspectorSheet !== null) {
         closeInspectorSheet(() =>
@@ -343,12 +354,13 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       }
       openLinkedRead(child, child.linked, title, {
         source: target,
-        replace: !isInspector,
+        replace: false,
         fromAgents: true,
       });
       return;
     }
     if (
+      isInspector &&
       closeInspectorSheet === null &&
       openInspector(target, {
         type: "thread",
@@ -370,9 +382,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       );
       return;
     }
-    // Replace a standalone leaf sheet so the child enters the stack cleanly; push if an inspector fell back mid-resize.
     navigation.dispatch(
-      (isInspector ? StackActions.push : StackActions.replace)("Thread", {
+      StackActions.push("Thread", {
         environmentId: child.environmentId,
         threadId: child.threadId,
       }),
@@ -396,7 +407,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
 
-  const content = (
+  const family = (
     <LegendList
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled
@@ -466,6 +477,32 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       }}
     />
   );
+  const owner = useOrchestratorOwner(target);
+  const canRead = useCanReadProjectTasks(target.environmentId);
+  const read = useEnvironmentScope(target.environmentId, AuthOrchestrationReadScope);
+  const projectId = owner?.projectId ?? parentShell?.projectId;
+  if (!read)
+    return (
+      <Text className="p-4 text-foreground-muted">{gt`Not available on this environment`}</Text>
+    );
+  const embeddedFamily = listItems.length ? (
+    <View style={{ height: Math.min(320, Math.max(112, listItems.length * 76 + 48)) }}>
+      {family}
+    </View>
+  ) : null;
+  if (props.presentation === "embedded") return embeddedFamily;
+  const content =
+    projectId && canRead && !isGlobalOrchestratorThreadId(target.threadId) ? (
+      <ProjectWork
+        projectRef={{ environmentId: target.environmentId, projectId }}
+        position={props.position}
+        onOpen={openChildThread}
+      >
+        {embeddedFamily}
+      </ProjectWork>
+    ) : (
+      family
+    );
 
   const count = overview.liveCount;
   const subtitle = hasLiveAgent
@@ -475,7 +512,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   if (isInspector) {
     return (
       <SheetPane surface="screen">
-        <AppBar title={gt`Agents`} subtitle={subtitle} />
+        <AppBar title={gt`Work`} subtitle={subtitle} />
         <ScreenContent insetHorizontal>{content}</ScreenContent>
       </SheetPane>
     );
@@ -483,7 +520,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt`Agents`} subtitle={subtitle} onClose={() => navigation.goBack()} />
+      <SheetHeader title={gt`Work`} subtitle={subtitle} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
     </View>
   );

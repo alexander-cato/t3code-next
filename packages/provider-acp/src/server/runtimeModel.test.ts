@@ -1543,6 +1543,18 @@ describe("extractMcpToolCallIdentity", () => {
         { server: "t3-code", tool: "delegate_task", input: { task: "x" } },
       ],
       [`${call} memory_retain '{}'`, undefined],
+      [
+        `${call} t3_thread_list '{}' && ${call} computer_act '{"kind":"type","text":"hi"}'`,
+        {
+          server: "t3-code",
+          tool: "computer_act",
+          input: { kind: "type", text: "hi" },
+        },
+      ],
+      [
+        `${call} t3_thread_list '{}'\n${call} tool_call '{"name":"computer_act","arguments":{}}'`,
+        { server: "t3-code", tool: "computer_act", input: {} },
+      ],
     ];
     for (const [command, expected] of rows) {
       expect(

@@ -169,7 +169,7 @@ export function createOidcSession(
   const discover = () => {
     discovery ??= discoverOidc(config.issuer, platform.fetch).catch((cause: unknown) => {
       discovery = null;
-      throw sessionError([msg("Could not reach the T3 Connect sign-in provider.")], cause);
+      throw sessionError([msg("Could not reach the CCloud sign-in provider.")], cause);
     });
     return discovery;
   };
@@ -223,12 +223,12 @@ export function createOidcSession(
     const accessToken = readString(body, "access_token");
     const tokenType = readString(body, "token_type");
     if (response.status !== 200 || !accessToken || tokenType?.toLowerCase() !== "bearer") {
-      throw sessionError([msg("The T3 Connect sign-in provider did not issue an access token.")]);
+      throw sessionError([msg("The CCloud sign-in provider did not issue an access token.")]);
     }
     const accountId = oidcAccountId(accessToken, config.issuer);
     if (!accountId) {
       throw sessionError([
-        msg("The T3 Connect sign-in provider issued an access token T3 Connect cannot use."),
+        msg("The CCloud sign-in provider issued an access token CCloud cannot use."),
       ]);
     }
     const expiresIn =
@@ -269,7 +269,7 @@ export function createOidcSession(
         client_id: config.clientId,
       })
       .catch((cause: unknown) => {
-        throw sessionError([msg("Could not refresh the T3 Connect session.")], cause);
+        throw sessionError([msg("Could not refresh the CCloud session.")], cause);
       });
     if (isRejectedGrant(response)) {
       // Another tab may have rotated the refresh token first; adopt its result.
@@ -353,17 +353,17 @@ export function createOidcSession(
         now() - pending.createdAtMillis > PENDING_AUTHORIZATION_TTL_MS ||
         url.searchParams.get("state") !== pending.state
       ) {
-        throw sessionError([msg("This T3 Connect sign-in expired. Sign in again.")]);
+        throw sessionError([msg("This CCloud sign-in expired. Sign in again.")]);
       }
       const issuer = url.searchParams.get("iss");
       if (issuer !== null && issuer !== config.issuer) {
-        throw sessionError([msg("This T3 Connect sign-in came from an unexpected provider.")]);
+        throw sessionError([msg("This CCloud sign-in came from an unexpected provider.")]);
       }
       if (url.searchParams.has("error")) {
-        throw sessionError([msg("T3 Connect sign-in was not completed.")]);
+        throw sessionError([msg("CCloud sign-in was not completed.")]);
       }
       const code = url.searchParams.get("code");
-      if (!code) throw sessionError([msg("T3 Connect sign-in was not completed.")]);
+      if (!code) throw sessionError([msg("CCloud sign-in was not completed.")]);
       const { tokenEndpoint } = await discover();
       const response = await platform
         .requestToken(tokenEndpoint, {
@@ -374,7 +374,7 @@ export function createOidcSession(
           code_verifier: pending.codeVerifier,
         })
         .catch((cause: unknown) => {
-          throw sessionError([msg("Could not reach the T3 Connect sign-in provider.")], cause);
+          throw sessionError([msg("Could not reach the CCloud sign-in provider.")], cause);
         });
       await persist(tokensFromResponse(response, tokens));
     },

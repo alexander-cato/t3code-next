@@ -1,3 +1,4 @@
+import { openWork } from "~/components/orchestrator/orchestratorPanelStore";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -102,6 +103,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import {
+  isWorkSurface,
   rightPanelHostRef,
   selectThreadRightPanelState,
   useRightPanelStore,
@@ -448,7 +450,7 @@ export function ThreadRelationshipsPanel(props: {
   const subagentsOpen = useRightPanelStore((state) => {
     const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
     const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
-    return panel.isOpen && panel.activeSurfaceId === "subagents";
+    return panel.isOpen && isWorkSurface(panel.activeSurfaceId ?? undefined);
   });
   const toggleSubagents = () => {
     const panels = useRightPanelStore.getState();
@@ -464,7 +466,7 @@ export function ThreadRelationshipsPanel(props: {
         view.document,
       );
     } else {
-      panels.open(ref, "subagents");
+      openWork(ref, "subagents");
     }
   };
   const onToggleSubagents = useStableCallback(toggleSubagents);
@@ -1072,7 +1074,9 @@ export function ThreadRelationshipsPanel(props: {
     );
   };
 
-  const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
+  const panelLabel = subagentsOpen
+    ? gt`Close right panel`
+    : gt({ context: "current orchestrator tasks" })`Work`;
   const panelAction =
     hasProjectionSubagents || hasAgentThreads ? (
       <SharedTooltipTrigger
