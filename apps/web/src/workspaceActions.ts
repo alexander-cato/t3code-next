@@ -228,7 +228,8 @@ export async function jumpToNextNeedsYou(router: AnyRouter): Promise<void> {
   const release = appAtomRegistry.mount(questionInbox.queuedThreads);
   try {
     const next = nextNeedsYou(readNeedsYouQueue(), routeThreadKey(router));
-    if (next?.reason === "input") {
+    // Without a target, the notice still has to know whether Decisions holds a question.
+    if (next === null || next.reason === "input") {
       const location = router.latestLocation;
       const decisionsOpen = appAtomRegistry.get(decisionInboxOpen);
       await questionsLoaded();
