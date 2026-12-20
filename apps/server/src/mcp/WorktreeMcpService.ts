@@ -297,6 +297,10 @@ const make = Effect.gen(function* () {
                 readonly path: string;
                 readonly refName: string;
                 readonly taskFolder: string | null;
+                readonly createdBranches: ReadonlyArray<{
+                  readonly repositoryPath: string;
+                  readonly commit: string;
+                }>;
               },
               GitCommandError | TaskFolderError
             > =>
@@ -309,7 +313,27 @@ const make = Effect.gen(function* () {
                       baseRefName,
                       path: null,
                     })
-                    .pipe(Effect.map((created) => ({ ...created.worktree, taskFolder: null })))
+                    .pipe(
+                      Effect.flatMap(({ worktree }) =>
+                        gitWorkflow
+                          .resolveCommit({
+                            cwd: projectCwd,
+                            revision: `refs/heads/${worktree.refName}`,
+                          })
+                          .pipe(
+                            Effect.map(({ commitSha }) => [
+                              { repositoryPath: projectCwd, commit: commitSha },
+                            ]),
+                            // An unread commit leaves the branch out, so a rollback keeps it.
+                            Effect.orElseSucceed(() => []),
+                            Effect.map((createdBranches) => ({
+                              ...worktree,
+                              taskFolder: null,
+                              createdBranches,
+                            })),
+                          ),
+                      ),
+                    )
                 : taskFolders
                     .create({
                       plan: taskPlan,
@@ -332,6 +356,7 @@ const make = Effect.gen(function* () {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
                           taskFolder: created.taskFolder.root,
+                          createdBranches: created.createdBranches,
                         };
                       }),
                     ),
@@ -353,27 +378,34 @@ const make = Effect.gen(function* () {
         const removeCreatedWorktree = Effect.suspend(
           (): Effect.Effect<unknown, GitCommandError | TaskFolderError> =>
             createdTaskFolder === null
-              ? gitWorkflow
-                  .removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
-                  .pipe(
-                    Effect.andThen(
-                      Effect.suspend(() =>
-                        gitWorkflow.deleteLocalBranch({
-                          cwd: projectCwd,
-                          refName: worktree.refName,
-                          force: true,
-                        }),
-                      ),
-                    ),
-                  )
+              ? gitWorkflow.removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
               : taskFolders.remove({
                   root: createdTaskFolder,
                   force: true,
                   forget: true,
                   projectCommands: projectCommandsNow,
-                  deleteBranch: worktree.refName,
                 }),
-        ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
+        ).pipe(
+          // A layout command may have checked out a branch the user already had, and any branch
+          // can have gained commits since: only one made here and not moved goes.
+          Effect.andThen(
+            Effect.forEach(
+              worktree.createdBranches,
+              ({ repositoryPath, commit }) =>
+                gitWorkflow
+                  .deleteLocalBranch({
+                    cwd: repositoryPath,
+                    refName: worktree.refName,
+                    force: true,
+                    onlyAtCommit: commit,
+                  })
+                  .pipe(Effect.ignoreCause({ log: true })),
+              { discard: true },
+            ),
+          ),
+          withRepositoryHooksNow,
+          Effect.ignoreCause({ log: true }),
+        );
 
         const recheckAndBind = Effect.gen(function* () {
           // A concurrent UI binding may have landed during git work; do not orphan a second worktree.
