@@ -1,10 +1,12 @@
 import {
   AuthOrchestrationOperateScope,
+  idleCompactionOf,
   type ScopedThreadRef,
   type ModelSelection,
   type ProviderUserInputAnswers,
   type UserInputAttachments,
 } from "@t3tools/contracts";
+import { linkCardStillAsks } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { minuteTick } from "../clock.ts";
@@ -251,8 +253,27 @@ export function createQuestionInbox(
       // The shell surfaces one request, so a newer question hides a private card still waiting.
       const waitingCard = projection?.turnItems.some(
         (item) =>
-          (item.type === "secret_request" || item.type === "link_request") &&
-          item.status === "waiting",
+          item.status === "waiting" &&
+          (item.type === "secret_request" ||
+            (item.type === "link_request" &&
+              !projection.messages.some(
+                (message) =>
+                  message.role === "user" &&
+                  message.createdBy === "user" &&
+                  message.scheduledTaskId === undefined &&
+                  idleCompactionOf(message) === undefined &&
+                  !linkCardStillAsks(item, message.updatedAt),
+              ) &&
+              !projection.runs.some(
+                (run) =>
+                  run.status === "completed" &&
+                  !linkCardStillAsks(item, run.requestedAt) &&
+                  // Compacting an idle thread is no answer; nor can a run without its prompt tell.
+                  projection.messages.some(
+                    (message) =>
+                      message.id === run.userMessageId && idleCompactionOf(message) === undefined,
+                  ),
+              ))),
       );
       if (
         accounted &&

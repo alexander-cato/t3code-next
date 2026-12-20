@@ -216,7 +216,50 @@ export function openNeedsYouEntry(router: AnyRouter, entry: NeedsYouEntry): void
   navigateToThreadKey(router, entry.key);
 }
 
-export function jumpToNextNeedsYou(router: AnyRouter): void {
+let jumping = false;
+
+/**
+ * Opens the next thread Decisions cannot handle. Only the sidebar and Decisions keep the queue
+ * loaded, so elsewhere this loads it for the jump instead of holding every thread's stream open.
+ */
+export async function jumpToNextNeedsYou(router: AnyRouter): Promise<void> {
+  if (jumping) return;
+  jumping = true;
+  const release = appAtomRegistry.mount(questionInbox.queuedThreads);
+  try {
+    const next = nextNeedsYou(readNeedsYouQueue(), routeThreadKey(router));
+    if (next?.reason === "input") {
+      const location = router.latestLocation;
+      const decisionsOpen = appAtomRegistry.get(decisionInboxOpen);
+      await questionsLoaded();
+      // The user went somewhere else during the wait.
+      if (router.latestLocation !== location) return;
+      if (!decisionsOpen && appAtomRegistry.get(decisionInboxOpen)) return;
+    }
+    jumpToNeedsYou(router);
+  } finally {
+    jumping = false;
+    release();
+  }
+}
+
+/** An unreachable machine never loads, so its question falls back to opening the thread. */
+function questionsLoaded(): Promise<void> {
+  if (!appAtomRegistry.get(questionInbox.queue).loading) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(finish, 1000);
+    const unsubscribe = appAtomRegistry.subscribe(questionInbox.queue, ({ loading }) => {
+      if (!loading) finish();
+    });
+  });
+}
+
+function jumpToNeedsYou(router: AnyRouter): void {
   const target = nextNeedsYou(readNeedsYouQueue(), routeThreadKey(router));
   if (target === null) {
     const questions = appAtomRegistry.get(questionInbox.count) > 0;

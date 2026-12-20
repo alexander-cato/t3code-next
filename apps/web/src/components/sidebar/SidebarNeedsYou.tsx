@@ -107,7 +107,7 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
                 disabled={!canJump}
                 onClick={() => {
                   setOpen(false);
-                  jumpToNextNeedsYou(router);
+                  void jumpToNextNeedsYou(router);
                 }}
               >
                 {gt`Jump to the next one`} {jumpShortcut}

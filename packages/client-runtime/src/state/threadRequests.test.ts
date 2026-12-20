@@ -9,12 +9,14 @@ import {
   type ScopedThreadRef,
   NodeId,
   ProviderSessionId,
+  RunId,
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { minuteTick } from "../clock.ts";
 import {
@@ -426,13 +428,64 @@ describe("pending v2 questions", () => {
         ...projection.turnItems,
       ],
     });
+    const later = DateTime.add(v2Now, { minutes: 1 });
     const link = { type: "link_request", linkStatus: "pending" } as const;
     const secret = { type: "secret_request", label: "Token", secretStatus: "pending" } as const;
+    const prompt: OrchestrationV2ThreadProjection["messages"][number] = {
+      id: MessageId.make("later"),
+      threadId: projection.thread.id,
+      runId: null,
+      nodeId: null,
+      createdBy: "user",
+      creationSource: "web",
+      role: "user",
+      text: "Do this instead",
+      attachments: [],
+      streaming: false,
+      createdAt: later,
+      updatedAt: later,
+    };
+    const run: OrchestrationV2ThreadProjection["runs"][number] = {
+      id: RunId.make("later"),
+      threadId: projection.thread.id,
+      ordinal: 1,
+      providerInstanceId: projection.thread.providerInstanceId,
+      modelSelection: projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: prompt.id,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: later,
+      startedAt: later,
+      completedAt: later,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
     const cards: Record<string, OrchestrationV2ThreadProjection> = {
       "question-over-link": withCard(link),
       "question-over-secret": withCard(secret),
       "link-over-question": withCard(link),
       "link-resolved": withCard({ ...link, linkStatus: "linked" }, "completed"),
+      "link-passed-by-message": { ...withCard(link), messages: [prompt] },
+      "link-passed-by-run": {
+        ...withCard(link),
+        messages: [{ ...prompt, createdBy: "agent" }],
+        runs: [run],
+      },
+      "link-over-idle-compaction": {
+        ...withCard(link),
+        messages: [
+          {
+            ...prompt,
+            createdBy: "agent",
+            creationSource: "server",
+            text: "/compact",
+            idleCompaction: "beforeCacheExpires",
+          },
+        ],
+        runs: [run],
+      },
     };
     const shell = (
       id: string,
@@ -467,6 +520,9 @@ describe("pending v2 questions", () => {
         pendingRuntimeRequest: { ...asks, id: RuntimeRequestId.make("card"), userOnly: true },
       }),
       shell("link-resolved", { pendingRuntimeRequest: asks }),
+      shell("link-passed-by-message", { pendingRuntimeRequest: asks }),
+      shell("link-passed-by-run", { pendingRuntimeRequest: asks }),
+      shell("link-over-idle-compaction", { pendingRuntimeRequest: asks }),
       shell("unanswerable", { pendingRuntimeRequest: asks }),
       shell("sign-in", {
         pendingRuntimeRequest: asks,
@@ -547,6 +603,7 @@ describe("pending v2 questions", () => {
       "question-over-link",
       "question-over-secret",
       "link-over-question",
+      "link-over-idle-compaction",
       "unanswerable",
       "sign-in",
       "relays-private",

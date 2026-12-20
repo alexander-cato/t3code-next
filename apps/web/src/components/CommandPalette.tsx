@@ -1787,7 +1787,7 @@ function OpenCommandPaletteDialog(props: {
     searchTerms: ["needs you", "attention", "approval", "waiting", "next"],
     icon: <BellDotIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "thread.nextNeedsYou",
-    run: async () => jumpToNextNeedsYou(router),
+    run: () => jumpToNextNeedsYou(router),
   });
 
   const promptLinkTarget = paletteRouteTarget
