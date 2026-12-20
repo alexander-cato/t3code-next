@@ -135,6 +135,7 @@ export const ThreadPullRequestWatch = Schema.Struct({
   checksPending: Schema.optional(Schema.Boolean),
   /** Pending checks counted on the watched head, when the host returned a complete read. */
   pendingCheckCount: Schema.optional(PositiveInt),
+  totalCheckCount: Schema.optional(PositiveInt),
   pendingCheckNames: Schema.optional(Schema.Array(Schema.String)),
   readIssue: Schema.optional(PullRequestWatchReadIssue),
   /** The forge viewer on the last watch read can approve a workflow currently on hold. */

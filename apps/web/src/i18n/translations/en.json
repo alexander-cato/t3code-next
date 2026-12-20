@@ -24726,6 +24726,7 @@
   "4b2597080f549879": ["Pending checks · ", ["count"]],
   "ae94084802fea4a0": "Watching until merge or close",
   "7c412a0a5dcdd772": "Waiting for checks to finish",
+  "cf88912fe8c75c6e": [["done"], "/", ["total"], " checks complete"],
   "6c37db7a7d4a669a": "Watching for changes",
   "d7fd5405856262ab": "Inbox",
   "102b9b80aea4d98b": "Chats",

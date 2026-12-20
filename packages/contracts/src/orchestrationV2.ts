@@ -1384,7 +1384,9 @@ export const PullRequestMonitorProgress = Schema.Struct({
     "merged",
     "closed",
   ]),
+  startedAt: Schema.optional(IsoDateTime),
   pending: Schema.optional(PositiveInt),
+  total: Schema.optional(PositiveInt),
   checks: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PullRequestMonitorProgress = typeof PullRequestMonitorProgress.Type;
