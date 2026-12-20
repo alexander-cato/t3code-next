@@ -220,4 +220,16 @@ describe("mcpServerAddress", () => {
       "run --api-key … --token=… --header Authorization: … --secret ${SECRET} API_KEY=… --url=https://x.example/… --keyboard us --port 80",
     );
   });
+
+  it.each([
+    [["--header=Authorization: Bearer abc"], "--header=Authorization: …"],
+    [["--header=Authorization: Bearer ${TOKEN}"], "--header=Authorization: Bearer ${TOKEN}"],
+    [["--env=API_KEY=abc"], "--env=API_KEY=…"],
+    [["--authtoken", "abc", "--secretkey", "-abc"], "--authtoken … --secretkey …"],
+    [["-c", "export API_KEY=abc; run"], "-c …"],
+    [["Server=db;Password=abc"], "Server=db;Password=…"],
+    [["-y", "@example/token-server"], "-y @example/token-server"],
+  ])("hides the secret in %j", (args, shown) => {
+    expect(mcpServerAddress({ type: "stdio", command: "run", args, env: [] })).toBe(`run ${shown}`);
+  });
 });

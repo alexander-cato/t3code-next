@@ -24,12 +24,16 @@ const originOf = ({ scope }: McpServerStatus) =>
 /** What a result's report may hold its turn for, reconnects included. */
 const REPORT_WAIT_MS = 2_000;
 
-/** A process's last known status of a server, on the count that orders every process's evidence. */
+/** A process's status of a server, dated on the count that orders every process's evidence. */
 interface Observation {
-  readonly status: McpServerStatus["status"];
-  /** When the process got this status, as far as it is known: never later for a connection. */
+  readonly status: string;
+  /** When a connection was made at the earliest, or a failure was found at the latest. */
   readonly at: number;
+  /** When a connection was made at the latest. */
+  readonly madeBy: number;
   readonly seenAt: number;
+  /** Connected at some point since the process last started connecting. */
+  readonly held: boolean;
 }
 
 /**
@@ -50,34 +54,56 @@ export const makeClaudeMcpStartup = (options: {
   const failedAt = new Map<string, number>();
   const processes = new WeakMap<
     Query,
-    { readonly openedAt: number; readonly observed: Map<string, Observation> }
+    {
+      readonly openedAt: number;
+      readonly observed: Map<string, Observation>;
+      readonly reconnectedAt: Map<string, number>;
+    }
   >();
   const processOf = (query: Query) => {
     const known = processes.get(query);
     if (known !== undefined) return known;
-    const opened = { openedAt: ++count, observed: new Map<string, Observation>() };
+    const opened = {
+      openedAt: ++count,
+      observed: new Map<string, Observation>(),
+      reconnectedAt: new Map<string, number>(),
+    };
     processes.set(query, opened);
     return opened;
   };
-  /** Records a status and returns when the process got it. */
-  const observe = (query: Query, { name, status }: Pick<McpServerStatus, "name" | "status">) => {
+  const observe = (
+    query: Query,
+    { name, status }: { readonly name: string; readonly status: string },
+  ): Observation => {
     const { openedAt, observed } = processOf(query);
-    const previous = observed.get(name);
+    const last = observed.get(name);
     const seenAt = ++count;
-    const at =
-      previous === undefined
-        ? openedAt
-        : previous.status === status
-          ? previous.at
-          : status === "connected"
-            ? previous.seenAt
-            : seenAt;
-    observed.set(name, { status, at, seenAt });
-    return at;
+    const connected = status === "connected";
+    const next: Observation =
+      last === undefined
+        ? { status, at: openedAt, madeBy: openedAt, seenAt, held: connected }
+        : last.status === status
+          ? { ...last, seenAt }
+          : {
+              status,
+              // An attempt's failure dates from its start; a lost connection, from now.
+              at: connected ? last.seenAt : last.status === "pending" ? last.at : seenAt,
+              madeBy: seenAt,
+              seenAt,
+              held: connected || last.held,
+            };
+    observed.set(name, next);
+    return next;
   };
   const restart = (query: Query, name: string) => {
     const at = ++count;
-    processOf(query).observed.set(name, { status: "pending", at, seenAt: at });
+    processOf(query).observed.set(name, {
+      status: "pending",
+      at,
+      madeBy: at,
+      seenAt: at,
+      held: false,
+    });
     return at;
   };
   const isShared = (failure: { instanceId: string; definedBy: string; projectId: unknown }) =>
@@ -93,11 +119,18 @@ export const makeClaudeMcpStartup = (options: {
       Effect.orElseSucceed((): ReadonlyArray<McpServerStatus> => []),
     );
 
+  /** A browser on this machine can finish this sign-in without CCode hearing of it. */
+  const signInStarted = (query: Query, server: string) => {
+    observe(query, { name: server, status: "needs-auth" });
+  };
+
   /** After a sign-in through this process: one to a user-wide server serves every project. */
   const signedIn = Effect.fn("ClaudeMcpStartup.signedIn")(function* (query: Query, server: string) {
     const at = restart(query, server);
     const status = (yield* readStatuses(query)).find(({ name }) => name === server);
-    if (status === undefined || originOf(status) !== "user") return;
+    if (status === undefined) return;
+    observe(query, status);
+    if (originOf(status) !== "user") return;
     signedInAt.set(server, at);
     yield* sessions.clearStartupFailures((failure) => isShared(failure) && failure.name === server);
   });
@@ -107,47 +140,52 @@ export const makeClaudeMcpStartup = (options: {
     query: Query,
     servers: ReadonlyArray<{ readonly name: string; readonly status: string }>,
   ) {
-    const { openedAt, observed } = processOf(query);
+    processOf(query);
     // Init doesn't say where a server is defined, so only the status can clear a shared notice.
     const shared = new Set(
       (yield* sessions.startupFailures).filter(isShared).map(({ name }) => name),
     );
-    const mayRecover = (server: string) => {
-      const last = observed.get(server);
-      return (
-        (last !== undefined && last.status !== "connected") ||
-        (last?.at ?? openedAt) > (failedAt.get(server) ?? 0)
-      );
-    };
-    return servers.some(
+    const observed = servers.map((server) => ({ ...server, ...observe(query, server) }));
+    return observed.some(
       (server) =>
         (server.status === "pending" ||
           server.status === "needs-auth" ||
           // A server T3 relays fails when T3 must sign it in again.
           server.status === "failed" ||
-          (server.status === "connected" && shared.has(server.name) && mayRecover(server.name))) &&
+          (server.status === "connected" &&
+            shared.has(server.name) &&
+            server.madeBy > (failedAt.get(server.name) ?? 0))) &&
         // claude.ai connectors the user never connected need a sign-in too.
         !server.name.startsWith("claude.ai "),
     );
   });
 
-  const missedSignIn = (query: Query, status: McpServerStatus) =>
-    status.status === "needs-auth" &&
-    originOf(status) === "user" &&
-    observe(query, status) < (signedInAt.get(status.name) ?? 0);
+  /**
+   * Whether one reconnect could settle what this process can't know: that a sign-in came after
+   * its failure, or that the connection it lost is the only thing wrong.
+   */
+  const mayReconnect = (query: Query, status: McpServerStatus) => {
+    if (status.status !== "needs-auth" || originOf(status) !== "user") return false;
+    const { at, held } = observe(query, status);
+    const signedIn = signedInAt.get(status.name) ?? 0;
+    const tried = processOf(query).reconnectedAt.get(status.name);
+    return at < signedIn || (held && (tried === undefined || tried < signedIn));
+  };
 
-  /** Reconnects each server whose sign-in this process missed, and reads what came of it. */
+  /** Tries those reconnects and reads what came of them. */
   const reconnectSignedIn = Effect.fn("ClaudeMcpStartup.reconnectSignedIn")(function* (
     query: Query,
     statuses: ReadonlyArray<McpServerStatus>,
     wait: number,
   ) {
     const missed = yield* Effect.filter(
-      statuses.filter((status) => missedSignIn(query, status)),
+      statuses.filter((status) => mayReconnect(query, status)),
       ({ name }) => Effect.map(options.isTurnedOff(name), (off) => !off),
     );
     if (missed.length === 0) return statuses;
-    for (const { name } of missed) restart(query, name);
+    for (const { name } of missed) {
+      processOf(query).reconnectedAt.set(name, restart(query, name));
+    }
     const settled = yield* Effect.forEach(
       missed,
       ({ name }) => query.reconnectMcpServer(name).pipe(Effect.ignore),
@@ -174,20 +212,23 @@ export const makeClaudeMcpStartup = (options: {
       if (status.scope === "claudeai" || status.name === options.t3Server) continue;
       const { name } = status;
       const origin = originOf(status);
-      const at = observe(query, status);
+      const { at, madeBy } = observe(query, status);
+      const signedIn = signedInAt.get(name) ?? 0;
       if (status.status === "connected") {
         if (origin === "user") {
           const failed = failedAt.get(name) ?? 0;
-          if (at <= failed) continue;
+          if (madeBy <= failed) continue;
           // The user signed in outside CCode, or in a browser page that finished it.
-          if (failed > (signedInAt.get(name) ?? 0)) signedInAt.set(name, at);
+          if (failed > signedIn) signedInAt.set(name, madeBy);
+          // Made before or after the failure: the process that failed finds out by reconnecting.
+          if (at <= failed) continue;
         }
         yield* sessions.reportStartup(threadId, instanceId, name, null, origin);
         continue;
       }
       if (status.status !== "needs-auth" && status.status !== "failed") continue;
       // Left disconnected since a sign-in this process missed, which says nothing about it.
-      if (missedSignIn(query, status)) continue;
+      if (status.status === "needs-auth" && origin === "user" && at < signedIn) continue;
       const signIn =
         status.status === "needs-auth" || (yield* options.gatewaySignInRequired(threadId, name));
       if (origin === "user" && signIn) failedAt.set(name, Math.max(failedAt.get(name) ?? 0, at));
@@ -202,5 +243,5 @@ export const makeClaudeMcpStartup = (options: {
     return statuses.some((status) => status.status === "pending");
   });
 
-  return { needsCheck, report, signedIn };
+  return { needsCheck, report, signInStarted, signedIn };
 };

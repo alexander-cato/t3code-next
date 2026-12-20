@@ -58,8 +58,10 @@ export function useMcpSignInDialog(options: McpSignInFlow | null) {
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
-  const begin = async (next: McpSignInFlow | null = options) => {
-    const flow = active ?? next;
+  const begin = async (next?: McpSignInFlow) => {
+    // Another server's sign-in waits on its row rather than clearing this one's pasted address.
+    if (active && next) return;
+    const flow = active ?? next ?? options;
     if (!flow) return;
     const current = ++attempt.current;
     setActive(flow);

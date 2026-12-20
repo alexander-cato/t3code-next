@@ -109,11 +109,13 @@ export function gatewayOffImpact(
   return null;
 }
 
+// Errs towards hiding: `authtoken` and `max-tokens` both match, `keyboard` doesn't.
 const NAMES_A_SECRET =
-  /(?:^|[^a-z])(?:api-?key|key|token|secret|password|passwd|pwd|credentials?|authorization|bearer)(?![a-z])/i;
+  /token|secret|passw(?:or)?d|pwd|credential|authorization|bearer|keys?(?![a-z])/i;
 const HIDDEN = "…";
-const namesASecret = (name: string) =>
-  NAMES_A_SECRET.test(name.replace(/([a-z])([A-Z])/g, "$1-$2").replace(/_/g, "-"));
+const namesASecret = (text: string) =>
+  NAMES_A_SECRET.test(text.replace(/([a-z])([A-Z])/g, "$1-$2"));
+const isUrl = (value: string) => /^[a-z][a-z0-9+.-]*:\/\/\S*$/i.test(value);
 /** A `${NAME}` reference says where the secret is, not what it is. */
 const isReference = (value: string) => /^(?:\w+ )?\$\{[^}:]+\}$/.test(value);
 
@@ -124,25 +126,24 @@ function safeUrl(url: string): string {
     .replace(/[?#].*$/s, HIDDEN);
 }
 
-function safeArguments(args: ReadonlyArray<string>): ReadonlyArray<string> {
-  return args.map((arg, index) => {
-    const flag = args[index - 1];
-    if (
-      flag !== undefined &&
-      /^-[^=:\s]*$/.test(flag) &&
-      namesASecret(flag) &&
-      !arg.startsWith("-") &&
-      !isReference(arg)
-    ) {
-      return HIDDEN;
-    }
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg)) return safeUrl(arg);
-    const [, name, separator, value] = /^([^=:\s]+)(=|:\s*)(.+)$/s.exec(arg) ?? [];
-    if (name === undefined || separator === undefined || value === undefined) return arg;
-    if (namesASecret(name)) return isReference(value) ? arg : `${name}${separator}${HIDDEN}`;
-    return /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? `${name}${separator}${safeUrl(value)}` : arg;
-  });
+function safeArgument(arg: string): string {
+  if (isUrl(arg)) return safeUrl(arg);
+  const [, name, separator, value] = /^([^=:\s]+)(=|:\s*)(.+)$/s.exec(arg) ?? [];
+  if (name !== undefined && separator !== undefined && value !== undefined) {
+    if (!namesASecret(name)) return `${name}${separator}${safeArgument(value)}`;
+    return isReference(value) ? arg : `${name}${separator}${HIDDEN}`;
+  }
+  // A script or a connection string: where its secret ends is anyone's guess.
+  return /[\s;=]/.test(arg) && namesASecret(arg) ? HIDDEN : arg;
 }
+
+const safeArguments = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
+  args.map((arg, index) => {
+    const flag = args[index - 1];
+    const followsSecretFlag =
+      flag !== undefined && /^-[^=:\s]*$/.test(flag) && namesASecret(flag) && !isReference(arg);
+    return followsSecretFlag ? HIDDEN : safeArgument(arg);
+  });
 
 /** A server's address or command as the page shows it, without the secrets typed into it. */
 export const mcpServerAddress = (transport: McpServerTransport): string =>

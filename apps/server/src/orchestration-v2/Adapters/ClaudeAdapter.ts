@@ -18100,6 +18100,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
               if (authorizationUrl === null) {
                 yield* mcpStartup.signedIn(liveQuery.query, server);
+              } else {
+                mcpStartup.signInStarted(liveQuery.query, server);
               }
               return { authorizationUrl };
             }),

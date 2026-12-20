@@ -39,6 +39,15 @@ const harness = Effect.gen(function* () {
         status = "connected";
         return startup.signedIn(query, "docs");
       }),
+      /** Claude's own page on this machine finished the sign-in, so CCode heard only its start. */
+      finishInBrowser: Effect.sync(() => {
+        startup.signInStarted(query, "docs");
+        account.valid = true;
+        status = "connected";
+      }),
+      loseConnection: Effect.sync(() => {
+        status = "needs-auth";
+      }),
       turn: Effect.gen(function* () {
         const check = yield* startup.needsCheck(query, [{ name: "docs", status }]);
         if (!check) return;
@@ -129,6 +138,43 @@ it.effect(
       assert.equal(yield* notices, 0);
       assert.equal(fresh.reconnects(), 1);
     }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("chats that were connected together settle on one state when the sign-in expires", () =>
+  Effect.gen(function* () {
+    const { account, open, notices } = yield* harness;
+    account.valid = true;
+    const first = open("a");
+    const second = open("b");
+    yield* first.turn;
+    yield* second.turn;
+    account.valid = false;
+    yield* first.loseConnection;
+    yield* first.turn;
+    yield* second.turn;
+    assert.equal(yield* notices, 1);
+
+    yield* first.signIn;
+    yield* second.loseConnection;
+    yield* second.turn;
+    assert.equal(second.reconnects(), 1);
+    assert.equal(yield* notices, 0);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("a sign-in finished in the browser reaches a chat that failed after it opened", () =>
+  Effect.gen(function* () {
+    const { open, notices } = yield* harness;
+    const first = open("a");
+    const second = open("b");
+    yield* first.turn;
+    yield* second.turn;
+    yield* first.finishInBrowser;
+    yield* first.turn;
+    yield* second.turn;
+    assert.equal(second.reconnects(), 1);
+    assert.equal(yield* notices, 0);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 
 it.effect("signing in to a project's own server keeps the shared server's notice", () =>
