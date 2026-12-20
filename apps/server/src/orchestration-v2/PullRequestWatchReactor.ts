@@ -212,7 +212,9 @@ const snapshotFingerprint = ({ link }: WatchTarget) => {
 
 const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
   checks
-    .map(({ name, status, required }) => JSON.stringify([name, status, required]))
+    .map(({ name, status, required, workflowRunOnly }) =>
+      JSON.stringify([name, status, required, workflowRunOnly]),
+    )
     .sort()
     .join("\n");
 

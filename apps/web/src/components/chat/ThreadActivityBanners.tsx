@@ -362,7 +362,7 @@ function backgroundWorkNowItem(
         <span className="text-info-foreground">{resolve(msg("Watching"))}</span>{" "}
         <span
           className="tabular-nums"
-          ref={tickLiveDuration(Date.parse(watching.startedAt), resolve)}
+          ref={tickLiveDuration(Date.parse(watching.startedAt), resolve, input.environmentId)}
         />
         {" · "}
         {presentation.title}

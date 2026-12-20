@@ -450,6 +450,7 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         name: "CI",
         status: "pending",
         description: "This workflow run has not finished.",
+        workflowRunOnly: true,
         url: "https://github.com/acme/web/actions/runs/202",
       },
     ]);

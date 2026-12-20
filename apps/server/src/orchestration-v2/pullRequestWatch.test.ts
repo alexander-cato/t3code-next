@@ -94,6 +94,16 @@ it("publishes the count of pending checks only from a complete read of the watch
   const counted = evaluatePullRequestWatch(watch(), detail(), noRemarks).next;
   assert.equal(counted.pendingCheckCount, 1);
   assert.equal(counted.totalCheckCount, 2);
+  const queued = evaluatePullRequestWatch(
+    counted,
+    detail({
+      checks: [check("lint", "success"), { ...check("CI", "pending"), workflowRunOnly: true }],
+    }),
+    noRemarks,
+  ).next;
+  assert.equal(queued.checksPending, true);
+  assert.equal(queued.pendingCheckCount, 1);
+  assert.isUndefined(queued.totalCheckCount);
   const incomplete = detail({
     checks: [...detail().checks, { ...check("unknown", "pending"), placeholder: true }],
   });

@@ -331,7 +331,9 @@ export function evaluatePullRequestWatch(
         detail.headSha != null &&
         pending.length > 0 && {
           pendingCheckCount: pending.length,
-          totalCheckCount: checks.length,
+          ...(!pending.some((check) => check.workflowRunOnly) && {
+            totalCheckCount: checks.length,
+          }),
           pendingCheckNames: pending
             .map((check) => check.name)
             .sort()
