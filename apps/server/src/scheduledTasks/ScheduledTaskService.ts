@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isOrchestratorThreadId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   SCHEDULED_TASK_RUN_HISTORY_LIMIT,
@@ -374,7 +375,7 @@ export class ScheduledTaskService extends Context.Service<
     readonly currentRun: (
       threadId: ThreadId,
     ) => Effect.Effect<CurrentScheduledRun | null, ScheduledTaskError>;
-    /** Records the active turn's result; `stop` turns the task off, `silent` settles the thread. */
+    /** Records the active turn's result; `stop` turns the task off. */
     readonly reportRunResult: (input: {
       readonly threadId: ThreadId;
       readonly decision: ScheduledTaskRunResultDecision;
@@ -3757,7 +3758,8 @@ export const layer = Layer.effect(
           `;
           if (stopped.length > 0) yield* notifyChanged;
         }
-        if (input.decision === "silent") {
+        // Settling a long-lived orchestrator also blocks handoffs and reports between wakes.
+        if (input.decision === "silent" && !isOrchestratorThreadId(input.threadId)) {
           yield* threadManagement
             .settleThread({
               threadId: input.threadId,

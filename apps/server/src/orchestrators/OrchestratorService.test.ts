@@ -7,6 +7,7 @@ import {
   isGlobalOrchestratorThreadId,
   MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
@@ -122,6 +123,7 @@ const setup = Effect.gen(function* () {
   const runs = new Map<string, Pick<OrchestrationV2Run, "requestedAt" | "startedAt">>();
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const reports = yield* Queue.unbounded<Report>();
+  const delivered = new Map<string, OrchestrationV2ConversationMessage>();
   /** The engine answers a refused command id the same way ever after. */
   const refuse = { next: false, ids: new Set<string>(), seen: yield* Queue.unbounded<string>() };
   const started = yield* Queue.unbounded<ThreadLaunch.ThreadLaunchInput>();
@@ -178,6 +180,9 @@ const setup = Effect.gen(function* () {
         getThreadRecords: (id, _records, options) =>
           Effect.sync(() => ({
             ...idleThreadProjection(liveThreadShell(id)),
+            messages: (options?.messageIds ?? []).flatMap(
+              (messageId) => delivered.get(messageId) ?? [],
+            ),
             runs:
               id === lead && input.queued && options?.runStatuses?.includes("queued")
                 ? [{ status: "queued", queueHeld: true } as OrchestrationV2Run]
@@ -309,7 +314,16 @@ const setup = Effect.gen(function* () {
                       }),
                     ),
                   )
-                : Queue.offer(reports, command)
+                : Queue.offer(reports, command).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() =>
+                        delivered.set(command.messageId, {
+                          id: command.messageId,
+                          text: command.text,
+                        } as OrchestrationV2ConversationMessage),
+                      ),
+                    ),
+                  )
           ).pipe(Effect.as({ sequence: 1, storedEvents: [] }));
         },
       },
@@ -1447,7 +1461,7 @@ it.effect(
           expect(yield* service.handoff(global, projectId, "login", "Review login")).toBe(lead);
         const first = yield* Queue.take(reports);
         expect(first.threadId).toBe(lead);
-        expect((yield* Queue.take(reports)).commandId).toBe(first.commandId);
+        expect(yield* Queue.size(reports)).toBe(0);
         yield* service.writeFile({
           orchestratorThreadId: lead,
           path: "preferences.md",
@@ -1458,10 +1472,39 @@ it.effect(
         expect(yield* store.turnNote(ann)).toContain("Run all integration tests");
         put(global, working("global", { runtimeMode: "approval-required" }));
         expect(yield* store.turnNote(lead)).not.toContain("Keep updates concise");
-        yield* Effect.flip(service.handoff(global, projectId, "second", "Start follow-up"));
+        const restricted = yield* Effect.flip(
+          service.handoff(global, projectId, "second", "Start follow-up"),
+        );
+        expect(restricted.message).toContain("permissions");
         put(global, working("global"));
-        put(lead, finished("lead", { latestRunStopRequested: true }));
-        yield* Effect.flip(service.handoff(global, projectId, "third", "Start follow-up"));
+        const followUp = service.handoff(global, projectId, "third", "Start follow-up");
+        put(lead, finished("lead", { status: "interrupted", latestRunStopRequested: true }));
+        expect((yield* Effect.flip(followUp)).message).toContain("stopped");
+        expect(yield* service.handoff(global, projectId, "login", "Review login")).toBe(lead);
+        const reused = service.handoff(global, projectId, "login", "Review logout");
+        expect((yield* Effect.flip(reused)).message).toContain("new key");
+        expect(yield* Queue.size(reports)).toBe(0);
+        put(lead, finished("lead", { settledOverride: "settled" }));
+        expect((yield* Effect.flip(followUp)).message).toContain("finished");
+        put(lead, finished("lead", { snoozedUntil: at(10) }));
+        expect((yield* Effect.flip(followUp)).message).toContain("snoozed");
+        const request = { id: RuntimeRequestId.make("request"), createdAt: at(0) };
+        for (const kind of ["user_input", "command"] as const) {
+          put(lead, working("wake", { pendingRuntimeRequest: { ...request, kind } }));
+          expect((yield* Effect.flip(followUp)).message).toContain("blocking request");
+        }
+        put(
+          lead,
+          working("wake", {
+            pendingRuntimeRequest: { ...request, kind: "user_input", blocking: false },
+          }),
+        );
+        expect(yield* Queue.size(reports)).toBe(0);
+        expect(yield* followUp).toBe(lead);
+        expect(yield* Queue.take(reports)).toMatchObject({
+          threadId: lead,
+          dispatchMode: { type: "queue_after_active" },
+        });
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = created_at, created_at = '2025-01-01T00:00:00.000Z' WHERE thread_id = ${global}`;
         const replacement = yield* service.open(projectId, true);

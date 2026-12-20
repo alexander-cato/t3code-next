@@ -1550,28 +1550,54 @@ export const make = Effect.fnUntraced(function* ({
     const targetId = yield* ensureChat(projectId, false, false, sender);
     const sequence = targetId ? yield* threads.getThreadEventSequence(targetId) : undefined;
     const target = targetId ? yield* requireOrchestrator(targetId) : null;
-    if (
-      !target ||
-      target.id === caller ||
-      target.latestRunStopRequested ||
-      target.settledOverride === "settled" ||
-      isSnoozed(target, yield* Clock.currentTimeMillis) ||
-      target.linkOrigin !== undefined ||
-      exceededDispatchModeLimit(sender, target) ||
-      (target.pendingRuntimeRequest?.blocking !== false && target.pendingRuntimeRequest !== null)
-    ) {
+    if (!target || target.id === caller || target.linkOrigin !== undefined) {
       return yield* new OrchestratorError({
-        message:
-          "The project orchestrator cannot receive this handoff. Check its requests, stop state and permissions.",
+        message: "This chat cannot send work to that project orchestrator.",
+      });
+    }
+    if (exceededDispatchModeLimit(sender, target)) {
+      return yield* new OrchestratorError({
+        message: "The project orchestrator has more permissions than this chat.",
       });
     }
     const id = `orchestrator-handoff:${OrchestratorContext.digest([caller, projectId, key].map(encodeURIComponent).join("/"))}`;
+    const messageId = MessageId.make(`message:${id}`);
+    // A retry must learn that its handoff arrived, whatever the target has done since.
+    const { messages } = yield* threads.getThreadRecords(target.id, ["messages"], {
+      messageIds: [messageId],
+    });
+    const delivered = messages.find((entry) => entry.id === messageId);
+    if (delivered !== undefined) {
+      if (delivered.text.slice(delivered.text.indexOf("\n") + 1) === quote(message)) {
+        return target.id;
+      }
+      return yield* new OrchestratorError({
+        message:
+          "A handoff with this key already arrived. Do not send the same work again. Use a new key only for different work.",
+      });
+    }
+    if (target.latestRunStopRequested) {
+      return yield* new OrchestratorError({ message: "The project orchestrator was stopped." });
+    }
+    if (target.settledOverride === "settled") {
+      return yield* new OrchestratorError({
+        message: "The project orchestrator is marked finished.",
+      });
+    }
+    if (isSnoozed(target, yield* Clock.currentTimeMillis)) {
+      return yield* new OrchestratorError({ message: "The project orchestrator is snoozed." });
+    }
+    if (target.pendingRuntimeRequest !== null && target.pendingRuntimeRequest.blocking !== false) {
+      return yield* new OrchestratorError({
+        message: "The project orchestrator is waiting for a response to a blocking request.",
+      });
+    }
     yield* threads.dispatch(
       {
         type: "message.dispatch",
         commandId: CommandId.make(id),
         threadId: target.id,
-        messageId: MessageId.make(`message:${id}`),
+        messageId,
         senderThreadId: sender.id,
         text: `Project handoff from ${formatThreadLink({ environmentId: null, threadId: caller }, sender.title)}. Keep ownership here. Check the user's authorization and existing assignments before acting.\n${quote(message)}`,
         attachments: [],
