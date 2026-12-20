@@ -111,6 +111,19 @@ const layerPullRequestsAndIssues = Layer.mergeAll(
   WorkspaceFolders.layer,
 );
 
+/** Runs as a file is copied, after every check that reads its source. */
+let beforeCopy: (path: string) => Effect.Effect<void> = () => Effect.void;
+const layerCopyHook = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.map(FileSystem.FileSystem, (fs) =>
+    FileSystem.FileSystem.of({
+      ...fs,
+      copyFile: (from, to) =>
+        Effect.suspend(() => beforeCopy(from)).pipe(Effect.andThen(fs.copyFile(from, to))),
+    }),
+  ),
+);
+
 const layerServer = (maxRuntimeMode?: RuntimeMode) =>
   HttpRouter.serve(
     McpHttpServer.layerMcpTransport(
@@ -125,6 +138,7 @@ const layerServer = (maxRuntimeMode?: RuntimeMode) =>
     ),
     { disableListenLog: true, disableLogger: true },
   ).pipe(
+    Layer.provide(layerCopyHook),
     Layer.provide(AssetSigner.layer),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
@@ -447,6 +461,7 @@ it.effect("a send's files are listed before a person allows it, and copied only 
       ChatImageAttachment.make({ type: "image", id, name, mimeType: "image/png", sizeBytes: 4 });
     const stored = image("thread-garden-0f8fad5b-d9cb-469f-a165-70867728950e", "stored.png");
     const upload = image("pending-6ba7b810-9dad-41d1-80b4-00c04fd430c8", "upload.png");
+    const held = image("thread-garden-release-7c9e6679-7425-40de-944b-e07fc1f90ae7", "held.png");
     const write = (id: string, byte: number) =>
       fs.writeFile(`${attachmentsDir}/${id}.png`, new Uint8Array(4).fill(byte));
     const read = (id: string) =>
@@ -455,43 +470,70 @@ it.effect("a send's files are listed before a person allows it, and copied only 
     yield* fs.makeDirectory(attachmentsDir, { recursive: true });
     yield* write(stored.id, 1);
     yield* write(upload.id, 2);
+    yield* write(held.id, 5);
+    // Text extracted from a document, which the card does not show.
+    yield* fs.writeFileString(`${attachmentsDir}/${stored.id}.png.txt`, "Not shown.");
     const before = yield* files;
     yield* createThread(targetThreadId, "Garden release", "full-access");
+    yield* seedMessage(targetThreadId, false, { attachments: [held] });
+    const earlier = yield* targetMessages;
     const chat = yield* makeChat({ id: "thread:garden", message: { attachments: [stored] } });
     const tool = "t3_thread_send_attachments";
     // The card shows the stored file's own name, not one the call gives it.
-    const args = { ...send, attachments: [{ id: stored.id, name: "other.png" }, upload] };
+    const args = {
+      ...send,
+      attachments: [{ id: stored.id, name: "other.png" }, upload, { id: held.id }],
+    };
 
     const declined = yield* chat.ask(tool, args);
     assert.deepEqual(
       declined.card.values.filter(({ field }) => field === "attachment"),
-      [stored, upload].map(({ id, name }) => ({
+      [stored, upload, held].map(({ id, name }) => ({
         field: "attachment",
         name,
         value: `image/png, 4 bytes, ${id}`,
       })),
     );
     refused(yield* chat.answer(declined, false, tool, args), "did not allow");
+    assert.deepEqual(yield* targetMessages, earlier);
 
-    const swapped = yield* chat.ask(tool, args);
-    yield* write(upload.id, 3);
-    refused(yield* chat.answer(swapped, true, tool, args), "not what the user was");
-    assert.deepEqual(yield* files, before);
-    assert.deepEqual(yield* targetMessages, []);
+    for (const { id } of [stored, upload, held]) {
+      const original = (yield* read(id))[0]!;
+      // Changed while the person decides.
+      const swapped = yield* chat.ask(tool, args);
+      yield* write(id, 9);
+      refused(yield* chat.answer(swapped, true, tool, args), "not what the user was");
+      yield* write(id, original);
+
+      // Changed after the last look at the source, as it is copied.
+      const raced = yield* chat.ask(tool, args);
+      beforeCopy = (path) =>
+        path === `${attachmentsDir}/${id}.png` ? write(id, 9).pipe(Effect.orDie) : Effect.void;
+      const result = yield* chat.answer(raced, true, tool, args);
+      beforeCopy = () => Effect.void;
+      refused(result, "the stored file changed");
+      yield* write(id, original);
+
+      assert.deepEqual(yield* files, before);
+      assert.deepEqual(yield* targetMessages, earlier);
+    }
 
     const allowed = yield* chat.ask(tool, args);
     ran(yield* chat.answer(allowed, true, tool, args));
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const { messages } = yield* orchestrator.getThreadProjection(targetThreadId);
-    const sent = messages.flatMap((message) => message.attachments);
+    const sent = messages.find(({ text }) => text === send.message)!.attachments;
     assert.deepEqual(
       sent.map(({ name }) => name),
-      [stored.name, upload.name],
+      [stored.name, upload.name, held.name],
     );
     assert.deepEqual(yield* Effect.forEach(sent, ({ id }) => read(id)), [
       [1, 1, 1, 1],
-      [3, 3, 3, 3],
+      [2, 2, 2, 2],
+      [5, 5, 5, 5],
     ]);
+    // Each copy is the message's own, without text nobody approved.
+    assert.deepEqual(yield* files, [...before, ...sent.map(({ id }) => `${id}.png`)].toSorted());
   }).pipe(Effect.provide(layerServer())),
 );
 
