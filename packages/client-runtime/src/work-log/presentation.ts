@@ -1138,10 +1138,48 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+// The end of a link destination opened at `open`, which may hold escapes and one level of
+// parentheses, or -1 when it doesn't close.
+function linkDestinationEnd(markdown: string, open: number): number {
+  let nested = false;
+  for (let index = open + 1; index < markdown.length; index++) {
+    const char = markdown[index]!;
+    if (char === "\\") {
+      index++;
+      if (/[\n\r\u2028\u2029]/.test(markdown[index] ?? "\n")) return -1;
+    } else if (char === "(") {
+      if (nested) return -1;
+      nested = true;
+    } else if (char === ")") {
+      if (!nested) return index + 1;
+      nested = false;
+    }
+  }
+  return -1;
+}
+
+// Replaces each link and image with its label. Scanned by hand, since a pattern retries every `[`
+// up to the same `]` and thoughts are read again as they stream.
+function withoutLinks(markdown: string): string {
+  let unlinked = "";
+  let from = 0;
+  let open = markdown.indexOf("[");
+  while (open !== -1) {
+    const close = markdown.indexOf("]", open + 1);
+    if (close === -1) break;
+    const end = markdown[close + 1] === "(" ? linkDestinationEnd(markdown, close + 1) : -1;
+    if (end !== -1) {
+      const start = markdown[open - 1] === "!" ? open - 1 : open;
+      unlinked += markdown.slice(from, start) + markdown.slice(open + 1, close);
+      from = end;
+    }
+    open = markdown.indexOf("[", end === -1 ? close + 1 : end);
+  }
+  return unlinked + markdown.slice(from);
+}
+
 const unlinkedText = (markdown: string) =>
-  markdown
-    .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
+  withoutLinks(markdown).replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
   stripBoldMarkers(unlinked)

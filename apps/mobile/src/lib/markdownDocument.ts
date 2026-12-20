@@ -202,16 +202,38 @@ function rubyMarkdown(tags: readonly string[]): TagReplacements {
   return { pending: replacements, next: 0 };
 }
 
-const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
+const RUBY_TAG_START = /<\/?(?:ruby|rt|rp)[\s/>]/iy;
+
+interface TagRun {
+  end: number;
+}
+
+// Where the run of ruby tags from `index` ends. Callers ask in source order, so `run` answers for
+// every tag inside the run just read; reading it again from each tag is quadratic.
+function rubyTagsEnd(text: string, index: number, run: TagRun): number {
+  if (index <= run.end) return run.end;
+  run.end = index;
+  for (;;) {
+    RUBY_TAG_START.lastIndex = run.end;
+    const close = RUBY_TAG_START.test(text) ? text.indexOf(">", run.end) : -1;
+    if (close === -1) return run.end;
+    run.end = close + 1;
+  }
+}
+
+interface FollowingSource {
+  readonly text: string;
+  readonly index: number;
+  readonly run: TagRun;
+}
 
 // A space before a closing `**`, `*` or `~~` would stop it closing, and so would `)` before
 // a letter, so a zero-width space stands between them.
-function readingEnd(text: string, index: number, following?: { text: string; index: number }) {
-  RUBY_TAGS.lastIndex = index;
-  RUBY_TAGS.test(text);
-  if (RUBY_TAGS.lastIndex >= text.length && following)
-    return readingEnd(following.text, following.index);
-  const next = text[RUBY_TAGS.lastIndex];
+function readingEnd(text: string, index: number, run: TagRun, following?: FollowingSource) {
+  const end = rubyTagsEnd(text, index, run);
+  if (end >= text.length && following)
+    return readingEnd(following.text, following.index, following.run);
+  const next = text[end];
   if (next === undefined || /\s/.test(next)) return ")";
   return /[*_~]/.test(next) ? ")\u200B" : ") ";
 }
@@ -305,7 +327,7 @@ export function markdownHtmlContent(
     readonly anchors?: AnchorState;
     readonly ruby?: TagReplacements;
     /** Where the source continues after `content`. */
-    readonly following?: { text: string; index: number };
+    readonly following?: FollowingSource;
     readonly inTableCell?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
@@ -322,13 +344,14 @@ export function markdownHtmlContent(
   const append = (part: string) => {
     if (part) result.push(part);
   };
+  const rubyRun: TagRun = { end: -1 };
   let end = 0;
   for (const match of tags) {
     const text = content.slice(end, match.index);
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
     let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
     if (replacement === ")" && RUBY_TAG.test(match[0]))
-      replacement = readingEnd(content, match.index + match[0].length, options.following);
+      replacement = readingEnd(content, match.index + match[0].length, rubyRun, options.following);
     if (replacement === "[" && partsEndInBang(result))
       result[result.length - 1] = `${result.at(-1)!.slice(0, -1)}\\!`;
     append(
@@ -402,6 +425,7 @@ export function markdownWithHtml(markdown: string): string {
   if (!/<(?:!--|\/?[a-z])/i.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
+  const rubyRun: TagRun = { end: -1 };
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
@@ -444,7 +468,7 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
-      const following = end === undefined ? undefined : { text: source, index: end };
+      const following = end === undefined ? undefined : { text: source, index: end, run: rubyRun };
       const content = markdownHtmlContent(child.value, {
         anchors,
         ruby,
