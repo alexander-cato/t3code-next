@@ -191,6 +191,7 @@ import {
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
+  watchEnvironmentRemoval,
   composerDraftsAtom,
   composerCloudDraftsAtom,
   createNewTaskDraft,
@@ -1131,7 +1132,10 @@ describe("mobile composer drafts", () => {
       });
 
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
+      const sendStartedBefore = watchEnvironmentRemoval(environmentId);
       await clearComposerDraftsEnvironment(environmentId);
+      expect(sendStartedBefore()).toBe(true);
+      expect(watchEnvironmentRemoval(environmentId)()).toBe(false);
       await releaseUnusedComposerAttachmentFiles([file]);
       expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
       expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();

@@ -52,6 +52,8 @@ const state = vi.hoisted(() => ({
   appendAttachments: vi.fn(),
   mergeDraft: vi.fn(),
   fileHolds: [] as string[],
+  environmentRemoved: false,
+  cleanUpAttachments: vi.fn(),
   questionDrafts: {} as Record<
     string,
     { text: string; attachments: DraftComposerImageAttachment[] }
@@ -230,7 +232,8 @@ vi.mock("./use-composer-drafts", async () => {
     },
     updateComposerDraftSettings: state.updateSettings,
     ensureComposerDraftsLoaded: () => {},
-    scheduleUnusedComposerAttachmentCleanup: () => {},
+    scheduleUnusedComposerAttachmentCleanup: state.cleanUpAttachments,
+    watchEnvironmentRemoval: () => () => state.environmentRemoved,
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
@@ -282,6 +285,7 @@ beforeEach(() => {
     runtimeMode: undefined,
   };
   state.freshPending = false;
+  state.environmentRemoved = false;
   state.questionDrafts = {};
   state.compactModel = null;
   state.compactDueAt = "";
@@ -509,6 +513,26 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(heldDuringStart).toEqual(["file:///shot.png"]);
     expect(state.fileHolds).toEqual([]);
+    // Removing the environment during the start, or during the restore's write, keeps the draft gone.
+    for (const removedDuring of ["start", "restore"]) {
+      vi.clearAllMocks();
+      state.environmentRemoved = false;
+      state.draft = sent;
+      startSideChat.mockImplementationOnce(async () => {
+        state.environmentRemoved = removedDuring === "start";
+        return false;
+      });
+      state.mergeDraft.mockImplementationOnce(async () => {
+        state.environmentRemoved = true;
+      });
+      expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBeNull();
+      expect(state.mergeDraft).toHaveBeenCalledTimes(removedDuring === "start" ? 0 : 1);
+      expect(state.appendAttachments).not.toHaveBeenCalled();
+      expect(state.cleanUpAttachments).toHaveBeenCalledWith([shot]);
+      expect(state.fileHolds).toEqual([]);
+    }
+    state.mergeDraft.mockReset();
+    state.environmentRemoved = false;
     // A model the send would refuse does not start a side chat either.
     vi.clearAllMocks();
     state.serverConfig = {

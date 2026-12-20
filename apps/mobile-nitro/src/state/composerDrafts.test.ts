@@ -49,6 +49,7 @@ const {
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
+  watchEnvironmentRemoval,
 } = await import("./composerDrafts.ts");
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
@@ -218,8 +219,15 @@ it("removes only the environment's own new chat and failed draft files", async (
   await flushComposerDrafts();
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("removed:unsent");
 
-  for (const clear of environmentClears) await clear("removed");
-  await flushComposerDrafts();
+  const sendStartedBefore = watchEnvironmentRemoval(target.environmentId);
+  const otherSend = watchEnvironmentRemoval(EnvironmentId.make("other"));
+  expect(sendStartedBefore()).toBe(false);
+  // Removal resolves once the cleared drafts are on disk, without waiting for the save delay.
+  // The first clear is this module's; the copy reopened by an earlier test registered its own.
+  await environmentClears[0]?.("removed");
+  expect(sendStartedBefore()).toBe(true);
+  expect(otherSend()).toBe(false);
+  expect(watchEnvironmentRemoval(target.environmentId)()).toBe(false);
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.path);
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(removeCacheFiles).toHaveBeenCalledWith(deferred.path);

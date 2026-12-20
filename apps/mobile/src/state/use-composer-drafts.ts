@@ -2248,7 +2248,19 @@ export function findNewTaskDraftKeys(
     .map(([key]) => key);
 }
 
+const environmentRemovals = new Map<EnvironmentId, number>();
+
+/**
+ * Returns a check for whether the environment was removed since this call. It stays true after the
+ * environment is paired again, so a send that fails late cannot restore a draft removal cleared.
+ */
+export function watchEnvironmentRemoval(environmentId: EnvironmentId): () => boolean {
+  const removals = environmentRemovals.get(environmentId);
+  return () => environmentRemovals.get(environmentId) !== removals;
+}
+
 export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
+  environmentRemovals.set(environmentId, (environmentRemovals.get(environmentId) ?? 0) + 1);
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;

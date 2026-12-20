@@ -405,8 +405,20 @@ export function moveComposerDraft(from: string, to: string): void {
   clearComposerDraft(from);
 }
 
+const environmentRemovals = new Map<EnvironmentId, number>();
+
+/**
+ * Returns a check for whether the environment was removed since this call. It stays true after the
+ * environment is paired again, so a send that fails late cannot restore a draft removal cleared.
+ */
+export function watchEnvironmentRemoval(environmentId: EnvironmentId): () => boolean {
+  const removals = environmentRemovals.get(environmentId);
+  return () => environmentRemovals.get(environmentId) !== removals;
+}
+
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
+  environmentRemovals.set(environmentId, (environmentRemovals.get(environmentId) ?? 0) + 1);
   await load();
   const current = appAtomRegistry.get(state);
   const removed: DraftAttachment[] = [];
@@ -427,6 +439,7 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   discardAttachmentFiles(removed, retained);
   appAtomRegistry.set(state, { ...current, drafts, failed });
   scheduleSave();
+  await flushComposerDrafts();
 });
 
 /** Puts a failed send's text and records back ahead of any text and records added since. */
