@@ -5180,6 +5180,42 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 
+    it.effect("offers an access request once, and closes it when nobody answers", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Add the script.");
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const message = "Allow the agent to change a project's settings, once?";
+        const accessRequest = { action: "project-update", scopes: ["settings:write"], values: [] };
+        yield* sessions.recordApprovalRequest(h.threadId, { message, accessRequest });
+        const reply = yield* h.claude
+          .requestElicitation({
+            serverName: "t3-code",
+            message,
+            mode: "form",
+            requestedSchema: { type: "object", properties: {} },
+          })
+          .pipe(Effect.forkScoped);
+        const request = yield* h.harness.awaitRequest();
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (event) => event.turnItem.type === "approval_request",
+        );
+        assert.deepInclude(card.turnItem, {
+          accessRequest,
+          options: McpProviderSessions.ACCESS_REQUEST_OPTIONS,
+        });
+        yield* TestClock.adjust(McpProviderSessions.ACCESS_REQUEST_WAIT_MS);
+        assert.deepEqual(yield* Fiber.join(reply), { action: "cancel" });
+        const closed = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "approval_request" && event.turnItem.status === "cancelled",
+        );
+        assert.deepInclude(closed.turnItem, { requestId: request.id });
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
     it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();

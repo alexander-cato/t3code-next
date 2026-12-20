@@ -268,12 +268,13 @@ const withholdDynamicTool = (item: DynamicToolTurnItem): DynamicToolTurnItem => 
  */
 const guestTurnItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
   if (item.type === "approval_request") {
-    const { approvalDetails: details, ...shown } = item;
-    if (!namesComputerUseTool(JSON.stringify([item.title, item.prompt, item.reason, details]))) {
-      return shown;
+    const { approvalDetails: details, accessRequest, prompt, ...shown } = item;
+    if (namesComputerUseTool(JSON.stringify([item.title, prompt, item.reason, details]))) {
+      const { reason: _reason, ...withheld } = shown;
+      return { ...withheld, title: null };
     }
-    const { prompt: _prompt, reason: _reason, ...withheld } = shown;
-    return { ...withheld, title: null };
+    // A one-time access request's prompt spells out the same values as its details.
+    return accessRequest !== undefined || prompt === undefined ? shown : { ...shown, prompt };
   }
   if (item.type === "dynamic_tool" && isComputerUseTool(item.toolName)) {
     return withholdDynamicTool(item);

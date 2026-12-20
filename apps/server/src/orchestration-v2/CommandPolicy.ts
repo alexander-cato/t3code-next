@@ -25,6 +25,15 @@ export const CanRememberProjectApproval = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/**
+ * The permissions of the signed-in person whose own client sent this command. Undefined for agents
+ * and the server itself, which can decline an access request but never allow one.
+ */
+export const PersonScopes = Context.Reference<ReadonlyArray<string> | undefined>(
+  "t3/orchestration-v2/PersonScopes",
+  { defaultValue: () => undefined },
+);
+
 export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;
 
