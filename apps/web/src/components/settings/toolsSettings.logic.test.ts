@@ -242,6 +242,11 @@ describe("mcpServerAddress", () => {
       ["https://eu-west-1.mcp-servers.example/@acme/docs-v2/mcp"],
       "https://eu-west-1.mcp-servers.example/@acme/docs-v2/mcp",
     ],
+    [["--pass", "abc", "-e", "DB_PASS=abc", "PGPASS=abc"], "--pass … -e DB_PASS=… PGPASS=…"],
+    [["jdbc:sqlserver://db.example;user=sa;password=abc"], "jdbc:sqlserver://db.example…"],
+    [["postgresql://me:abc#9@db.example/app"], "postgresql://…@db.example/app"],
+    [["me:abc@tcp(db.example:3306)/app", "me:abc@db.example:5432/app"], "… …"],
+    [["npm:docs@1.2.3"], "npm:docs@1.2.3"],
     [["Server=db;Password=abc"], "Server=db;Password=…"],
     [["-y", "@example/token-server"], "-y @example/token-server"],
   ])("hides the secret in %j", (args, shown) => {
