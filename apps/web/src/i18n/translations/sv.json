@@ -25330,11 +25330,6 @@
   "4d3f87f4821729c8": ["Slå på för ", ["agents"]],
   "c3d63c274e5aed6d": ["Slå på ", ["server"], " i CCode"],
   "d5d522283c12e779": ["Stäng av för ", ["agents"]],
-  "9dec9aba8ed30c6f": [
-    "Det går efter namn och gäller därför varje ",
-    ["server"],
-    " som de läser in."
-  ],
   "ab17c60531f24cd4": "Kräver inloggning",
   "8df14d9785680d5d": "Kunde inte starta",
   "5d2886519b6fb500": [
@@ -25360,5 +25355,8 @@
   "90397520a59414e3": "CCodes servrar för alla projekt finns under Alla projekt.",
   "0fc75cac935ba3c6": "Av i CCode",
   "688280f8a1e75025": "Stäng av",
-  "653d37f12f74b1d1": "En inloggning gäller för alla projekt"
+  "653d37f12f74b1d1": "En inloggning gäller för alla projekt",
+  "241f1d4988498f9c": "Andra headers",
+  "fa90ef8b42535af9": "Andra miljövärden",
+  "36192eff8ea35484": ["Gäller varje ", ["server"], " som dessa agenter läser in, i alla projekt."]
 }

@@ -18098,7 +18098,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                 ),
               );
-              if (authorizationUrl === null) mcpStartup.signedIn(server);
+              if (authorizationUrl === null) {
+                yield* mcpStartup.signedIn(liveQuery.query, server);
+              }
               return { authorizationUrl };
             }),
             reconnect: Effect.fn("ClaudeAdapter.mcpSignIn.reconnect")(function* ({
@@ -18129,7 +18131,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               );
               // A browser on this machine may already have finished it on Claude's own page.
               if (statuses.find((status) => status.name === server)?.status === "connected") {
-                mcpStartup.signedIn(server);
+                yield* mcpStartup.signedIn(liveQuery.query, server);
                 return;
               }
               const pasted = yield* Effect.try({
@@ -18156,7 +18158,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                   ),
                 );
-              mcpStartup.signedIn(server);
+              yield* mcpStartup.signedIn(liveQuery.query, server);
             }),
           },
           stopTask: Effect.fn("ClaudeAdapter.stopTask")(function* ({ providerThread, taskId }) {

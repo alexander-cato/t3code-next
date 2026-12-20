@@ -4,6 +4,7 @@ import {
   isManagedSettingPath,
   suggestMcpServerName,
   type EnvironmentId,
+  type McpGatewayServer,
   type McpMigrationInput,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -14,37 +15,29 @@ import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/stat
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import { readThreadShell } from "../../state/entities";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { useMcpSessionSignInFlow } from "../chat/McpSignInAction";
+import { type McpSignInFlow, useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Spinner } from "../ui/spinner";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useMcpMigrationDialog } from "./McpMigrationDialog";
 import { useMcpServerDialog } from "./McpServerDialog";
-import {
-  AddedServerSignIn,
-  EditControl,
-  McpServerRow,
-  type McpServerControls,
-} from "./McpServerRow";
+import { EditControl, McpServerRow, type McpServerControls } from "./McpServerRow";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import {
-  gatewayOffImpact,
-  listMcpServerEntries,
-  matchesMcpServerSearch,
-  projectMcpServerConfigs,
-} from "./toolsSettings.logic";
+import { gatewayOffImpact, matchesMcpServerSearch, offersSignIn } from "./toolsSettings.logic";
+import { useMcpServerEntries } from "./useMcpServerEntries";
 
 /** A list this short is quicker to read than to search. */
 const SEARCH_FROM = 8;
@@ -97,50 +90,15 @@ function ToolsSections({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { groups } = useSettingsScope();
   const navigate = useNavigate();
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const { entries, settings, configs, canManage, checkouts, gatewayQuery, agentQuery } =
+    useMcpServerEntries(environmentId, projectId);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  // Changing servers and reading other agents' configs both need the providers permission.
-  const canManage = useAtomValue(
-    serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
-  );
   const scopeInput = projectId === undefined ? {} : { projectId };
-  const configs =
-    projectId === undefined
-      ? (settings?.mcpServers ?? {})
-      : projectMcpServerConfigs(settings, projectId);
-  const failures =
-    useAtomValue(mcpFailuresByEnvironmentAtom)
-      .find((entry) => entry.environmentId === environmentId)
-      ?.failures.filter(
-        (failure) =>
-          projectId === undefined || failure.projectId === null || failure.projectId === projectId,
-      ) ?? [];
   const rememberedApprovals =
     settings?.codexMcpToolApprovals.filter(
       (approval) => projectId === undefined || approval.projectId === projectId,
     ) ?? [];
-  const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
-  if (failures.length || rememberedApprovals.length) {
-    for (const group of groups) {
-      const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
-      for (const { id, workspaceRoot } of local) {
-        checkouts.set(id, {
-          label: local.length > 1 ? workspaceRoot : group.displayName,
-          workspaceRoot,
-        });
-      }
-    }
-  }
-  const gatewayQuery = useEnvironmentQuery(
-    serverEnvironment.mcpGatewayServers({ environmentId, input: scopeInput }),
-    m,
-  );
-  const agentQuery = useEnvironmentQuery(
-    canManage ? serverEnvironment.agentMcpServers({ environmentId, input: scopeInput }) : null,
-    m,
-  );
   const perServerUpdates = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
@@ -161,6 +119,10 @@ function ToolsSections({
         updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
     );
   };
+  // Held by the page, so a notice that changes or removes its row keeps the sign-in open.
+  const sessionSignIn = useMcpSessionSignInFlow(environmentId);
+  const gatewaySignIn = useGatewaySignInFlow(environmentId, projectId);
+  const signIn = useMcpSignInDialog(null);
   const [search, setSearch] = useState("");
   const filter = search.trim().toLowerCase();
   const migration = useMcpMigrationDialog(environmentId);
@@ -196,15 +158,6 @@ function ToolsSections({
     : undefined;
 
   const statuses = gatewayQuery.data?.servers ?? [];
-  const entries = listMcpServerEntries({
-    settings,
-    configs,
-    statuses,
-    native: agentQuery.data?.servers ?? [],
-    failures: canManage ? failures : [],
-    scope: projectId,
-    projectRoot: (id) => checkouts.get(id)?.workspaceRoot,
-  });
   const listed = filter
     ? entries.filter((entry) => matchesMcpServerSearch(entry, filter))
     : entries;
@@ -237,6 +190,12 @@ function ToolsSections({
     onPreviewNative: canApply
       ? (server, source) => preview({ kind: "native", name: server.name, source })
       : undefined,
+    onSignIn: (target) =>
+      void signIn.begin(
+        target.kind === "ccode"
+          ? gatewaySignIn(target.copy.name)
+          : sessionSignIn(target.failure.name, target.signIn),
+      ),
     onOpenThread: (threadId) => {
       const ref = scopeThreadRef(environmentId, threadId);
       void navigate({
@@ -382,15 +341,59 @@ function ToolsSections({
       {added === null ? null : (
         <AddedServerSignIn
           key={added.id}
-          environmentId={environmentId}
-          projectId={projectId}
-          server={added.name}
           status={statuses.find((server) => server.name === added.name)}
+          onSignIn={() => void signIn.begin(gatewaySignIn(added.name))}
         />
       )}
+      {signIn.dialog}
       {migration.dialog}
     </SettingsPageContainer>
   );
+}
+
+/** CCode's own sign-in to one of its servers, through the gateway. */
+function useGatewaySignInFlow(environmentId: EnvironmentId, projectId: ProjectId | undefined) {
+  const m = useMessages();
+  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, { reportFailure: false });
+  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
+    reportFailure: false,
+  });
+  return (server: string): McpSignInFlow => {
+    const input = { server, ...(projectId === undefined ? {} : { projectId }) };
+    return {
+      server,
+      start: async () => {
+        const result = await start({ environmentId, input });
+        return result._tag === "Failure"
+          ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
+          : { ok: true, value: result.value.authorizationUrl };
+      },
+      complete: async (callbackUrl) => {
+        const result = await complete({ environmentId, input: { ...input, callbackUrl } });
+        return result._tag === "Failure"
+          ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
+          : { ok: true, value: result.value };
+      },
+    };
+  };
+}
+
+/** Starts the sign-in of a server just added at an address, once its status shows it offers one. */
+function AddedServerSignIn({
+  status,
+  onSignIn,
+}: {
+  readonly status: McpGatewayServer | undefined;
+  readonly onSignIn: () => void;
+}) {
+  const handled = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
+  useEffect(() => {
+    if (handled.current || status === undefined) return;
+    handled.current = true;
+    if (offersSignIn(status)) onSignIn();
+  }, [status, onSignIn]);
+  return null;
 }
 
 function QueryErrorRow({

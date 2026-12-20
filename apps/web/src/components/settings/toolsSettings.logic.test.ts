@@ -7,14 +7,14 @@ import {
   ThreadId,
   suggestMcpServerName,
   type AgentMcpServer,
-  type AgentMcpServerSource,
+  type ListedAgentMcpServerSource,
   type McpServerConfig,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  countMcpServersNeedingAttention,
   isAgentMcpServerInT3,
+  mcpServerAddress,
   listMcpServerEntries,
   mcpEntryState,
   mcpSignInTargets,
@@ -52,8 +52,8 @@ describe("isAgentMcpServerInT3", () => {
 const source = (
   agent: string,
   driver: string,
-  extra: Partial<AgentMcpServerSource> = {},
-): AgentMcpServerSource => ({
+  extra: Partial<ListedAgentMcpServerSource> = {},
+): ListedAgentMcpServerSource => ({
   agent,
   driver: ProviderDriverKind.make(driver),
   file: `~/.${driver}.json`,
@@ -63,7 +63,7 @@ const claude = source("Claude", "claudeAgent");
 const codex = source("Codex", "codex");
 const native = (
   name: string,
-  sources: ReadonlyArray<AgentMcpServerSource>,
+  sources: ReadonlyArray<ListedAgentMcpServerSource>,
   url = transport.url as string,
 ): AgentMcpServer => ({ ...agentServer(name), transport: { ...transport, url }, sources });
 const failure = (
@@ -93,6 +93,7 @@ const list = (input: Partial<Parameters<typeof listMcpServerEntries>[0]>) =>
     failures: [],
     scope: undefined,
     projectRoot: (id) => `/home/user/${id}`,
+    home: "/home/user",
     ...input,
   });
 
@@ -135,6 +136,42 @@ describe("listMcpServerEntries", () => {
     ]);
   });
 
+  it("shows a failure on the reporting account's server, or apart when that is unknown", () => {
+    const work = ProviderInstanceId.make("work");
+    const rows = (mine: object, theirs: object) =>
+      list({
+        native: [
+          native("docs", [{ ...claude, ...mine }]),
+          native(
+            "docs",
+            [{ ...claude, file: "~/.claude-work/.claude.json", ...theirs }],
+            "https://work.example/mcp",
+          ),
+        ],
+        failures: [failure("docs", null, { instanceId: work })],
+      }).flatMap((entry) =>
+        entry.failures.length === 0
+          ? []
+          : [entry.transport?.type === "http" ? entry.transport.url : undefined],
+      );
+    expect(
+      rows({ instances: [ProviderInstanceId.make("claudeAgent")] }, { instances: [work] }),
+    ).toEqual(["https://work.example/mcp"]);
+    expect(rows({}, {})).toEqual([undefined]);
+  });
+
+  it("doesn't take a project for another whose folder ends alike", () => {
+    const entries = list({
+      native: [native("docs", [{ ...claude, project: "~/shop" }])],
+      projectRoot: () => "/home/user/work/shop",
+      failures: [failure("docs", "shop", { projectDefined: true })],
+    });
+    expect(entries.map((entry) => [entry.native.length, entry.failures.length])).toEqual([
+      [0, 1],
+      [1, 0],
+    ]);
+  });
+
   it("offers every sign-in an older environment reports per project in one entry", () => {
     const failures = ["shop", "blog"].map((project) => failure("docs", project));
     const entries = list({ native: [native("docs", [claude])], failures });
@@ -144,7 +181,6 @@ describe("listMcpServerEntries", () => {
       kind: "needs-sign-in",
       projects: 2,
     });
-    expect(countMcpServersNeedingAttention(failures)).toBe(1);
   });
 
   it("shows a switched-off server as still on for agents CCode can't switch", () => {
@@ -157,5 +193,31 @@ describe("listMcpServerEntries", () => {
       ["docs", { kind: "partly-on", agents: ["Grok Build"] }],
       ["plugin", { kind: "off" }],
     ]);
+  });
+});
+
+describe("mcpServerAddress", () => {
+  it("hides secrets typed into an address or a command, and keeps references", () => {
+    expect(
+      mcpServerAddress({ type: "http", url: "https://me:pw@x.example/mcp?key=abc", headers: [] }),
+    ).toBe("https://…@x.example/mcp…");
+    const args = [
+      "--api-key",
+      "abc",
+      "--token=abc",
+      "--header",
+      "Authorization: Bearer abc",
+      "--secret",
+      "${SECRET}",
+      "API_KEY=abc",
+      "--url=https://x.example/?t=abc",
+      "--keyboard",
+      "us",
+      "--port",
+      "80",
+    ];
+    expect(mcpServerAddress({ type: "stdio", command: "run", args, env: [] })).toBe(
+      "run --api-key … --token=… --header Authorization: … --secret ${SECRET} API_KEY=… --url=https://x.example/… --keyboard us --port 80",
+    );
   });
 });

@@ -34,6 +34,11 @@ const harness = Effect.gen(function* () {
     };
     return {
       reconnects: () => reconnects,
+      signIn: Effect.suspend(() => {
+        account.valid = true;
+        status = "connected";
+        return startup.signedIn(query, "docs");
+      }),
       turn: Effect.gen(function* () {
         const check = yield* startup.needsCheck(query, [{ name: "docs", status }]);
         if (!check) return;
@@ -45,7 +50,7 @@ const harness = Effect.gen(function* () {
     };
   };
   const notices = Effect.map(sessions.startupFailures, (failures) => failures.length);
-  return { account, open, notices, sessions, startup };
+  return { account, open, notices };
 });
 
 it.effect("a running process picks up one sign-in with one reconnect", () =>
@@ -72,11 +77,11 @@ it.effect("a running process picks up one sign-in with one reconnect", () =>
 
 it.effect("an expired sign-in brings the notice back without another reconnect", () =>
   Effect.gen(function* () {
-    const { account, open, notices, startup, sessions } = yield* harness;
+    const { account, open, notices } = yield* harness;
     const running = open("a");
     yield* running.turn;
-    yield* sessions.clearStartupFailures(() => true);
-    startup.signedIn("docs");
+    yield* open("b").signIn;
+    assert.equal(yield* notices, 0);
     account.valid = false;
     yield* running.turn;
     yield* running.turn;
@@ -87,16 +92,50 @@ it.effect("an expired sign-in brings the notice back without another reconnect",
 
 it.effect("leaves a turned-off server and a project's own server disconnected", () =>
   Effect.gen(function* () {
-    const { account, open, startup } = yield* harness;
+    const { account, open } = yield* harness;
     const running = open("a");
     const project = open("b", "local");
     yield* running.turn;
     yield* project.turn;
-    startup.signedIn("docs");
+    yield* open("c").signIn;
     account.turnedOff = true;
     yield* running.turn;
     account.turnedOff = false;
     yield* project.turn;
     assert.equal(running.reconnects() + project.reconnects(), 0);
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect(
+  "a connection older than the failure neither clears the notice nor uses a reconnect",
+  () =>
+    Effect.gen(function* () {
+      const { account, open, notices } = yield* harness;
+      account.valid = true;
+      const old = open("old");
+      yield* old.turn;
+      account.valid = false;
+      const fresh = open("fresh");
+      yield* fresh.turn;
+      yield* old.turn;
+      yield* fresh.turn;
+      yield* old.turn;
+      assert.equal(yield* notices, 1);
+      assert.equal(fresh.reconnects(), 0);
+
+      account.valid = true;
+      yield* open("later").turn;
+      yield* fresh.turn;
+      assert.equal(yield* notices, 0);
+      assert.equal(fresh.reconnects(), 1);
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
+it.effect("signing in to a project's own server keeps the shared server's notice", () =>
+  Effect.gen(function* () {
+    const { open, notices } = yield* harness;
+    yield* open("blog").turn;
+    yield* open("shop", "local").signIn;
+    assert.equal(yield* notices, 1);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );

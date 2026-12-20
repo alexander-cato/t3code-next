@@ -16,8 +16,8 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button, InlineButton } from "../ui/button";
-import { useMcpSignInDialog } from "./McpSignInDialog";
+import { InlineButton } from "../ui/button";
+import { type McpSignInFlow, useMcpSignInDialog } from "./McpSignInDialog";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
@@ -113,59 +113,45 @@ export function McpSignInAction({
   );
 }
 
+/** The sign-in an agent's own session runs. */
+export function useMcpSessionSignInFlow(environmentId: EnvironmentId) {
+  const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
+  const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
+  return (server: string, target: NonNullable<McpStartupFailure["signIn"]>): McpSignInFlow => {
+    const input = { ...target, server };
+    return {
+      server,
+      start: async () => {
+        const result = await start({ environmentId, input });
+        return result._tag === "Failure"
+          ? { ok: false, message: formatEnvironmentQueryError(result.cause, await getMessages()) }
+          : { ok: true, value: result.value.authorizationUrl };
+      },
+      complete: async (callbackUrl) => {
+        const result = await complete({ environmentId, input: { ...input, callbackUrl } });
+        return result._tag === "Failure"
+          ? { ok: false, message: formatEnvironmentQueryError(result.cause, await getMessages()) }
+          : { ok: true, value: result.value };
+      },
+    };
+  };
+}
+
 export function McpSessionSignIn({
   environmentId,
   target,
   server,
-  label,
 }: {
   readonly environmentId: EnvironmentId;
   readonly target: McpStartupFailure["signIn"];
   readonly server: string;
-  /** Shows a button with this text instead of the inline link. */
-  readonly label?: string;
 }) {
   const gt = useGT();
-  const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
-  const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
-  const input = target && { ...target, server };
-  const { begin, dialog } = useMcpSignInDialog(
-    input
-      ? {
-          server,
-          start: async () => {
-            const result = await start({ environmentId, input });
-            return result._tag === "Failure"
-              ? {
-                  ok: false,
-                  message: formatEnvironmentQueryError(result.cause, await getMessages()),
-                }
-              : { ok: true, value: result.value.authorizationUrl };
-          },
-          complete: async (callbackUrl) => {
-            const result = await complete({ environmentId, input: { ...input, callbackUrl } });
-            return result._tag === "Failure"
-              ? {
-                  ok: false,
-                  message: formatEnvironmentQueryError(result.cause, await getMessages()),
-                }
-              : { ok: true, value: result.value };
-          },
-        }
-      : null,
-  );
+  const flow = useMcpSessionSignInFlow(environmentId);
+  const { begin, dialog } = useMcpSignInDialog(target ? flow(server, target) : null);
   return (
     <>
-      {!target ? null : label !== undefined ? (
-        <Button
-          size="sm"
-          aria-label={`${label} · ${server}`}
-          aria-haspopup="dialog"
-          onClick={() => void begin()}
-        >
-          {label}
-        </Button>
-      ) : (
+      {target ? (
         <InlineButton
           aria-label={gt`Sign in to ${{ server }}`}
           onClick={(event) => {
@@ -176,7 +162,7 @@ export function McpSessionSignIn({
         >
           <T>Sign in</T>
         </InlineButton>
-      )}
+      ) : null}
       {dialog}
     </>
   );

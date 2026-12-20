@@ -27272,11 +27272,6 @@
   "4d3f87f4821729c8": ["Włącz dla ", ["agents"]],
   "c3d63c274e5aed6d": ["Włącz ", ["server"], " w CCode"],
   "d5d522283c12e779": ["Wyłącz dla ", ["agents"]],
-  "9dec9aba8ed30c6f": [
-    "Działa według nazwy, więc obejmuje każdy wczytywany serwer ",
-    ["server"],
-    "."
-  ],
   "ab17c60531f24cd4": "Wymaga logowania",
   "8df14d9785680d5d": "Nie udało się uruchomić",
   "5d2886519b6fb500": [
@@ -27304,5 +27299,12 @@
   "90397520a59414e3": "Serwery CCode dla wszystkich projektów znajdziesz w sekcji Wszystkie projekty.",
   "0fc75cac935ba3c6": "Wyłączony w CCode",
   "688280f8a1e75025": "Wyłącz",
-  "653d37f12f74b1d1": "Jedno logowanie obejmuje wszystkie projekty"
+  "653d37f12f74b1d1": "Jedno logowanie obejmuje wszystkie projekty",
+  "241f1d4988498f9c": "Inne nagłówki",
+  "fa90ef8b42535af9": "Inne wartości środowiska",
+  "36192eff8ea35484": [
+    "Obejmuje każdy serwer ",
+    ["server"],
+    " wczytywany przez tych agentów, w każdym projekcie."
+  ]
 }

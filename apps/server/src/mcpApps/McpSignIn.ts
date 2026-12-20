@@ -19,7 +19,6 @@ import {
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
-  type ProviderInstanceId,
   ServerSettingsError,
   type ServerSettingsPatch,
   ProjectId,
@@ -162,12 +161,7 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (
-      server: string,
-      target: ProviderMcpSignInStartInput | McpGatewayServerInput,
-      /** Set when the agent holds the sign-in, which then serves its sessions in every project. */
-      agentInstanceId?: ProviderInstanceId,
-    ) {
+    function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
       yield* mcpSessions.clearStartupFailures(
         (entry) =>
           entry.name === server &&
@@ -175,12 +169,8 @@ const make = Effect.gen(function* () {
             ? target.projectId === undefined
               ? entry.definedBy === "settings"
               : entry.definedBy === "project" && entry.projectId === target.projectId
-            : (entry.signIn?.threadId === target.threadId &&
-                entry.signIn.providerThreadId === target.providerThreadId) ||
-              // Another session may have reported the shared server since this sign-in started.
-              (entry.definedBy === "agent" &&
-                entry.projectId === null &&
-                entry.instanceId === agentInstanceId)),
+            : entry.signIn?.threadId === target.threadId &&
+              entry.signIn.providerThreadId === target.providerThreadId),
       );
       if (Option.isNone(settings)) return;
       const current = yield* settings.value.getSettings;
@@ -386,9 +376,7 @@ const make = Effect.gen(function* () {
         providerThread,
         server: input.server,
       });
-      if (authorizationUrl === null) {
-        yield* signedIn(input.server, input, providerThread.providerInstanceId);
-      }
+      if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
         signedInAt: authorizationUrl === null ? DateTime.formatIso(yield* DateTime.now) : null,
@@ -517,7 +505,7 @@ const make = Effect.gen(function* () {
         server: input.server,
         callbackUrl: input.callbackUrl,
       });
-      yield* signedIn(input.server, input, providerThread.providerInstanceId);
+      yield* signedIn(input.server, input);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
     },
     (effect, input) =>

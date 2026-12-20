@@ -1,11 +1,11 @@
 import {
   mcpGatewayMigrationOrigin,
-  mcpServerTransportSummary,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type EnvironmentId,
-  type McpGatewayServer,
+  type ListedAgentMcpServerSource,
   type McpServerConfig,
+  type McpServerTransport,
   type ProjectId,
   type ProviderDriverKind,
   type ServerSettings,
@@ -14,14 +14,12 @@ import {
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 import { BuildingIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { McpSessionSignIn } from "../chat/McpSignInAction";
-import { useMcpSignInDialog } from "../chat/McpSignInDialog";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ManagedControl } from "../ManagedPolicy";
 import { McpServerIcon } from "../McpServerIcon";
@@ -46,14 +44,16 @@ import {
   formatAgentSourcesDetail,
   isAgentMcpServerInT3,
   mcpEntryState,
+  mcpServerAddress,
   mcpServerNote,
   mcpSignInTargets,
   nativeSourceOn,
   offersSignIn,
-  switchableAgents,
+  reportedFrom,
+  sameServerSettings,
   type McpServerEntry,
   type McpServerFailure,
-  type McpServerNote,
+  type McpServerNoteKind,
   type McpSignInTarget,
   type SavedMcpServer,
 } from "./toolsSettings.logic";
@@ -81,85 +81,7 @@ export interface McpServerControls {
     | ((server: AgentMcpServer, source: AgentMcpServerSource) => void)
     | undefined;
   readonly onOpenThread: (threadId: ThreadId) => void;
-}
-
-/** CCode's own sign-in to one of its servers, through the gateway. */
-function useGatewaySignIn(
-  environmentId: EnvironmentId,
-  projectId: ProjectId | undefined,
-  server: string,
-) {
-  const m = useMessages();
-  const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, { reportFailure: false });
-  const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
-    reportFailure: false,
-  });
-  const input = { server, ...(projectId === undefined ? {} : { projectId }) };
-  return useMcpSignInDialog({
-    server,
-    start: async () => {
-      const result = await start({ environmentId, input });
-      return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
-        : { ok: true, value: result.value.authorizationUrl };
-    },
-    complete: async (callbackUrl) => {
-      const result = await complete({ environmentId, input: { ...input, callbackUrl } });
-      return result._tag === "Failure"
-        ? { ok: false, message: formatEnvironmentQueryError(result.cause, m) }
-        : { ok: true, value: result.value };
-    },
-  });
-}
-
-/** Starts the sign-in of a server just added at an address, once its status shows it offers one. */
-export function AddedServerSignIn({
-  environmentId,
-  projectId,
-  server,
-  status,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | undefined;
-  readonly server: string;
-  readonly status: McpGatewayServer | undefined;
-}) {
-  const handled = useRef(false);
-  const { begin, dialog } = useGatewaySignIn(environmentId, projectId, server);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
-  useEffect(() => {
-    if (handled.current || status === undefined) return;
-    handled.current = true;
-    if (offersSignIn(status)) void begin();
-  }, [status, begin]);
-  return dialog;
-}
-
-function GatewaySignInButton({
-  environmentId,
-  projectId,
-  server,
-  label,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId | undefined;
-  readonly server: string;
-  readonly label: string;
-}) {
-  const { begin, dialog } = useGatewaySignIn(environmentId, projectId, server);
-  return (
-    <>
-      <Button
-        size="sm"
-        aria-label={`${label} · ${server}`}
-        aria-haspopup="dialog"
-        onClick={() => void begin()}
-      >
-        {label}
-      </Button>
-      {dialog}
-    </>
-  );
+  readonly onSignIn: (target: McpSignInTarget) => void;
 }
 
 function SignInButton({
@@ -171,20 +93,16 @@ function SignInButton({
   readonly label: string;
   readonly controls: McpServerControls;
 }) {
-  return target.kind === "ccode" ? (
-    <GatewaySignInButton
-      environmentId={controls.environmentId}
-      projectId={controls.projectId}
-      server={target.copy.name}
-      label={label}
-    />
-  ) : (
-    <McpSessionSignIn
-      environmentId={controls.environmentId}
-      server={target.failure.name}
-      target={target.signIn}
-      label={label}
-    />
+  const server = target.kind === "ccode" ? target.copy.name : target.failure.name;
+  return (
+    <Button
+      size="sm"
+      aria-label={`${label} · ${server}`}
+      aria-haspopup="dialog"
+      onClick={() => controls.onSignIn(target)}
+    >
+      {label}
+    </Button>
   );
 }
 
@@ -230,8 +148,9 @@ export function McpServerRow({
   const [open, setOpen] = useState(false);
   const { settings } = controls;
   const state = mcpEntryState(entry, settings);
-  const address =
-    entry.transport === undefined ? undefined : mcpServerTransportSummary(entry.transport);
+  const address = entry.transport === undefined ? undefined : mcpServerAddress(entry.transport);
+  // A copy CCode found no address for is told from its namesakes by its account.
+  const told = address ?? [...new Set(entry.failures.map(({ provider }) => provider))].join(", ");
   const checking =
     controls.checking &&
     state.kind === "on" &&
@@ -260,7 +179,8 @@ export function McpServerRow({
               <span className="flex min-w-0 items-center gap-2">
                 <span
                   className={cn(
-                    "min-w-0 truncate text-sm font-medium",
+                    "min-w-0 text-sm font-medium",
+                    open ? "wrap-anywhere" : "truncate",
                     state.kind === "off" && "text-muted-foreground",
                   )}
                 >
@@ -268,9 +188,14 @@ export function McpServerRow({
                 </span>
                 <AgentIcons entry={entry} settings={settings} />
               </span>
-              {entry.sharesName && address !== undefined ? (
-                <span className="block truncate font-mono text-xs text-muted-foreground">
-                  {address}
+              {entry.sharesName && told !== "" ? (
+                <span
+                  className={cn(
+                    "block truncate text-xs text-muted-foreground",
+                    address !== undefined && "font-mono",
+                  )}
+                >
+                  {told}
                 </span>
               ) : null}
             </span>
@@ -396,7 +321,7 @@ function RowAction({
   }
   if (state.kind !== "off") return null;
   if (settings !== null && isAgentMcpServerOff(settings, entry.name)) {
-    const agents = switchableAgents(entry, settings);
+    const agents = entry.switchable;
     const sources = new Set(
       entry.native.flatMap((server) => server.sources.map(({ agent }) => agent)),
     );
@@ -406,7 +331,10 @@ function RowAction({
         controls={controls}
         variant="outline"
         label={
-          agents.length > 0 && (entry.saved.length > 0 || agents.length < sources.size)
+          agents.length > 0 &&
+          (entry.saved.length > 0 ||
+            agents.length < sources.size ||
+            agents.some((agent) => !sources.has(agent)))
             ? gt`Turn on for ${{ agents: agents.join(", ") }}`
             : gt`Turn on`
         }
@@ -521,7 +449,7 @@ function LineMenu({
 const loadsShared = (server: AgentMcpServer, failure: McpServerFailure) =>
   server.sources.some(
     (source) =>
-      source.driver === failure.driver && source.project === undefined && source.disabled !== true,
+      reportedFrom(source, failure) && source.project === undefined && source.disabled !== true,
   );
 
 function McpServerDetails({
@@ -533,11 +461,18 @@ function McpServerDetails({
   readonly address: string | undefined;
   readonly controls: McpServerControls;
 }) {
-  const { settings } = controls;
   const targets = mcpSignInTargets(entry);
-  // One line per agent, so each says its own state.
-  const copies = entry.native.flatMap(splitByAgent);
-  const agents = switchableAgents(entry, settings);
+  // One line per agent and account, so each says its own state.
+  const copies = entry.native.flatMap(splitByAccount);
+  const agents = entry.switchable;
+  const titles = copies.map((server) => formatAgentSourcesCompact(server.sources));
+  const [settingsOf] = [...copies, ...entry.saved.map(({ config }) => config)].flatMap(
+    ({ transport }) => transport ?? [],
+  );
+  const differs = (transport: McpServerTransport | undefined) =>
+    transport !== undefined &&
+    settingsOf !== undefined &&
+    !sameServerSettings(transport, settingsOf);
   const switches = (server: AgentMcpServer) =>
     server.sources.some(
       ({ agent, driver, disabled }) =>
@@ -580,6 +515,7 @@ function McpServerDetails({
             key={JSON.stringify([copy.project, copy.name])}
             entry={entry}
             copy={copy}
+            differs={differs(copy.config.transport)}
             target={
               targets.length > 1
                 ? targets.find((target) => target.kind === "ccode" && target.copy === copy)
@@ -588,7 +524,7 @@ function McpServerDetails({
             controls={controls}
           />
         ))}
-        {copies.map((server) => (
+        {copies.map((server, index) => (
           <NativeLine
             key={JSON.stringify(
               server.sources.map(({ agent, file, project }) => [agent, file, project]),
@@ -598,6 +534,12 @@ function McpServerDetails({
             failures={entry.failures.filter(
               (failure) => told(failure) && loadsShared(server, failure),
             )}
+            title={
+              titles.filter((title) => title === titles[index]).length > 1
+                ? `${titles[index]} · ${server.sources[0]?.file}`
+                : titles[index]!
+            }
+            differs={differs(server.transport)}
             nativeSwitch={switches(server) ? { entry, agents } : undefined}
             controls={controls}
           />
@@ -607,11 +549,11 @@ function McpServerDetails({
   );
 }
 
-/** An agent's copies, apart from those its own config turns off. */
-function splitByAgent(server: AgentMcpServer): ReadonlyArray<AgentMcpServer> {
-  const groups = new Map<string, Array<AgentMcpServerSource>>();
+/** One account's copies, apart from those its own config turns off. */
+function splitByAccount(server: AgentMcpServer): ReadonlyArray<AgentMcpServer> {
+  const groups = new Map<string, Array<ListedAgentMcpServerSource>>();
   for (const source of server.sources) {
-    const key = JSON.stringify([source.agent, source.disabled === true]);
+    const key = JSON.stringify([source.agent, source.file, source.disabled === true]);
     const group = groups.get(key);
     if (group === undefined) groups.set(key, [source]);
     else group.push(source);
@@ -672,10 +614,7 @@ function NativeTurnOffItem({
   const reason =
     controls.lockedReason("disabledAgentMcpServers") ?? nativeSwitchReason(controls, gt);
   const detail =
-    reason ??
-    (entry.sharesName
-      ? gt`This goes by name, so it covers every ${{ server: entry.name }} they load.`
-      : undefined);
+    reason ?? gt`Covers every ${{ server: entry.name }} these agents load, in any project.`;
   return (
     <MenuItem
       disabled={!controls.canEdit || reason !== undefined}
@@ -683,9 +622,7 @@ function NativeTurnOffItem({
     >
       <span className="flex min-w-0 flex-col">
         {label(scope)}
-        {detail === undefined ? null : (
-          <span className="text-xs text-muted-foreground">{detail}</span>
-        )}
+        <span className="text-xs text-muted-foreground">{detail}</span>
       </span>
     </MenuItem>
   );
@@ -746,11 +683,13 @@ function FailureLine({
 function SavedLine({
   entry,
   copy,
+  differs,
   target,
   controls,
 }: {
   readonly entry: McpServerEntry;
   readonly copy: SavedMcpServer;
+  readonly differs: boolean;
   readonly target: McpSignInTarget | undefined;
   readonly controls: McpServerControls;
 }) {
@@ -829,7 +768,13 @@ function SavedLine({
           )}
         </span>
       }
-      detail={[detail, gateway ? gt`Uses the gateway` : undefined].filter(Boolean).join(" · ")}
+      detail={[
+        detail,
+        gateway ? gt`Uses the gateway` : undefined,
+        differs ? settingsDifference(config.transport, gt) : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
     >
       {!controls.canManage ? null : (
         <>
@@ -885,13 +830,17 @@ function SavedLine({
 function NativeLine({
   entry,
   server,
+  title,
+  differs,
   failures,
   nativeSwitch,
   controls,
 }: {
   readonly entry: McpServerEntry;
-  /** One agent's copies. */
+  /** One account's copies. */
   readonly server: AgentMcpServer;
+  readonly title: string;
+  readonly differs: boolean;
   readonly failures: ReadonlyArray<McpServerFailure>;
   readonly nativeSwitch: NativeSwitchScope | undefined;
   readonly controls: McpServerControls;
@@ -930,7 +879,10 @@ function NativeLine({
             ? gt`Off in CCode`
             : // Another line tells this agent's failure.
               entry.failures.some(
-                  ({ definedBy, driver }) => definedBy === "agent" && driver === source?.driver,
+                  (failure) =>
+                    failure.definedBy === "agent" &&
+                    source !== undefined &&
+                    reportedFrom(source, failure),
                 )
               ? undefined
               : gt({ context: "MCP server status" })`On`,
@@ -938,6 +890,7 @@ function NativeLine({
     signIn !== undefined && source?.driver === "claudeAgent"
       ? gt`One sign-in covers every project`
       : undefined,
+    differs ? settingsDifference(server.transport, gt) : undefined,
     server.unsupported === "sse"
       ? gt`CCode can't copy it: SSE is unsupported`
       : server.unsupported === "credential-address"
@@ -959,7 +912,7 @@ function NativeLine({
           label={formatAgentSourcesDetail(server.sources)}
           className="whitespace-pre-line"
         >
-          {formatAgentSourcesCompact(server.sources)}
+          {title}
         </SharedTooltipTrigger>
       }
       detail={detail.join(" · ")}
@@ -996,12 +949,18 @@ function NativeLine({
   );
 }
 
+/** Copies at one address can still get different keys; the values stay hidden. */
+const settingsDifference = (
+  transport: McpServerTransport | undefined,
+  gt: ReturnType<typeof useGT>,
+) => (transport?.type === "http" ? gt`Different headers` : gt`Different environment values`);
+
 function savedServerDetail(
-  note: McpServerNote,
+  note: McpServerNoteKind,
   project: boolean,
   gt: ReturnType<typeof useGT>,
 ): string {
-  switch (note.kind) {
+  switch (note) {
     case "signed-in-turned-off":
       return gt`Turned off in settings. CCode still holds its sign-in.`;
     case "signed-in-local":

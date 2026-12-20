@@ -25562,11 +25562,6 @@
   "4d3f87f4821729c8": ["Für ", ["agents"], " aktivieren"],
   "c3d63c274e5aed6d": [["server"], " in CCode aktivieren"],
   "d5d522283c12e779": ["Für ", ["agents"], " deaktivieren"],
-  "9dec9aba8ed30c6f": [
-    "Das gilt nach Name, also für jeden Server ",
-    ["server"],
-    ", den sie laden."
-  ],
   "ab17c60531f24cd4": "Anmeldung erforderlich",
   "8df14d9785680d5d": "Start fehlgeschlagen",
   "5d2886519b6fb500": [
@@ -25592,5 +25587,12 @@
   "90397520a59414e3": "Die Server von CCode für alle Projekte findest du unter „Alle Projekte“.",
   "0fc75cac935ba3c6": "In CCode deaktiviert",
   "688280f8a1e75025": "Deaktivieren",
-  "653d37f12f74b1d1": "Eine Anmeldung gilt für alle Projekte"
+  "653d37f12f74b1d1": "Eine Anmeldung gilt für alle Projekte",
+  "241f1d4988498f9c": "Unterschiedliche Header",
+  "fa90ef8b42535af9": "Unterschiedliche Umgebungswerte",
+  "36192eff8ea35484": [
+    "Gilt für jeden Server ",
+    ["server"],
+    ", den diese Agenten laden, in jedem Projekt."
+  ]
 }

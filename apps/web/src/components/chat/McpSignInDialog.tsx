@@ -22,6 +22,12 @@ export type McpSignInStep<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly message: string };
 
+export interface McpSignInFlow {
+  readonly server: string;
+  readonly start: () => Promise<McpSignInStep<string | null>>;
+  readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+}
+
 type SignIn =
   | { readonly phase: "starting" }
   | { readonly phase: "ready" | "finishing"; readonly url: string }
@@ -32,13 +38,7 @@ type SignIn =
  * address it lands on, which is often a localhost page on another machine. Callers decide who
  * signs in, the agent or T3.
  */
-export function useMcpSignInDialog(
-  options: {
-    readonly server: string;
-    readonly start: () => Promise<McpSignInStep<string | null>>;
-    readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
-  } | null,
-) {
+export function useMcpSignInDialog(options: McpSignInFlow | null) {
   const gt = useGT();
   const formId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -47,7 +47,7 @@ export function useMcpSignInDialog(
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
   // A second thread may report the same failure while the browser is open.
-  const [active, setActive] = useState<typeof options>(null);
+  const [active, setActive] = useState<McpSignInFlow | null>(null);
 
   const close = () => {
     attempt.current += 1;
@@ -58,8 +58,8 @@ export function useMcpSignInDialog(
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
-  const begin = async () => {
-    const flow = active ?? options;
+  const begin = async (next: McpSignInFlow | null = options) => {
+    const flow = active ?? next;
     if (!flow) return;
     const current = ++attempt.current;
     setActive(flow);

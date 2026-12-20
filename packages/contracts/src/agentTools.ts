@@ -249,6 +249,14 @@ export const AgentMcpServerSource = Schema.Struct({
 });
 export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
 
+/** A source as the inventory lists it, with the accounts that load it. */
+export const ListedAgentMcpServerSource = Schema.Struct({
+  ...AgentMcpServerSource.fields,
+  /** Absent from older servers, and for agents CCode doesn't run per account. */
+  instances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+});
+export type ListedAgentMcpServerSource = typeof ListedAgentMcpServerSource.Type;
+
 /**
  * A server an agent loads from its own config, as T3 would save it. Written environment and
  * header values stay behind: they are left empty and sensitive for the user to enter, while
@@ -264,7 +272,7 @@ export const AgentMcpServer = Schema.Struct({
   valuesToEnter: Schema.Array(Schema.String),
   /** Settings T3 keeps no place for, such as a working folder or timeouts. */
   dropped: Schema.Array(Schema.String),
-  sources: Schema.Array(AgentMcpServerSource),
+  sources: Schema.Array(ListedAgentMcpServerSource),
   /** Its icon as a small data URL: the one it advertises, else its site's favicon. */
   icon: Schema.optionalKey(Schema.String),
 });

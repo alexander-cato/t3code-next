@@ -25507,11 +25507,6 @@
   "4d3f87f4821729c8": ["Ativar para ", ["agents"]],
   "c3d63c274e5aed6d": ["Ativar ", ["server"], " no CCode"],
   "d5d522283c12e779": ["Desativar para ", ["agents"]],
-  "9dec9aba8ed30c6f": [
-    "Vale pelo nome, então inclui todos os servidores ",
-    ["server"],
-    " que eles carregam."
-  ],
   "ab17c60531f24cd4": "Precisa de login",
   "8df14d9785680d5d": "Falha ao iniciar",
   "5d2886519b6fb500": [
@@ -25537,5 +25532,12 @@
   "90397520a59414e3": "Os servidores do CCode para todos os projetos ficam em Todos os projetos.",
   "0fc75cac935ba3c6": "Desativado no CCode",
   "688280f8a1e75025": "Desativar",
-  "653d37f12f74b1d1": "Um único login vale para todos os projetos"
+  "653d37f12f74b1d1": "Um único login vale para todos os projetos",
+  "241f1d4988498f9c": "Cabeçalhos diferentes",
+  "fa90ef8b42535af9": "Valores de ambiente diferentes",
+  "36192eff8ea35484": [
+    "Inclui todos os servidores ",
+    ["server"],
+    " que esses agentes carregam, em qualquer projeto."
+  ]
 }

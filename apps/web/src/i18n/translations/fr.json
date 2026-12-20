@@ -25620,11 +25620,6 @@
   "4d3f87f4821729c8": ["Activer pour ", ["agents"]],
   "c3d63c274e5aed6d": ["Activer ", ["server"], " dans CCode"],
   "d5d522283c12e779": ["Désactiver pour ", ["agents"]],
-  "9dec9aba8ed30c6f": [
-    "Cela s’applique par nom, donc à chaque serveur ",
-    ["server"],
-    " qu’ils chargent."
-  ],
   "ab17c60531f24cd4": "Connexion requise",
   "8df14d9785680d5d": "Échec du démarrage",
   "5d2886519b6fb500": [
@@ -25650,5 +25645,12 @@
   "90397520a59414e3": "Les serveurs de CCode pour tous les projets se trouvent sous Tous les projets.",
   "0fc75cac935ba3c6": "Désactivé dans CCode",
   "688280f8a1e75025": "Désactiver",
-  "653d37f12f74b1d1": "Une seule connexion suffit pour tous les projets"
+  "653d37f12f74b1d1": "Une seule connexion suffit pour tous les projets",
+  "241f1d4988498f9c": "En-têtes différents",
+  "fa90ef8b42535af9": "Valeurs d’environnement différentes",
+  "36192eff8ea35484": [
+    "S’applique à chaque serveur ",
+    ["server"],
+    " que ces agents chargent, dans tous les projets."
+  ]
 }
