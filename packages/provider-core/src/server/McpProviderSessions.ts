@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import type {
   McpStartupFailure,
+  ProviderApprovalAccessRequest,
+  ProviderApprovalOption,
   ProviderApprovalPushHooks,
   ProviderInstanceId,
   ProjectId,
@@ -51,11 +53,24 @@ interface KeptToolResult {
   readonly output: Record<string, unknown>;
 }
 
+/**
+ * How long an access request waits before the adapter closes its card, so an unattended turn goes
+ * on. Well inside the 65 minutes clients give a tool call.
+ */
+export const ACCESS_REQUEST_WAIT_MS = 30 * 60 * 1_000;
+
+/** An answer allows one call, so nothing offers to remember it. */
+export const ACCESS_REQUEST_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
+  { decision: "decline", label: "Decline" },
+  { decision: "accept", label: "Allow once" },
+];
+
 /** What one of T3's own MCP tools is asking the person behind a thread to approve. */
 export interface T3ApprovalRequest {
   /** The whole question, as the provider's client hands it on. */
   readonly message: string;
   readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+  readonly accessRequest?: ProviderApprovalAccessRequest | undefined;
   /** What an answer is given for; an answer to another state does not count for this request. */
   readonly state?: string | undefined;
 }

@@ -102,6 +102,7 @@ import type {
   ProviderUserInputAnswers,
   ProviderApprovalDecision,
   ProviderApprovalOption,
+  ProviderApprovalAccessRequest,
   ProviderApprovalPushHooks,
   ProviderRequestKind,
   ProviderThreadId,
@@ -5707,6 +5708,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+          readonly accessRequest?: ProviderApprovalAccessRequest | undefined;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
         }) {
           const createdAt = yield* DateTime.now;
@@ -5793,6 +5795,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.pushHooks === undefined ? {} : { pushHooks: input.pushHooks }),
+            ...(input.accessRequest === undefined ? {} : { accessRequest: input.accessRequest }),
             ...(input.options === undefined ? {} : { options: input.options }),
           };
           return { node, request, turnItem };
@@ -7379,14 +7382,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // T3 Code asking is the app itself, so there is no other app to name.
               ...(ownRequest === undefined
                 ? { appName: described.appName }
-                : { pushHooks: ownRequest.pushHooks }),
-              options: described.options.flatMap((option) =>
-                option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
-                  ? [option]
-                  : projectApproval === undefined
-                    ? []
-                    : [{ ...option, label: "Always allow in this project", scope: "project" }],
-              ),
+                : { pushHooks: ownRequest.pushHooks, accessRequest: ownRequest.accessRequest }),
+              options:
+                ownRequest?.accessRequest !== undefined
+                  ? McpProviderSessions.ACCESS_REQUEST_OPTIONS
+                  : described.options.flatMap((option) =>
+                      option.decision !== "acceptAlways" || !CODEX_T3_MCP_SERVERS.has(server)
+                        ? [option]
+                        : projectApproval === undefined
+                          ? []
+                          : [
+                              {
+                                ...option,
+                                label: "Always allow in this project",
+                                scope: "project",
+                              },
+                            ],
+                    ),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7416,6 +7428,40 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
 
             const resolved = yield* Deferred.await(decision).pipe(
+              ownRequest?.accessRequest === undefined
+                ? Function.identity
+                : Effect.timeoutOrElse({
+                    duration: McpProviderSessions.ACCESS_REQUEST_WAIT_MS,
+                    orElse: Effect.fnUntraced(function* () {
+                      const now = yield* DateTime.now;
+                      yield* emitProviderEvent({
+                        type: "node.updated",
+                        driver: CODEX_PROVIDER,
+                        node: { ...artifacts.node, status: "cancelled", completedAt: now },
+                      });
+                      yield* emitProviderEvent({
+                        type: "turn_item.updated",
+                        driver: CODEX_PROVIDER,
+                        turnItem: {
+                          ...artifacts.turnItem,
+                          status: "cancelled",
+                          completedAt: now,
+                          updatedAt: now,
+                        },
+                      });
+                      yield* emitProviderEvent({
+                        type: "runtime_request.updated",
+                        driver: CODEX_PROVIDER,
+                        threadId: artifacts.node.threadId,
+                        runtimeRequest: {
+                          ...artifacts.request,
+                          status: "cancelled",
+                          resolvedAt: now,
+                        },
+                      });
+                      return "cancel" as const;
+                    }),
+                  }),
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
                   const updated = new Map(current);

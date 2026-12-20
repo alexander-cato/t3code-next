@@ -151,6 +151,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import { limitsForCall } from "./oneTimeAccess.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -1397,6 +1398,10 @@ function turnItemTextContent(item: OrchestrationV2TurnItem): string | null {
     case "web_search":
       return jsonText({ patterns: item.patterns, results: item.results });
     case "approval_request":
+      // The reading thread can have a guest. Only the first line names no value of the call.
+      if (item.accessRequest !== undefined) {
+        return [item.prompt?.split("\n", 1)[0] ?? item.requestKind, WITHHELD].join("\n");
+      }
       return [item.prompt ?? item.requestKind, item.reason]
         .filter((line): line is string => line !== undefined)
         .join("\n");
@@ -1764,10 +1769,10 @@ const make = Effect.gen(function* () {
     const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
     return {
       parent,
-      limits: {
+      limits: yield* limitsForCall({
         runtimeMode: parent.thread.runtimeMode,
         interactionMode: parent.thread.interactionMode,
-      },
+      }),
     } as const;
   });
 
