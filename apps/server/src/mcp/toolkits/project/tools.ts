@@ -227,6 +227,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
         description: "Waits for prerequisites, approval or an agent slot. No chat until it starts.",
       }),
     ),
+    warning: Schema.optional(Schema.String),
   }),
   dependencies: [
     ...shared.dependencies,

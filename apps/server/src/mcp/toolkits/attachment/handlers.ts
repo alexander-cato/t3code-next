@@ -18,6 +18,7 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { accessValues } from "../../oneTimeAccess.ts";
 import {
   isThreadManagementError,
   stableCommandId,
@@ -28,6 +29,7 @@ import {
   type Caller,
   dispatchFailure,
   newCommandId,
+  readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
@@ -78,84 +80,157 @@ const notStored = (id: string, source: ThreadId | undefined) =>
         : `Attachment '${id}' is not in thread ${source}. t3_thread_read lists each message's attachments.`,
   });
 
+/** What a person is shown of a call's files. `bound` ends an approval when an upload is replaced. */
+const describeAttachments = Effect.fn("mcp.describeAttachments")(function* (
+  input: Parameters<typeof resolveRequestedSources>[0],
+) {
+  if (input.requested.length === 0) return { values: [], bound: [] };
+  const files = (yield* resolveRequestedSources(input)).map(({ attachment }) => attachment);
+  return {
+    values: files.map(({ id, name, mimeType, sizeBytes }) => ({
+      field: "attachment",
+      name,
+      value: `${mimeType}, ${sizeBytes} bytes, ${id}`,
+    })),
+    bound: yield* Effect.forEach(
+      files.filter(Claims.attachmentIsPendingUpload),
+      Effect.fnUntraced(function* ({ id, name }) {
+        const digest = yield* Upload.pendingAttachmentDigest(id);
+        if (digest !== undefined) return digest;
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Attachment '${name}' has not been uploaded. POST its bytes first.`,
+        });
+      }),
+    ),
+  };
+});
+
 /**
- * A pending upload passes through. Any other id names a file a thread's messages already hold:
- * in `sourceThreadId`, else the target, else the calling thread. Another thread's file is staged
- * as a pending copy for the send to claim and is released with the enclosing scope.
+ * The record each requested id names, and the thread that holds it. A pending upload passes
+ * through. Any other id names a file a thread's messages already hold: in `sourceThreadId`, else
+ * the target, else the calling thread.
+ */
+const resolveRequestedSources = Effect.fn("mcp.resolveRequestedSources")(function* (input: {
+  readonly requested: ReadonlyArray<McpAttachmentInput>;
+  /** Undefined for a thread being launched. */
+  readonly targetThreadId: ThreadId | undefined;
+  readonly callerThreadId: ThreadId | undefined;
+  readonly threads: Caller["threads"];
+}) {
+  const storedIds = input.requested.flatMap((requested) =>
+    Claims.attachmentIsPendingUpload(requested) ? [] : [requested.id],
+  );
+  const storedByThread = new Map<ThreadId, ReadonlyMap<string, ChatAttachment> | null>();
+  // Readable as t3_thread_read reads: the target and caller are checked already, others must be live.
+  const storedIn = Effect.fn("mcp.storedAttachmentsIn")(function* (threadId: ThreadId) {
+    const cached = storedByThread.get(threadId);
+    if (cached !== undefined) return cached;
+    const shell = yield* input.threads.getThreadShell(threadId);
+    const records =
+      shell === null || shell.deletedAt !== null
+        ? null
+        : yield* input.threads.getThreadRecords(threadId, ["messages"], {
+            messageAttachmentIds: storedIds,
+          });
+    const stored =
+      records === null || records.thread.deletedAt !== null
+        ? null
+        : new Map(
+            records.messages.flatMap((message) =>
+              message.attachments.map((attachment) => [attachment.id, attachment] as const),
+            ),
+          );
+    storedByThread.set(threadId, stored);
+    return stored;
+  }, Effect.mapError(unavailable));
+  return yield* Effect.forEach(
+    input.requested,
+    Effect.fnUntraced(function* (requested) {
+      if (Claims.attachmentIsPendingUpload(requested)) {
+        const upload = decodeMcpUpload(requested);
+        if (Option.isNone(upload)) return yield* uploadNeedsMetadata(requested.id);
+        return { attachment: upload.value, source: undefined };
+      }
+      const sources =
+        requested.sourceThreadId === undefined
+          ? [input.targetThreadId, input.callerThreadId].filter((id) => id !== undefined)
+          : [requested.sourceThreadId];
+      for (const source of sources) {
+        const stored = yield* storedIn(source);
+        if (stored === null) return yield* sourceNotFound(source, requested.id);
+        const attachment = stored.get(requested.id);
+        if (attachment === undefined) continue;
+        if (attachment.type === "file" && attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Attachment '${attachment.name}' exceeds the 50 MiB agent file limit.`,
+          });
+        return { attachment, source };
+      }
+      return yield* notStored(requested.id, requested.sourceThreadId);
+    }),
+    { concurrency: 1 },
+  );
+});
+
+/**
+ * The attachments a send carries. Another thread's file is staged as a pending copy for the send
+ * to claim and is released with the enclosing scope.
  */
 export const resolveRequestedAttachments = Effect.fn("mcp.resolveRequestedAttachments")(
   function* (input: {
     readonly requested: ReadonlyArray<McpAttachmentInput>;
-    /** Undefined for a thread being launched. */
-    readonly targetThreadId: ThreadId | undefined;
+    readonly targetThreadId: ThreadId;
     readonly callerThreadId: ThreadId | undefined;
     readonly threads: Caller["threads"];
   }) {
-    const storedIds = input.requested.flatMap((requested) =>
-      Claims.attachmentIsPendingUpload(requested) ? [] : [requested.id],
-    );
-    const storedByThread = new Map<ThreadId, ReadonlyMap<string, ChatAttachment> | null>();
-    // Readable as t3_thread_read reads: the target and caller are checked already, others must be live.
-    const storedIn = Effect.fn("mcp.storedAttachmentsIn")(function* (threadId: ThreadId) {
-      const cached = storedByThread.get(threadId);
-      if (cached !== undefined) return cached;
-      const shell = yield* input.threads.getThreadShell(threadId);
-      const records =
-        shell === null || shell.deletedAt !== null
-          ? null
-          : yield* input.threads.getThreadRecords(threadId, ["messages"], {
-              messageAttachmentIds: storedIds,
-            });
-      const stored =
-        records === null || records.thread.deletedAt !== null
-          ? null
-          : new Map(
-              records.messages.flatMap((message) =>
-                message.attachments.map((attachment) => [attachment.id, attachment] as const),
-              ),
-            );
-      storedByThread.set(threadId, stored);
-      return stored;
-    }, Effect.mapError(unavailable));
     return yield* Effect.forEach(
-      input.requested,
-      Effect.fnUntraced(function* (requested) {
-        if (Claims.attachmentIsPendingUpload(requested)) {
-          const upload = decodeMcpUpload(requested);
-          if (Option.isNone(upload)) return yield* uploadNeedsMetadata(requested.id);
-          return upload.value;
-        }
-        const sources =
-          requested.sourceThreadId === undefined
-            ? [input.targetThreadId, input.callerThreadId].filter((id) => id !== undefined)
-            : [requested.sourceThreadId];
-        for (const source of sources) {
-          const stored = yield* storedIn(source);
-          if (stored === null) return yield* sourceNotFound(source, requested.id);
-          const attachment = stored.get(requested.id);
-          if (attachment === undefined) continue;
-          if (
-            attachment.type === "file" &&
-            attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
-          )
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: `Attachment '${attachment.name}' exceeds the 50 MiB agent file limit.`,
-            });
-          if (source === input.targetThreadId) return attachment;
-          return yield* Claims.stageAttachmentCopy(attachment).pipe(
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+      yield* resolveRequestedSources(input),
+      ({ attachment, source }) =>
+        source === undefined || source === input.targetThreadId
+          ? Effect.succeed(attachment)
+          : Claims.stageAttachmentCopy(attachment).pipe(
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+              ),
             ),
-          );
-        }
-        return yield* notStored(requested.id, requested.sourceThreadId);
-      }),
       { concurrency: 1 },
     );
   },
 );
+
+/**
+ * The attachments a launch carries: the records themselves, checked but not copied. The launch can
+ * wait in a queue, so it makes its copies when it starts.
+ */
+export const resolveLaunchAttachments = Effect.fn("mcp.resolveLaunchAttachments")(
+  function* (input: {
+    readonly requested: ReadonlyArray<McpAttachmentInput>;
+    readonly threadId: ThreadId;
+    readonly callerThreadId: ThreadId | undefined;
+    readonly threads: Caller["threads"];
+  }) {
+    const resolved = yield* resolveRequestedSources({ ...input, targetThreadId: undefined });
+    const attachments = resolved.map(({ attachment }) => attachment);
+    yield* Claims.checkLaunchAttachments(input.threadId, attachments).pipe(
+      Effect.mapError(launchAttachmentFailure),
+    );
+    return {
+      attachments,
+      sourceThreadIds: [
+        ...new Set(resolved.flatMap(({ source }) => (source === undefined ? [] : [source]))),
+      ],
+    };
+  },
+);
+
+export const launchAttachmentFailure = (error: Claims.AttachmentClaimError) =>
+  new OrchestratorMcpFailure({
+    code: error.reason === "source" ? "invalid_request" : "orchestration_error",
+    message: error.message,
+  });
 
 export const layer = McpToolAccess.toLayer(
   AttachmentToolkit,
@@ -264,6 +339,25 @@ export const layer = McpToolAccess.toLayer(
               status: result.run.status,
             };
           }).pipe(Effect.scoped),
+        {
+          action: "thread-send",
+          describe: Effect.fn("mcp.sendRequest")(function* (input, target) {
+            const { scope, threads } = yield* readCaller();
+            const files = yield* describeAttachments({
+              requested: input.attachments,
+              targetThreadId: target.id,
+              callerThreadId: scope.thread?.threadId,
+              threads,
+            });
+            return {
+              values: [
+                ...accessValues(input, ["threadId", "attachments", "clientRequestId"]),
+                ...files.values,
+              ],
+              bound: files.bound,
+            };
+          }),
+        },
       ),
     };
   }),

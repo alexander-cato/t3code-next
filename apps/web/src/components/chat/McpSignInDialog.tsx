@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
@@ -22,6 +22,18 @@ export type McpSignInStep<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly message: string };
 
+export interface McpSignInFlow {
+  readonly server: string;
+  readonly start: () => Promise<McpSignInStep<string | null>>;
+  readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+  /** Whether a browser on the agent's machine finished the sign-in without a pasted address. */
+  readonly finishedInBrowser?: () => Promise<boolean>;
+}
+
+// The agent can take a few seconds to connect after its page says the sign-in worked.
+const BROWSER_CHECKS = 5;
+const BROWSER_CHECK_INTERVAL_MS = 2_000;
+
 type SignIn =
   | { readonly phase: "starting" }
   | { readonly phase: "ready" | "finishing"; readonly url: string }
@@ -32,13 +44,7 @@ type SignIn =
  * address it lands on, which is often a localhost page on another machine. Callers decide who
  * signs in, the agent or T3.
  */
-export function useMcpSignInDialog(
-  options: {
-    readonly server: string;
-    readonly start: () => Promise<McpSignInStep<string | null>>;
-    readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
-  } | null,
-) {
+export function useMcpSignInDialog(options: McpSignInFlow | null) {
   const gt = useGT();
   const formId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -47,7 +53,7 @@ export function useMcpSignInDialog(
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
   // A second thread may report the same failure while the browser is open.
-  const [active, setActive] = useState<typeof options>(null);
+  const [active, setActive] = useState<McpSignInFlow | null>(null);
 
   const close = () => {
     attempt.current += 1;
@@ -58,8 +64,10 @@ export function useMcpSignInDialog(
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
-  const begin = async () => {
-    const flow = active ?? options;
+  const begin = async (next?: McpSignInFlow) => {
+    // Another server's sign-in waits on its row rather than clearing this one's pasted address.
+    if (active && next) return;
+    const flow = active ?? next ?? options;
     if (!flow) return;
     const current = ++attempt.current;
     setActive(flow);
@@ -88,6 +96,36 @@ export function useMcpSignInDialog(
     }
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
+
+  const checkBrowser = useEffectEvent(async () => {
+    if (!active?.finishedInBrowser) return false;
+    const current = attempt.current;
+    const finished = await active.finishedInBrowser();
+    if (finished && current === attempt.current) done(active.server);
+    return finished;
+  });
+  const awaitsBrowser = url !== null && active?.finishedInBrowser !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- nothing reports a sign-in the browser finished, so coming back to the window asks
+  useEffect(() => {
+    if (!awaitsBrowser) return;
+    let timer: number | undefined;
+    let stopped = false;
+    const check = async (left: number) => {
+      if ((await checkBrowser()) || stopped || left <= 1) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void check(left - 1), BROWSER_CHECK_INTERVAL_MS);
+    };
+    const onFocus = () => {
+      window.clearTimeout(timer);
+      void check(BROWSER_CHECKS);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [awaitsBrowser]);
 
   const dialog = active && (
     <Dialog

@@ -163,27 +163,29 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
 
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
+const largeUploadCumulativeClaimedBytes = new Map<string, number>();
 
 /**
- * Holds disk room for a large upload until the scope closes, or gives false when there is none.
- * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
+ * Holds disk room until the scope closes, or gives false when there is none beyond the reserve.
  * The free space is sampled before the check, so each upload in progress keeps its whole claim.
  * The check and the claim are one synchronous step, so two requests cannot take the same room.
  */
-const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
-  const claimBytes = sizeBytes * 2;
+export const reserveDiskSpace = (directory: string, claimBytes: number) => {
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
+  const cumulativeClaimedBytes = () => largeUploadCumulativeClaimedBytes.get(directory) ?? 0;
   return Effect.acquireRelease(
     Effect.gen(function* () {
       const readFreeDiskBytes = yield* FreeDiskBytes;
       const claimedAtSample = claimedBytes();
+      const cumulativeAtSample = cumulativeClaimedBytes();
       const freeBytes = yield* readFreeDiskBytes(directory);
-      // An upload that ended during the sample may not show in it, so its claim still counts.
-      const claimed = Math.max(claimedAtSample, claimedBytes());
+      // An upload active at or reserved during the sample may not show in it, so its claim counts.
+      const claimed = claimedAtSample + (cumulativeClaimedBytes() - cumulativeAtSample);
       if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
         return false;
       }
       largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
+      largeUploadCumulativeClaimedBytes.set(directory, cumulativeClaimedBytes() + claimBytes);
       return true;
     }),
     (reserved) =>
@@ -239,7 +241,8 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     yield* fileSystem.makeDirectory(directory, { recursive: true });
     if (
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
-      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
+      // A send copies the upload into its thread, so a file needs its size twice.
+      !(yield* reserveDiskSpace(directory, claims.sizeBytes * 2))
     ) {
       return {
         ok: false,
@@ -327,6 +330,27 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     Effect.ensuring(
       fileSystem.remove(partPath, { force: true }).pipe(Effect.orElseSucceed(() => undefined)),
     ),
+  );
+});
+
+/** The bytes a pending upload holds now; its sender can discard it and post others in its place. */
+export const pendingAttachmentDigest = Effect.fn("AttachmentUpload.pendingDigest")(function* (
+  attachmentId: string,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const attachmentPath = resolveAttachmentPathById({
+    attachmentsDir: config.attachmentsDir,
+    attachmentId,
+  });
+  if (!attachmentPath) return undefined;
+  return yield* fileSystem.stream(attachmentPath).pipe(
+    Stream.runFold(
+      () => NodeCrypto.createHash("sha256"),
+      (hash, chunk) => hash.update(chunk),
+    ),
+    Effect.map((hash) => hash.digest("hex")),
+    Effect.orElseSucceed(() => undefined),
   );
 });
 
