@@ -129,6 +129,7 @@ export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let writeFailed = false;
 
 function load() {
   loading ??= t3Platform()
@@ -194,6 +195,7 @@ function recordsForCache(draft: ComposerDraft) {
 }
 
 function save() {
+  writeFailed = false;
   // After the read, so a save never drops drafts the file holds.
   writes = writes
     .then(load)
@@ -235,8 +237,11 @@ function save() {
         encodeDocument({ version: 1, drafts, failed }),
       );
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    // A failed write leaves the drafts in memory; the next edit or flush writes again.
+    .catch((error: unknown) => {
+      writeFailed = true;
+      console.warn("[composer-drafts] could not save drafts", error);
+    });
 }
 
 function scheduleSave() {
@@ -249,7 +254,7 @@ function scheduleSave() {
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined) {
+  if (timer !== undefined || writeFailed) {
     clearTimeout(timer);
     timer = undefined;
     save();

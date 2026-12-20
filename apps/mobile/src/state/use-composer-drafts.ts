@@ -1264,6 +1264,70 @@ export async function getComposerCloudAccountId(): Promise<string | null> {
   return appAtomRegistry.get(composerCloudDraftsAtom).accountId;
 }
 
+interface InFlightDraft {
+  readonly environmentId: EnvironmentId;
+  /** Where a failed send puts its draft back; null once its environment was removed. */
+  owner: "composer" | { readonly signedOutAccountId: string } | null;
+}
+const inFlightDrafts = new Set<InFlightDraft>();
+
+function withRestoredDraft(
+  drafts: Record<string, ComposerDraft>,
+  draftKey: string,
+  sent: ComposerDraftContent,
+): Record<string, ComposerDraft> {
+  const merged = mergeComposerDraftContentState(drafts, draftKey, { ...sent, attachments: [] });
+  const draft = normalizeDraft(merged[draftKey]);
+  // Uncapped: a capped merge could drop attachments added during the send.
+  return {
+    ...merged,
+    [draftKey]: { ...draft, attachments: [...draft.attachments, ...sent.attachments] },
+  };
+}
+
+/**
+ * Follows a draft cleared at send until the send settles. Like the drafts still in the composer, it
+ * moves to the account's archive at sign-out, returns at sign-in, and goes with a removed
+ * environment, so `restore` puts it back where those drafts are now.
+ */
+export function holdInFlightDraft(draftKey: string, environmentId: EnvironmentId) {
+  const held: InFlightDraft = { environmentId, owner: "composer" };
+  inFlightDrafts.add(held);
+  const release = () => {
+    inFlightDrafts.delete(held);
+  };
+  return {
+    release,
+    restore: async (sent: ComposerDraftContent): Promise<void> => {
+      release();
+      const { owner } = held;
+      if (owner === null) {
+        scheduleUnusedComposerAttachmentCleanup(sent.attachments);
+        return;
+      }
+      if (owner === "composer") {
+        updateComposerDrafts((current) => withRestoredDraft(current, draftKey, sent));
+      } else {
+        const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+        const saved = cloud.signedOut[owner.signedOutAccountId];
+        appAtomRegistry.set(composerCloudDraftsAtom, {
+          ...cloud,
+          signedOut: {
+            ...cloud.signedOut,
+            [owner.signedOutAccountId]: {
+              queuedMessages: saved?.queuedMessages ?? [],
+              drafts: withRestoredDraft(saved?.drafts ?? {}, draftKey, sent),
+            },
+          },
+        });
+        schedulePersistComposerState();
+      }
+      // A failed write leaves the draft in memory for the next save.
+      await flushComposerDrafts().catch(schedulePersistComposerState);
+    },
+  };
+}
+
 export async function archiveCloudComposerDrafts(
   accountId: string | null,
   environmentIds: ReadonlySet<EnvironmentId>,
@@ -1304,6 +1368,11 @@ export async function archiveCloudComposerDrafts(
       [owner]: { drafts: savedDrafts, queuedMessages: [...savedMessages.values()] },
     },
   });
+  for (const draft of inFlightDrafts) {
+    if (draft.owner === "composer" && environmentIds.has(draft.environmentId)) {
+      draft.owner = { signedOutAccountId: owner };
+    }
+  }
   schedulePersistComposerState();
   await flushComposerDrafts();
 }
@@ -1400,12 +1469,11 @@ export async function removeDeliveredCloudQueuedMessage(
 
 export async function restoreCloudComposerDrafts(accountId: string): Promise<void> {
   await waitForComposerDraftsLoaded();
-  const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
-  const saved = cloud.signedOut[accountId];
-  if (saved) {
+  const archived = appAtomRegistry.get(composerCloudDraftsAtom).signedOut[accountId];
+  if (archived) {
     if (!(await threadOutboxManager.load()))
       throw new Error((await getMessages())(msg("Could not restore queued messages.")));
-    for (const message of saved.queuedMessages) {
+    for (const message of archived.queuedMessages) {
       const alreadyQueued = Object.values(
         appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
       )
@@ -1413,6 +1481,11 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
         .some((current) => current.messageId === message.messageId);
       if (!alreadyQueued) await threadOutboxManager.enqueue(message);
     }
+  }
+  // Read after the queue writes, since a send can fail into the archive during them.
+  const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+  const saved = cloud.signedOut[accountId];
+  if (saved) {
     updateComposerDrafts((current) => {
       const restored = { ...current };
       for (const [key, draft] of Object.entries(saved.drafts)) {
@@ -1448,6 +1521,11 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   const signedOut = { ...cloud.signedOut };
   delete signedOut[accountId];
   appAtomRegistry.set(composerCloudDraftsAtom, { accountId, signedOut });
+  for (const draft of inFlightDrafts) {
+    if (typeof draft.owner === "object" && draft.owner?.signedOutAccountId === accountId) {
+      draft.owner = "composer";
+    }
+  }
   schedulePersistComposerState();
   await flushComposerDrafts();
 }
@@ -2248,19 +2326,7 @@ export function findNewTaskDraftKeys(
     .map(([key]) => key);
 }
 
-const environmentRemovals = new Map<EnvironmentId, number>();
-
-/**
- * Returns a check for whether the environment was removed since this call. It stays true after the
- * environment is paired again, so a send that fails late cannot restore a draft removal cleared.
- */
-export function watchEnvironmentRemoval(environmentId: EnvironmentId): () => boolean {
-  const removals = environmentRemovals.get(environmentId);
-  return () => environmentRemovals.get(environmentId) !== removals;
-}
-
 export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
-  environmentRemovals.set(environmentId, (environmentRemovals.get(environmentId) ?? 0) + 1);
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;
@@ -2284,6 +2350,9 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
     persistTimer = null;
   }
   appAtomRegistry.set(composerDraftsAtom, next);
+  for (const draft of inFlightDrafts) {
+    if (draft.environmentId === environmentId && draft.owner === "composer") draft.owner = null;
+  }
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );
