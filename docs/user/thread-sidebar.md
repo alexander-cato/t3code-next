@@ -147,7 +147,7 @@ Open **Decisions** in the sidebar or press `mod+shift+y` to answer questions wit
 
 For a single choice, click an answer or press its displayed number to send it immediately. You can also type a custom answer when the question allows one. For groups or multiple selections, review your choices and select **Submit answers**. Approvals stay separate.
 
-When threads wait on you, the sidebar shows **N threads need you** under the search field. They are ranked approvals first, then questions, guest requests, stuck subagents, ready plans, and failed runs, oldest wait first. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Open the list to pick one, or press `mod+alt+y` to jump to the next. Snoozed threads stay out of the list until they wake.
+When a thread needs you to open it, the sidebar shows **N need you** under the search field. Questions you can answer in **Decisions** are left out, so each request is in one place. Threads are ranked approvals first, then anything **Decisions** cannot answer, guest requests, stuck subagents, ready plans, and failed runs, oldest wait first. A thread with both an approval and a question is in both. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Open the list to pick one, or press `mod+alt+y` to jump to the next. Snoozed threads stay out of the list until they wake.
 
 ## Pop a thread out into its own window (beta)
 

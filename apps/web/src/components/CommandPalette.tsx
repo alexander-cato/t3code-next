@@ -1784,7 +1784,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:next-needs-you",
     title: gt`Jump to the next thread that needs you`,
-    searchTerms: ["needs you", "attention", "approval", "question", "waiting", "next"],
+    searchTerms: ["needs you", "attention", "approval", "waiting", "next"],
     icon: <BellDotIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "thread.nextNeedsYou",
     run: async () => jumpToNextNeedsYou(router),

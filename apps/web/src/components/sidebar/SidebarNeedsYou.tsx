@@ -5,6 +5,10 @@ import {
   delegatedWorkerAttentionTitle,
 } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  type QueuedQuestionThreads,
+  withoutQueuedQuestions,
+} from "@t3tools/client-runtime/state/question-inbox";
 import { useRouter } from "@tanstack/react-router";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { BellDotIcon, ChevronDownIcon } from "lucide-react";
@@ -21,32 +25,24 @@ import {
   useDelegatedUnderParent,
   useHiddenThreadKeys,
   useQuietThreadShells,
-  useQuietThreadShell,
 } from "../../state/entities";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { jumpToNextNeedsYou, openNeedsYouEntry } from "../../workspaceActions";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
-import { InboxAnswers } from "../orchestrator/NextActions";
 import { useState } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 
-function EntryAnswers({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const thread = useQuietThreadShell(threadRef);
-  return thread ? <InboxAnswers thread={thread} /> : null;
-}
-
-/**
- * Ranked threads waiting on the user, reused by both the inline needs-you menu and the Inbox rail badge.
- */
-export function useNeedsYouQueue() {
+/** Ranked threads waiting on the user, less the questions in `queued`, which Decisions answers. */
+export function useNeedsYouQueue(queued?: QueuedQuestionThreads) {
   const shells = useQuietThreadShells();
   const hidden = useHiddenThreadKeys();
   const delegatedUnderParent = useDelegatedUnderParent();
   const clockMs = useSnoozeWakeClock(shells);
   return rankNeedsYou(
-    shells.filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id)))),
+    shells
+      .filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id))))
+      .map((shell) => (queued ? withoutQueuedQuestions(shell, queued) : shell)),
     {
       now: new Date(clockMs).toISOString(),
       delegatedUnderParent,
@@ -56,16 +52,16 @@ export function useNeedsYouQueue() {
 }
 
 /**
- * The threads waiting on the user, most urgent first: approvals, questions, guest requests,
- * stuck delegated workers (shown on their parent), ready plans, then failures. Hidden while
- * nothing waits.
+ * Questions to answer in Decisions, then the threads the user has to open, most urgent first:
+ * approvals, questions Decisions cannot show, guest requests, stuck delegated workers (shown on
+ * their parent), ready plans, then failures. Hidden while nothing waits.
  */
 export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: string | null }) {
   const gt = useGT();
   const messages = useMessages();
   const router = useRouter();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const queue = useNeedsYouQueue();
+  const queue = useNeedsYouQueue(useAtomValue(questionInbox.queuedThreads));
   const pending = useAtomValue(questionInbox.count);
   const [open, setOpen] = useState(false);
   const decisionsShortcut = shortcutLabelForCommand(keybindings, "workspace.decisions");
@@ -137,9 +133,6 @@ export function SidebarNeedsYou({ routeThreadKey }: { readonly routeThreadKey: s
                         : messages(NEEDS_YOU_REASON_LABELS[entry.reason])}
                     </span>
                   </button>
-                  {entry.reason === "input" || entry.reason === "approval" ? (
-                    <EntryAnswers threadRef={entry.ref} />
-                  ) : null}
                 </div>
               ))}
             </div>

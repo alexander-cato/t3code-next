@@ -1,3 +1,4 @@
+import { useAtomMount } from "@effect/atom-react";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuItem, ScopedThreadRef } from "@t3tools/contracts";
@@ -8,6 +9,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
 import { readLocalApi } from "../../localApi";
 import { registerCommands, type CommandHandler } from "../../shortcuts/dispatcher";
+import { questionInbox } from "../../state/questionInbox";
 import {
   cycleWorkspaceTab,
   jumpToNextNeedsYou,
@@ -53,6 +55,8 @@ export function WorkspaceNavigation({
 }) {
   const m = useMessages();
   const router = useRouter();
+  // The jump shortcut reads this outside React, also while the sidebar that shows it is not mounted.
+  useAtomMount(questionInbox.queuedThreads);
   const routeThreadRef = routeThreadKey === null ? null : parseScopedThreadKey(routeThreadKey);
   const { readMenu } = useThreadActionMenu({
     threadRef: routeThreadRef,

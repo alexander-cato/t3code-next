@@ -5,8 +5,10 @@ import {
   type ProviderUserInputAnswers,
   type UserInputAttachments,
 } from "@t3tools/contracts";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { minuteTick } from "../clock.ts";
+import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import {
   buildPendingUserInputAnswers,
@@ -47,6 +49,42 @@ export interface InboxQuestion {
   readonly source: EnvironmentThreadShell;
   readonly ref: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
+}
+
+/** Threads whose questions the inbox holds in full, by thread key. */
+export interface QueuedQuestionThreads {
+  readonly own: ReadonlySet<string>;
+  /** Parents whose relayed question is in the inbox under the thread that asked it. */
+  readonly relayed: ReadonlySet<string>;
+}
+
+type QuestionShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "hasPendingUserInput"> &
+  Partial<
+    Pick<EnvironmentThreadShell, "pendingDecisionCount" | "pendingSubagentRequest" | "source">
+  >;
+
+/** The shell without the questions the inbox holds, leaving what still needs its thread opened. */
+export function withoutQueuedQuestions<Shell extends QuestionShell>(
+  shell: Shell,
+  queued: QueuedQuestionThreads,
+): Shell {
+  const key = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
+  const own = queued.own.has(key);
+  const relayed = shell.pendingSubagentRequest === "user_input" && queued.relayed.has(key);
+  if (!own && !relayed) return shell;
+  return {
+    ...shell,
+    ...(relayed ? { pendingSubagentRequest: null } : {}),
+    ...(own
+      ? {
+          hasPendingUserInput: false,
+          pendingDecisionCount: 0,
+          ...(shell.source?.pendingRuntimeRequest?.kind === "user_input"
+            ? { source: { ...shell.source, pendingRuntimeRequest: null } }
+            : {}),
+        }
+      : {}),
+  };
 }
 
 export function reconcileQuestionQueue(
@@ -106,10 +144,13 @@ const empty: AnswerState["drafts"] = {};
 
 export function createQuestionInbox(
   registry: AtomRegistry.AtomRegistry,
-  shells: Pick<ReturnType<typeof createEnvironmentThreadShellAtoms>, "quietThreadShellsAtom">,
+  shells: Pick<
+    ReturnType<typeof createEnvironmentThreadShellAtoms>,
+    "quietThreadShellsAtom" | "childThreadInputsAtom"
+  >,
   details: Pick<
     ReturnType<typeof createEnvironmentThreadDetailAtoms>,
-    "pendingRequestsAtom" | "statusAtom"
+    "pendingRequestsAtom" | "quietThreadAtom" | "statusAtom"
   >,
   commands: Pick<
     ReturnType<typeof createThreadEnvironmentAtoms>,
@@ -190,6 +231,53 @@ export function createQuestionInbox(
   }).pipe(Atom.setIdleTTL(0));
 
   const count = Atom.make((get) => get(queue).entries.length);
+  const queuedThreads = Atom.make((get): QueuedQuestionThreads => {
+    const queued = new Set(get(queue).entries.map((entry) => entry.key));
+    const own = new Set<string>();
+    for (const source of get(candidates)) {
+      const ref = { environmentId: source.environmentId, threadId: source.id };
+      const inputs = get(details.pendingRequestsAtom(ref))?.userInputs ?? [];
+      const projection = get(details.quietThreadAtom(ref))?.projection;
+      const surfaced = source.source.pendingRuntimeRequest;
+      // A private card or a question still loading is only on the shell. One the thread already
+      // resolved is the shell catching up, not a request to open.
+      const accounted =
+        surfaced?.kind !== "user_input"
+          ? inputs.length > 0
+          : inputs.some(({ requestId }) => requestId === surfaced.id) ||
+            projection?.runtimeRequests.some(
+              (request) => request.id === surfaced.id && request.status !== "pending",
+            ) === true;
+      // The shell surfaces one request, so a newer question hides a private card still waiting.
+      const waitingCard = projection?.turnItems.some(
+        (item) =>
+          (item.type === "secret_request" || item.type === "link_request") &&
+          item.status === "waiting",
+      );
+      if (
+        accounted &&
+        !waitingCard &&
+        inputs.every((request) => queued.has(questionKey(ref, request))) &&
+        // Work only the user can finish reads as a question but has no card to answer.
+        !backgroundWorkNeedsUserAction(source.pendingBackgroundTasks)
+      )
+        own.add(threadKey(ref));
+    }
+    const relayed = new Set<string>();
+    for (const shell of get(shells.quietThreadShellsAtom)) {
+      if (shell.pendingSubagentRequest !== "user_input") continue;
+      const ref = { environmentId: shell.environmentId, threadId: shell.id };
+      const children = get(shells.childThreadInputsAtom(ref));
+      if (
+        children.length > 0 &&
+        children.every((child) =>
+          own.has(threadKey({ environmentId: child.environmentId, threadId: child.id })),
+        )
+      )
+        relayed.add(threadKey(ref));
+    }
+    return { own, relayed };
+  });
   const sources = Atom.make((get) => get(queue).entries.map((entry) => entry.source));
 
   // Do not retarget the second tap of a double tap when the next card moves under it.
@@ -357,5 +445,5 @@ export function createQuestionInbox(
       dismiss: (tap = true) => submit(undefined, tap),
     };
   }
-  return { sources, count, queue, answerAtom, actions, dispose, draftsAtom };
+  return { sources, count, queue, queuedThreads, answerAtom, actions, dispose, draftsAtom };
 }

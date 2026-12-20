@@ -1,4 +1,4 @@
-import { presentThreadShell } from "./models.ts";
+import { type EnvironmentThreadShell, presentThreadShell } from "./models.ts";
 import { threadKey } from "./entities.ts";
 import {
   EnvironmentId,
@@ -17,7 +17,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import { minuteTick } from "../clock.ts";
-import { createQuestionInbox, reconcileQuestionQueue } from "./questionInbox.ts";
+import {
+  createQuestionInbox,
+  reconcileQuestionQueue,
+  withoutQueuedQuestions,
+} from "./questionInbox.ts";
 import * as Cause from "effect/Cause";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -307,10 +311,14 @@ describe("pending v2 questions", () => {
     let selection: typeof pick | undefined;
     const inbox = createQuestionInbox(
       registry,
-      { quietThreadShellsAtom: Atom.make(owners) },
+      {
+        quietThreadShellsAtom: Atom.make(owners),
+        childThreadInputsAtom: () => Atom.make<EnvironmentThreadShell[]>([]),
+      },
       {
         pendingRequestsAtom: (ref) =>
           ref.environmentId === owners[0]!.environmentId ? local : remote,
+        quietThreadAtom: () => Atom.make(null),
         statusAtom: () => Atom.make("live" as const),
       },
       {
@@ -369,6 +377,188 @@ describe("pending v2 questions", () => {
       },
     });
     unmount();
+    inbox.dispose();
+    registry.dispose();
+  });
+
+  it("takes a thread out of the jump list only while the inbox holds every question it asks", () => {
+    const registry = AtomRegistry.make();
+    const environmentId = EnvironmentId.make("local");
+    const answerable = derivePendingThreadRequests(projection);
+    const unanswerable = {
+      ...answerable,
+      userInputs: [
+        ...answerable.userInputs,
+        {
+          ...answerable.userInputs[0]!,
+          requestId: RuntimeRequestId.make("stale"),
+          responseCapability: "not_resumable" as const,
+        },
+      ],
+    };
+    const asks = { kind: "user_input" as const, id: requestId, createdAt: v2Now };
+    const withCard = (
+      card:
+        | { type: "link_request"; linkStatus: "pending" | "linked" }
+        | { type: "secret_request"; label: string; secretStatus: "pending" },
+      status: "waiting" | "completed" = "waiting",
+    ): OrchestrationV2ThreadProjection => ({
+      ...projection,
+      turnItems: [
+        {
+          id: TurnItemId.make("card"),
+          threadId: projection.thread.id,
+          runId: null,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status,
+          title: null,
+          startedAt: v2Now,
+          completedAt: null,
+          updatedAt: v2Now,
+          reason: "Needed for the deploy",
+          ...card,
+        },
+        ...projection.turnItems,
+      ],
+    });
+    const link = { type: "link_request", linkStatus: "pending" } as const;
+    const secret = { type: "secret_request", label: "Token", secretStatus: "pending" } as const;
+    const cards: Record<string, OrchestrationV2ThreadProjection> = {
+      "question-over-link": withCard(link),
+      "question-over-secret": withCard(secret),
+      "link-over-question": withCard(link),
+      "link-resolved": withCard({ ...link, linkStatus: "linked" }, "completed"),
+    };
+    const shell = (
+      id: string,
+      fields: Partial<typeof v2ThreadShell>,
+      relayed: "user_input" | null = null,
+    ) =>
+      presentThreadShell(
+        environmentId,
+        {
+          ...v2ThreadShell,
+          id: ThreadId.make(id),
+          pendingRuntimeRequest: null,
+          pendingBackgroundTasks: [],
+          ...fields,
+        },
+        relayed,
+      );
+    const shells = [
+      shell("question", { pendingRuntimeRequest: asks }),
+      shell("approval-and-decision", {
+        pendingRuntimeRequest: { ...asks, kind: "command" },
+        pendingDecisionCount: 1,
+      }),
+      shell("just-answered", { pendingRuntimeRequest: asks }),
+      shell("loading", { pendingRuntimeRequest: asks }),
+      shell("private", {
+        pendingRuntimeRequest: { ...asks, id: RuntimeRequestId.make("card"), userOnly: true },
+      }),
+      shell("question-over-link", { pendingRuntimeRequest: asks }),
+      shell("question-over-secret", { pendingRuntimeRequest: asks }),
+      shell("link-over-question", {
+        pendingRuntimeRequest: { ...asks, id: RuntimeRequestId.make("card"), userOnly: true },
+      }),
+      shell("link-resolved", { pendingRuntimeRequest: asks }),
+      shell("unanswerable", { pendingRuntimeRequest: asks }),
+      shell("sign-in", {
+        pendingRuntimeRequest: asks,
+        pendingBackgroundTasks: [
+          { taskId: "login", kind: "command", description: "Sign in", needsUserAction: true },
+        ],
+      }),
+      shell("relays-question", {}, "user_input"),
+      shell("relays-private", {}, "user_input"),
+      shell("relays-question-over-link", {}, "user_input"),
+      shell("relays-question-over-secret", {}, "user_input"),
+      shell("relays-link-over-question", {}, "user_input"),
+      shell("relays-link-resolved", {}, "user_input"),
+    ];
+    const children: Record<string, EnvironmentThreadShell[]> = {
+      "relays-question": [shells[0]!],
+      "relays-private": [shells[0]!, shells[4]!],
+      "relays-question-over-link": [shells[5]!],
+      "relays-question-over-secret": [shells[6]!],
+      "relays-link-over-question": [shells[7]!],
+      "relays-link-resolved": [shells[8]!],
+    };
+    const inbox = createQuestionInbox(
+      registry,
+      {
+        quietThreadShellsAtom: Atom.make(shells),
+        childThreadInputsAtom: (ref) => Atom.make(children[ref.threadId] ?? []),
+      },
+      {
+        pendingRequestsAtom: (ref) =>
+          Atom.make(
+            ref.threadId === "loading"
+              ? null
+              : ref.threadId === "just-answered"
+                ? { approvals: [], userInputs: [] }
+                : ref.threadId === "unanswerable"
+                  ? unanswerable
+                  : answerable,
+          ),
+        quietThreadAtom: (ref) =>
+          Atom.make(
+            ref.threadId === "just-answered"
+              ? {
+                  environmentId,
+                  projection: {
+                    ...projection,
+                    runtimeRequests: projection.runtimeRequests.map((request) => ({
+                      ...request,
+                      status: "resolved" as const,
+                    })),
+                  },
+                }
+              : cards[ref.threadId]
+                ? { environmentId, projection: cards[ref.threadId]! }
+                : null,
+          ),
+        statusAtom: () => Atom.make("live" as const),
+      },
+      {
+        respondToUserInput: { label: "answer", run: () => Effect.succeed({ sequence: 1 }) },
+        dismissUserInput: { label: "dismiss", run: () => Effect.succeed({ sequence: 1 }) },
+      },
+      () => true,
+    );
+    const queued = registry.get(inbox.queuedThreads);
+    const left = shells
+      .map((item) => withoutQueuedQuestions(item, queued))
+      .filter(
+        (item) =>
+          item.hasPendingApprovals ||
+          item.hasPendingUserInput ||
+          item.pendingSubagentRequest !== null,
+      );
+    expect(left.map((item) => item.id)).toEqual([
+      "approval-and-decision",
+      "loading",
+      "private",
+      "question-over-link",
+      "question-over-secret",
+      "link-over-question",
+      "unanswerable",
+      "sign-in",
+      "relays-private",
+      "relays-question-over-link",
+      "relays-question-over-secret",
+      "relays-link-over-question",
+    ]);
+    expect(left[0]).toMatchObject({
+      hasPendingApprovals: true,
+      hasPendingUserInput: false,
+      pendingDecisionCount: 0,
+    });
     inbox.dispose();
     registry.dispose();
   });

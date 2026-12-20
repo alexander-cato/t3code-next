@@ -8,6 +8,7 @@ import {
   type DelegatedWorkerAttention,
 } from "@t3tools/client-runtime/state/delegated-worker-attention";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { withoutQueuedQuestions } from "@t3tools/client-runtime/state/question-inbox";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";
@@ -17,6 +18,7 @@ import { nextNeedsYou, rankNeedsYou, type NeedsYouEntry } from "./needsYou";
 import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readDelegatedUnderParent, readThreadShell, readThreadShells } from "./state/entities";
+import { decisionInboxOpen, openDecisionInbox, questionInbox } from "./state/questionInbox";
 import { environmentThreadShells } from "./state/threads";
 import { buildThreadRouteParams, resolveThreadRouteTarget } from "./threadRoutes";
 import {
@@ -184,10 +186,11 @@ export function cycleWorkspaceTab(router: AnyRouter, direction: 1 | -1): boolean
 
 function readNeedsYouQueue(): NeedsYouEntry[] {
   const hidden = appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom);
+  const queued = appAtomRegistry.get(questionInbox.queuedThreads);
   return rankNeedsYou(
-    readThreadShells().filter(
-      (shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id))),
-    ),
+    readThreadShells()
+      .filter((shell) => !hidden.has(threadKey(scopeThreadRef(shell.environmentId, shell.id))))
+      .map((shell) => withoutQueuedQuestions(shell, queued)),
     {
       now: new Date().toISOString(),
       delegatedUnderParent: readDelegatedUnderParent(),
@@ -216,15 +219,24 @@ export function openNeedsYouEntry(router: AnyRouter, entry: NeedsYouEntry): void
 export function jumpToNextNeedsYou(router: AnyRouter): void {
   const target = nextNeedsYou(readNeedsYouQueue(), routeThreadKey(router));
   if (target === null) {
+    const questions = appAtomRegistry.get(questionInbox.count) > 0;
     void getMessages().then((m) =>
       toastManager.add({
         id: "needs-you-empty",
         type: "info",
-        title: m(msg("Nothing else needs you right now")),
-        timeout: 2000,
+        title: m(
+          questions
+            ? msg("Everything else is in Decisions")
+            : msg("Nothing else needs you right now"),
+        ),
+        timeout: questions ? 5000 : 2000,
+        ...(questions
+          ? { actionProps: { children: m(msg("Decisions")), onClick: openDecisionInbox } }
+          : {}),
       }),
     );
     return;
   }
+  appAtomRegistry.set(decisionInboxOpen, false);
   openNeedsYouEntry(router, target);
 }
