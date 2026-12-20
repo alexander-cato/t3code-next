@@ -324,6 +324,7 @@ function TaskResults({
         tone="blocked"
         count={String(sections.blocked.length)}
         context={context}
+        agentLine
       />
       <OpenGroup
         label={gt`Working now`}

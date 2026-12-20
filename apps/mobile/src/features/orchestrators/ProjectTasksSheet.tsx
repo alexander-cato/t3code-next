@@ -390,7 +390,13 @@ function TaskPages({
           ))}
         </View>
       ) : null}
-      <OpenGroup label={gt`Blocked`} rows={sections.blocked} tone="blocked" context={context} />
+      <OpenGroup
+        label={gt`Blocked`}
+        rows={sections.blocked}
+        tone="blocked"
+        context={context}
+        agentLine
+      />
       <OpenGroup
         label={gt`Working now`}
         rows={sections.working}

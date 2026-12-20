@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   projectTaskDetails,
+  projectTaskReasonLabel,
   projectWorkStateLabel,
   type ProjectWorkRow,
   taskStageName,
@@ -272,7 +273,7 @@ export function WorkRow({
   readonly context: WorkRowContext;
   readonly row: ProjectWorkRow;
   readonly tone: WorkTone;
-  /** Working rows say who works on it, and how far, under the title. */
+  /** Under the title: who works on it and how far, or what stopped it. Opens the chat. */
   readonly agentLine?: boolean;
 }) {
   const gt = useGT();
@@ -291,6 +292,8 @@ export function WorkRow({
   const earlier = (row.agents ?? []).filter((agent) => agent !== current);
   const finished = tone === "finished";
   const state = projectWorkStateLabel(row, m);
+  const progress =
+    tone === "blocked" && row.reason ? projectTaskReasonLabel(row.reason, m) : (stage ?? state);
   const label = stage ?? gt`No stage reported`;
   const owner =
     !row.userStarted && row.ownerTitle && row.ownerThreadId !== row.threadId
@@ -330,11 +333,11 @@ export function WorkRow({
           context={context}
           row={row}
           shell={shell}
-          label={gt`${{ stage: stage ?? state }}. Open ${{ title: row.title }}`}
+          label={gt`${{ stage: progress }}. Open ${{ title: row.title }}`}
           className="ms-8 -mt-1 mb-1 inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-muted-foreground text-xs hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:py-2.5"
         >
           {current ? <AgentLogo environmentId={environmentId} instanceId={current} brand /> : null}
-          {stage ?? state}
+          {progress}
         </OpenChat>
       ) : null}
       {open ? (

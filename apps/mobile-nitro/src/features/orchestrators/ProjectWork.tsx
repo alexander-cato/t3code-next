@@ -307,7 +307,7 @@ function TaskPages({
             tone="blocked"
           />
           {sections.blocked.map((row) => (
-            <WorkRow key={row.threadId} context={context} row={row} tone="blocked" />
+            <WorkRow key={row.threadId} context={context} row={row} tone="blocked" agentLine />
           ))}
         </WorkCard>
       ) : null}

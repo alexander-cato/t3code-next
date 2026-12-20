@@ -2,6 +2,7 @@ import {
   orchestratorRequestRowCopy,
   ownThreadPullRequests,
   projectTaskDetails,
+  projectTaskReasonLabel,
   projectWorkStateLabel,
   type ProjectWorkRow,
   taskStageName,
@@ -182,7 +183,7 @@ export function WorkRow({
   readonly context: WorkRowContext;
   readonly row: ProjectWorkRow;
   readonly tone: WorkTone;
-  /** Working rows say who works on it, and how far, under the title. */
+  /** Under the title: who works on it and how far, or what stopped it. Opens the chat. */
   readonly agentLine?: boolean;
 }) {
   const gt = useGT();
@@ -199,6 +200,8 @@ export function WorkRow({
     ? (row.stageLabel ?? taskStageName({ key: row.stage }, m, row.delivery === "merged"))
     : undefined;
   const state = projectWorkStateLabel(row, m);
+  const progress =
+    tone === "blocked" && row.reason ? projectTaskReasonLabel(row.reason, m) : (stage ?? state);
   const current =
     shell?.runtime?.providerInstanceId ?? shell?.modelSelection.instanceId ?? row.agents?.[0];
   const openChat = () =>
@@ -239,14 +242,14 @@ export function WorkRow({
       {agentLine ? (
         <Pressable
           accessibilityRole="link"
-          accessibilityLabel={gt`${{ stage: stage ?? state }}. Open ${{ title: row.title }}`}
+          accessibilityLabel={gt`${{ stage: progress }}. Open ${{ title: row.title }}`}
           hitSlop={{ bottom: 6 }}
           className="-mt-2 min-h-9 flex-row items-center gap-1.5 pe-4 ps-12 active:opacity-60"
           onPress={openChat}
         >
           {current ? <AgentLogo environmentId={environmentId} instanceId={current} brand /> : null}
           <Text textRole="footnote" className="min-w-0 shrink text-foreground-muted">
-            {stage ?? state}
+            {progress}
           </Text>
         </Pressable>
       ) : null}
