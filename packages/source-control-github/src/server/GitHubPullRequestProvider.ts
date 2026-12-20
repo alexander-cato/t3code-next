@@ -225,6 +225,7 @@ function withUnfinishedWorkflowRuns(
         name: run.name,
         status: "pending",
         description: "This workflow run has not finished.",
+        workflowRunOnly: true,
         url: run.url,
       })),
   ];

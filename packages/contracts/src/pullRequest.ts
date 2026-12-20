@@ -122,6 +122,8 @@ export const PullRequestCheck = Schema.Struct({
    * approval when that read fails, so nothing waits on it or counts it as passing.
    */
   placeholder: Schema.optional(Schema.Boolean),
+  /** An unfinished workflow holding the watch until individual jobs appear. */
+  workflowRunOnly: Schema.optional(Schema.Literal(true)),
 });
 export type PullRequestCheck = typeof PullRequestCheck.Type;
 

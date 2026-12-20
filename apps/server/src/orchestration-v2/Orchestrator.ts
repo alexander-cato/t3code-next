@@ -1105,6 +1105,7 @@ const withoutChecksAnswer = (
   {
     checksPending: _answer,
     pendingCheckCount: _count,
+    totalCheckCount: _total,
     pendingCheckNames: _names,
     readIssue: _issue,
     viewerCanApproveWorkflows: _approval,
