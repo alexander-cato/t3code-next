@@ -39,6 +39,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { CanRememberProjectApproval, PersonScopes } from "./CommandPolicy.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -452,6 +453,140 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("only a person whose session holds its permissions allows an access request", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:access-request");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-access-request"),
+      threadId,
+      projectId: ProjectId.make("project:access-request"),
+      title: "Garden",
+      modelSelection,
+      runtimeMode: "auto",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const sessionId = ProviderSessionId.make("session:access-request");
+    yield* projections.apply({
+      id: EventId.make("session:access-request"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const scopes = ["orchestration:operate", "settings:write"];
+    for (const name of ["allowed", "declined"]) {
+      const requestId = RuntimeRequestId.make(name);
+      yield* projections.apply({
+        id: EventId.make(`request:${name}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: requestId,
+          nodeId: NodeId.make(`node:${name}`),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "mcp-elicitation",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: sessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`item:${name}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:${name}`),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make(`node:${name}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          title: null,
+          status: "waiting",
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "approval_request",
+          requestId,
+          requestKind: "mcp-elicitation",
+          accessRequest: { action: "project-update", scopes, values: [] },
+        },
+      });
+    }
+    const respond = (
+      id: string,
+      request: "allowed" | "declined",
+      decision: "accept" | "acceptForSession" | "acceptAlways" | "decline",
+    ) =>
+      orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(id),
+        threadId,
+        requestId: RuntimeRequestId.make(request),
+        decision,
+        // What an agent claims about itself does not count; only its session's permissions do.
+        createdBy: "user",
+        creationSource: "web",
+      });
+    const refusals = [
+      respond("agent", "allowed", "accept"),
+      respond("narrow", "allowed", "accept").pipe(
+        Effect.provideService(PersonScopes, ["orchestration:operate"]),
+      ),
+      ...(["acceptForSession", "acceptAlways"] as const).map((decision) =>
+        respond(decision, "allowed", decision).pipe(
+          Effect.provideService(PersonScopes, scopes),
+          Effect.provideService(CanRememberProjectApproval, true),
+        ),
+      ),
+    ];
+    for (const refusal of refusals) assert.isTrue(Result.isFailure(yield* Effect.result(refusal)));
+    const status = (id: string) =>
+      Effect.map(
+        projections.getRuntimeRequest(threadId, RuntimeRequestId.make(id)),
+        (request) => request?.status,
+      );
+    assert.equal(yield* status("allowed"), "pending");
+    yield* respond("person", "allowed", "accept").pipe(Effect.provideService(PersonScopes, scopes));
+    assert.equal(yield* status("allowed"), "resolved");
+    assert.lengthOf(yield* outbox.listByCommandId(CommandId.make("person")), 1);
+    const second = respond("second-client", "allowed", "decline").pipe(
+      Effect.provideService(PersonScopes, scopes),
+    );
+    assert.isTrue(Result.isFailure(yield* Effect.result(second)));
+    assert.deepEqual(yield* outbox.listByCommandId(CommandId.make("second-client")), []);
+    yield* respond("agent-declines", "declined", "decline");
+    assert.equal(yield* status("declined"), "resolved");
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>
