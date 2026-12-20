@@ -89,16 +89,13 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
-/**
- * Records only back mention chips inside `text`, so whitespace-only text has no live draft. Deleted
- * chips stay for undo; an unseen record may still be waiting for insertion.
- */
+/** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
 export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
-  return (
-    draft === undefined ||
-    (draft.text.trim() === "" && draft.records.every((record) => draft.seenMentions?.has(record)))
-  );
+  return draft === undefined || draft.text.trim() === "";
 }
+
+const isEmptyDraft = (draft: ComposerDraft | undefined) =>
+  draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
 
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -212,7 +209,7 @@ function save() {
       const failed = Object.fromEntries(
         Object.entries(current.failed).flatMap(([key, queue]) => {
           const saved = queue
-            .filter((draft) => !isEmptyComposerDraft(draft))
+            .filter((draft) => !isEmptyDraft(draft))
             .map(({ text, records }) => ({ text, records }));
           return saved.length ? [[key, saved] as const] : [];
         }),

@@ -352,6 +352,9 @@ const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }
 it("moves the unsent review note with the draft to the other machine", async () => {
   const { appAtomRegistry } = await import("./registry.ts");
   const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  // An earlier test resets modules, so take the drafts from the same module graph as threadRun.
+  const { readComposerDraft, setComposerDraftText, waitForComposerDraftsLoaded } =
+    await import("./composerDrafts.ts");
   const {
     addReviewComment,
     pendingReviewCommentsAtom,
