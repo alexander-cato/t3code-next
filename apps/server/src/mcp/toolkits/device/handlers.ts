@@ -210,7 +210,9 @@ const failedHosts = <H extends { readonly id: DeviceHostId }>(
   });
 
 const pickDevice = Effect.fn("handlers.pickDevice")(function* (
+  threadId: ThreadId,
   state: {
+    readonly sessions: DeviceServiceState["sessions"];
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
     readonly hostStatuses: DeviceServiceState["hostStatuses"];
     readonly devices: ReadonlyArray<DeviceSummary>;
@@ -242,9 +244,16 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     });
   }
   const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+  const opened = new Set(
+    state.sessions
+      .filter((session) => session.threadId === threadId && session.hostId === hostId)
+      .map((session) => session.deviceId),
+  );
   const candidates = state.devices.filter(
     (device) =>
       device.hostId === hostId &&
+      !device.stale &&
+      (!device.temporary || opened.has(device.id)) &&
       device.previewMode !== "screenshot" &&
       (input.platform === undefined || device.platform === input.platform),
   );
@@ -259,6 +268,11 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
             : `No ${input.platform} devices were found on host ${hostId}. Call device_list to see why.`,
     });
   }
+  const here = candidates.find(
+    (device) =>
+      device.hostId === LOCAL_DEVICE_HOST_ID && device.platform === "ios" && opened.has(device.id),
+  );
+  if (here) return here;
   const platforms = new Set(candidates.map((device) => device.platform));
   if (input.platform === undefined && platforms.size > 1) {
     return yield* new DeviceToolUnavailableError({
@@ -455,6 +469,17 @@ const handlers = {
             "Use reuseIdentity with the exact virtualMachine name offered by vm_create. Omit hostId, deviceId and platform.",
         });
       }
+      if (
+        input.testSimulator &&
+        (input.virtualMachine !== undefined ||
+          !input.deviceId ||
+          input.hostId !== LOCAL_DEVICE_HOST_ID ||
+          input.platform === "android")
+      )
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "Pass hostId 'local' and an iOS simulator deviceId from device_list for a test copy.",
+        });
       const resources = yield* Resources.OrchestratorResources;
       if (input.virtualMachine !== undefined) {
         const vms = yield* VirtualMachineService.VirtualMachineService;
@@ -498,7 +523,14 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
-      const target = yield* pickDevice(state, { ...input, hostId });
+      const target = yield* pickDevice(scope.thread.threadId, state, { ...input, hostId });
+      if (
+        input.testSimulator &&
+        (target.platform !== "ios" || target.physical || target.hostId !== LOCAL_DEVICE_HOST_ID)
+      )
+        return yield* new DeviceToolUnavailableError({
+          reason: "Only a local iOS simulator can be used for a test copy.",
+        });
       // Resolve consent and agent connectivity before booting or registering a session.
       if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
         return yield* new DeviceToolUnavailableError({
@@ -511,6 +543,7 @@ const handlers = {
           scope.thread.threadId,
           target,
           yield* threadWorkspaceRoot(scope.thread.threadId),
+          input.testSimulator,
         )
         .pipe(
           Effect.mapError((error) =>
@@ -522,10 +555,14 @@ const handlers = {
           ),
         );
       const after = yield* devices.state;
-      const device =
-        after.devices.find(
-          (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
-        ) ?? target;
+      const current = after.devices.find(
+        (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
+      );
+      if (session.temporary && !current)
+        return yield* new DeviceToolUnavailableError({
+          reason: "The test simulator disappeared while opening. Refresh device_list.",
+        });
+      const device = current ?? target;
       // Target the opened device: an Expo device and its agent-device daemon
       // exist only once its session runs, and Android ids change on boot.
       const opened = {
@@ -542,7 +579,11 @@ const handlers = {
           : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
         ...agent.args,
       ];
-      const launcher = yield* devices.agentLauncher({ ...opened, targetArgs });
+      const launcher = yield* devices.agentLauncher({
+        ...opened,
+        targetArgs,
+        ...(session.temporary ? { expectedSession: session } : {}),
+      });
       if (Option.isNone(launcher)) {
         return yield* new DeviceToolUnavailableError({
           reason:
@@ -554,6 +595,11 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
+          ...(session.temporary
+            ? [
+                "Temporary iOS simulator. Use the returned device.id for installs and all further operations. Save results elsewhere. When finished, call device_close with hostId: local, that deviceId and shutdown: true. CCode can delete the unchanged copy after 24 hours. To cancel cleanup, use device_close with that ID and keep: true instead.",
+              ]
+            : []),
           ...(holders.length > 0
             ? [
                 holders.length === 1
@@ -629,6 +675,16 @@ const handlers = {
       const scope = yield* requireDeviceAccess;
       const threadId = scope.thread.threadId;
       const vms = yield* VirtualMachineService.VirtualMachineService;
+      if (
+        input.keep &&
+        (input.shutdown ||
+          input.virtualMachine !== undefined ||
+          !input.deviceId ||
+          input.hostId !== LOCAL_DEVICE_HOST_ID)
+      )
+        return yield* new DeviceToolUnavailableError({
+          reason: "Pass hostId 'local' and one test simulator ID to keep it without shutdown.",
+        });
       const resources = yield* Resources.OrchestratorResources;
       // An agent's suspend would silently end other threads' sessions, so it may only
       // suspend a VM no other thread holds. The user can still suspend from the panel.
@@ -664,7 +720,14 @@ const handlers = {
           ...(deviceId === undefined ? {} : { deviceId }),
           ...(input.shutdown === undefined ? {} : { shutdown: input.shutdown }),
         },
-        { allowAgentShutdown: resources.allowAgentShutdown },
+        {
+          allowAgentShutdown: resources.allowAgentShutdown,
+          ...(deviceId !== undefined ? { expectedSession: Option.getOrNull(open) } : {}),
+          ...(input.keep ? { keepTestSimulator: true } : {}),
+          ...(input.shutdown && Option.isSome(open) && open.value.temporary
+            ? { releaseTestSimulator: true }
+            : {}),
+        },
       );
       // Closing everything here includes this thread's VMs.
       if (deviceId === undefined && inputHostId === undefined) {

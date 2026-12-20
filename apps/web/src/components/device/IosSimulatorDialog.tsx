@@ -83,6 +83,7 @@ export function IosSimulatorDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<IosSimulatorCatalog>([]);
+  const [reservation, setReservation] = useState<string | null>(null);
   const [runtimeId, setRuntime] = useState("");
   const [modelId, setModel] = useState("");
   const [name, setName] = useState("");
@@ -105,6 +106,7 @@ export function IosSimulatorDialog({
   if (!allowed) return null;
   const show = () => {
     setConfirm(null);
+    setReservation(null);
     setError(null);
     setName(device?.name ?? "");
     setOpen(true);
@@ -115,10 +117,13 @@ export function IosSimulatorDialog({
       void run({ type: "catalog", hostId });
     }
   };
-  const title = device ? gt`Manage iOS simulator` : gt`Create iOS simulator`;
+  const title = device || reservation ? gt`Manage iOS simulator` : gt`Create iOS simulator`;
   const submit = () => {
-    if (device) {
-      if (confirm) void run({ type: confirm, hostId, deviceId: device.id });
+    if (reservation) {
+      void run({ type: "forgetReservation", hostId, reservation });
+    } else if (device) {
+      if (device.orphaned) void run({ type: "retain", hostId, deviceId: device.id });
+      else if (confirm) void run({ type: confirm, hostId, deviceId: device.id });
       else void run({ type: "rename", hostId, deviceId: device.id, name: name.trim() });
     } else if (runtime && model)
       void run({
@@ -143,7 +148,7 @@ export function IosSimulatorDialog({
       ) : (
         <Button variant="outline" size="sm" onClick={show}>
           <Plus />
-          {title} · {host.label}
+          {gt`Create iOS simulator`} · {host.label}
         </Button>
       )}
       <Dialog
@@ -163,7 +168,9 @@ export function IosSimulatorDialog({
           </DialogHeader>
           <DialogPanel>
             <div className="grid gap-4 text-sm">
-              {confirm ? (
+              {reservation ? (
+                <p className="break-all">{gt`Temporary · ${{ id: reservation }}`}</p>
+              ) : device?.orphaned ? null : confirm ? (
                 <p>
                   {confirm === "delete"
                     ? gt`Permanently delete this simulator and all its data?`
@@ -194,6 +201,18 @@ export function IosSimulatorDialog({
                       gt`Loading simulators…`
                     ) : error ? null : (
                       gt`Install an iOS runtime in Xcode to create a simulator.`
+                    ))}
+                  {!device &&
+                    runtime?.orphanedReservations?.map((id) => (
+                      <Button
+                        key={id}
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setReservation(id)}
+                      >
+                        {gt`Keep`} · {gt`Temporary · ${{ id: id.slice(0, 8) }}`}
+                      </Button>
                     ))}
                   {(device || model) && (
                     <label className="grid gap-1">
@@ -248,19 +267,23 @@ export function IosSimulatorDialog({
               variant={confirm ? "destructive" : "default"}
               disabled={
                 busy ||
-                (!confirm &&
+                (!reservation &&
+                  !device?.orphaned &&
+                  !confirm &&
                   (name.trim().startsWith("-") ||
                     (device ? !name.trim() || name.trim() === device.name : !model)))
               }
               onClick={submit}
             >
-              {confirm === "delete"
-                ? gt`Delete`
-                : confirm === "erase"
-                  ? gt`Erase`
-                  : device
-                    ? gt`Rename`
-                    : gt`Create`}
+              {device?.orphaned || reservation
+                ? gt`Keep`
+                : confirm === "delete"
+                  ? gt`Delete`
+                  : confirm === "erase"
+                    ? gt`Erase`
+                    : device
+                      ? gt`Rename`
+                      : gt`Create`}
             </Button>
           </DialogFooter>
         </DialogPopup>

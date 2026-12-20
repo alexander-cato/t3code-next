@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- exercises concurrent real CLI subprocesses.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
+import { simulatorRegistration } from "./LocalDeviceHost.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 import * as NodeUtil from "node:util";
@@ -271,6 +272,100 @@ if (args[0] === "open") {
         ["snapshot", "--timeout", "5000", ...targetArgs],
         ["press", "@e1", ...targetArgs],
       ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("keeps a temporary command on its original registration and endpoint", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "device-registration-" });
+      const port = yield* listeningPort;
+      const entryPath = path.join(stateDir, "fixture.mjs");
+      const registrationPath = path.join(stateDir, "fixture.json");
+      const registration = { pid: 3001, processStartTime: "fixture", httpPort: port, token: "a" };
+      const original = JSON.stringify(registration);
+      const generation = (yield* simulatorRegistration(original))!.daemon.generation;
+      const session = "t3-aaaaaaaaaaaaaaaaaaaaaaaa";
+      const accessPath = path.join(stateDir, "launcher-access");
+      const grant = "enabled-once";
+      yield* fs.writeFileString(accessPath, grant);
+      const config = path.join(
+        stateDir,
+        "device/targets",
+        session,
+        generation + "-" + grant,
+        "endpoint.json",
+      );
+      const endpoint = { baseUrl: "http://127.0.0.1:" + port, token: "a" };
+      yield* fs.writeFileString(entryPath, 'console.log("dispatched");');
+      yield* fs.writeFileString(registrationPath, original);
+      yield* writeAgentDeviceConfig(stateDir, config, endpoint);
+      const command = yield* bindAgentDeviceLauncher({
+        stateDir,
+        entryPath,
+        session,
+        simulator: { generation, registrationPath, accessPath, grant },
+        targetArgs: [
+          "--platform",
+          "ios",
+          "--udid",
+          "fixture",
+          "--config",
+          config,
+          "--session",
+          session,
+        ],
+      });
+      const invoke = (...args: string[]) =>
+        exec(process.execPath, [
+          path.join(path.dirname(command), "agent-device-launcher.mjs"),
+          "snapshot",
+          ...args,
+        ]);
+      const shared = yield* ensureAgentDeviceShim({ stateDir, entryPath });
+      const compatibility = (...args: string[]) =>
+        exec(process.execPath, [
+          path.join(shared, "agent-device-launcher.mjs"),
+          "snapshot",
+          "--platform",
+          "ios",
+          ...args,
+        ]);
+      const retained = (...args: string[]) =>
+        compatibility("--udid", "fixture", ...args, "--session", session);
+      const ordinary = path.join(stateDir, "device/hosts", "ordinary.json");
+      yield* writeAgentDeviceConfig(stateDir, ordinary, endpoint);
+      const rejected = { code: 1, stdout: "", stderr: expect.stringContaining("original session") };
+      yield* Effect.promise(async () => {
+        expect((await invoke()).stdout.trim()).toBe("dispatched");
+        await expect(invoke("--daemon-base-url", endpoint.baseUrl)).rejects.toMatchObject(rejected);
+      });
+      yield* fs.remove(accessPath);
+      yield* Effect.promise(async () => {
+        await expect(invoke()).rejects.toMatchObject(rejected);
+        await expect(retained("--config", config)).rejects.toMatchObject(rejected);
+        const result = await compatibility(
+          "--udid",
+          "other",
+          "--config",
+          ordinary,
+          "--session",
+          "other",
+        );
+        expect(result.stdout.trim()).toBe("dispatched");
+      });
+      yield* fs.writeFileString(accessPath, "enabled-again");
+      yield* Effect.promise(() =>
+        expect(retained("--config=" + config)).rejects.toMatchObject(rejected),
+      );
+      yield* Effect.promise(() => expect(invoke()).rejects.toMatchObject(rejected));
+      yield* fs.writeFileString(accessPath, grant);
+      yield* fs.writeFileString(registrationPath, JSON.stringify({ ...registration, token: "b" }));
+      yield* Effect.promise(() => expect(invoke()).rejects.toMatchObject(rejected));
+      yield* fs.writeFileString(registrationPath, original);
+      yield* writeAgentDeviceConfig(stateDir, config, { ...endpoint, token: "b" });
+      yield* Effect.promise(() => expect(invoke()).rejects.toMatchObject(rejected));
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

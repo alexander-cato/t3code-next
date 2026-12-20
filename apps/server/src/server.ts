@@ -623,6 +623,7 @@ const layerPreview = Layer.empty.pipe(
 const layerVirtualMachines = VirtualMachineService.layer.pipe(Layer.provide(ProcessRunner.layer));
 
 const layerDevice = DeviceService.layer.pipe(
+  Layer.provide(ProjectionStoreV2.layer),
   Layer.provide(layerServerSettings),
   Layer.provide(ProcessRunner.layer),
   Layer.provide(NetService.layer),

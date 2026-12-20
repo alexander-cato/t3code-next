@@ -30,6 +30,12 @@ Restart the environment server after installing SDK tools or changing `PATH` / `
 
 ## Agents and devices
 
+For an isolated iOS test, ask for a temporary simulator matching a local simulator in **Device**. CCode uses its device type and iOS version. The original stays untouched. Repeating the request reopens this thread’s test copy with its current data. If you need a clean first run, ask for a fresh copy. CCode stops if there’s already a matching copy in this thread.
+
+Save results outside the simulator. Ask to **keep** the copy by its ID to cancel automatic cleanup. Otherwise, a targeted shutdown by the owning agent or finishing the thread can release it. CCode checks for released copies while device support is running and can delete an unchanged, stopped copy after 24 hours. Closing a tab or releasing a device lease alone doesn’t start cleanup. Opening or stopping a test simulator yourself puts it under your control and prevents automatic cleanup. Its thread can keep it for ordinary use. If that thread was deleted or moved to another project, an environment maintainer can stop the copy, open **…** beside it and choose **Keep**. This preserves its data and removes the assignment. You can then manage it like any other simulator.
+
+An interrupted creation or removal can leave an assignment without a usable simulator row. If its thread was deleted or moved, an environment maintainer can open **Create iOS simulator**, select the installed runtime and choose **Keep** beside the temporary assignment. Check the full reservation ID before confirming. This clears only that assignment and leaves all simulator data in place.
+
 Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
 
 When an agent opens a device, it floats over chat by default (set **Settings → Browser → Open agent previews in** to **Right panel** to open it there instead). On mobile, tap the device button above the composer to watch and interact.
