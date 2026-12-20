@@ -25057,7 +25057,6 @@
   "37655a7d6c3db84c": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji CCode.",
   "c78f680d9465bbd2": "Nie ma czego otworzyć obok tego wątku",
   "87d7acf2eb20999a": "Najpierw otwórz inny wątek albo przeciągnij go z paska bocznego na krawędź czatu.",
-  "1ff1dbbca28b1ac7": "Teraz nic więcej Cię nie potrzebuje",
   "bee872de5b16ed9e": [
     "CCode nie może automatycznie zainstalować klienta relay na ",
     ["platform"],
@@ -25070,7 +25069,6 @@
   "e82b612db91c1066": "Nie udało się zmienić konta dostawcy.",
   "c1a6af5f7c59912c": "Agent bada problem z CCode i pomaga utworzyć zgłoszenie",
   "c9e4b26ba09f7b68": "Otwórz inny wątek obok tego",
-  "66b4a06b5d7d319d": "Przejdź do następnego wątku, który Cię potrzebuje",
   "b7caf326e72be1c6": "Otwórz notatki wątku",
   "0693d8d83d5e54c2": "Eksportuj wątek jako ZIP",
   "bb7c93b7fcc76e3e": "Otwórz skrzynkę",
@@ -25772,7 +25770,6 @@
   "ad5625251cf56473": "Wątek: Oznacz jako nieprzeczytany",
   "87a42c16685874f5": "Wątek: Otwórz obok w widoku podzielonym",
   "3a05d0a1dec18187": "Wątek: Przełącz czat boczny",
-  "52db12de7bf2f4e0": "Wątek: Przejdź do następnego, który Cię potrzebuje",
   "a5f92717eb78d3cb": "Karty: Następna karta",
   "4cbc68822cd4c780": "Karty: Poprzednia karta",
   "83827b19c8919bef": "CCode nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
@@ -26169,7 +26166,6 @@
     ["free"],
     " tam, gdzie CCode trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
-  "bda8b13c39d90c0c": "Przejdź do następnego",
   "08c76d4c09eae370": "Potrzebuje Ciebie",
   "992964b05d7e0781": "zaktualizuj CCode na tym komputerze",
   "bbfdd26ab5bc84dd": [
@@ -26699,7 +26695,6 @@
   "ed035760c4a60455": "File changes",
   "7338830d80bba336": "Send a prompt to two or more models to compare their results.",
   "bae4585c88318eea": "Zamknij jeden z paneli, aby zrobić miejsce.",
-  "9822c19cd1db35e1": "Cała reszta jest w sekcji Decyzje",
   "7d3c7ef962168c9b": "Przywróć do prawego panelu",
   "d51abfdfc9026b8f": "Podziel w prawo",
   "327103db9e1d1116": "Podziel w dół",
@@ -27359,7 +27354,5 @@
     "Obejmuje każdy serwer ",
     ["server"],
     " wczytywany przez tych agentów, w każdym projekcie."
-  ],
-  "da0e7cbfee22caf0": "Brak oczekujących pytań.",
-  "76761b7ac7ebd970": "Decyzje"
+  ]
 }
