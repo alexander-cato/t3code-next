@@ -96,6 +96,7 @@ import {
   clearComposerDraftContent,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
+  holdInFlightDraft,
   isFreshSessionPending,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
@@ -769,6 +770,7 @@ export function useThreadComposerState(input: {
         alertModelUnavailable();
       } else {
         startingSideChatRef.current = true;
+        const inFlightDraft = holdInFlightDraft(threadKey, thread.environmentId);
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
         // holds keep the local files until the side chat has them or the draft has them back.
         const fileHolds = attachments
@@ -809,16 +811,10 @@ export function useThreadComposerState(input: {
           );
         });
         if (AsyncResult.isSuccess(started) && started.value) {
+          inFlightDraft.release();
           scheduleUnusedComposerAttachmentCleanup(attachments);
         } else {
-          // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
-          // A failed disk write still leaves the merged draft in memory, and the append saves again.
-          await mergeComposerDraftContent(threadKey, {
-            text: draft.text,
-            context: draft.context,
-            attachments: [],
-          }).catch(() => undefined);
-          appendComposerDraftAttachments(threadKey, attachments, { restore: true });
+          await inFlightDraft.restore({ text: draft.text, context: draft.context, attachments });
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
             const m = await getMessages();

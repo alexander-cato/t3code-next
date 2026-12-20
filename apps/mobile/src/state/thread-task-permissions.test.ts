@@ -52,6 +52,8 @@ const state = vi.hoisted(() => ({
   appendAttachments: vi.fn(),
   mergeDraft: vi.fn(),
   fileHolds: [] as string[],
+  restoreInFlight: vi.fn(),
+  releaseInFlight: vi.fn(),
   questionDrafts: {} as Record<
     string,
     { text: string; attachments: DraftComposerImageAttachment[] }
@@ -231,6 +233,10 @@ vi.mock("./use-composer-drafts", async () => {
     updateComposerDraftSettings: state.updateSettings,
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
+    holdInFlightDraft: () => ({
+      restore: state.restoreInFlight,
+      release: state.releaseInFlight,
+    }),
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
@@ -448,6 +454,7 @@ describe("mobile task permissions", () => {
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();
+    expect(state.releaseInFlight).toHaveBeenCalledOnce();
 
     // Attachments and context go to the side chat, bound to their uploaded ids.
     vi.clearAllMocks();
@@ -482,9 +489,8 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };
 
-    // A failed start restores the draft: text first, since the merge caps attachments, then
-    // the uncapped attachments. The local file stays on disk meanwhile, and no send runs from
-    // the half-restored draft.
+    // A failed start restores the draft. The local file stays on disk meanwhile, and no send runs
+    // from the half-restored draft.
     vi.clearAllMocks();
     let heldDuringStart: string[] = [];
     startSideChat.mockImplementationOnce(async () => {
@@ -495,17 +501,16 @@ describe("mobile task permissions", () => {
     const sent = { ...state.draft, attachments: [shot] };
     state.draft = sent;
     const restoring = useThreadComposerState({ startSideChat });
-    const restoreOrder: string[] = [];
-    state.mergeDraft.mockImplementationOnce(async (_key, content) => {
+    state.restoreInFlight.mockImplementationOnce(async () => {
       state.draft = { ...sent, text: "new text" };
       await restoring.onSendMessage();
-      restoreOrder.push(`merge ${content.text}`);
     });
-    state.appendAttachments.mockImplementationOnce((_key, attachments, options) =>
-      restoreOrder.push(`append ${attachments.length} restore=${options.restore}`),
-    );
     expect(await restoring.onSendMessage()).toBeNull();
-    expect(restoreOrder).toEqual(["merge /side what is this?", "append 1 restore=true"]);
+    expect(state.restoreInFlight).toHaveBeenCalledExactlyOnceWith({
+      text: "/side what is this?",
+      context: undefined,
+      attachments: [shot],
+    });
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(heldDuringStart).toEqual(["file:///shot.png"]);
     expect(state.fileHolds).toEqual([]);

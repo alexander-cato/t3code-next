@@ -131,6 +131,7 @@ import {
   setKeepFullHistory,
   setSentOverSuggestion,
   useComposerDraftsReady,
+  watchEnvironmentRemoval,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -833,6 +834,7 @@ export const Composer = memo(function Composer(props: {
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
+  const loadingPasteDrafts = useRef(new Set<string>());
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
@@ -1202,11 +1204,13 @@ export const Composer = memo(function Composer(props: {
       appAtomRegistry.get(pendingApprovalSend) !== null
     )
       return;
+    const environmentRemoved = watchEnvironmentRemoval(environmentId);
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
+      if (environmentRemoved()) return;
       // The queue can switch edits or reopen the same message while its attachment uploads.
       if (props.run && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       if (leadRedirect && !attachmentsCurrent()) return;
@@ -1226,6 +1230,10 @@ export const Composer = memo(function Composer(props: {
     const release = takeDraftAttachments(draftKey, environmentId, sending);
     let cleared: typeof draftAtSend | null = null;
     const recover = () => {
+      if (environmentRemoved()) {
+        discardAttachmentFiles(sending);
+        return;
+      }
       const failed = { text: typed, records, attachments: sending };
       if (
         !deferFailedDraft(
@@ -1296,7 +1304,7 @@ export const Composer = memo(function Composer(props: {
         runtimeMode: picks.runtimeMode,
       });
       if (started._tag === "Failed") {
-        reviewComments.restore();
+        if (!environmentRemoved()) reviewComments.restore();
         settle(started.message ?? "Could not start a side chat.");
         return;
       }
@@ -1314,7 +1322,8 @@ export const Composer = memo(function Composer(props: {
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
-        restoreDraftAttachments(draftKey, environmentId, sending);
+        if (environmentRemoved()) discardAttachmentFiles(sending);
+        else restoreDraftAttachments(draftKey, environmentId, sending);
         return;
       }
       if (!declined) {
@@ -1353,7 +1362,7 @@ export const Composer = memo(function Composer(props: {
           ? failureText(result.cause)
           : null;
     if (failure !== null) {
-      reviewComments.restore();
+      if (!environmentRemoved()) reviewComments.restore();
       setSentOverSuggestion(composerKey, null);
     } else {
       if (freshContext) setFreshSessionPending(composerKey, false);
@@ -2001,15 +2010,19 @@ export const Composer = memo(function Composer(props: {
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
-                  if (
-                    (editable || dictation.sendQueued) &&
-                    (fileURLs.length > 0 || providerFailed)
-                  ) {
+                  const finished = fileURLs.length > 0 || providerFailed;
+                  if (!finished && loading) loadingPasteDrafts.current.add(draftKey);
+                  // A queued edit can open or close while images load; they are not this draft's.
+                  const draftChanged = [...loadingPasteDrafts.current].some(
+                    (key) => key !== draftKey,
+                  );
+                  if (!loading) loadingPasteDrafts.current.clear();
+                  if ((editable || dictation.sendQueued) && finished) {
                     void addPastedImages({
                       key: draftKey,
                       environmentId,
-                      fileURLs,
-                      providerFailed,
+                      fileURLs: draftChanged ? [] : fileURLs,
+                      providerFailed: providerFailed || draftChanged,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
                     });
                   }
