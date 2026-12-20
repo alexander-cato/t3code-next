@@ -1,7 +1,10 @@
 import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
-import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
+import {
+  delegatedChildIsWorking,
+  type PendingSubagentRequest,
+} from "@t3tools/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -50,7 +53,11 @@ import {
   hasAnyThreadSubagents,
   hasSettledDelegatedChild,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { quietThreadShellList, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  childThreadUserRequest,
+  quietThreadShellList,
+  threadFamilyRead,
+} from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -767,6 +774,26 @@ export const remoteSubagentTitlesAtom = Atom.family((key: string) => {
 
 export function useRemoteSubagentTitles(keys: ReadonlyArray<string>) {
   return useAtomValue(remoteSubagentTitlesAtom(JSON.stringify(keys)));
+}
+
+const subagentUserRequestsAtom = Atom.family((key: string) => {
+  const keys = JSON.parse(key) as string[];
+  return Atom.make((get) =>
+    keys.map((id) => {
+      const shell = get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(id)));
+      if (shell === null || shell.deletedAt !== null) return null;
+      const own = childThreadUserRequest(shell.source);
+      return own === "approval" ? own : (shell.pendingSubagentRequest ?? own);
+    }),
+  ).pipe(Atom.withEquality(arrayElementsEqual<PendingSubagentRequest | null>));
+});
+
+/**
+ * What each subagent, or one below it, asks of the user, by `threadKey` and in order. Questions
+ * a live parent agent can answer are left out, as are threads this client has not loaded.
+ */
+export function useSubagentUserRequests(keys: ReadonlyArray<string>) {
+  return useAtomValue(subagentUserRequestsAtom(JSON.stringify(keys)));
 }
 
 interface SubagentChild {

@@ -1,3 +1,7 @@
+import {
+  orchestratorChatStatusTone,
+  type orchestratorChatStatus,
+} from "@t3tools/client-runtime/orchestrator-presentation";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -201,4 +205,67 @@ function subagentChildKey(
   if (subagent.childThreadId !== null) return `thread:${subagent.childThreadId}`;
   const remote = subagent.remoteChild;
   return remote === undefined ? null : `remote:${remote.environmentId}:${remote.threadId}`;
+}
+
+/** The Subagents list in thread details, top to bottom. */
+const SUBAGENT_ROW_GROUPS = ["request", "error", "working", "waiting", "open", "finished"] as const;
+type SubagentRowGroup = (typeof SUBAGENT_ROW_GROUPS)[number];
+
+export function workerRowGroup(
+  status: ReturnType<typeof orchestratorChatStatus>,
+): SubagentRowGroup {
+  switch (status.phase) {
+    case "settled":
+      return "finished";
+    case "complete":
+    case "idle":
+      return "open";
+    case "preparing":
+    case "starting":
+    case "working":
+      return "working";
+    case "ci-approval":
+      return status.pr.watch?.viewerCanApproveWorkflows === true ? "request" : "waiting";
+  }
+  const tone = orchestratorChatStatusTone(status);
+  return tone === "needs-you" ? "request" : tone === "problem" ? "error" : "waiting";
+}
+
+/** A failed task has already reported to its parent and can't be dismissed, so it ranks as finished. */
+export function delegatedRowGroup(status: string | null): SubagentRowGroup {
+  switch (status) {
+    case "preparing":
+    case "starting":
+    case "running":
+    case "in_progress":
+      return "working";
+    case "pending":
+    case "queued":
+    case "waiting":
+    case "blocked":
+      return "waiting";
+    case "completed":
+    case "failed":
+    case "error":
+    case "cancelled":
+    case "interrupted":
+    case "rolled_back":
+      return "finished";
+    default:
+      return "open";
+  }
+}
+
+/**
+ * Newest first within a group. `at` must hold still while an agent streams, so pass when its run
+ * was requested, started or ended, never `updatedAt`. Rows without one keep their order, last.
+ */
+export function orderSubagentRows<
+  Row extends { readonly group: SubagentRowGroup; readonly at: string | null | undefined },
+>(rows: ReadonlyArray<Row>): ReadonlyArray<Row> {
+  return rows.toSorted(
+    (left, right) =>
+      SUBAGENT_ROW_GROUPS.indexOf(left.group) - SUBAGENT_ROW_GROUPS.indexOf(right.group) ||
+      (right.at ?? "").localeCompare(left.at ?? ""),
+  );
 }

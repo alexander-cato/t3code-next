@@ -80,6 +80,7 @@ vi.mock(import("../../state/orchestrators"), () => ({
 vi.mock(import("../../state/entities"), () => ({
   useReopenedRemoteTasks: () => new Set(),
   useRemoteSubagentTitles: () => state.remoteTitles,
+  useSubagentUserRequests: () => [],
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadShellSelector: ((
