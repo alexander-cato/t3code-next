@@ -43,6 +43,7 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
+    readonly resolveCommit: GitVcsDriver.GitVcsDriver["Service"]["resolveCommit"];
     readonly hasRefNamed: (input: {
       readonly cwd: string;
       readonly refName: string;
@@ -363,6 +364,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           }),
         ),
         Effect.map((result) => result.exitCode === 0),
+      );
+    }),
+    resolveCommit: Effect.fn("GitWorkflowService.resolveCommit")(function (input) {
+      return ensureGitCommand("GitWorkflowService.resolveCommit", input.cwd).pipe(
+        Effect.andThen(git.resolveCommit(input)),
       );
     }),
     hasRefNamed: Effect.fn("GitWorkflowService.hasRefNamed")(function (input) {

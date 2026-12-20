@@ -225,6 +225,8 @@ export interface GitDeleteLocalBranchInput {
   readonly cwd: string;
   readonly refName: string;
   readonly force?: boolean;
+  /** Leaves the branch alone unless it still points at this commit. */
+  readonly onlyAtCommit?: string;
 }
 
 export interface GitPushResult {
