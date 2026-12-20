@@ -24,6 +24,123 @@ function makeProvider(gitlab: Partial<GitLabCli.GitLabCli["Service"]>) {
   );
 }
 
+const ORIGIN = "git@gitlab.com:group/t3code.git";
+const remoteLines = (
+  ...remotes: ReadonlyArray<readonly [name: string, fetch: string, push?: string]>
+) =>
+  remotes
+    .flatMap(([name, fetch, push = fetch]) => [
+      `${name}\t${fetch} (fetch)`,
+      `${name}\t${push} (push)`,
+    ])
+    .join("\n");
+
+/** The real CLI over a fake `glab` that knows each project by path and records its requests. */
+const makePinnedProvider = (remotes: string, calls: string[]) => {
+  const host = TestSourceControlHost.layer({
+    process: {
+      run: ({ command, args, env }) => {
+        if (command === "git") return Effect.succeed(processOutput(remotes));
+        calls.push([env?.GITLAB_HOST, ...args].filter(Boolean).join(" "));
+        const path = decodeURIComponent(/projects\/([^/?]+)$/u.exec(args[1] ?? "")?.[1] ?? "");
+        const current = path.replace("me/old-app", "me/app");
+        return Effect.succeed(
+          processOutput(
+            args[1]?.includes("/merge_requests?")
+              ? "[]"
+              : JSON.stringify({ id: current.length, path_with_namespace: current }),
+          ),
+        );
+      },
+    },
+  });
+  return GitLabSourceControlProvider.make.pipe(
+    Effect.provide(
+      Layer.merge(
+        host,
+        GitLabCli.layer.pipe(
+          Layer.provide(host),
+          Layer.provide(FileSystem.layerNoop({ readFileString: () => Effect.succeed("Body") })),
+        ),
+      ),
+    ),
+  );
+};
+
+const PARENT = ["upstream", "git@gitlab.com:parent/app.git"] as const;
+const FORK = "git@gitlab.com:me/old-app.git";
+
+it.effect.each([
+  { upstream: PARENT, pinned: "me/app", host: "" },
+  {
+    upstream: ["upstream", "https://gitlab.example.com/parent/app.git"] as const,
+    pinned: "https://gitlab.com/me/app",
+    host: "gitlab.com ",
+  },
+  {
+    // SSH over port 443 has its own host name, which serves no web pages or API.
+    upstream: ["upstream", "https://gitlab.example.com/parent/app.git"] as const,
+    origin: "ssh://git@altssh.gitlab.com:443/me/old-app.git",
+    pinned: "https://gitlab.com/me/app",
+    host: "gitlab.com ",
+  },
+])("keeps a fork's merge request in the fork, as $pinned", ({ upstream, origin, pinned, host }) =>
+  Effect.gen(function* () {
+    const calls: string[] = [];
+    const provider = yield* makePinnedProvider(
+      remoteLines(upstream, ["origin", origin ?? FORK]),
+      calls,
+    );
+    const cwd = "/repo";
+    const repository = yield* provider.prepareChangeRequest!({
+      cwd,
+      pushRemote: "origin",
+      projectRemoteUrl: "https://gitlab.com/me/old-app",
+    });
+    assert.strictEqual(repository, pinned);
+    const lookup = { cwd, headSelector: "feature", state: "open" } as const;
+    yield* provider.listChangeRequests({ ...lookup, repository });
+    yield* provider.createChangeRequest({
+      cwd,
+      target: { repository, refName: "main" },
+      baseRefName: "main",
+      headSelector: "feature",
+      title: "Title",
+      bodyFile: "/tmp/body.md",
+    });
+    yield* provider.listChangeRequests(lookup);
+    yield* provider.getDefaultBranch({ cwd });
+    yield* provider.checkoutChangeRequest({ cwd, reference: "7" });
+    const list = "merge_requests?source_branch=feature&state=opened&per_page=20&page=1";
+    assert.deepStrictEqual(calls, [
+      `${host}api projects/me%2Fold-app`,
+      `${host}api projects/me%2Fapp/${list}`,
+      `${host}api --method POST projects/me%2Fapp/merge_requests --raw-field source_branch=feature --raw-field target_branch=main --raw-field title=Title --field description=@-`,
+      `${host}api projects/me%2Fold-app/${list}`,
+      `${host}api projects/me%2Fold-app`,
+      "mr checkout --repo https://gitlab.com/me/old-app -- 7",
+    ]);
+  }),
+);
+
+it.effect.each([
+  { name: "no origin", remotes: [PARENT, ["mirror", FORK]], pushRemote: "mirror" },
+  { name: "push remote", remotes: [PARENT, ["origin", FORK]], pushRemote: "upstream" },
+  { name: "push URL", remotes: [["origin", FORK, PARENT[1]]], pushRemote: "origin" },
+  { name: "another host", remotes: [PARENT, ["origin", "/srv/app.git"]], pushRemote: "origin" },
+] as const)("refuses an unclear destination ($name) before any request", (testCase) =>
+  Effect.gen(function* () {
+    const calls: string[] = [];
+    const provider = yield* makePinnedProvider(remoteLines(...testCase.remotes), calls);
+    const error = yield* provider.prepareChangeRequest!({
+      cwd: "/repo",
+      pushRemote: testCase.pushRemote,
+    }).pipe(Effect.flip);
+    assert.include(error.detail, "git remote");
+    assert.isEmpty(calls);
+  }),
+);
+
 it("accepts authenticated GitLab hosts when another configured host fails", () => {
   const auth = GitLabSourceControlProvider.discovery.parseAuth({
     exitCode: ChildProcessSpawner.ExitCode(1),
@@ -216,8 +333,11 @@ it.effect.each([
     const host = TestSourceControlHost.layer({
       process: {
         run: (input) => {
+          if (input.command === "git") {
+            return Effect.succeed(processOutput(remoteLines(["origin", ORIGIN])));
+          }
           requests.push(input.args);
-          if (input.args[1] === "projects/:fullpath") {
+          if (input.args[1] === "projects/group%2Ft3code") {
             return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "t3code" })));
           }
           assert.deepStrictEqual(input.args, [
@@ -261,7 +381,7 @@ it.effect.each([
       bodyFile: "/tmp/body.md",
     });
     assert.strictEqual(requests.length, 2);
-    assert.deepStrictEqual(requests[0], ["api", "projects/:fullpath"]);
+    assert.deepStrictEqual(requests[0], ["api", "projects/group%2Ft3code"]);
   }),
 );
 

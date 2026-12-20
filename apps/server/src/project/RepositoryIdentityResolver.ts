@@ -1,8 +1,11 @@
 import type { RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
-import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
+import {
+  parseGitRemoteHost,
+  selectProjectRemote,
+} from "@t3tools/source-control-core/shared/definition";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
-import { canonicalRepositoryPath, normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -36,7 +39,7 @@ const GIT_PROCESS_CONCURRENCY = 4;
 // keeps the positive TTL until one of them changes, so sweeps stop re-running Git for it.
 class Unresolved extends Data.Class<{ readonly stamp: string | undefined }> {}
 
-const REMOTE_CONFIG_PATTERN = "^(remote\\..*\\.(url|gh-resolved)|include(if\\..*)?\\.path)$";
+const REMOTE_CONFIG_PATTERN = "^(remote\\..*\\.url|include(if\\..*)?\\.path)$";
 const INCLUDE_CONFIG_LINE = /^include(?:if\..*)?\.path(?: |$)/u;
 
 // Git did not answer (a stalled disk or FUSE mount), so the repository is unknown, not missing.
@@ -127,67 +130,13 @@ function parseRemoteFetchUrls(
       !(isInsteadOfShorthand(configuredUrl) && isRecognizedRemote(fetchUrl))
         ? configuredUrl
         : fetchUrl;
-    if (
-      direction !== "fetch" ||
-      remoteName.length === 0 ||
-      remoteUrl.length === 0 ||
-      isLocalRemoteUrl(remoteUrl)
-    ) {
+    if (direction !== "fetch" || remoteName.length === 0 || remoteUrl.length === 0) {
       continue;
     }
     // The identity names the remote, not the login used to reach it.
     remotes.set(remoteName, withoutRemoteUrlCredentials(remoteUrl));
   }
   return remotes;
-}
-
-// `gh repo set-default` marks one remote with `base`, or with OWNER/REPO when it picked a
-// parent repository. gh reads PRs from that repository, so the identity follows the mark when
-// a remote fetches it. The locator must name a real remote: review checkouts fetch through it.
-function pickMarkedRemote(
-  remotes: ReadonlyMap<string, string>,
-  resolved: string,
-): { readonly remoteName: string; readonly remoteUrl: string } | null {
-  const marks = resolved.split("\n").flatMap((line) => {
-    const match = /^remote\.(.+)\.gh-resolved\s+(\S+)$/u.exec(line.trim());
-    const remoteUrl = match?.[1] === undefined ? undefined : remotes.get(match[1]);
-    return match?.[1] && match[2] && remoteUrl
-      ? [{ remoteName: match[1], remoteUrl, value: match[2] }]
-      : [];
-  });
-  // gh's choice is ambiguous with several marks; GitHubSourceControlProvider ignores them too.
-  const [mark, ...others] = marks;
-  if (!mark || others.length > 0) return null;
-  if (mark.value === "base") return { remoteName: mark.remoteName, remoteUrl: mark.remoteUrl };
-  // Compare hosts with HTTP ports kept: one hostname can serve separate forges on two ports.
-  const host = parseGitRemoteHost(mark.remoteUrl)?.host;
-  const markedPath = mark.value.toLowerCase();
-  const [remoteName, remoteUrl] =
-    [...remotes.entries()].find(
-      ([, url]) =>
-        parseGitRemoteHost(url)?.host === host &&
-        normalizeGitRemoteUrl(url).split("/").slice(1).join("/") === markedPath,
-    ) ?? [];
-  return remoteName && remoteUrl ? { remoteName, remoteUrl } : null;
-}
-
-function pickPrimaryRemote(
-  remotes: ReadonlyMap<string, string>,
-  resolved: string,
-): { readonly remoteName: string; readonly remoteUrl: string } | null {
-  const marked = pickMarkedRemote(remotes, resolved);
-  if (marked) return marked;
-
-  for (const preferredRemoteName of ["upstream", "origin"] as const) {
-    const remoteUrl = remotes.get(preferredRemoteName);
-    if (remoteUrl) {
-      return { remoteName: preferredRemoteName, remoteUrl };
-    }
-  }
-
-  const [remoteName, remoteUrl] =
-    [...remotes.entries()].toSorted(([left], [right]) => left.localeCompare(right))[0] ?? [];
-  return remoteName && remoteUrl ? { remoteName, remoteUrl } : null;
 }
 
 function repositoryPathOf(canonicalKey: string, remoteUrl: string): string {
@@ -247,24 +196,10 @@ const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRe
   },
 );
 
-function buildRepositoryOrigin(
-  originUrl: string | undefined,
-  originKeyUrl: string | undefined,
-  canonicalKey: string,
-): RepositoryIdentity["origin"] {
-  if (!originUrl) return undefined;
-  const originKey = sourceControlDefinitions.repositoryKeyFromRemote(originKeyUrl ?? originUrl);
-  if (originKey === canonicalKey) return undefined;
-  const displayName = repositoryPathOf(originKey, originUrl);
-  return { canonicalKey: originKey, remoteUrl: originUrl, ...(displayName ? { displayName } : {}) };
-}
-
 function buildRepositoryIdentity(input: {
   readonly remoteName: string;
   readonly remoteUrl: string;
   readonly keyUrl: string;
-  readonly originUrl: string | undefined;
-  readonly originKeyUrl: string | undefined;
   readonly rootPath: string;
 }): RepositoryIdentity {
   const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(input.keyUrl);
@@ -273,7 +208,6 @@ function buildRepositoryIdentity(input: {
   const repositoryPathSegments = repositoryPath.split("/").filter((segment) => segment.length > 0);
   const [owner] = repositoryPathSegments;
   const repositoryName = repositoryPathSegments.at(-1);
-  const origin = buildRepositoryOrigin(input.originUrl, input.originKeyUrl, canonicalKey);
 
   return {
     canonicalKey,
@@ -287,7 +221,6 @@ function buildRepositoryIdentity(input: {
     ...(sourceControlProvider ? { provider: sourceControlProvider.kind } : {}),
     ...(owner ? { owner } : {}),
     ...(repositoryName ? { name: repositoryName } : {}),
-    ...(origin ? { origin } : {}),
   };
 }
 
@@ -442,8 +375,8 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     remoteResult.stdout,
     parseConfiguredRemoteUrls(resolved, emptyClears),
   );
-  const remote = pickPrimaryRemote(remotes, resolved);
-  if (!remote) {
+  const remote = selectProjectRemote(remotes);
+  if (!remote || isLocalRemoteUrl(remote.remoteUrl)) {
     // The stamp cannot see a file that an include pulls in, so a config with one keeps retrying.
     const stampCoversConfig =
       configResult._tag === "Some" &&
@@ -451,17 +384,9 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
       !resolved.split("\n").some((line) => INCLUDE_CONFIG_LINE.test(line));
     return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
   }
-  const originUrl = remotes.get("origin");
-  const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
-  const originKeyUrl =
-    originUrl === undefined || originUrl === remote.remoteUrl
-      ? keyUrl
-      : yield* sshResolvedRemoteUrl(originUrl);
   return buildRepositoryIdentity({
     ...remote,
-    keyUrl,
-    originUrl,
-    originKeyUrl,
+    keyUrl: yield* sshResolvedRemoteUrl(remote.remoteUrl),
     rootPath: cacheKey.rootPath,
   });
 });

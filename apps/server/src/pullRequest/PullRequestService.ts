@@ -292,6 +292,8 @@ export class PullRequestService extends Context.Service<
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
+      /** Re-reads the checkout's remote, before a write that trusts it. */
+      options?: { readonly refresh?: boolean },
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
@@ -1515,7 +1517,10 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
+  const addressedProject: PullRequestService["Service"]["addressedProject"] = (
+    projectId,
+    options,
+  ) =>
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
@@ -1527,6 +1532,15 @@ const make = Effect.gen(function* () {
           ? own.project
           : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
       }),
+      Effect.filterOrElse(
+        (project) => !options?.refresh || project?.repositoryIdentity == null,
+        (project) =>
+          repositoryIdentities.resolve(project!.workspaceRoot, { refresh: true }).pipe(
+            Effect.map((repositoryIdentity) => ({ ...project!, repositoryIdentity })),
+            // The host still compares the remote it was given with the checkout's.
+            Effect.orElseSucceed(() => project),
+          ),
+      ),
     );
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>

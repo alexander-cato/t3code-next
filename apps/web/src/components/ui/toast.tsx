@@ -540,7 +540,7 @@ function ThreadToastVisibleAutoDismiss({
 }) {
   // The window that shows the toast counts as visible time.
   const workingWindow = useWorkingThreadPopout()?.window;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss timer that pauses on visibilitychange, focus and blur so it only counts visible time
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss timer that pauses on visibilitychange so it only counts visible time
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
     if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -589,8 +589,7 @@ function ThreadToastVisibleAutoDismiss({
     };
 
     const syncTimer = () => {
-      const shouldRun = doc.visibilityState === "visible" && doc.hasFocus();
-      if (shouldRun) {
+      if (doc.visibilityState === "visible") {
         start();
         return;
       }
@@ -599,13 +598,9 @@ function ThreadToastVisibleAutoDismiss({
 
     syncTimer();
     doc.addEventListener("visibilitychange", syncTimer);
-    view.addEventListener("focus", syncTimer);
-    view.addEventListener("blur", syncTimer);
 
     return () => {
       doc.removeEventListener("visibilitychange", syncTimer);
-      view.removeEventListener("focus", syncTimer);
-      view.removeEventListener("blur", syncTimer);
       pause();
       clearTimer();
     };
