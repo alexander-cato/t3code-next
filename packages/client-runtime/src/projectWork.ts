@@ -329,12 +329,18 @@ export function projectWorkSections(
   };
 }
 
+/** A period or exclamation mark inside a word, as in "v1.2", does not end a sentence. */
+const endsSentence = (text: string, index: number) =>
+  "?？。！\n".includes(text[index]!) || (".!".includes(text[index]!) && !text[index + 1]?.trim());
+
 /** The asking sentence stands out; the rest is background. One without a question mark is all ask. */
 export function questionEmphasis(text: string) {
-  const ask = [...text.matchAll(/[^.!?。！？\n]*(?:[.!](?=\S)[^.!?。！？\n]*)*[?？]/g)].at(-1);
-  if (!ask) return { before: "", ask: text, after: "" };
-  const start = ask.index + (ask[0].length - ask[0].trimStart().length);
-  const end = ask.index + ask[0].length;
+  const mark = Math.max(text.lastIndexOf("?"), text.lastIndexOf("？"));
+  if (mark < 0) return { before: "", ask: text, after: "" };
+  const end = mark + 1;
+  let start = mark;
+  while (start > 0 && !endsSentence(text, start - 1)) start--;
+  while (start < mark && !text[start]!.trim()) start++;
   return { before: text.slice(0, start), ask: text.slice(start, end), after: text.slice(end) };
 }
 
