@@ -35,6 +35,7 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import { attachmentIsPendingUpload } from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as AttachmentHandlers from "../attachment/handlers.ts";
 import { OrchestratorService } from "../../../orchestrators/OrchestratorService.ts";
 import { queueableLaunch } from "../../../orchestrators/OrchestratorStore.ts";
@@ -844,14 +845,35 @@ const launchesThread = McpToolAccess.startsThreads(
               .getMessagesById(threadId, [messageId])
               .pipe(Effect.mapError(unavailable))
           : undefined;
-      const resolvedAttachments =
-        acceptedMessages?.get(messageId)?.attachments ??
-        (yield* AttachmentHandlers.resolveRequestedAttachments({
-          requested: attachments,
-          targetThreadId: undefined,
-          callerThreadId: caller?.id,
-          threads: context.threads,
-        }));
+      const queuedResult = {
+        threadId,
+        projectId,
+        modelSelection,
+        runId: null,
+        status: null,
+        queued: true,
+      };
+      // Its files may be gone by now, but that is for the waiting launch to report.
+      if (
+        orchestratorThreadId !== undefined &&
+        !replaying &&
+        input.clientRequestId !== undefined &&
+        attachments.length > 0 &&
+        (yield* OrchestratorService.pipe(
+          Effect.flatMap((orchestrators) => orchestrators.isQueued(orchestratorThreadId, threadId)),
+        ))
+      )
+        return queuedResult;
+      const accepted = acceptedMessages?.get(messageId)?.attachments;
+      const { attachments: resolvedAttachments, sourceThreadIds } =
+        accepted === undefined
+          ? yield* AttachmentHandlers.resolveLaunchAttachments({
+              requested: attachments,
+              threadId,
+              callerThreadId: caller?.id,
+              threads: context.threads,
+            })
+          : { attachments: accepted, sourceThreadIds: [] };
       const launchInput: ThreadLaunch.ThreadLaunchInput = {
         commandId,
         threadId,
@@ -895,10 +917,7 @@ const launchesThread = McpToolAccess.startsThreads(
       const launch = ThreadMessageIntake.launchThread(launchInput).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
-            return new OrchestratorMcpFailure({
-              code: "orchestration_error",
-              message: error.message,
-            });
+            return AttachmentHandlers.launchAttachmentFailure(error);
           }
           if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
             return new OrchestratorMcpFailure({
@@ -924,7 +943,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 .launchAgent(
                   { threadId, orchestratorThreadId },
                   launch,
-                  replaying ? undefined : queueableLaunch(launchInput),
+                  replaying ? undefined : queueableLaunch(launchInput, sourceThreadIds),
                   scope.threadGroups === true,
                   input.plan,
                 )
@@ -940,14 +959,13 @@ const launchesThread = McpToolAccess.startsThreads(
             ),
           );
       if (result === null)
-        return {
-          threadId,
-          projectId,
-          modelSelection,
-          runId: null,
-          status: null,
-          queued: true,
-        };
+        return resolvedAttachments.some(attachmentIsPendingUpload)
+          ? {
+              ...queuedResult,
+              warning:
+                "An upload expires 24 hours after it was prepared. If this launch is still waiting then, it cannot start.",
+            }
+          : queuedResult;
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
