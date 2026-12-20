@@ -143,11 +143,11 @@ Open the parent chat’s thread details to find running and completed **Subagent
 
 ### What needs you
 
-Open **Decisions** in the sidebar or press `mod+shift+y` to answer questions without leaving your chat. Use `J` to skip a question for now and `K` to go back. Skipping leaves the request open. Press `Esc` to return to your chat.
+Open **Needs you** in the sidebar or press `mod+shift+y` from any chat. It lists everything waiting on you, approvals first, then questions. Answer them there without leaving your chat. Use `J` to skip an item for now and `K` to go back. Skipping leaves the request open. Press `Esc` to return to your chat.
 
-For a single choice, click an answer or press its displayed number to send it immediately. You can also type a custom answer when the question allows one. For groups or multiple selections, review your choices and select **Submit answers**. Approvals stay separate.
+For a single choice, click an answer or press its displayed number to send it immediately. You can also type a custom answer when the question allows one. For groups or multiple selections, review your choices and select **Submit answers**. Approvals have no number keys, so you cannot approve one by accident while answering questions.
 
-When a thread needs you to open it, the sidebar shows **N need you** under the search field. Questions you can answer in **Decisions** are left out, so each request is in one place. Threads are ranked approvals first, then anything **Decisions** cannot answer, guest requests, stuck subagents, ready plans, and failed runs, oldest wait first. A thread with both an approval and a question is in both. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Open the list to pick one, or press `mod+alt+y` to jump to the next. Snoozed threads stay out of the list until they wake.
+Some things can only be handled in their chat: private secret and link requests, sign-ins, guest requests, stuck subagents, ready plans and failed runs. They come last in the list, and **Open chat** takes you there. A subagent that stops making progress after automatic recovery shows on its parent thread with the cause, **Open worker**, and **Stop worker** (on mobile, in the status pill above the composer). Snoozed threads stay out of the list until they wake.
 
 ## Pop a thread out into its own window (beta)
 

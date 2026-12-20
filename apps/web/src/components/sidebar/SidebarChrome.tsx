@@ -51,8 +51,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { needsYouRequestCount } from "../../needsYou";
-import { useNeedsYouQueue } from "./SidebarNeedsYou";
+import { useNeedsYouInbox } from "../inbox/useNeedsYouInbox";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -392,7 +391,7 @@ export const SidebarDestinationRail = memo(function SidebarDestinationRail({
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
-  const needsYouCount = needsYouRequestCount(useNeedsYouQueue());
+  const needsYouCount = useNeedsYouInbox().items.length;
   const tooltipSide = isMobile ? "bottom" : "right";
 
   const closeMobileSidebar = () => {

@@ -22,7 +22,7 @@ import { minuteTick } from "../clock.ts";
 import {
   createQuestionInbox,
   reconcileQuestionQueue,
-  withoutQueuedQuestions,
+  withoutHeldRequests,
 } from "./questionInbox.ts";
 import * as Cause from "effect/Cause";
 import {
@@ -383,7 +383,7 @@ describe("pending v2 questions", () => {
     registry.dispose();
   });
 
-  it("takes a thread out of the jump list only while the inbox holds every question it asks", () => {
+  it("leaves a chat to open only while it waits on something the inbox cannot answer", () => {
     const registry = AtomRegistry.make();
     const environmentId = EnvironmentId.make("local");
     const answerable = derivePendingThreadRequests(projection);
@@ -395,6 +395,18 @@ describe("pending v2 questions", () => {
           ...answerable.userInputs[0]!,
           requestId: RuntimeRequestId.make("stale"),
           responseCapability: "not_resumable" as const,
+        },
+      ],
+    };
+    const approvalId = RuntimeRequestId.make("approval");
+    const approvable = {
+      ...answerable,
+      approvals: [
+        {
+          requestId: approvalId,
+          requestKind: "command" as const,
+          createdAt: "2026-06-19T00:00:00.000Z",
+          responseCapability: "live" as const,
         },
       ],
     };
@@ -466,6 +478,7 @@ describe("pending v2 questions", () => {
       "question-over-link": withCard(link),
       "question-over-secret": withCard(secret),
       "link-over-question": withCard(link),
+      "approval-over-secret": withCard(secret),
       "link-resolved": withCard({ ...link, linkStatus: "linked" }, "completed"),
       "link-passed-by-message": { ...withCard(link), messages: [prompt] },
       "link-passed-by-run": {
@@ -490,7 +503,7 @@ describe("pending v2 questions", () => {
     const shell = (
       id: string,
       fields: Partial<typeof v2ThreadShell>,
-      relayed: "user_input" | null = null,
+      relayed: "approval" | "user_input" | null = null,
     ) =>
       presentThreadShell(
         environmentId,
@@ -536,6 +549,15 @@ describe("pending v2 questions", () => {
       shell("relays-question-over-secret", {}, "user_input"),
       shell("relays-link-over-question", {}, "user_input"),
       shell("relays-link-resolved", {}, "user_input"),
+      shell("approval-and-question", {
+        pendingRuntimeRequest: { ...asks, id: approvalId, kind: "command" },
+        pendingDecisionCount: 1,
+      }),
+      shell("approval-over-secret", {
+        pendingRuntimeRequest: { ...asks, id: approvalId, kind: "command" },
+      }),
+      shell("relays-approval", {}, "approval"),
+      shell("relays-approval-over-secret", {}, "approval"),
     ];
     const children: Record<string, EnvironmentThreadShell[]> = {
       "relays-question": [shells[0]!],
@@ -544,6 +566,8 @@ describe("pending v2 questions", () => {
       "relays-question-over-secret": [shells[6]!],
       "relays-link-over-question": [shells[7]!],
       "relays-link-resolved": [shells[8]!],
+      "relays-approval": [shells[20]!],
+      "relays-approval-over-secret": [shells[21]!],
     };
     const inbox = createQuestionInbox(
       registry,
@@ -560,7 +584,9 @@ describe("pending v2 questions", () => {
                 ? { approvals: [], userInputs: [] }
                 : ref.threadId === "unanswerable"
                   ? unanswerable
-                  : answerable,
+                  : ref.threadId.startsWith("approval-") && ref.threadId !== "approval-and-decision"
+                    ? approvable
+                    : answerable,
           ),
         quietThreadAtom: (ref) =>
           Atom.make(
@@ -587,9 +613,9 @@ describe("pending v2 questions", () => {
       },
       () => true,
     );
-    const queued = registry.get(inbox.queuedThreads);
+    const held = registry.get(inbox.held);
     const left = shells
-      .map((item) => withoutQueuedQuestions(item, queued))
+      .map((item) => withoutHeldRequests(item, held))
       .filter(
         (item) =>
           item.hasPendingApprovals ||
@@ -610,7 +636,14 @@ describe("pending v2 questions", () => {
       "relays-question-over-link",
       "relays-question-over-secret",
       "relays-link-over-question",
+      "approval-over-secret",
+      "relays-approval-over-secret",
     ]);
+    expect(registry.get(inbox.approvals).map((item) => item.source.id)).toEqual([
+      "approval-and-question",
+      "approval-over-secret",
+    ]);
+    expect(left.at(-2)).toMatchObject({ hasPendingApprovals: false, hasPendingUserInput: true });
     expect(left[0]).toMatchObject({
       hasPendingApprovals: true,
       hasPendingUserInput: false,

@@ -10,7 +10,6 @@ import { readLocalApi } from "../../localApi";
 import { registerCommands, type CommandHandler } from "../../shortcuts/dispatcher";
 import {
   cycleWorkspaceTab,
-  jumpToNextNeedsYou,
   routeThreadKey as readRouteThreadKey,
   splitWithNextThread,
 } from "../../workspaceActions";
@@ -145,10 +144,6 @@ export function WorkspaceNavigation({
     return registerCommands({
       "workspace.nextTab": cycle(1),
       "workspace.previousTab": cycle(-1),
-      "thread.nextNeedsYou": (event) => {
-        claim(event);
-        if (!event.repeat) void jumpToNextNeedsYou(router);
-      },
       "thread.split": (event) => {
         if (readRouteThreadKey(router) === null) return false;
         claim(event);

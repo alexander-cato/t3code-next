@@ -1,7 +1,7 @@
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nextNeedsYou, rankNeedsYou } from "./needsYou";
+import { rankNeedsYou } from "./needsYou";
 
 const environmentId = EnvironmentId.make("env");
 const NOW = "2026-11-29T12:00:00.000Z";
@@ -187,27 +187,5 @@ describe("stuck delegated workers", () => {
         }),
       ]),
     ).toEqual([]);
-  });
-});
-
-describe("nextNeedsYou", () => {
-  const queue = rankNeedsYou(
-    [
-      thread("a", { hasPendingApprovals: true, updatedAt: "2026-11-29T09:00:00.000Z" }),
-      thread("b", { hasPendingApprovals: true, updatedAt: "2026-11-29T10:00:00.000Z" }),
-    ],
-    { now: NOW, delegatedUnderParent: new Set() },
-  );
-
-  it("starts at the top, steps past the current thread, and wraps", () => {
-    expect(nextNeedsYou(queue, null)?.title).toBe("a");
-    expect(nextNeedsYou(queue, "env:other")?.title).toBe("a");
-    expect(nextNeedsYou(queue, "env:a")?.title).toBe("b");
-    expect(nextNeedsYou(queue, "env:b")?.title).toBe("a");
-  });
-
-  it("has nowhere to go when only the current thread waits", () => {
-    expect(nextNeedsYou(queue.slice(0, 1), "env:a")).toBeNull();
-    expect(nextNeedsYou([], null)).toBeNull();
   });
 });
