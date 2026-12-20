@@ -800,8 +800,12 @@ function withComposerDraft(
 
 export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
 
+let newDraftCount = 0;
+
+/** Draft ids only need to be unique on this device. */
 function newDraftId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  newDraftCount += 1;
+  return `${Date.now().toString(36)}-${newDraftCount.toString(36)}`;
 }
 
 export function migrateLegacyNewTaskDraft(
