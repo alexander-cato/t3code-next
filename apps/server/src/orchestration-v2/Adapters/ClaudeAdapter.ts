@@ -127,6 +127,7 @@ import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix, SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { isComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -246,6 +247,7 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { makeClaudeMcpStartup } from "./claudeMcpStartup.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -6598,6 +6600,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const mcpStartup = makeClaudeMcpStartup({
+    instanceId: adapterOptions.instanceId,
+    sessions: mcpSessions,
+    t3Server: CLAUDE_T3_MCP_SERVER,
+    gatewaySignInRequired,
+    isTurnedOff: (server) =>
+      Option.isNone(serverSettings)
+        ? Effect.succeed(false)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => isAgentMcpServerOff(settings, server)),
+            // Unreadable settings can't say the server is wanted.
+            Effect.orElseSucceed(() => true),
+          ),
+  });
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -10358,42 +10374,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           return liveQuery;
         });
-
-        /** Claude reports a server that needs a sign-in only in its status, which settles after start. */
-        const reportMcpStartupFailures = Effect.fn("ClaudeAdapter.reportMcpStartupFailures")(
-          function* (liveQuery: ClaudeLiveQueryContext, context: ActiveClaudeTurnContext) {
-            if (!liveQuery.checkMcpStartup) return;
-            const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
-              Effect.timeoutOrElse({
-                duration: "2 seconds",
-                orElse: () => Effect.succeed<ReadonlyArray<ClaudeMcpServerStatus>>([]),
-              }),
-              Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
-            );
-            liveQuery.checkMcpStartup = statuses.some((status) => status.status === "pending");
-            for (const status of statuses) {
-              if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
-              if (status.status === "connected")
-                yield* mcpSessions.reportStartup(
-                  context.input.threadId,
-                  adapterOptions.instanceId,
-                  status.name,
-                  null,
-                );
-              if (status.status !== "needs-auth" && status.status !== "failed") continue;
-              const threadId = context.input.threadId;
-              const signIn =
-                status.status === "needs-auth" ||
-                (yield* gatewaySignInRequired(threadId, status.name));
-              yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, status.name, {
-                canDisable: true,
-                ...(signIn
-                  ? { signIn: { threadId, providerThreadId: context.input.providerThread.id } }
-                  : {}),
-              });
-            }
-          },
-        );
 
         // App requests never start a CLI; they reuse the live process that ran the tool.
         const mcpAppQuery = Effect.fn("ClaudeAdapter.mcpAppQuery")(function* (
@@ -14516,7 +14496,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           if (message.type === "result") {
             if (context === (yield* Ref.get(activeTurn))) {
-              yield* reportMcpStartupFailures(liveQuery, context);
+              // Claude reports a server that needs a sign-in only in its status, which settles
+              // after start.
+              if (liveQuery.checkMcpStartup) {
+                liveQuery.checkMcpStartup = yield* mcpStartup.report(liveQuery.query, {
+                  threadId: context.input.threadId,
+                  providerThreadId: context.input.providerThread.id,
+                });
+              }
             }
             const contextUsage = context.streamUsage?.usage ?? context.compactionTokens;
             if (resultsReportingNewContextWindow.has(message) && contextUsage !== undefined) {
@@ -16429,14 +16416,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       }
                     }
                     // Recorded frames from older CLIs can omit the list.
-                    context.checkMcpStartup = (message.mcp_servers ?? []).some(
-                      (server) =>
-                        (server.status === "pending" ||
-                          server.status === "needs-auth" ||
-                          // A server T3 relays fails when T3 must sign it in again.
-                          server.status === "failed") &&
-                        // claude.ai connectors the user never connected need a sign-in too.
-                        !server.name.startsWith("claude.ai "),
+                    context.checkMcpStartup = yield* mcpStartup.needsCheck(
+                      context.query,
+                      message.mcp_servers ?? [],
                     );
                   }
                   if (
@@ -18328,6 +18310,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               server,
             }) {
               const liveQuery = yield* liveQueryForThread(providerThread);
+              yield* mcpStartup.signInStarting(liveQuery.query, server);
               const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
                 Effect.mapError(
                   () =>
@@ -18338,6 +18321,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                 ),
               );
+              if (authorizationUrl === null) {
+                yield* mcpStartup.signedIn(liveQuery.query, server);
+              }
               return { authorizationUrl };
             }),
             reconnect: Effect.fn("ClaudeAdapter.mcpSignIn.reconnect")(function* ({
@@ -18367,7 +18353,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
               );
               // A browser on this machine may already have finished it on Claude's own page.
-              if (statuses.find((status) => status.name === server)?.status === "connected") return;
+              if (statuses.find((status) => status.name === server)?.status === "connected") {
+                yield* mcpStartup.signedIn(liveQuery.query, server);
+                return;
+              }
               const pasted = yield* Effect.try({
                 try: () => pastedUrl(callbackUrl).toString(),
                 catch: () =>
@@ -18392,6 +18381,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ),
                   ),
                 );
+              yield* mcpStartup.signedIn(liveQuery.query, server);
             }),
           },
           stopTask: Effect.fn("ClaudeAdapter.stopTask")(function* ({ providerThread, taskId }) {

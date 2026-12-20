@@ -8170,7 +8170,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8179,7 +8183,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9829,7 +9837,6 @@
   "7833bb766b06f6d4": "No volver a preguntar",
   "34866ffe6c166212": "Desactivar",
   "f43fa890850a3e27": "Desactivado",
-  "6e033e6754f40bdd": "Activar",
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
   "8aecbd38f1facf71": "Aprueba el acceso en tu navegador. Después abrirá una página que puede no cargar: copia la dirección de esa página y pégala aquí.",
@@ -13173,7 +13180,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -14829,7 +14846,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -14862,10 +14886,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "15a560968264b0ed": "Abrir",
   "a4e0e1e0bad3dcd8": "No hay pull requests vinculadas",
@@ -15554,7 +15592,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -20044,7 +20091,6 @@
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " quitado"],
-  "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
   "88159ef0732ea254": [
@@ -20057,18 +20103,11 @@
       }
     ]
   ],
-  "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
-  "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
-  "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "62f675cebd956a18": "Desactivado",
-  "0462bb0803bc46c8": "Local",
   "4fb23f60717d69d3": "HTTP sin cifrar",
   "eb18941d08cbd941": "Inaccesible",
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
-  "6e26e63dc5feafca": "Usa encabezados",
   "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
   "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
-  "599789f783e8fee1": "Sin inicio de sesión",
   "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
   "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
   "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
@@ -20076,22 +20115,11 @@
   "d7bf7c4fdd617190": "Comprobando tus servidores MCP…",
   "0b5843cf39b250c2": "No se pudieron comprobar tus servidores MCP",
   "91024f68f8908901": "No hay servidores MCP",
-  "cdbde8a55afbeccc": "Añade uno aquí o desde los servidores que usan tus agentes, más abajo.",
   "dd2e77252c30ab9d": "No hay servidores MCP configurados en este entorno.",
-  "d2186474e9a34805": "Servidor",
-  "e0f1789c4964d62c": "Dirección o comando",
   "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
   "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
   "96a93da2b0cbb58c": "Abrir Experimentos",
-  "1513719fec2eab1c": "Con sesión iniciada",
-  "09699211838572a5": "Requiere inicio de sesión",
-  "4cfc9c05b5b568d7": "Otros servidores",
-  "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
   "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
-  "3a47c1420ef44a91": "Todos los agentes",
-  "e9f4c03a60bb16e0": "Origen",
-  "1c5d25b5c3efcf91": "Transporte SSE",
   "885c3f0f158e54e3": "Monoespaciada del sistema",
   "fcb3d30a4941a9ff": "Restablecer la fuente de la interfaz al valor predeterminado",
   "cd06083d34011f56": "Todo lo que está fuera de los bloques de código y la terminal.",
@@ -22850,8 +22878,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -22875,11 +22916,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",
@@ -23029,7 +23080,6 @@
   "59efd9730a65cf2e": "¿Enviar este informe?",
   "905d0b87b33cb4ab": "No se envía nada hasta que pulses Enviar. Entonces este informe, con el proveedor, el modelo y la versión de la app, va solo al receptor de datos de uso configurado en el servidor, y solo mientras «Compartir uso y diagnósticos» esté activado. Si no, se queda en el servidor.",
   "64e1fb8de385eb8e": ["Desactivar ", ["server"], " para los agentes en CCode"],
-  "6fc51012e533a4d2": ["Volver a activar ", ["server"], " para los agentes en CCode"],
   "d6feffa877c23fb9": [["server"], " necesita un inicio de sesión en CCode"],
   "706218a4d024a78b": "Usa CCode en tu teléfono",
   "5f8369c25ac32aaf": [
@@ -24699,33 +24749,9 @@
   "ed655e7e3f8f0083": "Los agentes de este proyecto reciben el servidor.",
   "cd36986187b6a1b2": "Requerir la pasarela MCP de CCode",
   "9b8052ff672a7d94": "Buscar servidores MCP",
-  "705cf0f7f42019a1": "Servidores MCP del entorno",
   "241a4b8c9006d3d2": "Servidores MCP del proyecto",
-  "2412de21801dfda2": "Configuraciones nativas",
-  "5b00cfea3c451d44": ["Previsualizar la migración de ", ["server"], " a la pasarela"],
-  "9c2394433a7a6922": ["Añadir ", ["server"], " directamente a CCode"],
   "ec74b73b4c1ec2ac": "Selecciona un checkout para gestionar los servidores MCP del proyecto.",
-  "18b93c60e6798d96": "Gestiona los servidores que CCode proporciona a los agentes de este entorno.",
-  "b21ae89b8db62d94": "Gestiona los servidores de este proyecto. Los servidores del entorno se gestionan en Todos los proyectos.",
-  "c96676b91a44a629": "No hay servidores configurados que coincidan",
   "d05c60d781e0eded": "La pasarela MCP está desactivada. Actívala en Labs para enrutar servidores HTTP compatibles a través de CCode.",
-  "d8d9ae318845db7b": "Deshabilitar servidor",
-  "ba844f3eedca1759": "Habilitar servidor",
-  "28ae21fe9fc01849": "Pasarela en pausa",
-  "5a8ada6479d414aa": "Gestionado por la pasarela",
-  "ededcc423316526c": "Entradas de la configuración de los proveedores de este entorno. Cada proveedor conserva el control de sus entradas y sesiones.",
-  "1e80b298125ab11f": "No hay servidores nativos que coincidan",
-  "669e7d52a22f149d": "No se encontraron servidores MCP nativos en este ámbito",
-  "8976b3bfc4f08d8a": "Deshabilitado en la configuración nativa",
-  "e6a747ba374c2920": "Habilitado en la configuración nativa",
-  "e17bdaf4fc813d2c": "Previsualizar migración",
-  "74678d9e22434298": "SSE no es compatible",
-  "d6acc02834c4f70d": "La dirección contiene credenciales o parámetros",
-  "42027e72b1198c0b": "Transporte no compatible",
-  "7ab5c5387feaa5bb": "Se ejecuta directamente",
-  "cf3192fd04c44713": "La pasarela no admite esta dirección",
-  "74218ed3c1d879ce": "En CCode",
-  "003daae439262cf3": "Añadir directamente",
   "c0bfe9fb5b1a6799": "Pulsa Tab para cambiar el destino de la cita. Pulsa F6 para acceder a más acciones. Pulsa Intro para añadirla a un borrador. Usa Mayús+Intro para insertar una nueva línea y Esc para cancelar.",
   "2c9688a7e941d0c6": "Copiar cita",
   "232dc0f8100109e8": "Añadir al borrador",
@@ -25229,8 +25255,6 @@
     ]
   ],
   "17ed9d142df29794": "Te damos la bienvenida a CCode",
-  "f3c30857ddf9d183": ["Quitar ", ["server"], " de CCode"],
-  "ffdd779b5432e891": "Los agentes de CCode dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Configuraciones nativas».",
   "410150413d3c03e1": "CCode cierra la sesión a menos que otra configuración la use.",
   "b0cb18ad0e7e938f": "Este ajuste ya no existe en la versión de CCode que ejecuta este entorno.",
   "a6f89b9a2e07e122": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de CCode.",
@@ -25515,5 +25539,51 @@
   "2f1e8bcecafd5a7c": "Compartir con un agente",
   "8aae058add15fcc4": "Hilos en este Mac",
   "e2e0975e22365f21": "Dejar de compartir con este hilo",
-  "435f8795c6699230": "Copiar instrucciones para otro agente"
+  "435f8795c6699230": "Copiar instrucciones para otro agente",
+  "ce2526e165a59db7": "Elegir inicio de sesión",
+  "cdc3400dfbfd084f": ["Iniciar sesión para ", ["agent"]],
+  "94505e50a7582da6": "Desactivado",
+  "225f7bba651e411f": "Sesión iniciada",
+  "1d2aaf195f423d8c": "Usa la pasarela",
+  "16e0ca444faebc4c": ["Desactivar ", ["server"], " en CCode"],
+  "22d0a91e03c1812a": "Desactivado en la configuración del propio agente",
+  "7136aab19e1c5baa": "CCode no puede copiarlo: SSE no es compatible",
+  "de5a906891e9540d": "CCode no puede copiarlo: su dirección contiene credenciales o parámetros",
+  "2c9cb93181cf7b90": "CCode no puede copiarlo: transporte no compatible",
+  "4d3f87f4821729c8": ["Activar para ", ["agents"]],
+  "c3d63c274e5aed6d": ["Activar ", ["server"], " en CCode"],
+  "d5d522283c12e779": ["Desactivar para ", ["agents"]],
+  "ab17c60531f24cd4": "Requiere inicio de sesión",
+  "8df14d9785680d5d": "No se pudo iniciar",
+  "5d2886519b6fb500": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requiere inicio de sesión en ", ["count"], " proyecto"],
+        "other": ["Requiere inicio de sesión en ", ["count"], " proyectos"]
+      }
+    ]
+  ],
+  "af48f0c9e44240fd": "Comprobando…",
+  "9ce8f6b79dbe1968": "Activado",
+  "70d47a6f6978aa4b": ["Activado para ", ["agents"]],
+  "0cb80860d4a3e488": "Elegir inicio de sesión",
+  "d0285ea03536d248": "Activar en CCode",
+  "a780192787ba0339": "Desactivar",
+  "2e3ad45c54748ed0": "Usar la pasarela…",
+  "a2d9a69091b8c10c": "Añadir a CCode",
+  "27e7fa6e9a7c6bdd": "No hay servidores MCP que coincidan",
+  "d1bc36311a182179": "Añade uno aquí o configúralo en la configuración de un agente.",
+  "90397520a59414e3": "Los servidores de CCode para todos los proyectos están en Todos los proyectos.",
+  "0fc75cac935ba3c6": "Desactivado en CCode",
+  "688280f8a1e75025": "Desactivar",
+  "653d37f12f74b1d1": "Un solo inicio de sesión sirve para todos los proyectos",
+  "241f1d4988498f9c": "Encabezados distintos",
+  "fa90ef8b42535af9": "Valores de entorno distintos",
+  "36192eff8ea35484": [
+    "Incluye todos los servidores ",
+    ["server"],
+    " que carguen estos agentes, en cualquier proyecto."
+  ]
 }

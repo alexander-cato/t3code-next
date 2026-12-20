@@ -9068,7 +9068,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9077,7 +9081,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9086,7 +9094,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9095,7 +9107,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -10835,7 +10851,6 @@
   "7833bb766b06f6d4": "Nie pytaj ponownie",
   "34866ffe6c166212": "Wyłącz",
   "f43fa890850a3e27": "Wyłączony",
-  "6e033e6754f40bdd": "Włącz",
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
   "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
@@ -14313,7 +14328,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16165,7 +16190,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -16940,7 +16972,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -21585,7 +21622,6 @@
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
-  "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
   "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
   "88159ef0732ea254": [
@@ -21600,18 +21636,11 @@
       }
     ]
   ],
-  "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
-  "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
-  "ac0e43322ffe0fa7": "Pokaż serwery z",
-  "62f675cebd956a18": "Wyłączony",
-  "0462bb0803bc46c8": "Lokalny",
   "4fb23f60717d69d3": "Zwykłe HTTP",
   "eb18941d08cbd941": "Nieosiągalny",
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
-  "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
   "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
-  "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
   "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
@@ -21619,22 +21648,11 @@
   "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
   "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
   "91024f68f8908901": "Brak serwerów MCP",
-  "cdbde8a55afbeccc": "Dodaj tutaj albo spośród serwerów Twoich agentów poniżej.",
   "dd2e77252c30ab9d": "W tym środowisku nie skonfigurowano żadnych serwerów MCP.",
-  "d2186474e9a34805": "Serwer",
-  "e0f1789c4964d62c": "Adres lub polecenie",
   "27e7ad8e58037a82": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
   "19eb5d33bba23381": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
   "96a93da2b0cbb58c": "Otwórz Laboratorium",
-  "1513719fec2eab1c": "Zalogowane",
-  "09699211838572a5": "Wymagają logowania",
-  "4cfc9c05b5b568d7": "Inne serwery",
-  "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
   "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
-  "3a47c1420ef44a91": "Wszyscy agenci",
-  "e9f4c03a60bb16e0": "Źródło",
-  "1c5d25b5c3efcf91": "Transport SSE",
   "885c3f0f158e54e3": "Systemowy monospace",
   "fcb3d30a4941a9ff": "Zresetuj czcionkę interfejsu do domyślnej",
   "cd06083d34011f56": "Wszystko poza blokami kodu i terminalem.",
@@ -24544,8 +24562,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -24569,11 +24600,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",
@@ -24723,7 +24764,6 @@
   "59efd9730a65cf2e": "Wysłać ten raport?",
   "905d0b87b33cb4ab": "Nic nie zostanie wysłane, dopóki nie naciśniesz Wyślij. Wtedy ten raport, wraz z dostawcą, modelem i wersją aplikacji, trafia tylko do odbiorcy danych o użyciu skonfigurowanego na serwerze i tylko wtedy, gdy opcja „Udostępniaj dane o użyciu i diagnostykę” jest włączona. W przeciwnym razie zostaje na serwerze.",
   "64e1fb8de385eb8e": ["Wyłącz ", ["server"], " dla agentów w CCode"],
-  "6fc51012e533a4d2": ["Włącz ponownie ", ["server"], " dla agentów w CCode"],
   "d6feffa877c23fb9": [["server"], " wymaga zalogowania w CCode"],
   "706218a4d024a78b": "Korzystaj z CCode na telefonie",
   "5f8369c25ac32aaf": [
@@ -26456,33 +26496,9 @@
   "ed655e7e3f8f0083": "Agenci w tym projekcie otrzymują dostęp do serwera.",
   "cd36986187b6a1b2": "Wymagaj bramy MCP CCode",
   "9b8052ff672a7d94": "Szukaj serwerów MCP",
-  "705cf0f7f42019a1": "Serwery MCP środowiska",
   "241a4b8c9006d3d2": "Serwery MCP projektu",
-  "2412de21801dfda2": "Konfiguracje dostawców",
-  "5b00cfea3c451d44": ["Podgląd migracji ", ["server"], " do bramy"],
-  "9c2394433a7a6922": ["Dodaj ", ["server"], " bezpośrednio do CCode"],
   "ec74b73b4c1ec2ac": "Wybierz kopię roboczą, aby zarządzać serwerami MCP projektu.",
-  "18b93c60e6798d96": "Zarządzaj serwerami udostępnianymi agentom przez CCode w tym środowisku.",
-  "b21ae89b8db62d94": "Zarządzaj serwerami zdefiniowanymi dla projektu. Serwery środowiska są dostępne w widoku Wszystkie projekty.",
-  "c96676b91a44a629": "Brak pasujących skonfigurowanych serwerów",
   "d05c60d781e0eded": "Brama MCP jest wyłączona. Włącz ją w Laboratorium, aby kierować obsługiwane serwery HTTP przez CCode.",
-  "d8d9ae318845db7b": "Wyłącz serwer",
-  "ba844f3eedca1759": "Włącz serwer",
-  "28ae21fe9fc01849": "Brama wstrzymana",
-  "5a8ada6479d414aa": "Zarządzany przez bramę",
-  "ededcc423316526c": "Wpisy z konfiguracji dostawców w tym środowisku. Dostawcy nadal zarządzają wpisami i logowaniem.",
-  "1e80b298125ab11f": "Brak pasujących serwerów dostawców",
-  "669e7d52a22f149d": "Brak serwerów MCP dostawców w tym zakresie",
-  "8976b3bfc4f08d8a": "Wyłączony w konfiguracji dostawcy",
-  "e6a747ba374c2920": "Włączony w konfiguracji dostawcy",
-  "e17bdaf4fc813d2c": "Podgląd migracji",
-  "74678d9e22434298": "SSE nie jest obsługiwane",
-  "d6acc02834c4f70d": "Adres zawiera dane uwierzytelniające lub parametry",
-  "42027e72b1198c0b": "Nieobsługiwany transport",
-  "7ab5c5387feaa5bb": "Działa bezpośrednio",
-  "cf3192fd04c44713": "Brama nie obsługuje tego adresu",
-  "74218ed3c1d879ce": "W CCode",
-  "003daae439262cf3": "Dodaj bezpośrednio",
   "c0bfe9fb5b1a6799": "Naciśnij Tab, aby zmienić miejsce dodania cytatu. Naciśnij F6, aby przejść do dodatkowych działań. Użyj Enter, aby dodać cytat do szkicu. Shift+Enter wstawia nowy wiersz, a Esc anuluje.",
   "2c9688a7e941d0c6": "Kopiuj cytat",
   "232dc0f8100109e8": "Dodaj do szkicu",
@@ -27004,8 +27020,6 @@
     ]
   ],
   "17ed9d142df29794": "Witamy w CCode",
-  "f3c30857ddf9d183": ["Usuń ", ["server"], " z CCode"],
-  "ffdd779b5432e891": "Agenci w CCode przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Konfiguracje dostawców”.",
   "410150413d3c03e1": "CCode wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "b0cb18ad0e7e938f": "To ustawienie nie istnieje już w wersji CCode działającej w tym środowisku.",
   "a6f89b9a2e07e122": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez CCode.",
@@ -27294,5 +27308,53 @@
   "2f1e8bcecafd5a7c": "Udostępnij agentowi",
   "8aae058add15fcc4": "Wątki na tym Macu",
   "e2e0975e22365f21": "Przestań udostępniać temu wątkowi",
-  "435f8795c6699230": "Kopiuj instrukcje dla innego agenta"
+  "435f8795c6699230": "Kopiuj instrukcje dla innego agenta",
+  "ce2526e165a59db7": "Wybierz logowanie",
+  "cdc3400dfbfd084f": ["Zaloguj dla ", ["agent"]],
+  "94505e50a7582da6": "Wyłączony",
+  "225f7bba651e411f": "Zalogowano",
+  "1d2aaf195f423d8c": "Korzysta z bramy",
+  "16e0ca444faebc4c": ["Wyłącz ", ["server"], " w CCode"],
+  "22d0a91e03c1812a": "Wyłączony we własnej konfiguracji agenta",
+  "7136aab19e1c5baa": "CCode nie może go skopiować: SSE nie jest obsługiwane",
+  "de5a906891e9540d": "CCode nie może go skopiować: adres zawiera dane uwierzytelniające lub parametry",
+  "2c9cb93181cf7b90": "CCode nie może go skopiować: nieobsługiwany transport",
+  "4d3f87f4821729c8": ["Włącz dla ", ["agents"]],
+  "c3d63c274e5aed6d": ["Włącz ", ["server"], " w CCode"],
+  "d5d522283c12e779": ["Wyłącz dla ", ["agents"]],
+  "ab17c60531f24cd4": "Wymaga logowania",
+  "8df14d9785680d5d": "Nie udało się uruchomić",
+  "5d2886519b6fb500": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wymaga logowania w ", ["count"], " projekcie"],
+        "few": ["Wymaga logowania w ", ["count"], " projektach"],
+        "many": ["Wymaga logowania w ", ["count"], " projektach"],
+        "other": ["Wymaga logowania w ", ["count"], " projektu"]
+      }
+    ]
+  ],
+  "af48f0c9e44240fd": "Sprawdzanie…",
+  "9ce8f6b79dbe1968": "Włączony",
+  "70d47a6f6978aa4b": ["Włączony dla ", ["agents"]],
+  "0cb80860d4a3e488": "Wybierz logowanie",
+  "d0285ea03536d248": "Włącz w CCode",
+  "a780192787ba0339": "Wyłącz",
+  "2e3ad45c54748ed0": "Użyj bramy…",
+  "a2d9a69091b8c10c": "Dodaj do CCode",
+  "27e7fa6e9a7c6bdd": "Brak pasujących serwerów MCP",
+  "d1bc36311a182179": "Dodaj serwer tutaj albo skonfiguruj go we własnej konfiguracji agenta.",
+  "90397520a59414e3": "Serwery CCode dla wszystkich projektów znajdziesz w sekcji Wszystkie projekty.",
+  "0fc75cac935ba3c6": "Wyłączony w CCode",
+  "688280f8a1e75025": "Wyłącz",
+  "653d37f12f74b1d1": "Jedno logowanie obejmuje wszystkie projekty",
+  "241f1d4988498f9c": "Inne nagłówki",
+  "fa90ef8b42535af9": "Inne wartości środowiska",
+  "36192eff8ea35484": [
+    "Obejmuje każdy serwer ",
+    ["server"],
+    " wczytywany przez tych agentów, w każdym projekcie."
+  ]
 }
