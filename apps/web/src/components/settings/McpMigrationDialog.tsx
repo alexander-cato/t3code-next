@@ -159,7 +159,7 @@ function MigrationReview({
               <T>Source</T>
             </dt>
             <dd className="wrap-break-word">
-              <span className="font-medium">{input.source.name}</span>
+              <span className="font-medium">{native ? input.source.name : preview.name}</span>
               {native ? (
                 <div>
                   {native.agent} · <code className="text-xs">{native.file}</code>

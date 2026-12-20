@@ -123,6 +123,11 @@ export const leftOutRepositoriesDetail = (
     ? undefined
     : `${skipped.map((repository) => repository.detail.replace(/\.+$/, "")).join("; ")}. Continued without ${skipped.length === 1 ? "it" : "them"}.`;
 
+interface CreatedBranch {
+  readonly repositoryPath: string;
+  readonly commit: string;
+}
+
 interface TaskFolderRemoval {
   readonly removed: ReadonlyArray<string>;
   readonly kept: ReadonlyArray<{ readonly path: string; readonly reason: string }>;
@@ -198,6 +203,8 @@ export class TaskFolders extends Context.Service<
           readonly path: string;
           readonly detail: string;
         }>;
+        /** Where this call made the branch, and the commit it was at once the folder was ready. */
+        readonly createdBranches: ReadonlyArray<CreatedBranch>;
       },
       TaskFolderError
     >;
@@ -1295,6 +1302,25 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const createdBranches = (
+    taskFolder: TaskFolder,
+    branch: string,
+    hadBranch: ReadonlySet<string>,
+  ): Effect.Effect<ReadonlyArray<CreatedBranch>> =>
+    Effect.forEach(
+      [
+        ...taskFolder.repositories.map((repository) => repository.repositoryPath),
+        ...(taskFolder.projectIsWorktree ? [taskFolder.projectRoot] : []),
+      ].filter((repositoryPath) => !hadBranch.has(repositoryPath)),
+      (repositoryPath) =>
+        git.resolveCommit({ cwd: repositoryPath, revision: `refs/heads/${branch}` }).pipe(
+          Effect.map(({ commitSha }) => [{ repositoryPath, commit: commitSha }]),
+          // An unread commit leaves the branch out, so a rollback keeps it.
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    ).pipe(Effect.map((branches) => branches.flat()));
+
   const create: TaskFolders["Service"]["create"] = Effect.fn("TaskFolders.create")(
     function* (input) {
       const taskPlan = input.plan;
@@ -1393,7 +1419,12 @@ const make = Effect.gen(function* () {
                 Effect.mapError(listFailed),
                 Effect.map((before) => () => {
                   for (const [index, repositoryPath] of checkedOutFrom.entries()) {
-                    if (before[index]!.includes(branch)) hadBranch.add(repositoryPath);
+                    // On a case-insensitive disk, Git opens `Feature/x` when asked for `feature/x`.
+                    if (
+                      before[index]!.some((name) => name.toLowerCase() === branch.toLowerCase())
+                    ) {
+                      hadBranch.add(repositoryPath);
+                    }
                   }
                   branchMadeIn = checkedOutFrom.filter(
                     (repositoryPath) => !hadBranch.has(repositoryPath),
@@ -1446,6 +1477,7 @@ const make = Effect.gen(function* () {
             existingBranchIn: hadBranch,
             repositoriesStartedFromOrigin: false,
             skippedRepositories: [],
+            createdBranches: yield* createdBranches(taskFolder, branch, hadBranch),
           };
         }
         if (taskPlan.projectIsRepository) {
@@ -1580,6 +1612,7 @@ const make = Effect.gen(function* () {
           laidOutByProject: false,
           repositoriesStartedFromOrigin,
           skippedRepositories: leftOut,
+          createdBranches: yield* createdBranches(taskFolder, branch, hadBranch),
         };
       }).pipe(
         Effect.onError(() =>

@@ -514,6 +514,8 @@ const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
 const CLAUDE_DESCENDANT_POLL = "1 second";
 // Names one CLI in the environment of every process it starts, so a detached job is found by it.
 const CLAUDE_CLI_MARKER_ENV = "T3CODE_CLAUDE_CLI";
+// LaunchServices gives each app it opens its own value; what a shell starts inherits the CLI's.
+const MACOS_BUNDLE_ID_ENV = "__CFBundleIdentifier";
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
 const CLAUDE_ROOT_REFUSAL =
@@ -647,12 +649,27 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
 }
 
 const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
+// `python3` from Homebrew, python.org and Xcode re-executes itself from this bundle.
+const MACOS_PYTHON_EXECUTABLE =
+  /\/Python3?\.framework\/Versions\/[^/]+\/Resources\/Python\.app\/Contents\/MacOS\/Python$/;
 
-function parseMarkedMacOsPsPids(psEnvOutput: string, marker: string): ReadonlySet<number> {
-  return new Set(
+/** The marked pids, each with whether it still has the CLI's own bundle id. */
+function parseMarkedMacOsPsPids(
+  psEnvOutput: string,
+  marker: string,
+  cliBundleId: string | undefined,
+): ReadonlyMap<number, boolean> {
+  const prefix = `${MACOS_BUNDLE_ID_ENV}=`;
+  return new Map(
     psEnvOutput.split("\n").flatMap((line) => {
       const [pid, ...words] = line.trim().split(/\s+/);
-      return words.includes(marker) ? [Number(pid)] : [];
+      if (!words.includes(marker)) return [];
+      const bundleIds = words.filter((word) => word.startsWith(prefix));
+      const keepsBundleId =
+        cliBundleId === undefined
+          ? bundleIds.length === 0
+          : bundleIds.length > 0 && bundleIds.every((word) => word === prefix + cliBundleId);
+      return [[Number(pid), keepsBundleId] as const];
     }),
   );
 }
@@ -684,15 +701,17 @@ function findProcessRootInTable(
 /**
  * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
  * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`. A launchd root whose executable is unknown is spared too.
+ * descendants in `rows`. A launchd root whose executable is unknown is spared too. A detached
+ * `python3` also runs from a bundle, so it is selected while it keeps `cliBundleId`.
  */
 export function selectMarkedMacOsDescendants(
   rows: ReadonlyArray<ClaudeProcessRow>,
   psEnvOutput: string,
   marker: string,
   readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
+  cliBundleId?: string,
 ): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
-  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
+  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker, cliBundleId);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const candidates = rows.flatMap((row) =>
     marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
@@ -708,9 +727,9 @@ export function selectMarkedMacOsDescendants(
       return candidates.flatMap(({ row, root }) => {
         if (root.ppid !== 1) return [row];
         const executable = executables.get(root.pid);
-        return executable === undefined || MACOS_APP_BUNDLE_EXECUTABLE.test(executable)
-          ? []
-          : [row];
+        if (executable === undefined) return [];
+        if (MACOS_PYTHON_EXECUTABLE.test(executable)) return marked.get(root.pid) ? [row] : [];
+        return MACOS_APP_BUNDLE_EXECUTABLE.test(executable) ? [] : [row];
       });
     }),
   );
@@ -720,6 +739,7 @@ function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
   return {
     byPid: new Map(rows.map((row) => [row.pid, row] as const)),
     children: Map.groupBy(rows, (row) => row.ppid),
+    groups: Map.groupBy(rows, (row) => row.pgid),
   };
 }
 
@@ -743,8 +763,13 @@ function claudeDescendants(
   return found;
 }
 
-/** What one CLI started, validated by pid and start time on every successful read. */
-function makeClaudeDescendantTracker(cliPid: number) {
+/**
+ * What one CLI started, validated by pid and start time on every successful read. With
+ * `followGroups`, a job that left the tree is also found by the process group it shares with a live
+ * tracked process: the CLI leads its own session and a group never spans sessions, so every member
+ * came from the CLI. A group with no live tracked member proves nothing, as its id can be reused.
+ */
+function makeClaudeDescendantTracker(cliPid: number, followGroups: boolean) {
   const tracked = new Map<number, ClaudeProcessRow>();
   let cliStartSeconds: number | undefined;
   const record = (table: ClaudeProcessTable, cliRunning: boolean) => {
@@ -771,6 +796,14 @@ function makeClaudeDescendantTracker(cliPid: number) {
       } else tracked.delete(pid);
     }
     for (const row of claudeDescendants(table, roots)) tracked.set(row.pid, row);
+    if (!followGroups) return;
+    const liveGroups = new Set([...tracked.values()].map((row) => row.pgid));
+    const members = [...liveGroups].flatMap((pgid) =>
+      (table.groups.get(pgid) ?? []).filter((row) => row.pid !== cliPid && !tracked.has(row.pid)),
+    );
+    for (const row of members) tracked.set(row.pid, row);
+    const memberPids = members.map((row) => row.pid);
+    for (const row of claudeDescendants(table, memberPids)) tracked.set(row.pid, row);
   };
   return {
     tracked: tracked as ReadonlyMap<number, ClaudeProcessRow>,
@@ -795,6 +828,7 @@ function makeClaudeDescendantTracker(cliPid: number) {
  */
 export function makeClaudeDescendantPoll(
   readProcessTable: Effect.Effect<ReadonlyArray<ClaudeProcessRow>>,
+  { followGroups = false }: { readonly followGroups?: boolean } = {},
 ) {
   const live = new Set<ReturnType<typeof makeClaudeDescendantTracker>>();
   // Polls, session closes and exits read one at a time, so each table is newer than all recorded,
@@ -824,7 +858,7 @@ export function makeClaudeDescendantPoll(
             .pipe(Effect.withSpan("ClaudeAgentSdkQueryRunner.trackDescendants")),
     ),
     track: (cliPid: number) => {
-      const tracker = makeClaudeDescendantTracker(cliPid);
+      const tracker = makeClaudeDescendantTracker(cliPid, followGroups);
       let exited = false;
       const refresh = read((rows) => void tracker.record(rows, !exited));
       return {
@@ -1704,7 +1738,9 @@ export const makeClaudeQueryRunner = (
     // Without an agent scope, a job that left the CLI's group escapes the group kill and is
     // re-parented once the CLI exits. So the CLI's tree is recorded while it runs, and what is
     // still the same process (pid and start time) is stopped after it exits.
-    const descendantPoll = makeClaudeDescendantPoll(readProcessTable);
+    const descendantPoll = makeClaudeDescendantPoll(readProcessTable, {
+      followGroups: platform === "darwin",
+    });
     // One poll serves every CLI. The first tracked CLI starts it; it stops once none is left.
     let polling: Fiber.Fiber<unknown> | undefined;
     const startPolling = () => {
@@ -1723,7 +1759,11 @@ export const makeClaudeQueryRunner = (
       );
     };
     /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
-    const withMarker = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) => {
+    const withMarker = (
+      rows: ReadonlyArray<ClaudeProcessRow>,
+      marker: string,
+      cliBundleId: string | undefined,
+    ) => {
       if (rows.length === 0) return Effect.succeed([]);
       if (platform === "linux") {
         return Effect.forEach(
@@ -1746,24 +1786,29 @@ export const makeClaudeQueryRunner = (
         })
         .pipe(
           Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
-              processRunner
-                .run({
-                  command: "ps",
-                  args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                  timeout: "5 seconds",
-                })
-                // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                .pipe(
-                  Effect.map((comm) => comm.stdout),
-                  Effect.orElseSucceed(() => ""),
-                ),
+            selectMarkedMacOsDescendants(
+              rows,
+              result.stdout,
+              marker,
+              (pids) =>
+                processRunner
+                  .run({
+                    command: "ps",
+                    args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+                    timeout: "5 seconds",
+                  })
+                  // `ps -p` exits 1 when any pid has exited but still lists the rest.
+                  .pipe(
+                    Effect.map((comm) => comm.stdout),
+                    Effect.orElseSucceed(() => ""),
+                  ),
+              cliBundleId,
             ),
           ),
           Effect.orElseSucceed(() => []),
         );
     };
-    const trackDescendants = (cliPid: number, marker: string) => {
+    const trackDescendants = (cliPid: number, marker: string, cliBundleId: string | undefined) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
         tracker.work();
@@ -1775,7 +1820,7 @@ export const makeClaudeQueryRunner = (
       const stop = tracker.leftovers.pipe(
         Effect.flatMap(({ tracked, startedSince }) => {
           for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
+          return withMarker(startedSince, marker, cliBundleId);
         }),
         Effect.map((rows) => {
           for (const row of rows) killClaudeDescendant(row);
@@ -1912,7 +1957,11 @@ export const makeClaudeQueryRunner = (
                   input.untracked ? undefined : input.threadId,
                 );
                 if (unregister) child.once("exit", unregister);
-                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
+                const tracker = trackDescendants(
+                  pid,
+                  `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
+                  spawnOptions.env[MACOS_BUNDLE_ID_ENV],
+                );
                 child.once("exit", () => runFork(tracker.stop));
                 descendants = tracker;
               };

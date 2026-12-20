@@ -624,6 +624,35 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     },
   );
 
+  it.effect("follows a live job's process group on macOS, never one with no known member", () => {
+    const cli = processRow(1000, 10, 0);
+    const live = processRow(1300, 1, 1);
+    const leftovers = (followGroups: boolean) => {
+      const tables = [
+        [cli, processRow(1200, 1000, 1), processRow(1300, 1000, 1)],
+        [
+          live,
+          { ...processRow(1301, 1, 2), pgid: 1300 },
+          // Job 1200 exited and its pid came around again, so its group and 1201's child are not ours.
+          { ...processRow(1201, 1, 2), pgid: 1200 },
+          processRow(1202, 1201, 2),
+        ],
+      ];
+      const tracker = makeClaudeDescendantPoll(
+        Effect.sync(() => tables.shift() ?? []),
+        { followGroups },
+      ).track(1000);
+      return Effect.gen(function* () {
+        yield* tracker.refresh;
+        return (yield* tracker.leftovers).tracked.map((row) => row.pid);
+      });
+    };
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* leftovers(true), [1300, 1301]);
+      assert.deepStrictEqual(yield* leftovers(false), [1300]);
+    });
+  });
+
   it.effect("reads the process table once per poll for every working CLI", () => {
     let reads = 0;
     const descendantPoll = makeClaudeDescendantPoll(
@@ -697,6 +726,25 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.deepStrictEqual(
         unknown.map((row) => row.pid),
         [6001],
+      );
+
+      // A detached python3 runs from Python.app; one an opened app started has that app's bundle id.
+      const python =
+        "/opt/homebrew/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python";
+      const pythons = yield* selectMarkedMacOsDescendants(
+        [processRow(8100, 1, 10), processRow(8200, 1, 10), processRow(8300, 1, 10)],
+        [
+          ` 8100 ${python} server.py ${marker} __CFBundleIdentifier=cli.host`,
+          ` 8200 ${python} idle.py ${marker} __CFBundleIdentifier=org.python.IDLE`,
+          ` 8300 ${python} server.py ${marker}`,
+        ].join("\n"),
+        marker,
+        (pids) => Effect.succeed(pids.map((pid) => ` ${pid} ${python}`).join("\n")),
+        "cli.host",
+      );
+      assert.deepStrictEqual(
+        pythons.map((row) => row.pid),
+        [8100],
       );
     }),
   );
