@@ -137,7 +137,7 @@ export function useMcpSessionSignInFlow(environmentId: EnvironmentId) {
   };
 }
 
-export function McpSessionSignIn({
+function McpSessionSignIn({
   environmentId,
   target,
   server,
