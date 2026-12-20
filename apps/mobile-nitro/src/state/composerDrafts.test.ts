@@ -255,7 +255,15 @@ it("removes only the environment's own new chat and failed draft files", async (
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+const voice = vi.hoisted(() => ({
+  cancel: vi.fn(),
+  getSnapshot: vi.fn(() => ({
+    ownerKey: null as string | null,
+    pendingSend: null as { ownerKey: string } | null,
+    state: { phase: "idle" },
+  })),
+}));
+vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: voice }));
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({}));
 vi.mock("./composerAttachments.ts", () => ({
@@ -275,6 +283,27 @@ const runId = RunId.make("queued");
 const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }).pipe(
   Atom.keepAlive,
 );
+
+it("does not switch drafts or cancel dictation while a recording or its send is pending", () => {
+  const key = composerDraftKey(ref);
+  for (const phase of ["preparing", "recording", "transcribing", "post-processing", "idle"]) {
+    voice.getSnapshot.mockReturnValueOnce({
+      ownerKey: key,
+      state: { phase },
+      pendingSend: phase === "idle" ? { ownerKey: key } : null,
+    });
+    beginQueuedRunEdit(ref, {
+      runId,
+      messageId: MessageId.make("voice-test"),
+      originalText: "queued",
+      existingAttachments: [],
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      followsThreadSelection: true,
+    });
+    expect(composerDraftKey(ref)).toBe(key);
+    expect(voice.cancel).not.toHaveBeenCalled();
+  }
+});
 
 it("keeps a queued message's existing mention when the run starts during the edit", async () => {
   const { appAtomRegistry } = await import("./registry.ts");

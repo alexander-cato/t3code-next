@@ -285,7 +285,12 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: {
+    cancel: vi.fn(),
+    getSnapshot: () => ({ ownerKey: null, pendingSend: null, state: { phase: "idle" } }),
+  },
+}));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
