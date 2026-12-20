@@ -922,6 +922,9 @@ const make = Effect.gen(function* () {
           return FiberMap.remove(backgroundRefreshes, key);
         }),
       ),
+      // The stored grant and the one held for a failed save go together, or a cancelled removal
+      // would leave the server signed in.
+      Effect.uninterruptible,
     );
 
   const servedByGrant =

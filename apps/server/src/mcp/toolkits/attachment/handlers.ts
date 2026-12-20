@@ -18,7 +18,7 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { accessValues } from "../../oneTimeAccess.ts";
+import { accessValues, OneTimeAccess } from "../../oneTimeAccess.ts";
 import {
   isThreadManagementError,
   stableCommandId,
@@ -80,11 +80,10 @@ const notStored = (id: string, source: ThreadId | undefined) =>
         : `Attachment '${id}' is not in thread ${source}. t3_thread_read lists each message's attachments.`,
   });
 
-/** What a person is shown of a call's files. `bound` ends an approval when an upload is replaced. */
+/** What a person is shown of a call's files, and the bytes each holds as they are asked. */
 const describeAttachments = Effect.fn("mcp.describeAttachments")(function* (
   input: Parameters<typeof resolveRequestedSources>[0],
 ) {
-  if (input.requested.length === 0) return { values: [], bound: [] };
   const files = (yield* resolveRequestedSources(input)).map(({ attachment }) => attachment);
   return {
     values: files.map(({ id, name, mimeType, sizeBytes }) => ({
@@ -92,14 +91,19 @@ const describeAttachments = Effect.fn("mcp.describeAttachments")(function* (
       name,
       value: `${mimeType}, ${sizeBytes} bytes, ${id}`,
     })),
-    bound: yield* Effect.forEach(
-      files.filter(Claims.attachmentIsPendingUpload),
-      Effect.fnUntraced(function* ({ id, name }) {
-        const digest = yield* Upload.pendingAttachmentDigest(id);
+    digests: yield* Effect.forEach(
+      files,
+      Effect.fnUntraced(function* (file) {
+        const digest = yield* Claims.attachmentDigest(file).pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+          ),
+        );
         if (digest !== undefined) return digest;
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: `Attachment '${name}' has not been uploaded. POST its bytes first.`,
+          message: `Attachment '${file.name}' has not been uploaded. POST its bytes first.`,
         });
       }),
     ),
@@ -176,7 +180,8 @@ const resolveRequestedSources = Effect.fn("mcp.resolveRequestedSources")(functio
 
 /**
  * The attachments a send carries. Another thread's file is staged as a pending copy for the send
- * to claim and is released with the enclosing scope.
+ * to claim and is released with the enclosing scope. `copyAll` does so for the target's own files
+ * too: a send a person approved checks its own copy, which a message's stored file never gets.
  */
 export const resolveRequestedAttachments = Effect.fn("mcp.resolveRequestedAttachments")(
   function* (input: {
@@ -184,11 +189,12 @@ export const resolveRequestedAttachments = Effect.fn("mcp.resolveRequestedAttach
     readonly targetThreadId: ThreadId;
     readonly callerThreadId: ThreadId | undefined;
     readonly threads: Caller["threads"];
+    readonly copyAll?: boolean;
   }) {
     return yield* Effect.forEach(
       yield* resolveRequestedSources(input),
       ({ attachment, source }) =>
-        source === undefined || source === input.targetThreadId
+        source === undefined || (source === input.targetThreadId && input.copyAll !== true)
           ? Effect.succeed(attachment)
           : Claims.stageAttachmentCopy(attachment).pipe(
               Effect.mapError(
@@ -289,11 +295,14 @@ export const layer = McpToolAccess.toLayer(
                 code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
+            const access = yield* OneTimeAccess;
+            const digests = access !== undefined && "limits" in access ? access.files : undefined;
             const attachments = yield* resolveRequestedAttachments({
               requested: input.attachments,
               targetThreadId: projection.thread.id,
               callerThreadId: caller?.id,
               threads,
+              copyAll: digests !== undefined,
             });
             const { commandId, messageId } = yield* attachmentSendIds(
               scope,
@@ -309,6 +318,7 @@ export const layer = McpToolAccess.toLayer(
               ...(caller === undefined ? {} : { senderThreadId: caller.id }),
               text: input.message ?? "",
               attachments,
+              digests,
               mode: "auto",
               createdBy: "agent",
               creationSource: "mcp",
@@ -354,7 +364,7 @@ export const layer = McpToolAccess.toLayer(
                 ...accessValues(input, ["threadId", "attachments", "clientRequestId"]),
                 ...files.values,
               ],
-              bound: files.bound,
+              files: files.digests,
             };
           }),
         },

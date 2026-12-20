@@ -163,11 +163,13 @@ const approve = (authorizationUrl: string) => {
   return callback;
 };
 
-const layer = McpClientOAuth.layer.pipe(
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
-);
+const layerWith = (store: typeof ServerSecretStore.layer) =>
+  McpClientOAuth.layer.pipe(
+    Layer.provideMerge(store),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  );
+const layer = layerWith(ServerSecretStore.layer);
 
 it.effect("signs a server in, hands sessions its token and refreshes it before it expires", () =>
   Effect.gen(function* () {
@@ -567,6 +569,55 @@ it.effect("keeps a rotated grant when the request that started its refresh is ca
     assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
+
+it.effect("a cancelled removal doesn't bring back a grant that never reached disk", () => {
+  let failWrites = false;
+  const removed = Promise.withResolvers<void>();
+  const finishRemoval = Promise.withResolvers<void>();
+  const flakyStore = Layer.effect(
+    ServerSecretStore.ServerSecretStore,
+    Effect.map(ServerSecretStore.ServerSecretStore, (store) =>
+      ServerSecretStore.ServerSecretStore.of({
+        ...store,
+        set: (name, value) =>
+          failWrites
+            ? Effect.fail(
+                new ServerSecretStore.SecretStorePersistError({
+                  resource: name,
+                  cause: new Error("disk full"),
+                }),
+              )
+            : store.set(name, value),
+        remove: (name) =>
+          store.remove(name).pipe(
+            Effect.tap(() => Effect.sync(removed.resolve)),
+            Effect.tap(() => Effect.promise(() => finishRemoval.promise)),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provide(ServerSecretStore.layer));
+  return Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "unsaved",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+    failWrites = true;
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+
+    const pruning = yield* oauth.pruneGrant(server, []).pipe(Effect.forkChild);
+    yield* Effect.promise(() => removed.promise);
+    const cancelling = yield* Fiber.interrupt(pruning).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    finishRemoval.resolve();
+    yield* Fiber.join(cancelling);
+
+    assert.isFalse(yield* oauth.holdsToken(server));
+    assert.isUndefined(yield* oauth.accessToken(server));
+  }).pipe(Effect.scoped, Effect.provide(layerWith(flakyStore)));
+});
 
 it.effect("refreshes an idle sign-in ahead of its expiry", () =>
   Effect.gen(function* () {

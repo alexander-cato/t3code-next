@@ -309,11 +309,16 @@ export const writesThreads = <P extends object, A, E, R, R2 = never>(
               scopes: [AuthOrchestrationOperateScope],
               values: [...OneTimeAccess.threadValues(target), ...described.values],
               bound: [limits, target.archivedAt, described.bound],
+              files: described.files,
             };
           }),
-          approved: () =>
+          approved: (
+            _runId: RunId,
+            _limits: CallerLimits | undefined,
+            files: ReadonlyArray<string> | undefined,
+          ) =>
             within(params, limits).pipe(
-              Effect.provideService(OneTimeAccess.OneTimeAccess, { limits }),
+              Effect.provideService(OneTimeAccess.OneTimeAccess, { limits, files }),
             ),
         };
       }

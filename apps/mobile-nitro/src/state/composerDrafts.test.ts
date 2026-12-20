@@ -59,6 +59,8 @@ const {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+// Loaded here, not in its test: this brings in most of the app, which can outlast a test's timeout.
+const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -268,10 +270,6 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
 
 it("keeps a queued message's existing mention when the run starts during the edit", async () => {
   const { appAtomRegistry } = await import("./registry.ts");
-  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
-  // An earlier test resets modules, so read the drafts copy that threadRun writes to.
-  const { composerDraftContext, readComposerDraft, setComposerDraftText } =
-    await import("./composerDrafts.ts");
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };

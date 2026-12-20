@@ -24,10 +24,13 @@ import type { Caller, CallerLimits } from "./threadAccess.ts";
 /**
  * Set around the one call a person allowed above its chat's access. `limits` is what that call may
  * reach, read where the caller's own limits are, so every later check still runs, against these.
+ * `files` are the digests of the files the person allowed it to send, in the call's order.
  * `settings` lets it change this environment, in the turn that asked and no later one.
  */
 export const OneTimeAccess = Context.Reference<
-  { readonly settings: RunId } | { readonly limits: CallerLimits } | undefined
+  | { readonly settings: RunId }
+  | { readonly limits: CallerLimits; readonly files?: ReadonlyArray<string> | undefined }
+  | undefined
 >("t3/mcp/OneTimeAccess", { defaultValue: () => undefined });
 
 export const limitsForCall = (limits: CallerLimits) =>
@@ -48,6 +51,8 @@ export interface AccessDescription {
   readonly values: ReadonlyArray<AccessValue>;
   /** State of the target the card does not show. An approval ends when it changes. */
   readonly bound?: unknown;
+  /** Digests of the files the call carries, in its order. It may send no other bytes. */
+  readonly files?: ReadonlyArray<string> | undefined;
   /** The modes of the chat the call sends into, when it names none itself. It may reach no further. */
   readonly limits?: CallerLimits;
 }
@@ -223,6 +228,7 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
         readonly approved: (
           runId: RunId,
           limits: CallerLimits | undefined,
+          files: ReadonlyArray<string> | undefined,
         ) => Effect.Effect<A, E, R>;
       },
     E2,
@@ -253,7 +259,7 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
         `${refusal.message} A scheduled run does not wait for the user to allow a call.`,
       );
     }
-    const { action, scopes, bound, limits, ...described } = yield* call.describe;
+    const { action, scopes, bound, files, limits, ...described } = yield* call.describe;
     // The tool is always shown, so no two tools share a card.
     const values = [...described.values, { field: "tool", value: tool }].map(
       ({ field, name, value }: AccessValue) => ({
@@ -269,13 +275,14 @@ export const once = Effect.fn("mcp.oneTimeAccess")(function* <A, E, R, E2, R2, R
       scopes,
       values,
       bound,
+      files,
       reaches: limits,
       runId,
       limits: caller.limits,
       reach: call.reach,
     });
     if (approved !== undefined) {
-      if (approved === digest) return yield* call.approved(runId, limits);
+      if (approved === digest) return yield* call.approved(runId, limits, files);
       return yield* refused(
         "The call or what it changes is not what the user was shown any more, so nothing changed. Check the current state and call again to ask them.",
       );
