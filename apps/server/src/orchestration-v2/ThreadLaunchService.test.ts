@@ -687,7 +687,10 @@ const launchInExistingTaskFolder = <E>(
   withGitRepo(prefix, ({ repo, git }) =>
     Effect.gen(function* () {
       yield* git.execute({ operation: "launch-test", cwd: repo, args: ["clone", repo, "api"] });
-      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { automaticNamingEnabled: true },
+      });
       yield* Effect.gen(function* () {
         const folders = yield* TaskFolders.TaskFolders;
         const branch = "t3/aaaa1111";
