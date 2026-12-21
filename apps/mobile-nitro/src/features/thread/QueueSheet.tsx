@@ -53,6 +53,7 @@ import {
   resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
   useVoiceBlocksQueuedEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
@@ -178,6 +179,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const voiceBlocked = useVoiceBlocksQueuedEdit(target);
+  const savingEdit = useQueuedRunEditSaving(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
@@ -201,6 +203,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const canEditEntry = (entry: (typeof queuedRuns)[number]) =>
     canOperate &&
     !voiceBlocked &&
+    !savingEdit &&
     entry.message !== undefined &&
     entry.context?.guest === undefined &&
     entry.message.context?.guest === undefined &&
@@ -498,6 +501,7 @@ function QueueEditButton({ target }: { readonly target: QueueTarget }) {
   const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editing = useQueuedRunEdit(target);
   const voiceBlocked = useVoiceBlocksQueuedEdit(target);
+  const saving = useQueuedRunEditSaving(target);
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   if (
     !canOperate ||
@@ -507,7 +511,7 @@ function QueueEditButton({ target }: { readonly target: QueueTarget }) {
     entry.message.context?.guest ||
     editing ||
     pending?.userInputs.length ||
-    isQueuedRunEditSaving(target)
+    saving
   )
     return null;
   return (

@@ -2619,6 +2619,9 @@
   "b069ded57ef01684": "Review the onboarding copy",
   "01f591cca48d38b4": "Upgrade the editor to the new API",
   "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "d6064ab3de2ceb9b": "Forget this send attempt?",
+  "95f6e6eb39eb739a": "Delivery is unconfirmed. The original message may still arrive.",
+  "5862b59a59f2ffb3": "Your draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
   "df4fdf30955a7955": "Compacting before the cache expires…",
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
@@ -3511,27 +3514,6 @@
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
-  "a17a90a9256d1f21": "One-time permission",
-  "339df04c0dd33e6a": "This allows one call with exactly these values. The chat's access stays the same.",
-  "6fa16111fda3eead": "This connection does not have the permissions this change needs, so it can only decline.",
-  "33a1efb43e00abf1": "Allow the agent to add a project, once?",
-  "f56d056df667d273": "Allow the agent to change a project's settings, once?",
-  "e0093d28f0edb6f5": "Allow the agent to delete a project, once?",
-  "7eff05989538428f": "Allow the agent to clone a repository, once?",
-  "87ab54cfbd21a95d": "Allow the agent to change this environment's preferences, once?",
-  "abaf34b2a1ead270": "Allow the agent to change the app theme, once?",
-  "1d4a5c8a839c5818": "Allow the agent to run a scheduled task now, once?",
-  "d6c52ff73b5616fd": "Allow the agent to send a message to a chat with broader access, once?",
-  "e395c32ac5a762b7": "Allow the agent to stop work in a chat with broader access, once?",
-  "bf4cffa6e70ec4ac": "Allow the agent to change a chat with broader access, once?",
-  "46b161034cca1729": "Allow the agent to link pull requests to a chat with broader access, once?",
-  "a8210d1517d2d4f6": "Allow the agent to remove pull request links from a chat with broader access, once?",
-  "bbefe337624e3abb": "Allow the agent to stop a chat with broader access from watching a pull request, once?",
-  "9e8223109bf9f2b0": "Allow the agent to link an issue to a chat with broader access, once?",
-  "6fc00cff0b4354af": "Allow the agent to remove an issue link from a chat with broader access, once?",
-  "8b71106c07edcdea": "Chat",
-  "0afaacb0c08733da": "Access mode",
-  "f377a52eb8e1b360": "Message",
   "983f531acc51c3c2": "Why am I being asked this?",
   "2f74dfe54d8347e3": "Full access skips approvals, but an ask rule in the agent's own settings matches this action, so it still asks. Remove or narrow that rule to stop these prompts.",
   "1c7d050a23500052": [
@@ -3680,29 +3662,6 @@
     ]
   ],
   "7ac271fd763812bc": "Queued message",
-  "014f7c1d5e2cbe47": "Attachment",
-  "c95e7665e410a702": "Project",
-  "1e7429f7b4ba8b15": "Folder",
-  "f7737852a860a543": "Title",
-  "1bb39cec324fc2c1": "Script command",
-  "67ccbaf51924678d": "Current command",
-  "b647f53a6b1b9128": "Icon",
-  "19292547deb97c08": "Run automatically on worktree creation",
-  "5394b736c959d6e5": "Run in the thread's worktree when the thread settles",
-  "c6db75dcbabdac56": "Stop this action when the thread settles",
-  "ca9b71962a574e12": "Preview URL",
-  "be050596e874ffe0": "Open preview automatically when this action runs",
-  "5d9700d96abbdf84": "Removed script",
-  "ad8989ac0d35423a": "Unchanged scripts",
-  "b1c3ee1efc6143bb": "New script order",
-  "ee29350f4a94b158": "Extra folders",
-  "e9500a8df9584e76": "Current folder",
-  "e78f6662a386b2a1": "Current extra folders",
-  "c1a03b6545bfc78f": "CCode tool",
-  "7fb67bd2033ffe8f": "Scheduled task",
-  "e5f55561537afc9c": "Prompt",
-  "836dd3ca2841684c": "Check script",
-  "e91223a9622abd0b": "Model",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -8035,11 +7994,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
+            { "cr": "change request", "mr": "merge request", "other": "pull request" }
           ]
         ],
         "other": [
@@ -8048,11 +8003,7 @@
           [
             "term",
             "select",
-            {
-              "cr": "change requests",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
+            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
           ]
         ]
       }
@@ -8992,6 +8943,11 @@
   "984c25ffcae69300": "Add backend",
   "08570ee0982df89d": "Pairing...",
   "3bbae7c96b6cbfc3": "Open app",
+  "b2df1f5aabfaddb7": "Add to message",
+  "27418c5d14b935cf": "Use letters, digits and underscores, starting with a letter or underscore.",
+  "706af922fb7e59d9": "This message already has a key with that name.",
+  "cabc718fa1a5c436": "Value",
+  "34aabf4a37fed1e5": "Add a secret",
   "4ece402ab42212cd": [["seconds"], "s"],
   "8e4c1631604e90ae": [["minutes"], "m ", ["seconds"], "s"],
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
@@ -9214,11 +9170,13 @@
   ],
   "a13e3bbafd7c8946": "Attach files",
   "0ebf9046d78c81e0": "Attach files or a folder",
+  "6b9a9acebe42c1e4": "Attach",
+  "e5c66582b2bd9e12": "Attach files or a secret",
   "3e04fb123bbf31b4": "Draft attachment could not be saved locally and may be lost on navigation.",
   "81709882b9996586": "Attach files",
-  "4b560e8031503fc3": "Attach files or a folder",
   "5f1018e6ac1d0b37": "Files…",
   "5170ee5a3814cc69": "Folder…",
+  "faa1b39d65f7cb62": "Secret…",
   "7f8baa751c911108": "Notice details",
   "40a8b4e2270637a2": ["Show full title: ", ["title"]],
   "2deeb2e7526036bb": "Show title details",
@@ -9283,7 +9241,6 @@
   "1ed68d1bf9db2d7a": "No effort levels",
   "c4a614427d045f96": "Cancel",
   "b4707ca271ed6492": "Decline",
-  "47e42d183b693f86": "Allow once",
   "bf587ec07350b1ba": "Always allow this session",
   "a33947f17a81a235": "Approve",
   "a8175464e9a87042": "More approval options",
@@ -10519,7 +10476,6 @@
   "bec2ae5558e973aa": "from another machine",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "The snapshot is too large to copy.",
-  "bc05b8fa4eaa2e7a": "Edit the text as a follow-up. The original message is already with the provider.",
   "dfcaa7a8efd41b6e": "You",
   "62ded9fcbceb5b7b": [["name"], " (guest)"],
   "2f61fd8d7d7dc60d": "Waiting for the agent to read this. It reads steers between steps, after a running command finishes.",
@@ -10536,8 +10492,6 @@
       "v": "v"
     }
   ],
-  "c043b8ed7a28592a": "Draft correction",
-  "804ff86210c69a63": "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
   "31c5a7eb89641aba": "Edit from here",
   "918cd5477d0c0e9b": "Show full message",
   "b11d48e47593e6a3": ["Tool input\n", ["input"]],
@@ -10930,9 +10884,6 @@
   "575aecafdb7dbe30": "Auto",
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "782f53e41d8cb118": "Full access",
-  "1576ca9943828f5c": "Yes",
-  "8d237c21512045de": "No",
-  "8f5ac59ba1494839": "Current value",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
   "f3e628efe079a3fc": [["organization"], " limits threads to ", ["mode"], "."],
   "d7cb45af5c78b157": "Local checkout or worktree",
@@ -11047,6 +10998,7 @@
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
   "9b9e4718603d7ee4": "Switch response model for this thread",
+  "d081e3732b61a373": "Add a key or password, kept out of chat",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "18617c48ad63b6fb": "Fork from the last response",
@@ -11527,7 +11479,6 @@
   "074ed33cf9045725": "Android Devices",
   "e24d919461c4febd": "iOS Simulators",
   "64d6b4cc5c1ce06f": "Android Emulators",
-  "5b91d58c0854795a": ["Temporary · ", ["id"]],
   "7a4354c674940f5d": "Physical",
   "a61dc7b731090016": "Running",
   "dea79f0b74adaf77": "Stopped",
@@ -12973,17 +12924,7 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " wants to merge into ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
+  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -14662,14 +14603,7 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": [
-    "linked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -14701,24 +14635,10 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " linked"],
-        "other": [["count"], " linked"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
   ],
   "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " open"],
-        "other": [["count"], " open"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
   ],
   "15a560968264b0ed": "Open",
   "a4e0e1e0bad3dcd8": "No linked pull requests",
@@ -15405,16 +15325,7 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "second",
-        "other": "seconds"
-      }
-    ]
-  ],
+  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -18292,6 +18203,7 @@
   "8093a166374c3111": "Panel animations",
   "4289aa2fe13992f5": "Language",
   "3ac964c639e5b2de": "Time format",
+  "652e3e4292197762": "Only when a thread needs you",
   "6a994710fa6038b8": "In-app notifications",
   "34e6a30e96e3a25c": "Project Grouping",
   "c1ad7ceaf68ebad5": "Project order",
@@ -18468,6 +18380,7 @@
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Latest",
+  "80a5a5cada75eaa6": "Approvals, questions and failures. Finished turns stay quiet.",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -20348,6 +20261,7 @@
   "6481013eafb34fdb": "pull request inactivity auto-settle merge close sidebar",
   "f1c5283ef348ebb4": "thread timeout activity sidebar",
   "06fc34ffaa476b64": "notification sound alert completion input approval desktop",
+  "0aa70bdc67e51816": "notification sound quiet completion finished approval input failure",
   "e53926e46882fb86": "notification toast popup completion input approval failure",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "timestamp clock locale system browser os 12 hour 24 hour",
@@ -22585,23 +22499,8 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "span",
-      "i": 2,
-      "c": [
-        " ",
-        "via",
-        " ",
-        {
-          "i": 3,
-          "v": "v"
-        }
-      ]
-    }
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
@@ -22625,21 +22524,11 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": [
-    "Default (",
-    {
-      "t": "RedactedLogin",
-      "i": 1
-    },
-    ")"
-  ],
+  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    { "i": 1, "v": "v" },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",
@@ -22657,6 +22546,59 @@
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
+  "8d152cc8a5489b5d": "Value",
+  "a17a90a9256d1f21": "One-time permission",
+  "339df04c0dd33e6a": "This allows one call with exactly these values. The chat's access stays the same.",
+  "6fa16111fda3eead": "This connection does not have the permissions this change needs, so it can only decline.",
+  "33a1efb43e00abf1": "Allow the agent to add a project, once?",
+  "f56d056df667d273": "Allow the agent to change a project's settings, once?",
+  "e0093d28f0edb6f5": "Allow the agent to delete a project, once?",
+  "7eff05989538428f": "Allow the agent to clone a repository, once?",
+  "87ab54cfbd21a95d": "Allow the agent to change this environment's preferences, once?",
+  "abaf34b2a1ead270": "Allow the agent to change the app theme, once?",
+  "1d4a5c8a839c5818": "Allow the agent to run a scheduled task now, once?",
+  "d6c52ff73b5616fd": "Allow the agent to send a message to a chat with broader access, once?",
+  "e395c32ac5a762b7": "Allow the agent to stop work in a chat with broader access, once?",
+  "bf4cffa6e70ec4ac": "Allow the agent to change a chat with broader access, once?",
+  "46b161034cca1729": "Allow the agent to link pull requests to a chat with broader access, once?",
+  "a8210d1517d2d4f6": "Allow the agent to remove pull request links from a chat with broader access, once?",
+  "bbefe337624e3abb": "Allow the agent to stop a chat with broader access from watching a pull request, once?",
+  "9e8223109bf9f2b0": "Allow the agent to link an issue to a chat with broader access, once?",
+  "6fc00cff0b4354af": "Allow the agent to remove an issue link from a chat with broader access, once?",
+  "8b71106c07edcdea": "Chat",
+  "0afaacb0c08733da": "Access mode",
+  "f377a52eb8e1b360": "Message",
+  "014f7c1d5e2cbe47": "Attachment",
+  "c95e7665e410a702": "Project",
+  "1e7429f7b4ba8b15": "Folder",
+  "f7737852a860a543": "Title",
+  "1bb39cec324fc2c1": "Script command",
+  "67ccbaf51924678d": "Current command",
+  "b647f53a6b1b9128": "Icon",
+  "19292547deb97c08": "Run automatically on worktree creation",
+  "5394b736c959d6e5": "Run in the thread's worktree when the thread settles",
+  "c6db75dcbabdac56": "Stop this action when the thread settles",
+  "ca9b71962a574e12": "Preview URL",
+  "be050596e874ffe0": "Open preview automatically when this action runs",
+  "5d9700d96abbdf84": "Removed script",
+  "ad8989ac0d35423a": "Unchanged scripts",
+  "b1c3ee1efc6143bb": "New script order",
+  "ee29350f4a94b158": "Extra folders",
+  "e9500a8df9584e76": "Current folder",
+  "e78f6662a386b2a1": "Current extra folders",
+  "c1a03b6545bfc78f": "CCode tool",
+  "7fb67bd2033ffe8f": "Scheduled task",
+  "e5f55561537afc9c": "Prompt",
+  "836dd3ca2841684c": "Check script",
+  "e91223a9622abd0b": "Model",
+  "47e42d183b693f86": "Allow once",
+  "bc05b8fa4eaa2e7a": "Edit the text as a follow-up. The original message is already with the provider.",
+  "c043b8ed7a28592a": "Draft correction",
+  "804ff86210c69a63": "This replaces the message and removes later messages from the conversation. Your files stay unchanged.",
+  "1576ca9943828f5c": "Yes",
+  "8d237c21512045de": "No",
+  "8f5ac59ba1494839": "Current value",
+  "5b91d58c0854795a": ["Temporary · ", ["id"]],
   "daeb9e344c62786a": "This environment's CCode server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "82f0239eea08ef07": [
     [

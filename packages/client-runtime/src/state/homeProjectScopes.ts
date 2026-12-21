@@ -192,3 +192,31 @@ export function sortHomeProjectScopes(input: {
     ),
   );
 }
+
+/** Home's project order across every environment, in the shape `sortProjectsByGroupOrder` takes. */
+export function homeProjectGroupOrder(
+  input: {
+    readonly projects: ReadonlyArray<EnvironmentProject>;
+    readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+    readonly projectGroupingMode: SidebarProjectGroupingMode;
+  },
+  resolve: M = mSource,
+) {
+  return sortHomeProjectScopes({
+    scopes: buildHomeProjectScopes(
+      {
+        projects: input.projects,
+        environmentId: null,
+        projectGroupingMode: input.projectGroupingMode,
+      },
+      resolve,
+    ),
+    threads: input.threads,
+    pendingTasks: [],
+    projectSortOrder: "updated_at",
+  }).map((scope) => ({
+    memberProjectRefs: scope.projectRefs,
+    pinned: scope.pinned,
+    archived: scope.archived,
+  }));
+}

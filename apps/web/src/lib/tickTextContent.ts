@@ -6,10 +6,11 @@ import type { MessageResolver } from "~/i18n/messages";
 export function tickLiveDuration(
   startedAtMs: number,
   resolve: MessageResolver,
+  locale: string | undefined,
   environmentId?: EnvironmentId,
 ) {
   return tickTextContent(
-    (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve),
+    (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve, locale),
     true,
     durationClock(startedAtMs, environmentId),
   );

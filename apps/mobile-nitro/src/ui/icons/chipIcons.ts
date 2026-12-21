@@ -20,6 +20,7 @@ import chip_git_pull_request_draft from "../../../../mobile/assets/context-chip-
 import chip_hourglass from "../../../../mobile/assets/context-chip-icons/hourglass.png";
 import chip_image from "../../../../mobile/assets/context-chip-icons/image.png";
 import chip_loader_circle from "../../../../mobile/assets/context-chip-icons/loader-circle.png";
+import chip_lock from "../../../../mobile/assets/context-chip-icons/lock.png";
 import chip_message_circle_question_mark from "../../../../mobile/assets/context-chip-icons/message-circle-question-mark.png";
 import chip_message_circle from "../../../../mobile/assets/context-chip-icons/message-circle.png";
 import chip_messages_square from "../../../../mobile/assets/context-chip-icons/messages-square.png";
@@ -118,6 +119,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   "loader-circle": {
     image: chip_loader_circle,
     asset: "nitro_image_89febbe5a68f27f6644d702e63eb729613184490726d7250198ddfd7e2d5eb66",
+  },
+  lock: {
+    image: chip_lock,
+    asset: "nitro_image_15951a51f30d0c869ce1f312a1c12579fcd9e89ecb2191f55e0f6910cce38d4b",
   },
   "message-circle-question-mark": {
     image: chip_message_circle_question_mark,

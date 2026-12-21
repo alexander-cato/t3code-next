@@ -50,6 +50,7 @@ it("offers to open a subagent running in a linked environment", async () => {
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("mac"),
           threadId: ThreadId.make("parent"),
+          locale: undefined,
           tasks: [
             {
               taskId: "remote-task",
@@ -116,6 +117,7 @@ it("opens each watched pull request from the status line and Details", async () 
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make("thread"),
+          locale: undefined,
           tasks: repositories.map((repository) => ({
             taskId: `pull-request-watch:github.com/${repository}#42`,
             kind: "monitor",
@@ -156,6 +158,7 @@ it("offers Details for a task the line already shows only when the line is cut o
           backgroundWorkNowItems({
             environmentId: EnvironmentId.make("test"),
             threadId: ThreadId.make("thread"),
+            locale: undefined,
             tasks: [
               {
                 taskId: "shell-task",
