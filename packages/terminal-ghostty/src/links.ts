@@ -1,7 +1,7 @@
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { unescapeShellPath } from "@t3tools/shared/path";
+import { unescapeShellPath, withoutTrailingSeparators } from "@t3tools/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -787,8 +787,7 @@ function endAtMarkdownLabel(path: string, separated: string): string {
 // next space, as other paths do.
 function* spacedFolderCandidates(line: string, separatedLine: string, folder: string) {
   // Windows tools may print the folder with either separator, as in `C:/My App` for `C:\My App`.
-  const separatorsAsEither = folder
-    .replace(/[\\/]+$/u, "")
+  const separatorsAsEither = withoutTrailingSeparators(folder)
     .split(/[\\/]/u)
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
     .join("[\\\\/]");
