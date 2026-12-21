@@ -5,6 +5,7 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -194,7 +195,14 @@ export function startThreadNotifications(
     const projectKey = scopedProjectKey({ environmentId, projectId: thread.projectId });
     const settings = getClientSettings();
     if (settings.notificationMutedProjectKeys.includes(projectKey)) return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = settings;
+    // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
+    const resolveMode = (current: ClientSettings) =>
+      kind === "completion" &&
+      !resolveThreadAlertKinds(current.notificationsOnlyWhenNeeded).notifyOnCompletion
+        ? "off"
+        : current.notificationMode;
+    const mode = resolveMode(settings);
+    const { inAppNotificationsEnabled } = settings;
     const active = activeThread();
     const title =
       kind === "completion"
@@ -209,7 +217,7 @@ export function startThreadNotifications(
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
     const soundEnabled = (current: ClientSettings) =>
-      hasNotificationSound(current.notificationMode) &&
+      hasNotificationSound(resolveMode(current)) &&
       !current.disabledNotificationSounds.includes(kind) &&
       !current.notificationMutedProjectKeys.includes(projectKey);
     if (soundEnabled(settings)) {

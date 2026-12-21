@@ -43,6 +43,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useScreenSize } from "./embedWidth.ts";
@@ -703,11 +704,12 @@ const MIN_CARD_HEIGHT = 200;
 function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
   const theme = useTheme();
   const { height } = useScreenSize();
-  const insets = useSafeArea("top", "bottom");
+  const insets = useSafeArea("top");
+  const bottomInset = useBottomInset();
   const keyboard = useKeyboardInset();
   const maxHeight = Math.max(
     MIN_CARD_HEIGHT,
-    height - insets.top - insets.bottom - keyboard - COMPOSER_RESERVE,
+    height - insets.top - bottomInset - keyboard - COMPOSER_RESERVE,
   );
   return (
     <View

@@ -20,6 +20,7 @@ export const CONTEXT_CHIP_ICON_SOURCES = {
   hourglass: require("../../assets/context-chip-icons/hourglass.png"),
   image: require("../../assets/context-chip-icons/image.png"),
   "loader-circle": require("../../assets/context-chip-icons/loader-circle.png"),
+  lock: require("../../assets/context-chip-icons/lock.png"),
   "message-circle": require("../../assets/context-chip-icons/message-circle.png"),
   "message-circle-question-mark": require("../../assets/context-chip-icons/message-circle-question-mark.png"),
   "messages-square": require("../../assets/context-chip-icons/messages-square.png"),
