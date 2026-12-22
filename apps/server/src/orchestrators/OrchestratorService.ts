@@ -1266,7 +1266,13 @@ export const make = Effect.fnUntraced(function* ({
       return yield* sweep.pipe(
         Effect.andThen(drain),
         Effect.andThen(publish),
-        Effect.catchCause((cause) => Effect.logWarning("Could not check orchestrators", { cause })),
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            // The failed check may have owed a launch or report that no later event announces.
+            queueWakeAt = Math.min(queueWakeAt, (yield* Clock.currentTimeMillis) + SWEEP_INTERVAL);
+            yield* Effect.logWarning("Could not check orchestrators", { cause });
+          }),
+        ),
         Effect.andThen(
           Effect.gen(function* () {
             if (!watched.size && !Number.isFinite(queueWakeAt)) return yield* Queue.take(wake);
