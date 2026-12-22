@@ -84,6 +84,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
+import { checkoutDelivered } from "./checkoutDelivery.ts";
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
 type FakeChangeRequest = Omit<ChangeRequest, "provider" | "state" | "updatedAt"> & {
@@ -1080,6 +1081,50 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(references()).toEqual([]);
       expect(yield* manager.commitPullRequest({ cwd: repoDir, commit })).not.toBeNull();
       expect(references()).toEqual(["42"]);
+      yield* runGit(repoDir, ["push", "origin", "HEAD:main", ":refs/pull/42/head"]);
+      yield* runGit(repoDir, ["--git-dir", remoteDir, "symbolic-ref", "HEAD", "refs/heads/main"]);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const canRemove = (lookup: typeof manager) =>
+        checkoutDelivered(git, repoDir, "remove", undefined, { manager: lookup });
+      expect(yield* canRemove(manager)).toBe(true);
+      yield* runGit(repoDir, [
+        "push",
+        "origin",
+        "HEAD:refs/pull/10/head",
+        "HEAD:refs/pull/11/head",
+      ]);
+      for (const other of ["open", "closed"] as const) {
+        for (const mergedNumber of [10, 11]) {
+          const fake = createFakeSourceControlProvider();
+          const lookup = yield* makeManager({
+            sourceControlProvider: {
+              ...fake.service,
+              getChangeRequest: (input) =>
+                fake.service.getChangeRequest(input).pipe(
+                  Effect.map((pr) => ({
+                    ...pr,
+                    number: Number(input.reference),
+                    headSha: commit,
+                    state: Number(input.reference) === mergedNumber ? ("merged" as const) : other,
+                  })),
+                ),
+            },
+          });
+          expect(yield* canRemove(lookup.manager)).toBe(false);
+          expect(fake.calls.some((call) => call.operation === "getChangeRequest")).toBe(false);
+        }
+      }
+      const ambiguous = yield* manager
+        .commitPullRequest({ cwd: repoDir, commit })
+        .pipe(Effect.flip);
+      expect(ambiguous.message).toContain("Multiple pull requests");
+      expect(references()).toEqual(["42"]);
+      const unsupported = yield* makeManager({ providerScenario: { kind: "azure-devops" } });
+      const unknown = yield* unsupported.manager
+        .commitPullRequest({ cwd: repoDir, commit })
+        .pipe(Effect.flip);
+      expect(unknown.message).toContain("does not publish");
+      expect(yield* canRemove(unsupported.manager)).toBe(false);
     }),
   );
 

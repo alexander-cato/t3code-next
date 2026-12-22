@@ -20,7 +20,8 @@ import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
 } from "../../testkit/PullRequestFixtures.ts";
-import { checkoutDelivered } from "../git/checkoutDelivery.ts";
+import { GitManager } from "../git/GitManager.ts";
+import { checkoutDelivered, settlementDelivered } from "../git/checkoutDelivery.ts";
 import * as OrchestratorStore from "../orchestrators/OrchestratorStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -570,6 +571,19 @@ it.live("settles a merged link but keeps a pending installation open", () =>
     ).toBe(false);
     expect(yield* checkoutDelivered(git, repo, "settle", feature)).toBe(false);
     expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(true);
+    const fork = yield* fs.makeTempDirectoryScoped();
+    yield* command(["clone", "--bare", repo, fork]);
+    yield* command(["remote", "add", "fork", fork]);
+    yield* command(["config", "branch.feature.pushRemote", "fork"]);
+    const pushOnly = yield* fs.makeTempDirectoryScoped();
+    yield* command(["init", "--bare", pushOnly]);
+    yield* command(["remote", "set-url", "--push", "fork", pushOnly]);
+    expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(false);
+    yield* command(["push", "fork", "feature"]);
+    expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(true);
+    yield* command(["push", "origin", "--delete", "feature"]);
+    expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(true);
+    expect(yield* checkoutDelivered(git, repo, "remove", feature)).toBe(false);
     yield* command(["push", "origin", "feature:nightly"]);
     expect(yield* checkoutDelivered(git, repo, "remove", feature)).toBe(true);
     yield* command(["push", "origin", "--delete", "main"]);
@@ -619,9 +633,51 @@ it.live("settles a merged link but keeps a pending installation open", () =>
     const kept = ThreadId.make("fresh-merged");
     const keptProject = ProjectId.make("project-kept");
     const disabledProject = ProjectId.make("project-disabled");
+    const plain = yield* fs.makeTempDirectoryScoped();
+    const manager = yield* GitManager;
+    const folders = {
+      find: () =>
+        Effect.succeed({
+          root: plain,
+          projectId,
+          projectRoot: repo,
+          projectPath: plain,
+          anchor: repo,
+          projectIsWorktree: false,
+          repositories: ["one", "two"].map((name) => ({
+            name,
+            repositoryPath: repo,
+            worktreePath: plain + "/" + name,
+          })),
+        }),
+    };
+    for (const name of ["one", "two"])
+      yield* command(["worktree", "add", "-b", name, plain + "/" + name]);
+    const plainDelivery = settlementDelivered(
+      git,
+      manager,
+      folders,
+      plain,
+      shell({ branch: null }),
+    );
+    expect(yield* plainDelivery).not.toBeNull();
+    yield* fs.writeFileString(plain + "/two/local", "local");
+    expect(yield* plainDelivery).toBeNull();
+    const shared = ThreadId.make("shared-merged");
+    const sharedProject = ProjectId.make("project-shared");
     const checkoutIds = new Map<string, ThreadId>();
     const inspected = new Set<ThreadId>();
-    for (const threadId of [installing, finished, dirty, ahead, terminal, disabled, stale, kept]) {
+    for (const threadId of [
+      installing,
+      finished,
+      dirty,
+      ahead,
+      terminal,
+      disabled,
+      stale,
+      kept,
+      shared,
+    ]) {
       const worktreePath =
         threadId === installing || threadId === finished
           ? null
@@ -660,17 +716,26 @@ it.live("settles a merged link but keeps a pending installation open", () =>
         events: [
           threadCreatedEvent(
             `created:${threadId}`,
-            makeThread(threadId, at(threadId === kept ? -30 * DAY_MS : -DAY_MS), {
-              projectId:
-                threadId === kept
-                  ? keptProject
-                  : threadId === disabled
-                    ? disabledProject
-                    : projectId,
-              worktreePath,
-              branch: null,
-              pullRequests: threadId === kept ? [] : [persistedLink("merged", at(-60_000))],
-            }),
+            makeThread(
+              threadId,
+              at(threadId === kept || threadId === shared ? -30 * DAY_MS : -DAY_MS),
+              {
+                projectId:
+                  threadId === shared
+                    ? sharedProject
+                    : threadId === kept
+                      ? keptProject
+                      : threadId === disabled
+                        ? disabledProject
+                        : projectId,
+                worktreePath,
+                branch: threadId === shared ? shared : null,
+                pullRequests:
+                  threadId === kept || threadId === shared
+                    ? []
+                    : [persistedLink("merged", at(-60_000))],
+              },
+            ),
           ),
         ],
       });
@@ -721,6 +786,11 @@ it.live("settles a merged link but keeps a pending installation open", () =>
           Effect.map((value) => ({
             ...value,
             projectSettingsOverrides: {
+              [sharedProject]: {
+                sidebarAutoSettleOnMerge: false,
+                sidebarAutoSettleAfterDays: 1,
+                sidebarAutoSettleKeepPullRequests: false,
+              },
               [keptProject]: {
                 sidebarAutoSettleOnMerge: false,
                 sidebarAutoSettleAfterDays: 1,
@@ -738,6 +808,7 @@ it.live("settles a merged link but keeps a pending installation open", () =>
     yield* Fiber.join(settled);
     yield* service.drain;
     expect((yield* projections.getThread(finished)).settledOverride).toBe("settled");
+    expect((yield* projections.getThread(shared)).settledOverride).toBe("settled");
     expect(inspected.has(kept) && inspected.has(terminal) && inspected.has(disabled)).toBe(true);
     for (const id of [installing, dirty, ahead, terminal, disabled, stale, kept]) {
       expect((yield* projections.getThread(id)).settledOverride).toBeNull();
@@ -751,15 +822,17 @@ it.live("settles a merged link but keeps a pending installation open", () =>
         gitManagerTestLayer({
           branchPullRequest: ({ branch }, options) =>
             Effect.succeed(
-              (branch === "fresh-closed" || branch === "fresh-merged") && options?.freshGitState
+              branch === "shared-merged" ||
+                ((branch === "fresh-closed" || branch === "fresh-merged") && options?.freshGitState)
                 ? {
                     state: branch === "fresh-closed" ? "closed" : "merged",
                     headRef: branch,
                     baseRef: "nightly",
-                    number: 43,
+                    number: branch === "shared-merged" ? 42 : 43,
                     title: "Closed",
                     url: "https://example.test/owner/repository/pull/43",
-                    repositoryKey: null,
+                    repositoryKey:
+                      branch === "shared-merged" ? "example.test/owner/repository" : null,
                     updatedAt: "2026-06-10T12:00:00.000Z",
                   }
                 : null,

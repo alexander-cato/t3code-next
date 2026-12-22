@@ -85,6 +85,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deliveryFacts } from "@t3tools/shared/taskStages";
 import * as GitManager from "../git/GitManager.ts";
 import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
+import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { settlementDelivered } from "../git/checkoutDelivery.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1649,6 +1650,7 @@ const make = Effect.gen(function* () {
   const settlementTerminals = Option.getOrUndefined(
     yield* Effect.serviceOption(TerminalManager.TerminalManager),
   );
+  const settlementFolders = Option.getOrUndefined(yield* Effect.serviceOption(TaskFolders));
   const settlementGit = Option.getOrUndefined(yield* Effect.serviceOption(GitManager.GitManager));
   const canSelfSettle = Effect.fn("ThreadManagement.canSelfSettle")(
     function* (threadId: ThreadId) {
@@ -1662,7 +1664,13 @@ const make = Effect.gen(function* () {
           Option.getOrUndefined(yield* projectsForSettlement.getShell(thread.projectId))
             ?.workspaceRoot);
       if (!cwd || !assignmentStore || !settlementTerminals || !settlementGit) return false;
-      const delivery = yield* settlementDelivered(driver, settlementGit, cwd, thread);
+      const delivery = yield* settlementDelivered(
+        driver,
+        settlementGit,
+        settlementFolders,
+        cwd,
+        thread,
+      );
       if (!delivery) return false;
       const latest = yield* orchestrator.getThreadShell(threadId);
       if (

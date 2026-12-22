@@ -34,7 +34,8 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
-import { settlementDelivered } from "../git/checkoutDelivery.ts";
+import { TaskFolders } from "../workspace/TaskFolders.ts";
+import { settlementCheckouts, settlementDelivered } from "../git/checkoutDelivery.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -372,6 +373,7 @@ export const make = Effect.gen(function* () {
   const assignments = yield* OrchestratorStore;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const settlementFolders = Option.getOrUndefined(yield* Effect.serviceOption(TaskFolders));
   const driver = yield* GitVcsDriver.GitVcsDriver;
   const git = yield* GitManager.GitManager;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -448,7 +450,7 @@ export const make = Effect.gen(function* () {
         thread.worktreePath ??
         Option.getOrUndefined(yield* projectStore.getShell(thread.projectId))?.workspaceRoot;
       if (!cwd) return null;
-      return yield* settlementDelivered(driver, git, cwd, thread, mergeBased);
+      return yield* settlementDelivered(driver, git, settlementFolders, cwd, thread, mergeBased);
     });
 
     const settleThread = Effect.fnUntraced(
@@ -477,7 +479,9 @@ export const make = Effect.gen(function* () {
         const decisionNow = yield* DateTime.now;
         const settledAt = resolveAutoSettlementAt({
           thread,
-          pullRequest: pullRequest ?? delivery.current,
+          // A fresh branch lookup can veto inactivity without attributing another chat's merge.
+          pullRequest:
+            pullRequest ?? (delivery.current ? { ...delivery.current, mergedAt: null } : null),
           nowMs: DateTime.toEpochMillis(decisionNow),
           autoSettleAfterDays: currentSettings.sidebarAutoSettleAfterDays,
           autoSettleOnMerge: currentSettings.sidebarAutoSettleOnMerge,
@@ -537,14 +541,6 @@ export const make = Effect.gen(function* () {
           autoSettleKeepPullRequests: projectSettings.sidebarAutoSettleKeepPullRequests,
         });
         if (settledAt === null) return Effect.succeed(thread);
-        if (
-          thread.branch !== null &&
-          visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
-        ) {
-          // A closed branch PR must veto inactivity even with open-PR retention off.
-          deferred.add(thread.id);
-          return Effect.succeed(thread);
-        }
         return settleThread(thread, null);
       },
       { concurrency: 8 },
@@ -575,6 +571,17 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const project = projects.get(thread.projectId);
           if (project === undefined || thread.branch === null) return;
+          if (thread.worktreePath && settlementFolders) {
+            const checkouts = yield* settlementCheckouts(
+              settlementFolders,
+              thread.worktreePath,
+            ).pipe(Effect.option);
+            if (Option.isNone(checkouts) || !checkouts.value[0]) return;
+            if (checkouts.value[0] !== thread.worktreePath) {
+              lookupCwdByThreadId.set(thread.id, checkouts.value[0]);
+              return;
+            }
+          }
           // A worktree folder can outlive its .git, and git there fails with not_a_repository.
           // An unreadable .git keeps the worktree, so git fails there and the thread is skipped.
           lookupCwdByThreadId.set(

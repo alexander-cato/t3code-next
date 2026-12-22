@@ -1294,6 +1294,7 @@ const make = Effect.gen(function* () {
       rules: WorktreeCleanupRules,
       gitlinks: Gitlink[],
       nestedCheckouts?: ReadonlySet<string>,
+      taskPrefix = "",
     ) {
       const inspect = (args: string[]) =>
         git.execute({
@@ -1369,7 +1370,7 @@ const make = Effect.gen(function* () {
       }
       // Check files after walking stored history to shorten the gap before forced removal.
       for (const submodule of paths) {
-        const prefix = path.relative(cwd, submodule).split(path.sep).join("/") + "/";
+        const prefix = taskPrefix + path.relative(cwd, submodule).split(path.sep).join("/") + "/";
         const changes = yield* localChangesReason(submodule, rules, undefined, gitlinks, prefix);
         if (changes !== null) return { force: false, reason: `submodule ${changes}` };
       }
@@ -1622,18 +1623,24 @@ const make = Effect.gen(function* () {
     const removalGuard = Effect.fn("StorageCleanup.removalGuard")(function* (
       cwd: string,
       expectedHead: string,
+      delivered: Effect.Effect<boolean>,
       rules: WorktreeCleanupRules,
       settingsChanged: Effect.Effect<boolean, ServerSettingsError>,
       nestedCheckouts?: ReadonlySet<string>,
+      taskPrefix = "",
     ) {
       const admin = yield* worktreeAdminDir(cwd);
       const registration = yield* fs.stat(admin);
       const ref = yield* fs.readFileString(path.join(admin, "HEAD"));
       const backlink = yield* fs.readFileString(path.join(admin, "gitdir"));
       return Effect.gen(function* () {
+        // Teardown and the removal queue can outlive the original remote inspection.
+        if (!(yield* delivered)) return false;
         const links: Gitlink[] = [];
-        if ((yield* localChangesReason(cwd, rules, nestedCheckouts, links)) !== null) return false;
-        if ((yield* submoduleRemoval(cwd, rules, links)).reason !== null) return false;
+        if ((yield* localChangesReason(cwd, rules, nestedCheckouts, links, taskPrefix)) !== null)
+          return false;
+        if ((yield* submoduleRemoval(cwd, rules, links, undefined, taskPrefix)).reason !== null)
+          return false;
         const current = yield* fs.stat(admin);
         if (
           Option.isNone(registration.ino) ||
@@ -1653,6 +1660,8 @@ const make = Effect.gen(function* () {
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
         checkoutPath: string,
+        taskRoot: string,
+        projectId: ProjectId,
         phase: "teardown" | "remove",
         owner: Pick<OrchestrationV2ThreadShell, "branch" | "pullRequests"> | undefined,
         rules: WorktreeCleanupRules,
@@ -1662,14 +1671,23 @@ const make = Effect.gen(function* () {
         nestedCheckouts: ReadonlySet<string> = new Set(),
         mergedHead?: string,
       ) {
+        const relative = path.relative(taskRoot, checkoutPath).split(path.sep).join("/");
+        const taskPrefix = relative ? relative + "/" : "";
         const expectedHead = (yield* git.resolveCommit({ cwd: checkoutPath, revision: "HEAD" }))
           .commitSha;
+        const delivered = checkoutDelivered(git, checkoutPath, "remove", owner, {
+          expectedHead,
+          projectId,
+          manager: gitManager,
+        });
         const beforeRemoval = yield* removalGuard(
           checkoutPath,
           expectedHead,
+          delivered,
           rules,
           settingsChanged,
           nestedCheckouts,
+          taskPrefix,
         );
         const gitlinks: Gitlink[] = [];
         const reason =
@@ -1677,7 +1695,7 @@ const make = Effect.gen(function* () {
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
             ? "repository or branch changed"
             : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks)) ??
+          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks, taskPrefix)) ??
           (yield* unshippedReason);
         if (reason !== null) return { keep: reason, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
@@ -1690,22 +1708,31 @@ const make = Effect.gen(function* () {
         if (yield* settingsChanged)
           return { keep: "settings changed since check", force: false, bytes };
 
-        if (!(yield* checkoutDelivered(git, checkoutPath, "remove", owner, expectedHead)))
+        if (!(yield* delivered))
           return { keep: "integration into the default branch is unproven", force: false, bytes };
-        const changed = yield* localChangesReason(checkoutPath, rules, nestedCheckouts);
+        const changed = yield* localChangesReason(
+          checkoutPath,
+          rules,
+          nestedCheckouts,
+          undefined,
+          taskPrefix,
+        );
         if (changed !== null) return { keep: changed, force: false, bytes };
         const submodules = yield* submoduleRemoval(
           checkoutPath,
           rules,
           gitlinks,
           phase === "teardown" ? nestedCheckouts : undefined,
+          taskPrefix,
         );
         if (submodules.reason !== null)
           return { keep: submodules.reason, force: submodules.force, bytes };
         const force =
           submodules.force || (yield* nestedGitlinksOnly(checkoutPath, nestedCheckouts));
         return {
-          keep: force ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts) : null,
+          keep: force
+            ? yield* localChangesReason(checkoutPath, rules, nestedCheckouts, undefined, taskPrefix)
+            : null,
           force,
           beforeRemoval,
           bytes,
@@ -2183,6 +2210,8 @@ const make = Effect.gen(function* () {
                     Effect.andThen(
                       inspectCheckout(
                         checkout.worktreePath,
+                        taskFolder.root,
+                        thread.projectId,
                         phase,
                         checkout.worktreePath === taskFolder.projectPath ? thread : undefined,
                         settings,
@@ -2534,14 +2563,19 @@ const make = Effect.gen(function* () {
               head.commitSha
             )
               return keep("commit changed since check");
+            const delivered = checkoutDelivered(git, worktreePath, "remove", thread, {
+              expectedHead: head.commitSha,
+              projectId: thread.projectId,
+              manager: gitManager,
+            });
             const beforeRemoval = yield* removalGuard(
               worktreePath,
               head.commitSha,
+              delivered,
               settings,
               settingsChangedSinceCheck,
             );
-            if (!(yield* checkoutDelivered(git, worktreePath, "remove", thread, head.commitSha)))
-              return keep("integration into the default branch is unproven");
+            if (!(yield* delivered)) return keep("integration into the default branch is unproven");
             const gitlinks: Gitlink[] = [];
             const finalChanges = yield* localChangesReason(
               worktreePath,

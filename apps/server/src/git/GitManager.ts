@@ -245,7 +245,7 @@ export class GitManager extends Context.Service<
     ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
     /**
      * The pull request whose head the primary remote publishes at this commit, for a checkout
-     * that is on no branch. Null when the host publishes no such ref or none is at the commit.
+     * that is on no branch. Null only when a supported listing has no match. Ambiguity fails.
      */
     readonly commitPullRequest: (input: {
       readonly cwd: string;
@@ -4221,7 +4221,11 @@ export const make = Effect.gen(function* () {
   )(function* ({ cwd, commit }) {
     const provider = yield* sourceControlProvider(cwd);
     const headRef = sourceControlDefinitions.get(provider.kind).changeRequestHeadRef;
-    if (headRef === undefined) return null;
+    const unverified = (detail: string) =>
+      new GitManagerError({ operation: "commitPullRequest", cwd, detail });
+    if (headRef === undefined)
+      return yield* unverified("This host does not publish pull request head refs.");
+    let ambiguous = false;
     let number: number | null = null;
     // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
     yield* gitCore.execute({
@@ -4236,12 +4240,15 @@ export const make = Effect.gen(function* () {
         onStdoutLine: (line) =>
           Effect.sync(() => {
             const [objectName, ref] = line.trim().split("\t");
-            if (number !== null || objectName !== commit || ref === undefined) return;
+            if (ambiguous || objectName !== commit || ref === undefined) return;
             const candidate = Number(/\d+/.exec(ref)?.[0]);
-            if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) number = candidate;
+            if (!Number.isSafeInteger(candidate) || headRef(candidate) !== ref) return;
+            if (number !== null && number !== candidate) ambiguous = true;
+            number = candidate;
           }),
       },
     });
+    if (ambiguous) return yield* unverified("Multiple pull requests point to this commit.");
     if (number === null) return null;
     const pullRequest = toPullRequestInfo(
       yield* provider.getChangeRequest({ cwd, reference: String(number) }),

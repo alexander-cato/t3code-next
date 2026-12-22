@@ -349,6 +349,20 @@ const allocatedBytes = (fs: FileSystem.FileSystem, file: string) =>
     ),
   );
 
+const unmergedRequest = (
+  headRef: string,
+  state: "open" | "closed",
+): GitManager.GitBranchPullRequest => ({
+  number: 9,
+  title: "Not merged",
+  url: "https://github.com/example/repo/pull/9",
+  baseRef: "main",
+  headRef,
+  state,
+  repositoryKey: "github.com/example/repo",
+  updatedAt: null,
+});
+
 const viteMarker = '{\n  "type": "module"\n}\n';
 const writeViteMarker = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, root: string) {
   yield* fs.makeDirectory(root + "/.vite/deps", { recursive: true });
@@ -1219,8 +1233,16 @@ const submoduleCleanupFixture = (folder = "module") =>
 it.live("removes a task folder's clean worktrees and keeps the one with uncommitted work", () =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } =
-        yield* cleanupFixture();
+      const {
+        service,
+        fs,
+        repo,
+        command,
+        setTaskFolders,
+        setThreads,
+        setPolicy,
+        setBranchPullRequests,
+      } = yield* cleanupFixture();
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
         const folder = `${repo}/dist/${name}`;
         yield* fs.makeDirectory(folder, { recursive: true });
@@ -1235,7 +1257,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         return { name, path: folder };
       });
       const api = yield* trackedRepository("api");
-      const web = yield* trackedRepository("web");
+      const web = yield* trackedRepository("vendor");
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
           workspaceRoot: repo,
@@ -1281,6 +1303,75 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       setTaskFolders(taskFolders);
       setThreads([shell({ branch: "task", worktreePath: root })]);
 
+      setBranchPullRequests({ [root + "/dist/vendor#task"]: unmergedRequest("task", "open") });
+      const pending = yield* service.runNow;
+      expect(pending.entries.find((entry) => entry.path === root + "/dist/vendor")?.outcome).toBe(
+        "kept",
+      );
+      setBranchPullRequests({});
+      let deferred = false;
+      let lockDuringCheck = false;
+      setTaskFolders({
+        find: taskFolders.find,
+        remove: (input) =>
+          taskFolders.remove({
+            ...input,
+            inspect: (checkout, phase) =>
+              input.inspect!(checkout, phase).pipe(
+                Effect.map((result) => {
+                  if (checkout.worktreePath !== root + "/dist/vendor" || !result.beforeRemoval)
+                    return result;
+                  return {
+                    ...result,
+                    beforeRemoval: Effect.suspend(() => {
+                      if (lockDuringCheck) {
+                        return result.beforeRemoval!.pipe(
+                          Effect.tap(() =>
+                            command(web.path, ["worktree", "lock", checkout.worktreePath]).pipe(
+                              Effect.orDie,
+                            ),
+                          ),
+                        );
+                      }
+                      deferred = true;
+                      setBranchPullRequests({
+                        [checkout.worktreePath + "#task"]: unmergedRequest("task", "open"),
+                      });
+                      return result.beforeRemoval!;
+                    }),
+                  };
+                }),
+              ),
+          }),
+      });
+      const reopened = yield* service.runNow;
+      expect(deferred).toBe(true);
+      expect(reopened.entries.find((entry) => entry.path === root + "/dist/vendor")?.outcome).toBe(
+        "kept",
+      );
+      expect(yield* fs.exists(root + "/dist/vendor/tracked.txt")).toBe(true);
+      setBranchPullRequests({});
+      lockDuringCheck = true;
+      const lockedLate = yield* service.runNow;
+      expect(
+        lockedLate.entries.find((entry) => entry.path === root + "/dist/vendor"),
+      ).toMatchObject({
+        outcome: "kept",
+        reason: expect.stringContaining("locked working tree"),
+      });
+      expect(yield* fs.exists(root + "/dist/vendor/tracked.txt")).toBe(true);
+      yield* command(web.path, ["worktree", "unlock", root + "/dist/vendor"]);
+      setTaskFolders(taskFolders);
+      const protectedRoot = root + "/dist/vendor/node_modules";
+      yield* writeViteMarker(fs, protectedRoot);
+      const protectedReport = yield* service.runNow;
+      expect(
+        protectedReport.entries.find((entry) => entry.path === root + "/dist/vendor"),
+      ).toMatchObject({
+        outcome: "kept",
+        reason: expect.stringContaining("dist/vendor/node_modules/.vite/deps/package.json"),
+      });
+      yield* fs.remove(protectedRoot, { recursive: true });
       const report = yield* service.runNow;
 
       expect(
@@ -1295,13 +1386,13 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
           outcome: "kept",
           reason: "Has uncommitted changes (1 file)",
         },
-        { path: `${root}/dist/web`, outcome: "removed", reason: expect.any(String) },
+        { path: `${root}/dist/vendor`, outcome: "removed", reason: expect.any(String) },
       ]);
       expect(
-        report.entries.find((entry) => entry.path === `${root}/dist/web`)?.bytes,
+        report.entries.find((entry) => entry.path === `${root}/dist/vendor`)?.bytes,
       ).toBeGreaterThan(0);
       expect(yield* fs.readFileString(`${root}/dist/api/tracked.txt`)).toBe("uncommitted\n");
-      expect(yield* fs.exists(`${root}/dist/web`)).toBe(false);
+      expect(yield* fs.exists(`${root}/dist/vendor`)).toBe(false);
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
@@ -3652,11 +3743,12 @@ describe("storage cleanup reports and local file policies", () => {
     () =>
       runCleanupTest(
         Effect.gen(function* () {
-          const { service, fs, repo, worktree, command, setThreads } = yield* cleanupFixture({
-            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
-            worktreeAfterDays: 1,
-            worktreeSettledAfterDays: 1,
-          });
+          const { service, fs, repo, worktree, command, setThreads, setBranchPullRequests } =
+            yield* cleanupFixture({
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              worktreeAfterDays: 1,
+              worktreeSettledAfterDays: 1,
+            });
           setThreads([
             shell({
               branch: "feature",
@@ -3665,6 +3757,11 @@ describe("storage cleanup reports and local file policies", () => {
               settledOverride: "settled",
             }),
           ]);
+          setBranchPullRequests({ feature: unmergedRequest("feature", "closed") });
+          expect(
+            (yield* service.runNow).entries.find((entry) => entry.path === worktree)?.outcome,
+          ).toBe("kept");
+          setBranchPullRequests({});
           const git = yield* GitVcsDriver.GitVcsDriver;
           const settle = checkoutDelivered(git, worktree, "settle", {
             branch: "feature",
@@ -3683,6 +3780,9 @@ describe("storage cleanup reports and local file policies", () => {
           });
           yield* command(repo, ["merge", "--squash", "feature"]);
           yield* command(repo, ["commit", "-m", "squashed"]);
+          expect(yield* checkoutDelivered(git, worktree, "remove")).toBe(true);
+          yield* fs.writeFileString(repo + "/tracked.txt", "post-merge edit");
+          yield* command(repo, ["commit", "-am", "edit after squash"]);
           yield* fs.writeFileString(worktree + "/notes", "local");
           expect(yield* settle).toBe(false);
           yield* fs.remove(worktree + "/notes");
@@ -3702,8 +3802,134 @@ describe("storage cleanup reports and local file policies", () => {
           yield* command(repo, ["remote", "set-url", "fixture", remote]);
           expect(yield* settle).toBe(false);
           yield* command(worktree, ["reset", "--hard", "HEAD^"]);
-          expect(yield* settle).toBe(true);
-          expect(yield* checkoutDelivered(git, worktree, "remove")).toBe(true);
+          expect(yield* settle).toBe(false);
+          expect(yield* checkoutDelivered(git, worktree, "remove")).toBe(false);
+          let headSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+          const mergeCommitSha = (yield* command(repo, ["rev-parse", "nightly^"])).stdout.trim();
+          let remoteUrl = "https://github.com/example/repo.git";
+          const advertised: GitVcsDriver.GitVcsDriver["Service"] = {
+            ...git,
+            execute: (input) =>
+              git
+                .execute(input)
+                .pipe(
+                  Effect.map((result) =>
+                    input.args[0] === "remote" && input.args[1] === "get-url"
+                      ? { ...result, stdout: remoteUrl + "\n" }
+                      : result,
+                  ),
+                ),
+          };
+          const merged = () => ({
+            number: 1,
+            title: "Merged",
+            url: "https://github.com/example/repo/pull/1",
+            headRef: "feature",
+            baseRef: "nightly",
+            headSha,
+            state: "merged" as const,
+            repositoryKey: "github.com/example/repo",
+            updatedAt: null,
+          });
+          const evidence = {
+            projectId: ProjectId.make("project-1"),
+            mergeBased: true,
+            manager: {
+              branchPullRequest: () => Effect.succeed(null),
+              commitPullRequest: () => Effect.succeed(merged()),
+              pullRequestDetail: () =>
+                Effect.succeed({ ...merged(), baseBranch: "nightly", mergeCommitSha }),
+            },
+          };
+          const remove = checkoutDelivered(advertised, worktree, "remove", undefined, evidence);
+          const settled = checkoutDelivered(
+            advertised,
+            worktree,
+            "settle",
+            { branch: "feature", pullRequests: [] },
+            evidence,
+          );
+          expect(yield* settled).toBe(true);
+          expect(yield* remove).toBe(true);
+          remoteUrl = "https://github.com/other/repo.git";
+          expect(yield* remove).toBe(false);
+          remoteUrl = "https://github.com/example/repo.git";
+          // Rewriting the target can leave a similar snapshot but discard the actual squash.
+          yield* command(repo, ["remote", "set-url", "fixture", repo]);
+          yield* command(repo, ["reset", "--hard", "nightly~2"]);
+          yield* fs.writeFileString(repo + "/tracked.txt", "feature");
+          yield* command(repo, ["commit", "-am", "independent recreation"]);
+          yield* command(repo, ["revert", "--no-edit", "HEAD"]);
+          expect(yield* remove).toBe(false);
+          expect(yield* settled).toBe(false);
+
+          // Recreate the reverted content independently from the original base, with no PR.
+          yield* command(worktree, ["reset", "--hard", "nightly~2"]);
+          yield* fs.writeFileString(worktree + "/tracked.txt", "feature");
+          yield* command(worktree, ["commit", "-am", "new work after revert"]);
+          const noMerge = {
+            ...evidence,
+            manager: { ...evidence.manager, commitPullRequest: () => Effect.succeed(null) },
+          };
+          expect(yield* checkoutDelivered(advertised, worktree, "remove", undefined, noMerge)).toBe(
+            false,
+          );
+          expect(
+            yield* checkoutDelivered(
+              advertised,
+              worktree,
+              "settle",
+              { branch: "feature", pullRequests: [] },
+              noMerge,
+            ),
+          ).toBe(false);
+
+          // Restore the real squash, then introduce a later task base as a second parent.
+          yield* command(repo, ["reset", "--hard", mergeCommitSha]);
+          yield* fs.writeFileString(repo + "/tracked.txt", "later edit");
+          yield* command(repo, ["commit", "-am", "edit again"]);
+          yield* command(repo, ["checkout", "-b", "side", "nightly~2"]);
+          yield* command(repo, ["commit", "--allow-empty", "-m", "side base"]);
+          yield* command(repo, ["checkout", "nightly"]);
+          yield* command(repo, ["merge", "--no-ff", "side", "-m", "merge side"]);
+          yield* command(worktree, ["reset", "--hard", "side"]);
+          yield* fs.writeFileString(worktree + "/tracked.txt", "feature");
+          yield* command(worktree, ["commit", "-am", "independent feature"]);
+          headSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+          expect(yield* remove).toBe(false);
+
+          // Both merges add the same file, but each keeps a different parent's tracked.txt.
+          const mergeTree = Effect.fnUntraced(function* (left: string, right: string) {
+            yield* command(worktree, ["reset", "--hard", left]);
+            yield* fs.writeFileString(worktree + "/shared.txt", "shared");
+            yield* command(worktree, ["add", "shared.txt"]);
+            const tree = (yield* command(worktree, ["write-tree"])).stdout.trim();
+            return (yield* command(worktree, [
+              "commit-tree",
+              tree,
+              "-p",
+              left,
+              "-p",
+              right,
+              "-m",
+              "merge",
+            ])).stdout.trim();
+          });
+          const first = yield* mergeTree(mergeCommitSha, "side");
+          const second = yield* mergeTree("side", mergeCommitSha);
+          expect(
+            (yield* command(repo, ["merge-base", "--all", first, second])).stdout
+              .trim()
+              .split("\n"),
+          ).toHaveLength(2);
+          for (const [local, target] of [
+            [first, second],
+            [second, first],
+          ] as const) {
+            yield* command(worktree, ["reset", "--hard", local]);
+            yield* command(repo, ["reset", "--hard", target]);
+            expect(yield* checkoutDelivered(git, worktree, "remove")).toBe(false);
+          }
         }),
       ),
   );
