@@ -2,6 +2,7 @@ import {
   isGlobalOrchestratorThreadId,
   isOrchestratorThreadId,
   OrchestratorError,
+  OrchestratorTask,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpThreadTimelineItem,
   type ProjectId,
@@ -10,16 +11,19 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { namesComputerUseTool } from "@t3tools/shared/t3McpToolPresentation";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { exceededDispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import { digest } from "./OrchestratorContext.ts";
+import { taskStatus } from "./OrchestratorTasks.ts";
 
 /** How long a cut-off handoff turn may take to show a continuation before its news is local. */
 const CONTINUATION_GRACE = 5 * 60_000;
@@ -87,6 +91,7 @@ const reissueId = (request: string, source: RunId, continuation: RunId) =>
 
 const unavailable = () =>
   new OrchestratorError({ message: "No report is available for this handoff." });
+const decodeTask = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestratorTask));
 const isOrchestratorError = Schema.is(OrchestratorError);
 const publicError = Effect.mapError((error: unknown) =>
   isOrchestratorError(error) ? error : unavailable(),
@@ -141,7 +146,9 @@ export const make = Effect.fnUntraced(function* (
 
   // Only the recovery service's accepted command *and* its projected child prove continuation.
   // Stale restart commands can be accepted without creating a run.
-  const trace = Effect.fnUntraced(function* (threadId: ThreadId, source: RunId) {
+  // A restart can also resume a finished turn for its background work. That moves a worker's
+  // result to the later run, but must not disturb a lead's submitted answer.
+  const trace = Effect.fnUntraced(function* (threadId: ThreadId, source: RunId, worker = false) {
     const seen = new Set<RunId>();
     let id = source;
     while (!seen.has(id)) {
@@ -152,11 +159,15 @@ export const make = Effect.fnUntraced(function* (
           AND i.type='run_interrupt_request' AND i.status <> 'cancelled')
       `;
       if (!run) return;
-      if (run.status === "running" || run.status === "completed" || run.status === "waiting")
-        return { id, status: run.status } as const;
+      const settled =
+        run.status === "completed" || run.status === "waiting"
+          ? ({ id, status: run.status } as const)
+          : undefined;
+      if (run.status === "running") return { id, status: run.status } as const;
+      if (settled && !worker) return settled;
       if (["queued", "preparing", "starting"].includes(run.status))
         return { id, status: "binding" } as const;
-      if (run.status !== "cancelled" && run.status !== "failed") return;
+      if (!settled && run.status !== "cancelled" && run.status !== "failed") return;
       const [child] = yield* sql<{ id: RunId }>`
         SELECT r.run_id AS id FROM orchestration_v2_projection_messages m
         JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id AND r.thread_id=m.thread_id
@@ -189,9 +200,11 @@ export const make = Effect.fnUntraced(function* (
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
               WHERE r.run_id=m.run_id AND r.thread_id=c.aggregate_id)
         `;
-        return pending.length
-          ? ({ id, status: "binding" } as const)
-          : ({ id, status: "ended", endedAt: run.endedAt ? Date.parse(run.endedAt) : 0 } as const);
+        if (pending.length) return { id, status: "binding" } as const;
+        return (
+          settled ??
+          ({ id, status: "ended", endedAt: run.endedAt ? Date.parse(run.endedAt) : 0 } as const)
+        );
       }
       id = child.id;
     }
@@ -362,6 +375,29 @@ export const make = Effect.fnUntraced(function* (
         }),
     );
 
+  // Sending the last recovery check spends the budget, but the lead can still resume the worker
+  // until the turn that check started, or its restart continuation, has ended.
+  const lastCheckAnswered = Effect.fnUntraced(function* (
+    lead: OrchestrationV2ThreadShell,
+    sentAt: string,
+    now: number,
+  ) {
+    const [check] = yield* sql<{ id: RunId }>`
+      SELECT run_id AS id FROM orchestration_v2_projection_runs
+      WHERE thread_id=${lead.id} AND (completed_at>${sentAt}
+        OR status IN ('queued','preparing','starting','running','waiting'))
+      ORDER BY ordinal LIMIT 1
+    `;
+    if (!check) return false;
+    const answer = yield* trace(lead.id, check.id);
+    if (answer?.status === "ended")
+      return (
+        lead.latestRunId !== answer.id ||
+        now >= Math.max(answer.endedAt, startedAt) + CONTINUATION_GRACE
+      );
+    return !answer || answer.status === "completed";
+  });
+
   const linkedWorkers = Effect.fnUntraced(function* (
     host: ThreadId,
     lead: OrchestrationV2ThreadShell,
@@ -380,12 +416,13 @@ export const make = Effect.fnUntraced(function* (
       withdrawn: number;
       removed: number;
       starting: number;
+      task: string | null;
     }>`
       SELECT w.worker_id AS id,r.run_id AS starter,r.provider_instance_id AS provider,w.worker_run_id AS run,
         w.notice_id AS notice,w.retry_at AS retryAt,q.thread_id IS NOT NULL AS queued,
         a.thread_id IS NOT NULL AS member,w.withdrawn,
         (t.deleted_at IS NOT NULL OR t.archived_at IS NOT NULL) AS removed,
-        (t.thread_id IS NOT NULL AND r.status IN ('queued','preparing','starting')) AS starting
+        (t.thread_id IS NOT NULL AND r.status IN ('queued','preparing','starting')) AS starting,a.task
       FROM orchestrator_report_workers w
       LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=w.worker_id
       LEFT JOIN orchestrator_agents a ON a.thread_id=w.worker_id
@@ -425,9 +462,19 @@ export const make = Effect.fnUntraced(function* (
         exceededDispatchModeLimit(shell, lead)
       )
         continue;
-      const origin = yield* trace(link.id, link.starter);
+      const origin = yield* trace(link.id, link.starter, true);
       if (!origin || shell.latestRunId !== origin.id || (link.run && link.run !== origin.id))
         continue;
+      // No notice follows an answered last check, so waiting would hold siblings forever.
+      if (!link.notice && origin.status !== "binding" && link.task) {
+        const task = Option.getOrUndefined(decodeTask(link.task));
+        if (
+          task &&
+          taskStatus(shell, task).reason === "recovery" &&
+          (yield* lastCheckAnswered(lead, task.updatedAt, now))
+        )
+          continue;
+      }
       // The lead settles workers it has accepted. Their results still belong to the request.
       if (
         !available({ ...shell, settledOverride: null }, now) ||
@@ -689,7 +736,7 @@ export const make = Effect.fnUntraced(function* (
             AND (status='rejected' OR result_sequence>0)`).length
       )
         return;
-      const origin = yield* trace(worker.id, link.starter);
+      const origin = yield* trace(worker.id, link.starter, true);
       if (origin?.id !== worker.latestRunId) {
         return;
       }
@@ -989,7 +1036,8 @@ export const make = Effect.fnUntraced(function* (
       const raw = yield* content(current);
       const version = digest(raw);
       yield* checkRevision(row, offset, expected, version);
-      const redacted = withoutWebhookUrlToken(raw);
+      // The thread reader withholds a message that names a computer-use tool. Match its text.
+      const redacted = namesComputerUseTool(raw) ? WITHHELD : withoutWebhookUrlToken(raw);
       const same = row.readVersion === version;
       const text = item.text;
       if (

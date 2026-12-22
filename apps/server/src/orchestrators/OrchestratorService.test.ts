@@ -3317,6 +3317,151 @@ it.effect("news told locally while Global was stopped does not hold back a sibli
   }).pipe(Effect.provide(layerPlatform)),
 );
 
+it.effect(
+  "a worker holds its sibling's return only until its last recovery check is answered",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { layer, put, change, reports } = fixture;
+      yield* Effect.gen(function* () {
+        const { sql, assign, receive, mailbox, start, service } = yield* reportFixture(fixture);
+        const store = yield* OrchestratorStore.OrchestratorStore;
+        const end = Effect.fnUntraced(function* (run: string, status: "completed" | "cancelled") {
+          const endedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status=${status},completed_at=${endedAt} WHERE run_id=${run}`;
+          put(lead, finished(run, { status, runtimeMode: "auto" }));
+        });
+        const { key } = yield* assign("both", ann, bob);
+        yield* end("both", "completed");
+        const plan = { outcome: "verified", nextAction: "Check the export" } as const;
+        yield* service.updateTask(lead, bob, { plan });
+        const task = yield* store.task(bob);
+        if (!task) return yield* Effect.die("Missing assignment");
+        yield* store.saveTask(bob, { ...task, attempts: 1 });
+        yield* change(bob, finished("worker-" + bob, { status: "failed", runtimeMode: "auto" }));
+        yield* change(ann, finished("worker-" + ann, { runtimeMode: "auto" }));
+        const notice = yield* Queue.take(reports);
+        expect(notice.notification?.source).toMatchObject({ childThreadId: ann });
+        yield* receive("notice", notice);
+        yield* end("notice", "completed");
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(1);
+        const check = yield* Queue.take(reports);
+        expect(check.text).toContain("Recovery check 2 of 2");
+        // Sent but not started, running, then cut off with a restart still possible.
+        yield* sweepThrough("6 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+        const { shell } = yield* receive("check", check);
+        const [open] = (yield* mailbox.reports(shell, { key })).reports;
+        expect(open).toMatchObject({ workersPending: true });
+        expect(open).not.toHaveProperty("workersUnavailable");
+        yield* end("check", "cancelled");
+        yield* sweepThrough("4 minutes");
+        expect(yield* Queue.size(reports)).toBe(0);
+
+        const spent = yield* store.task(bob);
+        if (!spent) return yield* Effect.die("Missing assignment");
+        yield* store.saveTask(bob, { ...spent, waitFor: "approval" });
+        yield* end("check", "completed");
+        yield* sweepThrough("1 minute");
+        expect(yield* Queue.size(reports)).toBe(0);
+        yield* store.saveTask(bob, spent);
+        yield* sweepThrough("1 minute");
+        expect(yield* Queue.size(reports)).toBe(1);
+        const retry = yield* Queue.take(reports);
+        expect(retry.notification).toBeUndefined();
+        const caller = yield* start("partial", retry.messageId);
+        const [partial] = (yield* mailbox.reports(caller, { key })).reports;
+        expect(partial).toMatchObject({ workersUnavailable: true });
+        expect(partial).not.toHaveProperty("workersPending");
+        expect(yield* mailbox.report(caller, key)).toMatchObject({ incomplete: true });
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("a finished worker resumed by a restart returns its later result", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, change, reports } = fixture;
+    yield* Effect.gen(function* () {
+      const { sql, assign, receive, mailbox } = yield* reportFixture(fixture);
+      const { key } = yield* assign("resume", ann);
+      const source = "worker-" + ann;
+      const command = "command:restart-continuation:" + source;
+      const message = "message:restart-continuation:" + source;
+      yield* sql`INSERT INTO orchestration_v2_effect_outbox
+        (effect_id,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
+        VALUES (${"effect:restart-continuation:" + source},'cut',${ann},'provider-runtime.continue',
+          ${JSON.stringify({ type: "provider-runtime.continue", sourceRunId: source, processLossCount: 0 })},
+          'pending','2026-01-01','2026-01-01','2026-01-01')`;
+      yield* change(ann, finished(source, { runtimeMode: "auto" }));
+      yield* sweepThrough("5 minutes");
+      expect(yield* Queue.size(reports)).toBe(0);
+
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status='succeeded'`;
+      yield* sql`INSERT INTO orchestration_command_receipts
+        (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status)
+        VALUES (${command},'thread',${ann},'message.dispatch','2026-01-01',90,'accepted')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json)
+        VALUES (${message},${ann},'worker-resumed','user',0,'2026-01-01','2026-01-01',
+          '{"createdBy":"agent","creationSource":"server"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+        VALUES ('worker-resumed',${ann},2,'codex','codex','completed','2026-01-01',
+          ${JSON.stringify({ userMessageId: message, restartContinuationOfRunId: source })})`;
+      yield* change(ann, finished("worker-resumed", { runtimeMode: "auto" }));
+      const { shell } = yield* receive("notice", yield* Queue.take(reports));
+      const [open] = (yield* mailbox.reports(shell, { key })).reports;
+      expect(open).toMatchObject({ workerThreadId: ann, workerRunId: "worker-resumed" });
+      expect(open).not.toHaveProperty("workersUnavailable");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
+it.effect("Global can read and acknowledge a report the thread reader withholds", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup;
+    const { layer, put } = fixture;
+    yield* Effect.gen(function* () {
+      const { host, assign, start, item, finish, mailbox } = yield* reportFixture(fixture);
+      const { key } = yield* assign("dialog");
+      yield* mailbox.report(yield* start("return"), key);
+      const secret = "Verified the dialog with computer_screenshot";
+      const itemId = yield* item("return", secret, undefined, "final_answer");
+      yield* finish("return");
+      put(lead, finished("return", { runtimeMode: "auto" }));
+      const page = (text: string) =>
+        mailbox.servePage(host, key, 0, {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: lead,
+          itemId,
+          runId: RunId.make("return"),
+          messageId: null,
+          createdBy: "agent",
+          creationSource: "provider",
+          type: "assistant_message",
+          status: "completed",
+          title: null,
+          text,
+          textTruncated: false,
+          nextTextOffset: null,
+          updatedAt: DateTime.formatIso(at(0)),
+        });
+      yield* Effect.flip(page(secret));
+      const last = yield* page("[withheld]");
+      expect(last.evidence).toBe("[withheld]");
+      if (!("receiptToken" in last) || !last.receiptToken)
+        return yield* Effect.die("Missing receipt");
+      expect((yield* mailbox.acknowledge(host, key, last.receiptToken)).reports[0]?.read).toBe(
+        true,
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layerPlatform)),
+);
+
 it.effect("pages only the assigned lead's worker references and rejects a stale cursor", () =>
   Effect.gen(function* () {
     const fixture = yield* setup;

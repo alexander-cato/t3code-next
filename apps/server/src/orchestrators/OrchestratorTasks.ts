@@ -23,7 +23,7 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
-import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { isSnoozed } from "../orchestration-v2/ProjectionStore.ts";
 import { isAgentBusy, isFenced, type ProjectTaskRow } from "./OrchestratorStore.ts";
 
 const deviceStage = (stage: string) => stage === "installed" || stage === "confirmed";
