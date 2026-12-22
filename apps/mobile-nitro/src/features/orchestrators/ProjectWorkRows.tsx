@@ -34,7 +34,7 @@ import { type ReactNode, useState } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -407,7 +407,7 @@ function Prompt({
       {prompt.kind === "question" ? (
         <QuestionAnswer threadRef={ref} request={prompt.question} work />
       ) : prompt.kind === "approval" ? (
-        <PendingApprovalCard threadRef={ref} approval={prompt.approval} canOperate={canOperate} />
+        <WorkApproval prompt={prompt} canOperate={canOperate} />
       ) : (
         <>
           {request.detail ? (
@@ -428,6 +428,24 @@ function Prompt({
         </>
       )}
     </View>
+  );
+}
+
+function WorkApproval({
+  prompt,
+  canOperate,
+}: {
+  readonly prompt: Extract<WorkPrompt, { kind: "approval" }>;
+  readonly canOperate: boolean;
+}) {
+  const live = useAtomValue(environmentThreadDetails.statusAtom(prompt.ref)) === "live";
+  return (
+    <PendingApprovalCard
+      threadRef={prompt.ref}
+      approval={prompt.approval}
+      canOperate={canOperate}
+      live={live}
+    />
   );
 }
 

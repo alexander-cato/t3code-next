@@ -100,7 +100,8 @@ export function ApprovalCard({
               environmentId: entry.thread.environmentId,
               input: { threadId: entry.thread.threadId, requestId, decision },
             });
-            // An accepted answer stays disabled until the request leaves, so a second view can't resend it.
+            // An accepted answer keeps this card disabled until the request leaves.
+            // Other views keep their own state; the server stores only the first answer.
             if (result._tag === "Success") return result;
             if (!isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);

@@ -18,9 +18,11 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 export function ThreadApproval({
   entry,
   heading = true,
+  live = true,
 }: {
   readonly entry: ChildThreadApproval;
   readonly heading?: boolean;
+  readonly live?: boolean;
 }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -39,17 +41,19 @@ export function ThreadApproval({
       <PendingApprovalCard
         environmentId={entry.thread.environmentId}
         canOperateThread={canRespond}
+        live={live}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
-          if (!canRespond || responding) return;
+          if (!canRespond || !live || responding) return;
           setResponding(true);
           setError(null);
           const result = await respond({
             environmentId: entry.thread.environmentId,
             input: { threadId: entry.thread.threadId, requestId, decision },
           });
-          // An accepted answer stays disabled until the request leaves the list.
+          // An accepted answer keeps this card disabled until the request leaves.
+          // Other views keep their own state; the server stores only the first answer.
           if (result._tag === "Failure") {
             if (!isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);

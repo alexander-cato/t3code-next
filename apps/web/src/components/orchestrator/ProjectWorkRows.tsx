@@ -34,6 +34,7 @@ import { setOrchestratorAgents } from "../../orchestratorActions";
 import { useQuietThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ApprovalCard } from "../chat/ChildThreadApprovals";
 import { ProviderInstanceIcon, providerTextColor } from "../chat/ProviderInstanceIcon";
@@ -436,14 +437,22 @@ function Prompt({
       {prompt.kind === "question" ? (
         <QuestionAnswer threadRef={ref} request={prompt.question} work />
       ) : prompt.kind === "approval" ? (
-        <ApprovalCard
-          entry={{ thread: ref, title: request.source.title, approval: prompt.approval }}
-          heading={false}
-        />
+        <WorkApproval prompt={prompt} />
       ) : (
         <OpenPrompt context={context} prompt={prompt} />
       )}
     </div>
+  );
+}
+
+function WorkApproval({ prompt }: { readonly prompt: Extract<WorkPrompt, { kind: "approval" }> }) {
+  const live = useAtomValue(environmentThreadDetails.statusAtom(prompt.ref)) === "live";
+  return (
+    <ApprovalCard
+      entry={{ thread: prompt.ref, title: prompt.request.source.title, approval: prompt.approval }}
+      heading={false}
+      live={live}
+    />
   );
 }
 

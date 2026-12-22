@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   orchestratorRequestRowCopy,
   assignmentChat,
@@ -37,6 +38,7 @@ import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
 import { useNavigateToPullRequest } from "../../native/useOpenPullRequest";
 import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
+import { environmentThreadDetails } from "../../state/threads";
 import { ThreadApproval } from "../threads/ChildThreadApprovals";
 import { QuestionAnswer } from "../threads/NextActions";
 import { SubagentProviderMark, useSubagentProvider } from "../threads/SubagentRow";
@@ -394,10 +396,7 @@ function Prompt({
       {prompt.kind === "question" ? (
         <QuestionAnswer threadRef={ref} request={prompt.question} work />
       ) : prompt.kind === "approval" ? (
-        <ThreadApproval
-          entry={{ thread: ref, title: request.source.title, approval: prompt.approval }}
-          heading={false}
-        />
+        <WorkApproval prompt={prompt} />
       ) : (
         <>
           {request.detail ? <Text className="text-foreground-muted">{request.detail}</Text> : null}
@@ -410,6 +409,17 @@ function Prompt({
         </>
       )}
     </View>
+  );
+}
+
+function WorkApproval({ prompt }: { readonly prompt: Extract<WorkPrompt, { kind: "approval" }> }) {
+  const live = useAtomValue(environmentThreadDetails.statusAtom(prompt.ref)) === "live";
+  return (
+    <ThreadApproval
+      entry={{ thread: prompt.ref, title: prompt.request.source.title, approval: prompt.approval }}
+      heading={false}
+      live={live}
+    />
   );
 }
 
