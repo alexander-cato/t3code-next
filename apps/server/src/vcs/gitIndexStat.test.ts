@@ -144,11 +144,13 @@ describe("indexHasFlaggedEntries", () => {
         git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
         const indexPath = NodePath.join(repo, ".git", "index");
         // Untracked-cache and fsmonitor extensions hold no entry flags, so the scan reads past them.
+        // The shared test setup forces core.fsmonitor=false through GIT_CONFIG_COUNT, so drop it here.
+        const repoConfigOnly = { GIT_CONFIG_COUNT: "0" };
         git(repo, ["config", "core.untrackedCache", "true"]);
-        git(repo, ["update-index", "--untracked-cache"]);
+        git(repo, ["update-index", "--untracked-cache"], repoConfigOnly);
         git(repo, ["config", "core.fsmonitor", "printf tok1\\\\0"]);
-        git(repo, ["update-index", "--fsmonitor"]);
-        git(repo, ["status"]);
+        git(repo, ["update-index", "--fsmonitor"], repoConfigOnly);
+        git(repo, ["status"], repoConfigOnly);
         const withCaches = NodeFS.readFileSync(indexPath);
         assert.isTrue(withCaches.includes("UNTR") && withCaches.includes("FSMN"));
         assert.isNull(parseIndex(withCaches));
