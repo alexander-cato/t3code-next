@@ -1,4 +1,4 @@
-import { useOpenThread } from "../threads/thread-inspector-navigation";
+import type { OpenThread } from "../home/HostPressurePill";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -46,6 +46,7 @@ import {
 type Pane = "screen" | "sidebar";
 
 interface OrchestratorRowActions {
+  readonly onOpenThread: OpenThread;
   readonly onArchive: (thread: EnvironmentThreadShell) => void;
   readonly onDelete: (thread: EnvironmentThreadShell) => void;
 }
@@ -231,7 +232,7 @@ function OrchestratorRow(
       : cn("font-t3-bold", selected ? selectedThreadRowColors.foregroundClassName : copy.className);
   const toggle = () => setExpanded(projectRef, !item.expanded);
   const toggleLabel = item.expanded ? gt`Hide agents` : gt`Show agents`;
-  const openThread = useOpenThread();
+  const openThread = props.onOpenThread;
   const working = item.global ? undefined : item.threads;
   const first = working?.[0];
   const label = (

@@ -64,7 +64,7 @@ const SectionState = Schema.Struct({
 const INITIAL_SECTION: typeof SectionState.Type = { collapsed: false };
 
 const ROW_CLASS_NAME =
-  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70";
+  "flex w-full cursor-pointer items-center gap-2.5 overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const ACTIVE_ROW_CLASS_NAME =
   "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70";
 const MORE_ROW_CLASS_NAME =
@@ -221,6 +221,9 @@ export function SidebarActiveOrchestrators(props: SidebarActiveOrchestratorsProp
                 revealRef={props.revealRef}
                 className={cn(
                   "px-(--sidebar-row-content-inset)",
+                  threadRef && scopedThreadKey(threadRef) === props.openThreadKey
+                    ? ACTIVE_ROW_CLASS_NAME
+                    : "hover:bg-sidebar-row-hover",
                   section.globalRows.length > 1 ? "py-1.5" : "h-8",
                 )}
                 tooltip={[
@@ -351,7 +354,6 @@ function ActiveProjectRow({
       <button
         type="button"
         data-sidebar-action-for={rowId}
-        data-project-drop={row.key}
         onContextMenu={(event) => {
           event.preventDefault();
           const position = { x: event.clientX, y: event.clientY };
@@ -389,30 +391,25 @@ function ActiveProjectRow({
   };
   return (
     <li
+      data-project-drop={row.key}
       className={cn(
-        "group/active-project relative list-none",
-        trigger &&
-          "flex items-center rounded-(--control-radius) pe-9 sm:pe-8 has-data-thread-move-over:bg-sidebar-row-hover has-data-thread-move-over:ring-1 has-data-thread-move-over:ring-inset has-data-thread-move-over:ring-primary/70",
-        trigger &&
-          (opening || (threadRef && scopedThreadKey(threadRef) === props.openThreadKey)
-            ? ACTIVE_ROW_CLASS_NAME
-            : "hover:bg-sidebar-row-hover"),
+        "group/active-project relative list-none rounded-(--control-radius) data-thread-move-over:bg-sidebar-row-hover data-thread-move-over:ring-1 data-thread-move-over:ring-inset data-thread-move-over:ring-primary/70 light:data-thread-move-over:ring-primary/70",
+        trigger && "flex items-center pe-9 sm:pe-8",
+        opening || (threadRef && scopedThreadKey(threadRef) === props.openThreadKey)
+          ? ACTIVE_ROW_CLASS_NAME
+          : "hover:bg-sidebar-row-hover",
       )}
     >
       <ThreadRow
         rowId={rowId}
-        projectDrop={row.key}
         parentId={parentId}
         threadKey={threadRef && scopedThreadKey(threadRef)}
-        active={opening}
         openThreadKey={props.openThreadKey}
         revealThreadKey={props.revealThreadKey}
         revealRef={props.revealRef}
         className={cn(
           "h-8 px-(--sidebar-row-content-inset)",
-          trigger
-            ? "min-w-0 flex-1 bg-transparent hover:bg-transparent light:ring-0 data-thread-move-over:ring-0"
-            : "pe-9 sm:pe-8",
+          trigger ? "min-w-0 flex-1" : "pe-9 sm:pe-8",
         )}
         tooltip={exactWait && `${title} · ${exactWait}`}
         onOpen={() => void open()}
@@ -519,10 +516,8 @@ function ActiveProjectRow({
 
 function ThreadRow({
   rowId,
-  projectDrop,
   parentId,
   threadKey,
-  active = false,
   openThreadKey,
   revealThreadKey,
   revealRef,
@@ -533,13 +528,9 @@ function ThreadRow({
   children,
 }: Pick<SidebarOrchestratorsSharedProps, "openThreadKey" | "revealThreadKey" | "revealRef"> & {
   readonly rowId: string;
-  /** The project a thread dragged onto this row moves to. */
-  readonly projectDrop?: string;
   readonly parentId?: string;
   /** Null before the chat exists. */
   readonly threadKey: string | null;
-  /** Shows the row as open while its chat is being created. */
-  readonly active?: boolean;
   readonly className: string;
   readonly onOpen: () => void;
   readonly onContextMenu: (position: { x: number; y: number }, source: ContextMenuSource) => void;
@@ -557,7 +548,6 @@ function ThreadRow({
       }
       type="button"
       data-sidebar-row={rowId}
-      data-project-drop={projectDrop}
       data-sidebar-parent={parentId}
       aria-current={isOpen ? "page" : undefined}
       onClick={onOpen}
@@ -568,11 +558,7 @@ function ThreadRow({
           contextMenuSourceOf(event.nativeEvent),
         );
       }}
-      className={cn(
-        ROW_CLASS_NAME,
-        isOpen || active ? ACTIVE_ROW_CLASS_NAME : "hover:bg-sidebar-row-hover",
-        className,
-      )}
+      className={cn(ROW_CLASS_NAME, className)}
     >
       {children}
     </button>
