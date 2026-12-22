@@ -230,12 +230,24 @@ function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentReq
 const asksParent = (thread: OrchestrationV2ThreadShell) =>
   subagentRequest(thread) !== null || sideChatRequest(thread) !== null;
 
+/**
+ * With `parent`, a question that parent let pass unanswered counts as the user's, as it does there.
+ * A parent on another machine that `delegated` the task is flagged without waiting for its wake.
+ */
 export function childThreadUserRequest(
   thread: OrchestrationV2ThreadShell,
+  parent?: OrchestrationV2ThreadShell,
+  delegated = false,
 ): PendingSubagentRequest | null {
   if (thread.lineage.sideChat === true) return sideChatRequest(thread);
   const request = rolledUpRequest(thread, subagentRequest(thread));
-  return request === "user_only_input" ? "user_input" : request === "approval" ? request : null;
+  if (request !== "user_input") return request === "user_only_input" ? "user_input" : request;
+  const askedAt = thread.pendingRuntimeRequest?.createdAt;
+  return parent === undefined ||
+    isChildRunLive(parent) ||
+    (!delegated && askedAt !== undefined && wakeIsPending(parent, askedAt))
+    ? null
+    : "user_input";
 }
 
 /**
