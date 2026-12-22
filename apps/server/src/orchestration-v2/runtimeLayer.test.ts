@@ -113,6 +113,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+import { gitManagerTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
@@ -398,8 +399,19 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
+const layerTerminalManagerTest = Layer.effect(
+  TerminalManager.TerminalManager,
+  Effect.flatMap(ServerConfig.ServerConfig, (config) =>
+    TerminalManager.makeWithOptions({
+      logsDir: config.terminalLogsDir,
+      ptyAdapter: { spawn: () => Effect.die("unused pty") },
+    }),
+  ),
+).pipe(Layer.provide(ProcessRunner.layer));
 const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
+  RuntimeLayer.layer.pipe(
+    Layer.provide(Layer.merge(layerTerminalManagerTest, gitManagerTestLayer())),
+  ),
   layerProjectionReplayTest,
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
@@ -432,15 +444,6 @@ const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionRep
   Layer.provide(layerPlatformTest),
 );
 
-const layerTerminalManagerTest = Layer.effect(
-  TerminalManager.TerminalManager,
-  Effect.flatMap(ServerConfig.ServerConfig, (config) =>
-    TerminalManager.makeWithOptions({
-      logsDir: config.terminalLogsDir,
-      ptyAdapter: { spawn: () => Effect.die("unused pty") },
-    }),
-  ),
-).pipe(Layer.provide(ProcessRunner.layer));
 const deviceCleanupLifecycles = ["archive", "thread delete", "project delete", "settle"] as const;
 
 const makeSimulatorDevices = Effect.gen(function* () {
@@ -4009,6 +4012,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const fs = yield* FileSystem.FileSystem;
+      const repo = yield* fs.makeTempDirectoryScoped();
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      for (const args of [
+        ["init", "-b", "nightly"],
+        [
+          "-c",
+          "user.email=test@example.test",
+          "-c",
+          "user.name=Test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "initial",
+        ],
+        ["remote", "add", "origin", repo],
+      ]) {
+        yield* git.execute({ operation: "test.fixture", cwd: repo, args });
+      }
       const projectId = ProjectId.make("runtime-layer-settle-after-run-project");
       const threadId = ThreadId.make("runtime-layer-settle-after-run-thread");
 
@@ -4024,7 +4046,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: "/tmp/runtime-layer-settle-after-run",
+        worktreePath: repo,
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -4069,7 +4091,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, "settled");
-    }),
+      yield* fs.writeFileString(repo + "/local", "pending");
+      const blocked = yield* threadManagement
+        .settleThread({
+          threadId,
+          commandId: CommandId.make("blocked-self-settle"),
+          byOwnAgent: true,
+        })
+        .pipe(Effect.result);
+      assert.equal(blocked._tag, "Failure");
+      yield* threadManagement.settleThread({
+        threadId,
+        commandId: CommandId.make("lead-settle"),
+        byOwnAgent: false,
+      });
+    }).pipe(
+      Effect.provide(
+        layerGitVcsDriverTest.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerServerConfig),
+          ),
+        ),
+      ),
+    ),
   );
 
   it.effect.each([

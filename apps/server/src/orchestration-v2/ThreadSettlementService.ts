@@ -34,6 +34,8 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { OrchestratorStore } from "../orchestrators/OrchestratorStore.ts";
+import { TaskFolders } from "../workspace/TaskFolders.ts";
+import { settlementCheckouts, settlementDelivered } from "../git/checkoutDelivery.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -209,10 +211,10 @@ function pullRequestSettles(
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
 ): boolean {
-  if (pullRequest.state !== "closed" && (pullRequest.state !== "merged" || !autoSettleOnMerge)) {
+  if (pullRequest.state !== "merged" || !autoSettleOnMerge) {
     return false;
   }
-  const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
+  const terminalAt = pullRequest.mergedAt;
   if (terminalAt == null) return false;
   const userAnchorMs = latestMillis([
     toMillis(thread.createdAt),
@@ -284,16 +286,20 @@ export function resolveAutoSettlementAt(input: {
   const { thread } = input;
   let pullRequest = input.pullRequest;
   const links = settlementPullRequestLinks(thread.pullRequests ?? []);
-  // An open or never-synced link means the pull request may not have finished,
-  // so only inactivity can settle the thread, never a merged or closed lookup.
-  const hasUnfinishedLink = links.some(
-    (link) => link.snapshot === null || link.snapshot.state === "open",
-  );
-  if (hasUnfinishedLink) {
-    pullRequest = null;
-  } else if (links.length > 0) {
+  if (
+    (pullRequest && pullRequest.state !== "merged") ||
+    links.some((link) => link.snapshot?.state !== "merged")
+  )
+    return null;
+  if (links.length > 0) {
     pullRequest = latestOwnedPullRequest(thread, links) ?? input.pullRequest;
   }
+  if (
+    pullRequest === null &&
+    links.length === 0 &&
+    (thread.linkedPullRequest || thread.branchPullRequest)
+  )
+    return null;
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   const activityAtMs = threadActivityAtMs(thread);
   if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
@@ -367,6 +373,8 @@ export const make = Effect.gen(function* () {
   const assignments = yield* OrchestratorStore;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const settlementFolders = Option.getOrUndefined(yield* Effect.serviceOption(TaskFolders));
+  const driver = yield* GitVcsDriver.GitVcsDriver;
   const git = yield* GitManager.GitManager;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -434,38 +442,52 @@ export const make = Effect.gen(function* () {
     );
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
+    const delivered = Effect.fnUntraced(function* (
+      thread: (typeof candidates)[number],
+      mergeBased: boolean,
+    ) {
+      const cwd =
+        thread.worktreePath ??
+        Option.getOrUndefined(yield* projectStore.getShell(thread.projectId))?.workspaceRoot;
+      if (!cwd) return null;
+      return yield* settlementDelivered(driver, git, settlementFolders, cwd, thread, mergeBased);
+    });
+
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
-        if (settlesWithoutTimer(thread)) {
-          if (isSnoozed(thread, nowMs)) return null;
-          if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
-          // The store returns a subagent once its parent is done, or once its own run ended and
-          // the parent holds its result. A task delegated from a linked environment has no parent
-          // here, so it settles once its own work is done. Neither runs its own lookup.
-          const uuid = yield* random.uuidV4();
-          yield* orchestrator.dispatch({
-            type: "thread.auto-settle",
-            commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
-            threadId: thread.id,
-            snapshotAt: thread.updatedAt,
-          });
-          return null;
-        }
-        // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
+        if (pullRequest && pullRequest.state !== "merged") return null;
+        const timerless = settlesWithoutTimer(thread);
+        if (timerless && isSnoozed(thread, nowMs)) return null;
+        const delivery = yield* delivered(thread, pullRequest !== null);
+        if (!delivery) return null;
         const currentSettings = resolveProjectSettings(
           yield* settingsService.getSettings,
           thread.projectId,
         ).settings;
+        if (
+          !currentSettings.sidebarAutoSettleOnMerge &&
+          currentSettings.sidebarAutoSettleAfterDays === null
+        )
+          return null;
+        if (
+          timerless &&
+          !currentSettings.sidebarAutoSettleOnMerge &&
+          currentSettings.sidebarAutoSettleKeepPullRequests &&
+          (delivery.hasPullRequest || pullRequest)
+        )
+          return null;
         const decisionNow = yield* DateTime.now;
         const settledAt = resolveAutoSettlementAt({
           thread,
-          pullRequest,
+          // A fresh branch lookup can veto inactivity without attributing another chat's merge.
+          pullRequest:
+            pullRequest ?? (delivery.current ? { ...delivery.current, mergedAt: null } : null),
           nowMs: DateTime.toEpochMillis(decisionNow),
           autoSettleAfterDays: currentSettings.sidebarAutoSettleAfterDays,
           autoSettleOnMerge: currentSettings.sidebarAutoSettleOnMerge,
           autoSettleKeepPullRequests: currentSettings.sidebarAutoSettleKeepPullRequests,
         });
-        if (settledAt === null) return thread;
+        if (!timerless && settledAt === null) return thread;
         // A merge can leave a release, installation or verification outstanding.
         const assignment = yield* assignments.task(thread.id);
         if (assignment && !deliveryFacts(assignment, thread).complete) return null;
@@ -477,7 +499,7 @@ export const make = Effect.gen(function* () {
           commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
           threadId: thread.id,
           snapshotAt: thread.updatedAt,
-          settledAt,
+          ...(!timerless && settledAt ? { settledAt } : {}),
         });
         return null;
       },
@@ -498,7 +520,16 @@ export const make = Effect.gen(function* () {
     const lookupCandidates = (yield* Effect.forEach(
       candidates,
       (thread) => {
-        if (settlesWithoutTimer(thread)) return settleThread(thread, null);
+        if (settlesWithoutTimer(thread)) {
+          if (
+            (thread.branch !== null || thread.linkedPullRequest || thread.branchPullRequest) &&
+            needsPullRequestLookup(thread)
+          ) {
+            deferred.add(thread.id);
+            return Effect.succeed(thread);
+          }
+          return settleThread(thread, null);
+        }
         const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
         // Skip no-op decisions; actual settlement still reads fresh settings before dispatch.
         const settledAt = resolveAutoSettlementAt({
@@ -510,15 +541,6 @@ export const make = Effect.gen(function* () {
           autoSettleKeepPullRequests: projectSettings.sidebarAutoSettleKeepPullRequests,
         });
         if (settledAt === null) return Effect.succeed(thread);
-        if (
-          projectSettings.sidebarAutoSettleKeepPullRequests &&
-          thread.branch !== null &&
-          visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
-        ) {
-          // Retention needs the branch lookup to see whether an open PR keeps this thread.
-          deferred.add(thread.id);
-          return Effect.succeed(thread);
-        }
         return settleThread(thread, null);
       },
       { concurrency: 8 },
@@ -549,6 +571,17 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const project = projects.get(thread.projectId);
           if (project === undefined || thread.branch === null) return;
+          if (thread.worktreePath && settlementFolders) {
+            const checkouts = yield* settlementCheckouts(
+              settlementFolders,
+              thread.worktreePath,
+            ).pipe(Effect.option);
+            if (Option.isNone(checkouts) || !checkouts.value[0]) return;
+            if (checkouts.value[0] !== thread.worktreePath) {
+              lookupCwdByThreadId.set(thread.id, checkouts.value[0]);
+              return;
+            }
+          }
           // A worktree folder can outlive its .git, and git there fails with not_a_repository.
           // An unreadable .git keeps the worktree, so git fails there and the thread is skipped.
           lookupCwdByThreadId.set(
@@ -687,12 +720,14 @@ export const make = Effect.gen(function* () {
         } satisfies SettlementPullRequest;
         const cwd = lookupCwdByThreadId.get(thread.id);
         if (summary.state !== "open" && thread.branch !== null && cwd !== undefined) {
-          if (!(yield* wouldSettle(group, terminal))) return undefined;
+          if (!group.some(settlesWithoutTimer) && !(yield* wouldSettle(group, terminal)))
+            return undefined;
           const current = yield* git.branchPullRequest(
             { cwd, branch: thread.branch },
             { refresh: true },
           );
           const project = projects.get(thread.projectId);
+          if (current?.state === "closed") return current;
           if (current?.state === "open" && project !== undefined) {
             const repositoryIdentity = yield* repositoryIdentities
               .resolve(project.workspaceRoot, { refresh: true })
@@ -723,13 +758,15 @@ export const make = Effect.gen(function* () {
         { refresh, confirmTerminal: false },
       );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);
-      if (refresh || remembered === null || remembered.state === "open") {
+      if (refresh || (remembered === null && !hasDeferred) || remembered?.state === "open") {
         return ownedByAnotherThread(remembered) ? undefined : remembered;
       }
       // A deferred thread confirms first: a reused branch can have a new open PR.
       if (
         !hasDeferred &&
-        (ownedByAnotherThread(remembered) || !(yield* wouldSettle(group, remembered)))
+        (ownedByAnotherThread(remembered) ||
+          remembered === null ||
+          !(yield* wouldSettle(group, remembered)))
       ) {
         return undefined;
       }
@@ -757,13 +794,6 @@ export const make = Effect.gen(function* () {
               })),
           );
 
-    const settleDeferred = (group: ReadonlyArray<(typeof lookupCandidates)[number]>) =>
-      Effect.forEach(
-        group.filter((thread) => deferred.has(thread.id)),
-        (thread) => settleThread(thread, null),
-        { discard: true },
-      );
-
     yield* Effect.forEach(
       groups.values(),
       (group) =>
@@ -775,16 +805,10 @@ export const make = Effect.gen(function* () {
               () => Effect.void,
             ),
           );
-          if (pullRequest === undefined) return yield* settleDeferred(group);
-          yield* Effect.forEach(
-            group,
-            (thread) =>
-              settleThread(
-                thread,
-                deferred.has(thread.id) && pullRequest?.state !== "open" ? null : pullRequest,
-              ),
-            { discard: true },
-          );
+          if (pullRequest === undefined) return;
+          yield* Effect.forEach(group, (thread) => settleThread(thread, pullRequest), {
+            discard: true,
+          });
         }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
@@ -792,7 +816,7 @@ export const make = Effect.gen(function* () {
               Effect.logWarning("automatic thread settlement skipped", {
                 threadIds: group.map((thread) => thread.id),
                 cause: Cause.pretty(cause),
-              }).pipe(Effect.andThen(settleDeferred(group))),
+              }).pipe(Effect.asVoid),
           ),
         ),
       { concurrency: 8, discard: true },

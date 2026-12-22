@@ -288,6 +288,9 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
 
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
   Layer.provide(
+    Layer.mergeAll(GitVcsDriver.layer, ProjectStore.layer, layerOrchestratorStoreProvided),
+  ),
+  Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
       layerLegacyV1ThreadImporterProvided,
