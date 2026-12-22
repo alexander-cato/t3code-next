@@ -26,6 +26,7 @@ import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
+  childThreadUserRequest,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
 } from "./threadShell.ts";
@@ -362,11 +363,12 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(inputs).map((thread) => thread.id)).toEqual([child.id]);
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
     const requestWith = (coordinator: Partial<OrchestrationV2ThreadShell>) => {
-      registry.set(snapshotAtom(environmentId), {
-        ...v2ShellSnapshot,
-        threads: [{ ...root, activityRunStatus: null, ...coordinator }, child],
-      });
-      return registry.get(parent)?.pendingSubagentRequest;
+      const current = { ...root, activityRunStatus: null, ...coordinator };
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [current, child] });
+      const flagged = registry.get(parent)?.pendingSubagentRequest;
+      // The child's own row must agree with the flag on its parent.
+      expect(childThreadUserRequest(child, current)).toBe(flagged);
+      return flagged;
     };
     // An idle coordinator is woken for the question in a later commit.
     const before = DateTime.makeUnsafe("2026-06-19T23:00:00.000Z");
@@ -380,6 +382,11 @@ describe("v2 thread shell lists", () => {
         latestRunCompletedAt: v2Now,
       }),
     ).toBe("user_input");
+    // A parent on another machine that delegated the task is flagged without waiting for a wake.
+    const waking = { ...root, activityRunStatus: null, status: "completed" as const };
+    expect(childThreadUserRequest(child, waking)).toBeNull();
+    expect(childThreadUserRequest(child, waking, true)).toBe("user_input");
+    expect(childThreadUserRequest(child, root, true)).toBeNull();
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
       threads: [root, { ...child, status: "queued" as const }],

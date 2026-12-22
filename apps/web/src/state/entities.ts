@@ -820,13 +820,40 @@ const subagentUserRequestsAtom = Atom.family((key: string) => {
   const keys = JSON.parse(key) as string[];
   return Atom.make((get) =>
     keys.map((id) => {
-      const shell = get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(id)));
+      const ref = parseThreadKey(id);
+      const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
       if (shell === null || shell.deletedAt !== null) return null;
-      const own = childThreadUserRequest(shell.source);
+      const from = shell.source.delegatedFrom;
+      const delegated = from != null && from.environmentId !== ref.environmentId;
+      const parentId = shell.source.lineage.parentThreadId;
+      const parentRef = delegated
+        ? { environmentId: from.environmentId, threadId: from.threadId }
+        : parentId === null
+          ? null
+          : { environmentId: ref.environmentId, threadId: parentId };
+      const parent =
+        parentRef === null ? null : get(environmentThreadShells.quietThreadShellAtom(parentRef));
+      const own = childThreadUserRequest(shell.source, parent?.source, delegated);
       return own === "approval" ? own : (shell.pendingSubagentRequest ?? own);
     }),
   ).pipe(Atom.withEquality(arrayElementsEqual<PendingSubagentRequest | null>));
 });
+
+const threadRunRequestedAtAtom = Atom.family((key: string) => {
+  const keys = JSON.parse(key) as string[];
+  return Atom.make((get) =>
+    keys.map(
+      (id) =>
+        get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(id)))?.latestRun
+          ?.requestedAt ?? null,
+    ),
+  ).pipe(Atom.withEquality(arrayElementsEqual<string | null>));
+});
+
+/** When each thread, by `threadKey`, last had a run requested. Holds still while it streams. */
+export function useThreadRunRequestedAt(keys: ReadonlyArray<string>) {
+  return useAtomValue(threadRunRequestedAtAtom(JSON.stringify(keys)));
+}
 
 /**
  * What each subagent, or one below it, asks of the user, by `threadKey` and in order. Questions

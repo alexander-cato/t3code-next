@@ -80,6 +80,7 @@ import {
   useReopenedRemoteTasks,
   useRemoteSubagentTitles,
   useSubagentUserRequests,
+  useThreadRunRequestedAt,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
   useThreadHasSubagents,
@@ -656,12 +657,19 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       ? remoteCandidates.map((agent) => threadKey(agent.remoteChild))
       : [],
   );
+  const remoteKeys = props.showSubagents
+    ? remoteCandidates.map((agent) => threadKey(agent.remoteChild))
+    : [];
+  const remoteRunRequestedAt = useThreadRunRequestedAt(remoteKeys);
+  const remoteRunRequestedAtByKey = new Map(
+    remoteKeys.map((key, index) => [key, remoteRunRequestedAt[index] ?? null]),
+  );
   const requestKeys = props.showSubagents
     ? [
         ...[...active, ...previous].map(({ threadId }) =>
           threadKey({ environmentId: props.environmentId, threadId }),
         ),
-        ...remoteCandidates.map((agent) => threadKey(agent.remoteChild)),
+        ...remoteKeys,
       ]
     : [];
   const userRequests = useSubagentUserRequests(requestKeys);
@@ -1175,11 +1183,15 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   };
 
   const remoteRow = (remote: RemoteSubagent) => {
+    const key = threadKey(remote.remoteChild);
     const endedOrStartedAt = remote.completedAt ?? remote.startedAt;
-    const request = requestByKey.get(threadKey(remote.remoteChild)) ?? null;
+    const request = requestByKey.get(key) ?? null;
     return {
       group: request ? ("request" as const) : delegatedRowGroup(remote.status),
-      at: endedOrStartedAt ? DateTime.formatIso(endedOrStartedAt) : null,
+      // A reopened task drops its old run's times, so its linked thread's new run dates it.
+      at: endedOrStartedAt
+        ? DateTime.formatIso(endedOrStartedAt)
+        : remoteRunRequestedAtByKey.get(key),
       node: (
         <RemoteSubagentRow
           key={remote.id}
