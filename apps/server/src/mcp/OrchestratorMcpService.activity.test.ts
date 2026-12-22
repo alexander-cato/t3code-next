@@ -1144,6 +1144,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
       const foreignThreadId = ThreadId.make("thread-mcp-orchestrator-foreign");
       const parentBaseShell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      let parentMode = parentBaseShell.runtimeMode;
       const foreignShell = (threadId: ThreadId) =>
         makeShell({ threadId, projectId: foreignProjectId, title: "Foreign" });
       const foreignProjection = (threadId: ThreadId) =>
@@ -1163,7 +1164,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const layer = layerService({
         getThreadRecords: (threadId) => {
           if (threadId === parentThreadId) {
-            return Effect.sync(() => makeProjection(parentBaseShell, { runs: parentRuns }));
+            return Effect.sync(() =>
+              makeProjection({ ...parentBaseShell, runtimeMode: parentMode }, { runs: parentRuns }),
+            );
           }
           if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
           return Effect.die(`unexpected thread ${threadId}`);
@@ -1221,6 +1224,23 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           message: "hi",
         });
         expect(sent.threadId).toBe(foreignThreadId);
+
+        parentMode = "auto";
+        for (const mode of ["auto", "queue", "steer", "restart"] as const) {
+          const denied = yield* service
+            .sendToThread(makeScope(), {
+              threadId: foreignThreadId,
+              mode,
+              message: "Audit complete",
+            })
+            .pipe(Effect.flip);
+          expect(denied.code).toBe("runtime_mode_escalation_denied");
+        }
+        const deniedStop = yield* service
+          .interruptThread(makeScope(), { threadId: foreignThreadId, stop: true })
+          .pipe(Effect.flip);
+        expect(deniedStop.code).toBe("runtime_mode_escalation_denied");
+        parentMode = parentBaseShell.runtimeMode;
 
         parentRuns = [];
         yield* service.readThread(makeScope(), { threadId: foreignThreadId });

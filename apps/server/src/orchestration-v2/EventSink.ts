@@ -99,6 +99,14 @@ type EffectCancellation = Omit<
   "threadId"
 >;
 
+export interface AgentReportCommit {
+  readonly sources: ReadonlyMap<ThreadId, number>;
+  /** Recheck authorization on the writer before applying the message or its effects. */
+  readonly validate?: Effect.Effect<boolean>;
+  /** Persist the whole batch's markers and charges in the lead message transaction. */
+  readonly record: Effect.Effect<void>;
+}
+
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
@@ -232,6 +240,7 @@ export interface EventSinkV2Shape {
     readonly threadId: ThreadId;
     readonly commandType: string;
     readonly expectedThreadSequence?: number;
+    readonly report?: AgentReportCommit;
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -1193,6 +1202,25 @@ const layerBase: Layer.Layer<
             });
           }
 
+          // Worker reports race with a Stop or a restart in another thread.
+          for (const [threadId, sequence] of input.report?.sources ?? []) {
+            if ((yield* eventStore.latestSequence({ threadId })) !== sequence) {
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "The reported thread changed before the command committed.",
+              });
+            }
+          }
+
+          if (input.report?.validate && !(yield* input.report.validate)) {
+            return yield* new EventSinkWriteError({
+              commandId: input.commandId,
+              eventCount: input.events.length,
+              cause: "The report is no longer authorized.",
+            });
+          }
+
           // Maintenance can purge a deleted source. Only a fork can reuse a run
           // still shown by another live fork. A merge-back needs a live source.
           if (input.commandType === "thread.fork" || input.commandType === "thread.merge_back") {
@@ -1281,6 +1309,7 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          if (input.report) yield* input.report.record;
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>

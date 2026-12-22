@@ -17,3 +17,10 @@ db6180544eba07c1310f190a6684511005a812ae:packages/source-control-gitlab/src/shar
 # generic-api-key: upstream test fixture, a made-up relay host key thumbprint
 # beside other placeholder values, not a credential.
 8295a8a2392c0a29cddd7e5477c610e2d0f57999:packages/client-runtime/src/relay/managedRelayState.test.ts:generic-api-key:110
+
+# generic-api-key: 32-hex receiptToken values in eval fixture transcripts. They are
+# synthetic hashes the report-receipts tests hand back and forth, not credentials.
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:16
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:19
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:25
+7f5da8bcfba3579650a450ed8810728130e77b9f:evals/mcp-tool-use/cases/orchestrators.ndjson:generic-api-key:28

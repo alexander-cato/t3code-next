@@ -941,7 +941,13 @@ const launchesThread = McpToolAccess.startsThreads(
             Effect.flatMap((orchestrators) =>
               orchestrators
                 .launchAgent(
-                  { threadId, orchestratorThreadId },
+                  {
+                    threadId,
+                    orchestratorThreadId,
+                    ...(!replaying && caller && launchInput.initialMessage
+                      ? { origin: caller }
+                      : {}),
+                  },
                   launch,
                   replaying ? undefined : queueableLaunch(launchInput, sourceThreadIds),
                   scope.threadGroups === true,

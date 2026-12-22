@@ -206,7 +206,7 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
+import { type AgentReportCommit, EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -548,6 +548,7 @@ export interface OrchestratorV2Shape {
   readonly dispatch: (
     command: DispatchCommand,
     expectedThreadSequence?: number,
+    report?: AgentReportCommit,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
@@ -19979,6 +19980,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelledTask?: OrchestrationV2Subagent,
     observedThreadSequence?: number,
     pendingRestartStop?: PendingRestartStop,
+    report?: AgentReportCommit,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -20259,6 +20261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         ...(expectedThreadSequence === undefined ? {} : { expectedThreadSequence }),
+        ...(report === undefined ? {} : { report }),
         acceptedAt,
         events:
           cancelledTask === undefined
@@ -20431,6 +20434,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceipt = Effect.fnUntraced(function* (
     command: DispatchCommand,
     expectedThreadSequence?: number,
+    report?: AgentReportCommit,
   ) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
@@ -20449,7 +20453,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command, [], undefined, expectedThreadSequence),
+      dispatchWithReceiptEffect(command, [], undefined, expectedThreadSequence, undefined, report),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.

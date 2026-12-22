@@ -140,6 +140,45 @@ it.effect("fences stale guarded commands and forks after the source changes", ()
       ],
     });
     const observedSequence = yield* sink.latestSequence({ threadId: sourceId });
+    const lead = ThreadId.make("other-lead");
+    let charged = 0;
+    const guarded = (valid: boolean, sequence: number) =>
+      sink.commitCommand({
+        commandId: CommandId.make("guarded-return"),
+        commandType: "thread.create",
+        threadId: lead,
+        acceptedAt: now,
+        effects: [],
+        events: [
+          {
+            id: EventId.make("guarded-event"),
+            type: "thread.created",
+            threadId: lead,
+            occurredAt: now,
+            payload: { ...source, id: lead, lineage: { ...source.lineage, rootThreadId: lead } },
+          },
+        ],
+        report: {
+          sources: new Map([[sourceId, sequence]]),
+          validate: Effect.succeed(valid),
+          record: Effect.sync(() => {
+            charged++;
+          }),
+        },
+      });
+    assert.isTrue(yield* guarded(false, observedSequence).pipe(Effect.isFailure));
+    assert.isTrue(yield* guarded(true, observedSequence + 1).pipe(Effect.isFailure));
+    assert.equal(charged, 0);
+    assert.isTrue(yield* projections.getThread(lead).pipe(Effect.isFailure));
+    const attempts = yield* Effect.all(
+      [guarded(true, observedSequence), guarded(true, observedSequence)],
+      {
+        concurrency: 2,
+      },
+    );
+    assert.equal(attempts.filter((attempt) => attempt.committed).length, 1);
+    assert.isFalse((yield* guarded(true, observedSequence)).committed);
+    assert.equal(charged, 1);
     const plannedFork = {
       commandId: CommandId.make("fork"),
       commandType: "thread.fork",
