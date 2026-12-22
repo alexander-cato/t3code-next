@@ -199,6 +199,7 @@ interface ClaudeHarnessOptions {
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly promptSuggestions?: boolean;
   readonly backgroundCompaction?: boolean;
+  readonly acknowledgeQueryLoss?: true;
 }
 
 interface ClaudeTurnOptions {
@@ -293,6 +294,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     runtimePolicy: baseRuntimePolicy,
     promptSuggestions: Effect.succeed(options.promptSuggestions === true),
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
+    ...(options.acknowledgeQueryLoss && { acknowledgeQueryLoss: true }),
   });
   const thread = yield* harness.ensureThread({
     threadId,
@@ -8605,11 +8607,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
-    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
-    ({ exitsDuringTurn }) =>
+  it.effect.each(["interrupt", "exit during turn", "refused idle handoff"] as const)(
+    "a pending session cron keeps the idle Claude session alive and is listed until its process ends (%s)",
+    (ending) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const h = yield* makeClaudeHarness(
+          ending === "refused idle handoff" ? { acknowledgeQueryLoss: true } : {},
+        );
         yield* h.startTurn("Run this at 00:13.");
         const cron: SessionCronSummary = {
           id: "35f28405",
@@ -8641,10 +8645,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.lengthOf(h.publishedRoster(), 1);
         assert.isFalse(backgroundWorkHoldsCompletion(h.publishedRoster()));
 
-        if (exitsDuringTurn) {
+        if (ending === "exit during turn") {
           yield* h.startTurn("Anything else?", { providerTurnOrdinal: 2 });
           yield* h.claude.endStream;
           yield* h.awaitTerminal(2);
+        } else if (ending === "refused idle handoff") {
+          yield* h.claude.endStream;
+          const lost = yield* h.harness.awaitEventOf(
+            "background_work.lost",
+            (e) => e.query !== undefined,
+          );
+          yield* h.runtime.settleQueryLoss!(lost.query!.sequence, {
+            remaining: lost.tasks,
+            accepted: [],
+            retiredNodes: [],
+            retiredItems: [],
+          });
         } else {
           yield* h.runtime.interruptTurn({
             providerThread: h.lastProviderThread(),

@@ -4590,7 +4590,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* restart;
         assert.deepEqual(yield* thread.runFor("first"), first);
         const start = Option.getOrThrow(yield* claim);
-        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        assert.include(start.request, {
+          type: "provider-turn.start",
+          runId: first.id,
+          recoveryAttemptId: first.activeAttemptId!,
+        });
         // Another shutdown cuts the worker before it reaches the provider.
       }
       yield* restart;

@@ -4776,10 +4776,12 @@ const CLAUDE_SCHEDULED_WAKEUP_TASK: OrchestrationV2PendingBackgroundTask = {
   description: "Scheduled wakeup",
 };
 
+const CLAUDE_SESSION_CRON_TASK_PREFIX = "claude-session-cron:";
+
 // A command, not a background_task: the job is listed and stoppable without holding the thread
 // Working between runs.
 const claudeSessionCronTask = (cron: SessionCronSummary): OrchestrationV2PendingBackgroundTask => ({
-  taskId: `claude-session-cron:${cron.id}`,
+  taskId: `${CLAUDE_SESSION_CRON_TASK_PREFIX}${cron.id}`,
   kind: "command",
   description: `Scheduled job (${cron.schedule})`,
 });
@@ -8994,14 +8996,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                 );
                 // A rollback or obsolete attachment has no authority to clear even one task.
-                const remaining =
+                // A cron job ended with its process, so a refused handoff cannot keep it listed.
+                const remaining = (
                   decision?.remaining ??
                   snapshot.map((task) =>
                     bufferedTaskNotificationIds.has(task.parentTaskId ?? task.taskId) ||
                     bufferedTaskNotificationIds.has(task.taskId)
                       ? { ...task, outcomePending: true as const }
                       : task,
-                  );
+                  )
+                ).filter((task) => !task.taskId.startsWith(CLAUDE_SESSION_CRON_TASK_PREFIX));
                 const retained = new Map<string, OrchestrationV2PendingBackgroundTask>();
                 const generations = new Map<string, symbol>();
                 for (const task of remaining) {
@@ -9071,6 +9075,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ...remembered,
                     pendingBackgroundTasks: remaining,
                   });
+                  // The loss writer left the refused roster stored, with the ended cron jobs in it.
+                  if (remaining.length < decision.remaining.length)
+                    yield* emitProviderThreadRoster({
+                      nativeThreadId,
+                      providerThread: remembered,
+                      status: "idle",
+                    });
                 }
                 return reportedParents;
               }),

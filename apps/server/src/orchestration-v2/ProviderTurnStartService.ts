@@ -1189,16 +1189,18 @@ export const layer: Layer.Layer<
       // attachments out of automatic handoffs, even without a local turn. A
       // prepared or refused attempt never reached the provider, so its text
       // still belongs to the next turn.
-      const protectedInputs = new Set(
-        projection.attempts
-          .filter(
-            (candidate) =>
-              candidate.promptDelivery === "sending" ||
-              candidate.promptDelivery === "unconfirmed" ||
-              candidate.promptDelivery === "confirmed",
-          )
-          .map((candidate) => candidate.runId),
-      );
+      const protectedInputRunIds = (attempts: ReadonlyArray<OrchestrationV2RunAttempt>) =>
+        new Set(
+          attempts
+            .filter(
+              (candidate) =>
+                candidate.promptDelivery === "sending" ||
+                candidate.promptDelivery === "unconfirmed" ||
+                candidate.promptDelivery === "confirmed",
+            )
+            .map((candidate) => candidate.runId),
+        );
+      const protectedInputs = protectedInputRunIds(projection.attempts);
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
@@ -2788,7 +2790,9 @@ export const layer: Layer.Layer<
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
           const history = yield* projectionStore.getTurnStartHistory(input.threadId);
-          const runs = yield* handoffRuns;
+          // The summary spans every run, including completed ones the bounded read omits.
+          const { runs, attempts } = yield* fullTurnRecords;
+          const handoffProtectedInputs = protectedInputRunIds(attempts);
           const boundary = contextBoundaryOrdinal({ runs, turnItems: history });
           const from = Math.max(1, boundary);
           // One kept-run predicate feeds both the stored range and the item filter below, so
@@ -2816,7 +2820,7 @@ export const layer: Layer.Layer<
               history.filter((item) =>
                 item.runId === null
                   ? boundary === 0
-                  : !(item.type === "user_message" && protectedInputs.has(item.runId)) &&
+                  : !(item.type === "user_message" && handoffProtectedInputs.has(item.runId)) &&
                     includedRunIds.has(item.runId),
               ),
             ),
