@@ -480,6 +480,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli("cat >/dev/null");
       const dir = NodePath.dirname(cli);
       const fifo = NodePath.join(dir, "alive");
+      // Not `sleep`: macOS hides the environment, and so the CLI's marker, of its own programs.
+      NodeFS.writeFileSync(NodePath.join(dir, "job.cjs"), "setInterval(() => {}, 600_000);");
       NodeChildProcess.execFileSync("mkfifo", [fifo]);
       const alive = NodeFS.createReadStream(fifo);
       const started = new Promise<void>((resolve) => alive.once("open", () => resolve()));
@@ -562,7 +564,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const args = [
         "-c",
         `read -r line
-        perl -e 'setpgrp(0,0); exec @ARGV' sh -c 'sleep 600 > alive & echo $! > pid'
+        perl -e 'setpgrp(0,0); exec @ARGV' sh -c '"$1" job.cjs > alive & echo $! > pid' sh "${process.execPath}"
         echo '{"id":1,"result":{"capabilities":{}}}'
         cat >/dev/null`,
       ];

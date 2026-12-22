@@ -61,6 +61,7 @@ import {
   installFakeEnvironment,
   rejectPendingCommand,
   threadWithHistory,
+  userMessage,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
@@ -693,7 +694,12 @@ it("a send leaves a queued message alone that was opened for an edit before it e
     startedAt: null,
     completedAt: null,
   };
-  const thread = { ...history, runs: [...history.runs, queuedRun] };
+  // Only a queued message whose text has loaded can be edited, so the placeholder never replaces it.
+  const thread = {
+    ...history,
+    runs: [...history.runs, queuedRun],
+    messages: [userMessage(history.id, queuedRun.id, "queued-user", "Queued message")],
+  };
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
@@ -719,7 +725,6 @@ it("a send leaves a queued message alone that was opened for an edit before it e
   addPreparingComposerImages(draftKey, [image]);
   await userEvent.keyboard("{Enter}");
   await userEvent.click(page.getByLabelText("Edit queued message"));
-  // The placeholder of a queued run whose message is not loaded.
   await expect.element(editor).toHaveTextContent("Queued message");
   removePreparingComposerImages(draftKey, new Set([image.id]));
   await vi.waitFor(() =>
