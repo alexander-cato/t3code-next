@@ -189,19 +189,23 @@ export const checkoutDelivered = Effect.fn("Git.checkoutDelivered")(
       yield* run(["merge-base", "--is-ancestor", revision, tip]);
       return yield* matches(revision);
     });
-    let pushed = false;
-    if (
-      !mergeBased &&
-      links.length === 0 &&
-      purpose === "settle" &&
-      thread?.branch &&
-      head !== target
-    ) {
+    const publishedToPushTarget = Effect.gen(function* () {
+      if (
+        mergeBased ||
+        links.length !== 0 ||
+        purpose !== "settle" ||
+        !thread?.branch ||
+        head === target
+      )
+        return false;
       const { hasUpstream } = yield* git.statusDetailsLocal(cwd, {
         includeBranchChanges: false,
         includeNumstat: false,
       });
-      const destination = yield* git.resolvePushTarget(cwd, { branch: thread.branch, hasUpstream });
+      const destination = yield* git.resolvePushTarget(cwd, {
+        branch: thread.branch,
+        hasUpstream,
+      });
       if (destination && destination.remoteName !== ".") {
         const urls = yield* run([
           "remote",
@@ -237,7 +241,6 @@ export const checkoutDelivered = Effect.fn("Git.checkoutDelivered")(
         const alias = "t3-verify-published-tip";
         const remotes = yield* run(["remote"]);
         if (remotes.stdoutTruncated || remotes.stdout.split("\n").includes(alias)) return false;
-        pushed = true;
         for (const url of targets) {
           // Keep remote credentials out of command arguments and diagnostics.
           const probe = (args: string[]) =>
@@ -258,22 +261,19 @@ export const checkoutDelivered = Effect.fn("Git.checkoutDelivered")(
             return false;
           const published = yield* probe(["--refs", "--", alias, ref]);
           if (published.stdoutTruncated || published.stderr) return false;
-          if (published.stdout !== head + "\t" + ref + "\n") {
-            pushed = false;
-            break;
-          }
+          if (published.stdout !== head + "\t" + ref + "\n") return false;
         }
+        return true;
       }
-    }
+      return false;
+    });
+    const pushed = yield* publishedToPushTarget;
     if (!pushed && !(yield* integrated(branch, target))) return false;
     for (const name of bases) {
       if (name === branch) continue;
       const tip = remoteTip(name);
       // A successful, complete advertisement can omit a deleted intermediate branch.
-      if (!tip) {
-        if (pushed && !(yield* integrated(branch, target))) return false;
-        continue;
-      }
+      if (!tip) continue;
       if (!(yield* integrated(name, tip))) return false;
     }
     if (purpose === "settle") {

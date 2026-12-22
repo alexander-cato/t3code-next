@@ -581,6 +581,21 @@ it.live("settles a merged link but keeps a pending installation open", () =>
     yield* command(["config", "url." + pushOnly + ".insteadOf", "work:repo"]);
     yield* command(["config", "url." + fork + ".insteadOf", pushOnly]);
     expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(false);
+    yield* command(["checkout", "-b", "later"]);
+    yield* command([
+      "-c",
+      "user.email=test@example.test",
+      "-c",
+      "user.name=Test",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "later",
+    ]);
+    yield* command(["checkout", "feature"]);
+    yield* command(["push", "origin", "later:nightly"]);
+    expect(yield* checkoutDelivered(git, repo, "settle", shell({ branch: "feature" }))).toBe(true);
+    yield* command(["push", "origin", "+nightly:nightly"]);
     yield* command(["config", "--unset", "url." + fork + ".insteadOf"]);
     yield* command(["config", "--unset", "url." + pushOnly + ".insteadOf"]);
     yield* command(["remote", "set-url", "--push", "fork", pushOnly]);
