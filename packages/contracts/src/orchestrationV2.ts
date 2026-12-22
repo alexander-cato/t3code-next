@@ -682,6 +682,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   readPosition: Schema.optional(OrchestrationV2ThreadReadPosition),
+  unreadAfterSettlement: Schema.optional(Schema.Literal(true)),
   readResetId: Schema.optional(CommandId),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2969,6 +2970,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   readPosition: OrchestrationV2AppThread.fields.readPosition,
+  unreadAfterSettlement: OrchestrationV2AppThread.fields.unreadAfterSettlement,
   readResetId: OrchestrationV2AppThread.fields.readResetId,
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -3066,6 +3068,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   readPosition: OrchestrationV2ThreadShell.fields.readPosition,
+  unreadAfterSettlement: OrchestrationV2ThreadShell.fields.unreadAfterSettlement,
   readResetId: OrchestrationV2ThreadShell.fields.readResetId,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
